@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:nai_launcher/core/utils/localization_extension.dart';
 
 import '../../adaptive/adaptive_presenter.dart';
@@ -81,7 +82,14 @@ class ComfyuiImportDialog extends StatefulWidget {
 }
 
 class _ComfyuiImportDialogState extends State<ComfyuiImportDialog> {
+  final FocusNode _dialogFocusNode = FocusNode(
+    debugLabel: 'comfyui-import-dialog',
+  );
+  final FocusNode _cancelFocusNode = FocusNode(
+    debugLabel: 'comfyui-import-cancel',
+  );
   bool _usePosition = true;
+  bool _submitted = false;
   late CharacterImportMode _characterImportMode =
       widget.initialCharacterImportMode;
 
@@ -90,6 +98,60 @@ class _ComfyuiImportDialogState extends State<ComfyuiImportDialog> {
     super.initState();
     // 如果没有位置信息，默认不勾选
     _usePosition = widget.parseResult.hasPositionInfo;
+    HardwareKeyboard.instance.addHandler(_handleHardwareKeyEvent);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleHardwareKeyEvent);
+    _dialogFocusNode.dispose();
+    _cancelFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_submitted || !mounted) return;
+    _submitted = true;
+    Navigator.pop(
+      context,
+      ComfyuiImportResult(
+        usePosition: _usePosition,
+        parseResult: widget.parseResult,
+        characterImportMode: _characterImportMode,
+      ),
+    );
+  }
+
+  bool _handleHardwareKeyEvent(KeyEvent event) {
+    if (!mounted || _submitted) return false;
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey != LogicalKeyboardKey.enter &&
+        event.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isShiftPressed) {
+      return false;
+    }
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    if (_cancelFocusNode.hasFocus) return false;
+
+    // 仅在焦点位于弹窗内部控件（确认按钮、单选项、复选框）或路由焦点作用域本身
+    // （例如拖拽 ListView 触发 onDrag unfocus 后）时响应回车；
+    // 若焦点在弹窗外部控件（如 AdaptivePresenter 顶栏的关闭 IconButton）上，不拦截。
+    final primaryFocus = FocusManager.instance.primaryFocus;
+    if (primaryFocus != null &&
+        primaryFocus is! FocusScopeNode &&
+        !_dialogFocusNode.hasFocus) {
+      return false;
+    }
+
+    _submit();
+    return true;
   }
 
   @override
@@ -98,142 +160,143 @@ class _ComfyuiImportDialogState extends State<ComfyuiImportDialog> {
     final l10n = context.l10n;
     final characters = widget.parseResult.characters;
 
-    return LayoutBuilder(
-      builder: (context, constraints) => Column(
-        children: [
-          Expanded(
-            child: ListView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-              children: [
-                // 语法类型提示
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    _getSyntaxTypeName(widget.parseResult.syntaxType),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSecondaryContainer,
+    return Focus(
+      focusNode: _dialogFocusNode,
+      canRequestFocus: false,
+      skipTraversal: true,
+      child: LayoutBuilder(
+        builder: (context, constraints) => Column(
+          children: [
+            Expanded(
+              child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                children: [
+                  // 语法类型提示
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      _getSyntaxTypeName(widget.parseResult.syntaxType),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSecondaryContainer,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-
-                // 全局提示词卡片
-                if (widget.parseResult.globalPrompt.isNotEmpty) ...[
-                  _GlobalPromptCard(prompt: widget.parseResult.globalPrompt),
                   const SizedBox(height: 12),
-                ],
 
-                // 角色列表
-                Text(
-                  l10n.comfyImport_characterList(characters.length),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                // 导入方式放在角色卡片之前：角色再多也不会被挤出首屏。
-                // 选项与文案和图片元数据导入共用同一组。
-                MetadataImportRadioGroup<CharacterImportMode>(
-                  label: l10n.metadataImport_characterMode,
-                  value: _characterImportMode,
-                  choices: {
-                    CharacterImportMode.replace:
-                        l10n.metadataImport_characterReplace,
-                    CharacterImportMode.append:
-                        l10n.metadataImport_characterAppend,
-                  },
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (mode) {
-                    setState(() => _characterImportMode = mode);
-                  },
-                ),
-                const SizedBox(height: 8),
-                for (var index = 0; index < characters.length; index++)
-                  _CharacterCard(
-                    index: index + 1,
-                    character: characters[index],
-                  ),
+                  // 全局提示词卡片
+                  if (widget.parseResult.globalPrompt.isNotEmpty) ...[
+                    _GlobalPromptCard(prompt: widget.parseResult.globalPrompt),
+                    const SizedBox(height: 12),
+                  ],
 
-                // 位置选项
-                if (widget.parseResult.hasPositionInfo) ...[
-                  const SizedBox(height: 8),
-                  CheckboxListTile(
-                    value: _usePosition,
-                    onChanged: (value) {
-                      setState(() => _usePosition = value ?? true);
+                  // 角色列表
+                  Text(
+                    l10n.comfyImport_characterList(characters.length),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  // 导入方式放在角色卡片之前：角色再多也不会被挤出首屏。
+                  // 选项与文案和图片元数据导入共用同一组。
+                  MetadataImportRadioGroup<CharacterImportMode>(
+                    label: l10n.metadataImport_characterMode,
+                    value: _characterImportMode,
+                    choices: {
+                      CharacterImportMode.replace:
+                          l10n.metadataImport_characterReplace,
+                      CharacterImportMode.append:
+                          l10n.metadataImport_characterAppend,
                     },
-                    title: Text(l10n.comfyImport_usePositionInfo),
-                    subtitle: Text(l10n.comfyImport_usePositionInfoSubtitle),
-                    controlAffinity: ListTileControlAffinity.leading,
                     contentPadding: EdgeInsets.zero,
-                    dense: true,
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: constraints.maxHeight * 0.45,
-            ),
-            child: SingleChildScrollView(
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final stacked =
-                          constraints.maxWidth < 400 ||
-                          MediaQuery.textScalerOf(context).scale(1) >= 2;
-                      final cancel = TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: Text(l10n.common_cancel),
-                      );
-                      final submit = FilledButton(
-                        onPressed: () {
-                          Navigator.pop(
-                            context,
-                            ComfyuiImportResult(
-                              usePosition: _usePosition,
-                              parseResult: widget.parseResult,
-                              characterImportMode: _characterImportMode,
-                            ),
-                          );
-                        },
-                        child: Text(
-                          l10n.comfyImport_convertCharacters(characters.length),
-                          textAlign: TextAlign.center,
-                        ),
-                      );
-                      if (stacked) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [submit, cancel],
-                        );
-                      }
-                      return Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [cancel, submit],
-                      );
+                    onChanged: (mode) {
+                      setState(() => _characterImportMode = mode);
                     },
+                  ),
+                  const SizedBox(height: 8),
+                  for (var index = 0; index < characters.length; index++)
+                    _CharacterCard(
+                      index: index + 1,
+                      character: characters[index],
+                    ),
+
+                  // 位置选项
+                  if (widget.parseResult.hasPositionInfo) ...[
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      value: _usePosition,
+                      onChanged: (value) {
+                        setState(() => _usePosition = value ?? true);
+                      },
+                      title: Text(l10n.comfyImport_usePositionInfo),
+                      subtitle: Text(l10n.comfyImport_usePositionInfoSubtitle),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * 0.45,
+              ),
+              child: SingleChildScrollView(
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final stacked =
+                            constraints.maxWidth < 400 ||
+                            MediaQuery.textScalerOf(context).scale(1) >= 2;
+                        final cancel = TextButton(
+                          focusNode: _cancelFocusNode,
+                          onPressed: () => Navigator.pop(context),
+                          child: Text(l10n.common_cancel),
+                        );
+                        final submit = FilledButton(
+                          autofocus: true,
+                          onPressed: _submit,
+                          child: Text(
+                            l10n.comfyImport_convertCharacters(
+                              characters.length,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        );
+                        if (stacked) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [submit, cancel],
+                          );
+                        }
+                        return Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [cancel, submit],
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
