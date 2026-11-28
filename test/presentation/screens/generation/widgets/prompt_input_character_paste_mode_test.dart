@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/model_capabilities.dart';
@@ -281,6 +282,51 @@ void main() {
 
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('粘贴多角色提示词后直接按回车确认导入并保留无换行主提示词', (tester) async {
+    final storage = MemoryLocalStorage()
+      ..values[StorageKeys.pasteCharacterImportMode] = 'append';
+    final container = await pumpPromptInput(
+      tester,
+      existing: existingCharacters(1),
+      storage: storage,
+    );
+
+    await pasteIntoMainPrompt(
+      tester,
+      'scene, outdoors | 1girl, red hair | 1boy, black hair',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    // 提示条有自动消失计时器，推进到它结束，避免测试收尾时残留 timer。
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ComfyuiImportDialog), findsNothing);
+    expect(storage.values[StorageKeys.pasteCharacterImportMode], 'append');
+    expect(
+      container
+          .read(characterPromptNotifierProvider)
+          .characters
+          .map((character) => character.prompt),
+      ['kept prompt 1', '1girl, red hair', '1boy, black hair'],
+    );
+    expect(
+      container.read(generationParamsNotifierProvider).prompt,
+      'scene, outdoors',
+    );
+    final promptField = find
+        .descendant(
+          of: find.byKey(const ValueKey('generation_prompt_positive_input')),
+          matching: find.byType(TextField),
+        )
+        .first;
+    expect(
+      tester.widget<TextField>(promptField).controller!.text,
+      'scene, outdoors',
+    );
     expect(tester.takeException(), isNull);
   });
 }
