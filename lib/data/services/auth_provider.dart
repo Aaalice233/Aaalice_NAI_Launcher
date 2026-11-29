@@ -10,7 +10,9 @@ import '../../core/network/nai_api_endpoint.dart';
 import '../../core/network/nai_api_endpoint_service.dart';
 import '../../core/services/auth_error_service.dart';
 import '../../core/storage/secure_storage_service.dart';
+import '../../core/storage/secure_storage_unavailable_exception.dart';
 import '../../core/utils/app_logger.dart';
+import '../../core/utils/log_url_redaction.dart';
 import '../datasources/remote/nai_auth_api_service.dart';
 import '../models/auth/saved_account.dart';
 import 'account_manager_provider.dart';
@@ -146,10 +148,20 @@ class AuthState {
 
   bool get isAuthenticated => status == AuthStatus.authenticated;
   bool get isLoading => status == AuthStatus.loading;
+
+  /// 已登录会话在切换账号或重新登录校验期间的过渡态，校验失败会恢复原会话。
+  ///
+  /// 只有从已登录状态 copyWith 出的 loading 会带着 accountId；启动与自动重登
+  /// 的 loading 从空状态构造，不带账号。
+  bool get isRevalidatingSession => isLoading && accountId != null;
   bool get hasError => errorCode != null;
 
   /// 从异常解析错误码
   static (AuthErrorCode, int?) parseError(Object e) {
+    if (e is SecureStorageUnavailableException) {
+      return (AuthErrorCode.secureStorageUnavailable, null);
+    }
+
     if (e is NaiEndpointIncompatibleException) {
       return (AuthErrorCode.endpointIncompatible, e.statusCode);
     }
@@ -271,8 +283,20 @@ class AuthNotifier extends _$AuthNotifier {
 
   /// 检查已存储的认证状态
   Future<void> _checkExistingAuth() async {
+    try {
+      await _restoreStoredSession();
+    } on SecureStorageUnavailableException catch (error) {
+      if (!ref.mounted) return;
+      // 凭据读不到不等于已登出，保留为可重试的失败状态，避免清掉仍然有效的会话
+      AppLogger.w('Auto-login paused: $error', 'Auth');
+      state = autoLoginFailureState(error);
+    }
+  }
+
+  Future<void> _restoreStoredSession() async {
     // 0. 检查自动登录设置（默认启用，确保重启后自动恢复登录）
     final prefs = await SharedPreferences.getInstance();
+    if (!ref.mounted) return;
     final autoLogin = prefs.getBool(_autoLoginKey) ?? true;
 
     if (!autoLogin) {
@@ -297,6 +321,7 @@ class AuthNotifier extends _$AuthNotifier {
     const maxWait = 50; // 50 * 100ms = 5秒
     while (accountManagerState.isLoading && waitCount < maxWait) {
       await Future.delayed(const Duration(milliseconds: 100));
+      if (!ref.mounted) return;
       accountManagerState = ref.read(accountManagerNotifierProvider);
       waitCount++;
     }
@@ -310,6 +335,7 @@ class AuthNotifier extends _$AuthNotifier {
     // 1. 检查是否有有效的全局 Token
 
     final token = await storage.getAccessToken();
+    if (!ref.mounted) return;
     if (token != null && token.isNotEmpty) {
       try {
         final apiService = ref.read(naiAuthApiServiceProvider);
@@ -320,6 +346,7 @@ class AuthNotifier extends _$AuthNotifier {
           final accountToken = await accountManagerNotifier.getAccountToken(
             account.id,
           );
+          if (!ref.mounted) return;
           if (accountToken == token) {
             matchedAccount = account;
             break;
@@ -345,6 +372,7 @@ class AuthNotifier extends _$AuthNotifier {
                   );
                 },
               );
+          if (!ref.mounted) return;
 
           endpointService.setCurrent(endpoint);
           accountManagerNotifier.updateLastUsed(matchedAccount.id);
@@ -372,6 +400,7 @@ class AuthNotifier extends _$AuthNotifier {
                 );
               },
             );
+        if (!ref.mounted) return;
 
         AppLogger.w(
           'Token valid but no matching account found, clearing and trying auto-login...',
@@ -380,14 +409,20 @@ class AuthNotifier extends _$AuthNotifier {
           endpointService.resetToOfficial();
         }
         await storage.clearAuth();
+        if (!ref.mounted) return;
+      } on SecureStorageUnavailableException {
+        rethrow;
       } catch (e) {
+        if (!ref.mounted) return;
         // Token 无效，清除后尝试自动登录
         AppLogger.w('Stored token invalid, trying auto-login...');
         await storage.clearAuth();
+        if (!ref.mounted) return;
         endpointService.resetToOfficial();
       }
     }
 
+    if (!ref.mounted) return;
     // 2. 尝试使用保存的账号自动登录
     final accountManager = ref.read(accountManagerNotifierProvider.notifier);
     final accounts = accountManager.sortedAccounts;
@@ -404,6 +439,7 @@ class AuthNotifier extends _$AuthNotifier {
       final accountToken = await accountManager.getAccountToken(
         lastUsedAccount.id,
       );
+      if (!ref.mounted) return;
       final accountType = lastUsedAccount.accountType;
       final accountEndpoint = accountManager.getAccountApiEndpoint(
         lastUsedAccount.id,
@@ -454,6 +490,7 @@ class AuthNotifier extends _$AuthNotifier {
                   ),
                 );
           }
+          if (!ref.mounted) return;
 
           // 保存到全局存储
           await storage.saveAuth(
@@ -461,6 +498,7 @@ class AuthNotifier extends _$AuthNotifier {
             expiry: DateTime.now().add(const Duration(days: 365 * 10)),
             email: lastUsedAccount.displayName,
           );
+          if (!ref.mounted) return;
           endpointService.setCurrent(accountEndpoint);
 
           state = AuthState(
@@ -480,6 +518,7 @@ class AuthNotifier extends _$AuthNotifier {
 
           return;
         } catch (e) {
+          if (!ref.mounted) return;
           AppLogger.w(
             'Auto-login failed for ${lastUsedAccount.displayName}: $e',
           );
@@ -497,6 +536,7 @@ class AuthNotifier extends _$AuthNotifier {
       }
     }
 
+    if (!ref.mounted) return;
     // 3. 无法自动登录，显示登录页
     state = const AuthState(status: AuthStatus.unauthenticated);
   }
@@ -541,7 +581,7 @@ class AuthNotifier extends _$AuthNotifier {
     final endpointService = ref.read(naiApiEndpointServiceProvider);
     final previousEndpoint = endpointService.current;
 
-    state = state.copyWith(status: AuthStatus.loading);
+    state = state.copyWith(status: AuthStatus.loading, clearError: true);
 
     try {
       // 1. 验证 Token 格式
@@ -559,13 +599,8 @@ class AuthNotifier extends _$AuthNotifier {
 
       final apiService = ref.read(naiAuthApiServiceProvider);
       final storage = ref.read(secureStorageServiceProvider);
-      endpointService.resetToOfficial();
 
-      // 2. 先清除可能已污染的存储 token，确保验证使用干净的 token
-      AppLogger.auth('Clearing old token before validation...');
-      await storage.clearAuth();
-
-      // 3. 验证 Token 有效性
+      // 2. 验证请求显式携带新 Token，成功前保留当前会话凭据与端点。
       AppLogger.auth('Validating token...');
       final validation = await apiService.validateToken(
         token,
@@ -576,12 +611,12 @@ class AuthNotifier extends _$AuthNotifier {
       // 3. 保存 Token 到全局存储（用于 API 调用）
       // Persistent Token 不会过期，设置一个远期过期时间
       AppLogger.auth('Saving token to storage, length: ${token.length}');
+      endpointService.resetToOfficial();
       await storage.saveAuth(
         accessToken: token,
         expiry: DateTime.now().add(const Duration(days: 365 * 10)),
         email: displayName ?? 'Token User',
       );
-
       // 验证 token 确实被保存了
       final savedToken = await storage.getAccessToken();
       AppLogger.auth(
@@ -653,7 +688,7 @@ class AuthNotifier extends _$AuthNotifier {
     final endpointService = ref.read(naiApiEndpointServiceProvider);
     final previousEndpoint = endpointService.current;
 
-    state = state.copyWith(status: AuthStatus.loading);
+    state = state.copyWith(status: AuthStatus.loading, clearError: true);
 
     try {
       final normalizedToken = token.trim();
@@ -665,7 +700,7 @@ class AuthNotifier extends _$AuthNotifier {
       final storage = ref.read(secureStorageServiceProvider);
 
       AppLogger.auth(
-        'Validating third-party token at ${apiEndpoint.mainBaseUrl}...',
+        'Validating third-party token at ${redactUrlsInLogText(apiEndpoint.mainBaseUrl)}...',
       );
       final validation = await apiService.validateToken(
         normalizedToken,
@@ -784,7 +819,7 @@ class AuthNotifier extends _$AuthNotifier {
     final endpointService = ref.read(naiApiEndpointServiceProvider);
     final previousEndpoint = endpointService.current;
 
-    state = state.copyWith(status: AuthStatus.loading);
+    state = state.copyWith(status: AuthStatus.loading, clearError: true);
 
     try {
       final apiService = ref.read(naiAuthApiServiceProvider);
@@ -857,7 +892,7 @@ class AuthNotifier extends _$AuthNotifier {
     final endpointService = ref.read(naiApiEndpointServiceProvider);
     final previousEndpoint = endpointService.current;
 
-    state = state.copyWith(status: AuthStatus.loading);
+    state = state.copyWith(status: AuthStatus.loading, clearError: true);
 
     try {
       final apiService = ref.read(naiAuthApiServiceProvider);
@@ -1052,7 +1087,12 @@ class AuthNotifier extends _$AuthNotifier {
     );
 
     final storage = ref.read(secureStorageServiceProvider);
-    await storage.clearAuth();
+    try {
+      await storage.clearAuth();
+    } on SecureStorageUnavailableException catch (error) {
+      // 内存会话已清除；磁盘残留只影响下次启动的自动登录，不能因此卡住登出
+      AppLogger.w('[AuthNotifier] stored auth not cleared: $error', 'AUTH');
+    }
     ref.read(naiApiEndpointServiceProvider).resetToOfficial();
 
     if (errorCode != null) {
@@ -1093,6 +1133,11 @@ class AuthNotifier extends _$AuthNotifier {
         'AUTH',
       );
       await Future.delayed(Duration(milliseconds: delayMs));
+      // 等待期间可能已开始新的登录，不能把进行中的 loading 改成未登录
+      if (state.isLoading ||
+          !(state.hasError || state.status == AuthStatus.error)) {
+        return;
+      }
 
       // 如果当前是已登录状态，清除错误但不改变状态
       // 如果当前是错误/未登录状态，重置为未登录

@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+import '../../../../core/save_naming/image_save_naming.dart';
+import '../../../../core/save_naming/save_name_context.dart';
 import '../../../../core/services/system_gallery_publisher.dart';
 import '../../../../core/utils/image_save_utils.dart';
 import '../../../../data/models/fixed_tag/fixed_tag_usage_snapshot.dart';
@@ -17,9 +19,11 @@ class GenerationResultSaveRequest {
     required this.imageId,
     required this.bytes,
     required this.preserveOriginalBytes,
+    required this.createdAt,
     this.metadata,
     this.fixedTagUsageSnapshot,
     this.savedPath,
+    this.fileNameSuffix = '',
   });
 
   factory GenerationResultSaveRequest.fromImage(GeneratedImage image) =>
@@ -27,33 +31,45 @@ class GenerationResultSaveRequest {
         imageId: image.id,
         bytes: image.bytes,
         preserveOriginalBytes: image.preserveOriginalBytesOnSave,
+        createdAt: image.createdAt,
         metadata: image.metadata,
         fixedTagUsageSnapshot: image.fixedTagUsageSnapshot,
         savedPath: image.filePath,
+        fileNameSuffix: image.fileNameSuffix,
       );
 
+  /// [createdAt] 取对应生成结果的生成时间，找不到结果时用当前时间。
   static Future<GenerationResultSaveRequest> fromDetail(
     ImageDetailData detail, {
     String? savedPath,
+    DateTime? createdAt,
   }) async => GenerationResultSaveRequest(
     imageId: detail.identifier,
     bytes: await detail.getImageBytes(),
     preserveOriginalBytes: detail.preserveOriginalBytesOnSave,
+    createdAt: createdAt ?? DateTime.now(),
     metadata: detail.metadata,
     fixedTagUsageSnapshot: detail is GeneratedImageDetailData
         ? detail.fixedTagUsageSnapshot
         : null,
     savedPath: savedPath,
+    fileNameSuffix: detail.fileNameSuffix,
   );
 
   final String imageId;
   final Uint8List bytes;
   final bool preserveOriginalBytes;
+
+  /// 生成时间，文件名规则里的日期与时刻取自它。
+  final DateTime createdAt;
   final NaiImageMetadata? metadata;
   final FixedTagUsageSnapshot? fixedTagUsageSnapshot;
 
   /// 这条结果此前记录的文件路径。
   final String? savedPath;
+
+  /// 见 [GeneratedImage.fileNameSuffix]。
+  final String fileNameSuffix;
 }
 
 /// 一条生成结果在图库里对应的文件。
@@ -129,18 +145,18 @@ class GenerationResultSaveReport {
 class GenerationResultSaver {
   const GenerationResultSaver({
     required this.resolveGalleryRootPath,
+    required this.naming,
     required this.systemGallery,
     required this.recordSavedPath,
     required this.addGalleryImages,
-    required this.refreshGallery,
   });
 
   final Future<String?> Function() resolveGalleryRootPath;
+  final ImageSaveNaming naming;
   final SystemGalleryPublisher systemGallery;
   final void Function(String imageId, String path) recordSavedPath;
   final Future<GalleryIndexAdmission> Function(List<String> paths)
   addGalleryImages;
-  final Future<void> Function() refreshGallery;
 
   /// 单张保存，失败直接抛出；图库根目录未设置时返回 null，不落盘。
   Future<GenerationResultFile?> save(
@@ -165,9 +181,9 @@ class GenerationResultSaver {
 
     final files = <GenerationResultFile>[];
     final failures = <GenerationResultSaveFailure>[];
-    for (final request in requests) {
+    for (final (index, request) in requests.indexed) {
       try {
-        files.add(await _saveOne(rootPath, request));
+        files.add(await _saveOne(rootPath, request, index: index));
       } catch (error, stackTrace) {
         failures.add((
           imageId: request.imageId,
@@ -181,10 +197,8 @@ class GenerationResultSaver {
       for (final file in files)
         if (file is GenerationResultNewlySaved) file.path,
     ];
-    if (newPaths.isNotEmpty) {
-      final admission = await addGalleryImages(newPaths);
-      if (admission.requiresFullRescan) await refreshGallery();
-    }
+    // 收录失败已由图库服务按单张重试并记录，全量重扫修不了单张写不进去的图
+    if (newPaths.isNotEmpty) await addGalleryImages(newPaths);
     return GenerationResultSaveReport(
       rootPath: rootPath,
       files: files,
@@ -194,8 +208,9 @@ class GenerationResultSaver {
 
   Future<GenerationResultFile> _saveOne(
     String rootPath,
-    GenerationResultSaveRequest request,
-  ) async {
+    GenerationResultSaveRequest request, {
+    required int index,
+  }) async {
     final existing = await _reusablePath(rootPath, request.savedPath);
     if (existing != null) {
       return GenerationResultAlreadySaved(rootPath: rootPath, path: existing);
@@ -205,6 +220,13 @@ class GenerationResultSaver {
       rootPath: rootPath,
       imageBytes: request.bytes,
       preserveOriginalBytes: request.preserveOriginalBytes,
+      naming: naming,
+      context: SaveNameContext(
+        createdAt: request.createdAt,
+        imageId: request.imageId,
+        index: index,
+        fileNameSuffix: request.fileNameSuffix,
+      ),
       metadata: request.metadata,
       fixedTagUsageSnapshot: request.fixedTagUsageSnapshot,
     );

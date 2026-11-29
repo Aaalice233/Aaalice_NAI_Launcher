@@ -1,6 +1,6 @@
 # 外部智能体接入（MCP 服务）
 
-启动器可以在本机开一个 MCP 服务器，让 Claude Code、Codex CLI、Cursor、Cherry Studio、Pi、Claude Desktop 等外部智能体通过与内置智能代理同一套工具层操作应用。本文面向要接入或维护这条链路的人。
+启动器可以在本机开一个 MCP 服务器，让 Claude Code、Codex CLI、Cursor、Cherry Studio、Pi、Antigravity、Claude Desktop 等外部智能体通过与内置智能代理同一套工具层操作应用。本文面向要接入或维护这条链路的人。
 
 本文与 [MCP 调试](mcp_debugging.md) 方向相反：那篇把 Dart/Flutter 官方 MCP server 接给 Codex 用于调试本项目，本篇是启动器自身作为 MCP 服务器对外提供工具。
 
@@ -81,6 +81,23 @@ NAI_LAUNCHER_MCP_TOKEN=<token>
 ```
 
 ```json
+// Antigravity（App / IDE / CLI）：全局 ~/.gemini/config/mcp_config.json（旧版 IDE 可能为 ~/.gemini/antigravity/mcp_config.json）
+// 含明文令牌，请勿写入会提交到仓库的工作区 .agents/mcp_config.json；修改配置、换令牌或重开启动器后需重载 MCP 或新建会话
+// 走 Streamable HTTP（不支持旧 HTTP+SSE 与 httpUrl）；默认单次工具调用超时为 180 秒，这里设为 600 秒以覆盖应用内审批窗口
+{
+  "mcpServers": {
+    "nai-launcher": {
+      "serverUrl": "http://127.0.0.1:20624/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      },
+      "timeoutSeconds": 600
+    }
+  }
+}
+```
+
+```json
 // Claude Desktop：claude_desktop_config.json，走随包 stdio 代理，不需要填令牌
 // command 填代理的绝对路径，设置页的复制按钮会填入本机实际路径
 {
@@ -97,7 +114,7 @@ NAI_LAUNCHER_MCP_TOKEN=<token>
 - 地址统一写 `127.0.0.1`，不要写 `localhost`，避免客户端先解析到 IPv6 回环而连不上。
 - 审批在启动器窗口内完成，一次调用可能挂起几分钟。把客户端的工具超时调高（Codex 的 `tool_timeout_sec`、Claude Code 的 `MCP_TOOL_TIMEOUT`），否则客户端会在用户点确认之前先判超时。
 - 令牌长期有效，只有用户点“重新生成令牌”才更换；更换后所有客户端配置都要同步更新。
-- Pi 片段把令牌明文写进 `mcp.json`，与 Cursor、Cherry Studio 一致。要避免明文可改用 adapter 的 `bearerTokenEnv`（从环境变量读）或 `bearerTokenStore`（存进系统凭据库，需另跑一次 adapter 命令写入）。
+- Pi 片段把令牌明文写进 `mcp.json`，与 Cursor、Cherry Studio、Antigravity 一致。要避免明文可改用 adapter 的 `bearerTokenEnv`（从环境变量读）或 `bearerTokenStore`（存进系统凭据库，需另跑一次 adapter 命令写入）。
 
 ## 端点与协议
 
@@ -156,11 +173,13 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 | 安全 | `tools/list` 只包含只读工具，写操作不进入工具面 |
 | 敏感操作前询问 | 只读直接执行；写操作逐次在启动器内请求确认 |
 | 完全访问 | 其余工具直接执行；永久删除已保存数据和计费操作仍需确认 |
+| 全自动 | 同完全访问；计费操作只在单次估算达到保护模式高消耗阈值或无法估算时确认，阈值关闭时直接执行 |
 
 无论哪种模式：
 
-- 删除、清空、取消类工具都带 `destructiveHint`；其中永久删除已保存数据的工具（Vibe/精准参考/词库条目与分类、固定词、待执行与失败队列任务）在完全访问下仍需确认，只改页面状态的移除、取消与清空已完成记录按普通写操作处理。
-- Anlas 估算为正数或无法估算时始终需要确认；估算为负数直接拒绝；精确为零才按普通规则执行。
+- 删除、清空、取消类工具都带 `destructiveHint`；其中永久删除已保存数据的工具（Vibe/精准参考/词库条目与分类、固定词、待执行与失败队列任务）在完全访问和全自动下仍需确认，只改页面状态的移除、取消与清空已完成记录按普通写操作处理。
+- Anlas 估算为正数或无法估算时需要确认，全自动下低于保护模式高消耗阈值的已知估算除外；估算为负数直接拒绝；精确为零才按普通规则执行。阈值在每次调用时读取，修改保护模式设置无需重启服务。
+- 切换到全自动必须在启动器内确认一次；该模式不随智能体配置文件导出或导入，只能在本机手动开启。
 - 授权请求以浮层卡片出现在任意页面顶部居中，不占用页面布局，侧边面板打开时仍可操作；启用提示音时同时播放提示音；5 分钟未处理自动拒绝。
 - 被拒绝、超时或取消的调用返回带 `isError` 的工具结果，不会静默成功。
 
@@ -170,11 +189,17 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 
 普通生图的最短链路是 `prepare_generation → submit_generation`，无需默认先读取应用上下文。提示词、尺寸、数量、种子、角色等参数全部内联在 `prepare_generation` 里，只对本次请求生效，不改动生成页面，也不需要先把它们写进页面。准备响应只包含 ID、精确费用、关键参数和 `next_action`；状态为 `prepared` 时尚未生成，直接按 `next_action` 提交，不查询进度或历史图。完整参数可通过 `inspect_generation_preparation` 或 `include_parameters: true` 获取。需要一个由调用方掌握的持久文件时，在准备阶段传 `save_path`，提交后启动器把每张成品写到该路径。
 
+带 `source_ref` 或 `source_image` 且不传尺寸时，尺寸取底图的导入分辨率，不沿用生成页尺寸，避免底图被拉伸。再加 `enhance: {level, scale}` 即按 NovelAI 增强执行：`level` 1–5 对应强度 0.2/0.4/0.5/0.6/0.7，5 级另加噪声 0.1，显式传入的 `strength`/`noise` 优先；`scale` 取 `1x`、`1.5x`、`2x` 或 `max`，省略的项沿用生成页增强面板。增强不接受蒙版和 `width`/`height`，尺寸由底图与倍率推导；`max` 只在模型支持且底图约 2.5 MP 以内时可用，发送原尺寸由服务端放大到 3.14 MP，并按放大后面积计费；显式指定不可用的倍率直接拒绝并列出可选值。`prompt` 仍必须显式给出，不继承原图元数据或生成页提示词。普通请求不再继承生成页停在增强面板时的增强标记。
+
+`upscale_image` 单次调用完成放大，不经准备阶段。`resource_ref` 与 `image_path` 二选一；`backend` 取 `novelai` 或 `comfyui`，省略时跟随生成页放大设置，`scale`（1–2）只对 ComfyUI 有效，两者都只作用于本次调用、不写回页面。NovelAI 按原图面积计费（Opus 640×640 以内免费），超过 3145728 像素直接拒绝；付费调用按调用时的估价走启动器审批，审批期间参数变化或费用高于报价时返回 `upscale_cost_changed`，需要重新调用。ComfyUI 本地免费执行，使用生成页选定的模块与模型，未在设置中启用时返回 `comfyui_disabled`。已有放大在执行时最多排队等待 300 秒，可随调用中止。结果保留原图元数据、加入生成历史并替换生成页当前显示，返回格式与生成结果相同；`save_path` 规则同上，但只能使用 `{id}`，放大结果没有种子。只想打开生成页的放大或增强面板让用户自己调整时，仍使用 `open_generation_image_workflow`。
+
 `generate_image` / `queue_image_task` 保留为兼容入口：不带 `preparation_id` 时只准备，费用为零也不会自动执行；带 ID 时提交已有快照，不必重传 `prompt`。`auto_start` 只表示队列提交入队后是否启动，不代表已经生成。应用内费用审批保持不变。
 
 只在任务需要现有参数时读取 `get_generation_settings` / `get_prompt_state`；`set_positive_prompt`、`update_generation_settings`、角色与源图工具是替用户改动生成页面，不是生图步骤，外部工具面在这些描述末尾统一注明；`get_application_context` 用于导航、画廊和队列状态，默认仅返回草稿摘要，`include_draft_details: true` 才包含完整草稿参数。MCP 文本与 `structuredContent` 继续保留同源兼容表示，不把协议载荷字节数直接当作模型 token 计费数。
 
 外部工具面复用聊天端同一份工具实现与权限目录，只换上不依赖聊天会话的替身依赖，注册顺序稳定，因此同一权限模式下 `tools/list` 逐次一致。
+
+`get_online_gallery_detail` 接受 `source` 和 `work_id`，可直接读取指定作品，找不到时返回 `not_found`。每张图的 `metadata` 只包含已解析的生成参数，未提供生成参数时为空对象。正负提示词分别在 `media[].prompt` 和 `media[].negative_prompt`，角色提示词与可用坐标在 `media[].character_prompts`。需要原始元数据文本时传 `include_raw_metadata: true`，每张图的 `raw_metadata` 最多返回 8000 个 Unicode 码点，`raw_metadata_truncated` 标明是否截断。
 
 排除 8 个只对聊天有意义或外部客户端自带的工具：
 
@@ -218,7 +243,7 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 | --- | --- |
 | `proxy` | 逐行读取 stdin 上的 JSON-RPC，一条一个 POST，服务器消息逐行写回 stdout |
 | `status` | 打印 `endpoint`、`pid`、`started_at`、`app_version`、`protocol_versions`、`token: hidden (N characters)`、`discovery_file` 与 `reachable: yes` / `reachable: no` |
-| `print-config <client>` | 打印对应客户端的配置片段，`<client>` 取 `claude-code`、`codex`、`cursor`、`cherry-studio`、`pi`、`claude-desktop` |
+| `print-config <client>` | 打印对应客户端的配置片段，`<client>` 取 `claude-code`、`codex`、`cursor`、`cherry-studio`、`pi`、`antigravity`、`claude-desktop` |
 
 全局选项：`--endpoint <url>`、`--token <token>`、`--token-env <NAME>`、`--discovery-file <path>`、`--verbose`。端点与令牌按“显式选项 > 环境变量 > 发现文件”解析；两者都能从选项或环境得到时不再读发现文件。
 
@@ -239,7 +264,7 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 
 - **连接与可用性**：启用开关、状态行（已关闭／启动中／监听中／错误，端口占用时给出改端口提示）、端点地址（可选中并复制）、端口输入（`1024`–`65535`，提交后生效）、发现文件路径、接入令牌（默认掩码，可显示、复制、重新生成）。
 - **权限**：三档权限模式单选，说明文案与聊天代理一致，并固定提示任何可能消耗 Anlas 的操作都会在启动器内单独确认。
-- **客户端**：待处理授权提示（实际同意／拒绝在页面顶部的授权浮层完成）、已连接客户端列表（名称版本、接入时间、最近活动）、置顶且默认展开的推荐提示词、六类客户端的配置片段与复制按钮，以及查看本文的入口。配置片段预览中的令牌是掩码，只有复制动作写出真实令牌；该区块仅在服务器监听时显示。
+- **客户端**：待处理授权提示（实际同意／拒绝在页面顶部的授权浮层完成）、已连接客户端列表（名称版本、接入时间、最近活动）、置顶且默认展开的推荐提示词、七类客户端的配置片段与复制按钮，以及查看本文的入口。配置片段预览中的令牌是掩码，只有复制动作写出真实令牌；该区块仅在服务器监听时显示。
 
 端口和令牌的改动会重启服务器并断开全部已连接的客户端，客户端需要重新 `initialize`。权限模式的改动不重启服务器：新会话立即按新模式构建工具面，已连接会话的 `tools/list` 保持连接时的快照，调用已退出工具面的工具会返回错误结果。
 

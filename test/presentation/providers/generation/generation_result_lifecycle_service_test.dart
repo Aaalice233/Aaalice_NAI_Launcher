@@ -2,9 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
+import 'package:hive_ce/hive_ce.dart';
 import 'package:image/image.dart' as image_lib;
 import 'package:nai_launcher/data/models/image/image_params.dart';
+import 'package:nai_launcher/core/save_naming/image_save_naming.dart';
 import 'package:nai_launcher/core/utils/image_save_utils.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_prompt_type.dart';
@@ -12,12 +13,14 @@ import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_usage_snapshot.dart
 import 'package:nai_launcher/data/models/gallery/gallery_index_admission.dart';
 import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
 import 'package:nai_launcher/data/services/fixed_tag/fixed_tag_usage_record_store.dart';
-import 'package:nai_launcher/data/services/metadata/hash_calculator.dart';
+import 'package:nai_launcher/data/services/gallery/gallery_image_file_deleter.dart';
 import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart';
 import 'package:nai_launcher/presentation/providers/generation/generation_models.dart';
 import 'package:nai_launcher/presentation/providers/generation/generation_result_lifecycle_service.dart';
 import 'package:nai_launcher/presentation/services/generation_history_storage_service.dart';
 import 'package:path/path.dart' as p;
+
+import '../../../helpers/content_hash.dart';
 
 void main() {
   test('自动保存会将最终图片逐张发布到系统相册', () async {
@@ -45,11 +48,11 @@ void main() {
       GenerationResultLifecycleDependencies(
         historyStorage: GenerationHistoryStorageService(enabled: false),
         resolveGalleryRootPath: () async => directory.path,
+        saveNaming: ImageSaveNaming.standard,
         addGalleryImages: (paths) async {
           indexedPaths = paths;
           return GalleryIndexAdmission.added;
         },
-        refreshGallery: () async {},
         removeGalleryImages: _unexpectedGalleryRemoval,
         deleteGalleryFile: _unexpectedFileDeletion,
         incrementStatistics: (count) async => statisticsCount += count,
@@ -73,6 +76,90 @@ void main() {
     }
   });
 
+  test('自动保存按命名规则取生成时间与本批序号', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'nai_generation_naming_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final bytes = Uint8List.fromList(
+      image_lib.encodePng(image_lib.Image(width: 2, height: 2)),
+    );
+    final createdAt = DateTime(2026, 10, 12, 9, 8, 7);
+    final images = List.generate(
+      2,
+      (_) => GeneratedImage.create(
+        bytes,
+        width: 2,
+        height: 2,
+        createdAt: createdAt,
+        preserveOriginalBytesOnSave: true,
+      ),
+    );
+
+    final result = await _serviceSavingTo(
+      directory,
+      naming: const ImageSaveNaming(
+        folderTemplate: '{year}/{month}',
+        fileNameTemplate: '{date}_{time}_{index|pad:2}',
+      ),
+    ).saveImages(images);
+
+    expect(
+      [
+        for (final path in result.savedPaths)
+          p.relative(path, from: directory.path),
+      ],
+      [
+        p.join('2026', '10', '2026-10-12_09-08-07_01.png'),
+        p.join('2026', '10', '2026-10-12_09-08-07_02.png'),
+      ],
+    );
+    expect(result.images.map((image) => image.filePath), result.savedPaths);
+  });
+
+  test('每张图按自带的后缀接在命名规则生成的名字之后', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'nai_generation_suffix_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final bytes = Uint8List.fromList(
+      image_lib.encodePng(image_lib.Image(width: 2, height: 2)),
+    );
+    GeneratedImage image(String suffix, int second) => GeneratedImage.create(
+      bytes,
+      width: 2,
+      height: 2,
+      createdAt: DateTime(2026, 10, 12, 9, 8, second),
+      preserveOriginalBytesOnSave: true,
+      fileNameSuffix: suffix,
+    );
+
+    final result = await _serviceSavingTo(
+      directory,
+      naming: const ImageSaveNaming(
+        folderTemplate: '',
+        fileNameTemplate: '{date}_{time}',
+      ),
+    ).saveImages([image('_masked', 1), image('_generated', 2), image('', 3)]);
+
+    expect(
+      [
+        for (final path in result.savedPaths)
+          p.relative(path, from: directory.path),
+      ],
+      [
+        '2026-10-12_09-08-01_masked.png',
+        '2026-10-12_09-08-02_generated.png',
+        '2026-10-12_09-08-03.png',
+      ],
+    );
+    expect(result.images.map((image) => image.fileNameSuffix).toList(), [
+      '_masked',
+      '_generated',
+      '',
+    ]);
+  });
+
   test('系统相册发布失败不回滚应用图库自动保存', () async {
     final directory = await Directory.systemTemp.createTemp(
       'nai_generation_media_store_failure_',
@@ -87,11 +174,11 @@ void main() {
       GenerationResultLifecycleDependencies(
         historyStorage: GenerationHistoryStorageService(enabled: false),
         resolveGalleryRootPath: () async => directory.path,
+        saveNaming: ImageSaveNaming.standard,
         addGalleryImages: (paths) async {
           indexedCount = paths.length;
           return GalleryIndexAdmission.added;
         },
-        refreshGallery: () async {},
         removeGalleryImages: _unexpectedGalleryRemoval,
         deleteGalleryFile: _unexpectedFileDeletion,
         incrementStatistics: (_) async {},
@@ -183,7 +270,7 @@ void main() {
       expect(metadata.fixedTagUsageData, isNull);
       expect(
         FixedTagUsageRecordStore()
-            .lookup(FileHashCalculator().calculateFromBytes(bytes))
+            .lookup(contentHashOf(bytes))
             ?.entries
             .single
             .fixedTagId,
@@ -209,7 +296,7 @@ void main() {
 
       expect(result.savedPaths, hasLength(1));
       final recorded = FixedTagUsageRecordStore().lookup(
-        FileHashCalculator().calculateFromBytes(bytes),
+        contentHashOf(bytes),
       );
       expect(recorded, isNotNull);
       expect(recorded!.entries, isEmpty);
@@ -270,58 +357,44 @@ void main() {
     });
   });
 
-  group('图库索引结果决定是否全量重扫', () {
-    Future<int> refreshCountFor(GalleryIndexAdmission admission) async {
-      final directory = await Directory.systemTemp.createTemp(
-        'nai_generation_index_admission_',
-      );
-      addTearDown(() => directory.delete(recursive: true));
+  test('图库收录失败时照常交出路径并计入统计', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'nai_generation_index_admission_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
 
-      var refreshCount = 0;
-      final service = GenerationResultLifecycleService(
-        GenerationResultLifecycleDependencies(
-          historyStorage: GenerationHistoryStorageService(enabled: false),
-          resolveGalleryRootPath: () async => directory.path,
-          addGalleryImages: (_) async => admission,
-          refreshGallery: () async => refreshCount++,
-          removeGalleryImages: _unexpectedGalleryRemoval,
-          deleteGalleryFile: _unexpectedFileDeletion,
-          incrementStatistics: (_) async {},
+    final admitted = <List<String>>[];
+    var statisticsCount = 0;
+    final service = GenerationResultLifecycleService(
+      GenerationResultLifecycleDependencies(
+        historyStorage: GenerationHistoryStorageService(enabled: false),
+        resolveGalleryRootPath: () async => directory.path,
+        saveNaming: ImageSaveNaming.standard,
+        addGalleryImages: (paths) async {
+          admitted.add(paths);
+          return GalleryIndexAdmission.failed;
+        },
+        removeGalleryImages: _unexpectedGalleryRemoval,
+        deleteGalleryFile: _unexpectedFileDeletion,
+        incrementStatistics: (count) async => statisticsCount += count,
+      ),
+    );
+
+    final result = await service.saveImages([
+      GeneratedImage.create(
+        Uint8List.fromList(
+          image_lib.encodePng(image_lib.Image(width: 2, height: 2)),
         ),
-      );
+        width: 2,
+        height: 2,
+        preserveOriginalBytesOnSave: true,
+      ),
+    ]);
 
-      final result = await service.saveImages(
-        [
-          GeneratedImage.create(
-            Uint8List.fromList(
-              image_lib.encodePng(image_lib.Image(width: 2, height: 2)),
-            ),
-            width: 2,
-            height: 2,
-            preserveOriginalBytesOnSave: true,
-          ),
-        ],
-      );
-      expect(result.savedPaths, hasLength(1));
-      return refreshCount;
-    }
-
-    // 全量重扫要枚举整个图库根目录，只有索引与磁盘对不上才允许付这个代价。
-    test('新入索引不重扫', () async {
-      expect(await refreshCountFor(GalleryIndexAdmission.added), 0);
-    });
-
-    test('扫描器抢先收录不重扫', () async {
-      expect(await refreshCountFor(GalleryIndexAdmission.alreadyIndexed), 0);
-    });
-
-    test('图库未初始化不重扫', () async {
-      expect(await refreshCountFor(GalleryIndexAdmission.deferred), 0);
-    });
-
-    test('索引与磁盘不一致才重扫', () async {
-      expect(await refreshCountFor(GalleryIndexAdmission.failed), 1);
-    });
+    expect(result.savedPaths, hasLength(1));
+    expect(await File(result.savedPaths.single).exists(), isTrue);
+    expect(admitted, [result.savedPaths]);
+    expect(statisticsCount, 1);
   });
 
   group('GalleryIndexAdmission', () {
@@ -346,16 +419,6 @@ void main() {
       );
     });
 
-    test('只有 failed 需要全量重扫', () {
-      for (final admission in GalleryIndexAdmission.values) {
-        expect(
-          admission.requiresFullRescan,
-          admission == GalleryIndexAdmission.failed,
-          reason: '$admission',
-        );
-      }
-    });
-
     test('索引已包含新图时才重取当前页', () {
       expect(GalleryIndexAdmission.added.isIndexed, isTrue);
       expect(GalleryIndexAdmission.alreadyIndexed.isIndexed, isTrue);
@@ -372,8 +435,8 @@ void main() {
       GenerationResultLifecycleDependencies(
         historyStorage: GenerationHistoryStorageService(enabled: false),
         resolveGalleryRootPath: () async => null,
+        saveNaming: ImageSaveNaming.standard,
         addGalleryImages: (_) async => GalleryIndexAdmission.added,
-        refreshGallery: _unexpectedGalleryRefresh,
         removeGalleryImages: removeGalleryImages,
         deleteGalleryFile: deleteGalleryFile,
         incrementStatistics: (_) async {},
@@ -409,6 +472,23 @@ void main() {
       ]);
     });
 
+    test('衍生登记失败仍移除已删文件并保留具体原因', () async {
+      final cause = StateError('registry write failed');
+      final removed = <String>[];
+      final service = serviceWith(
+        deleteGalleryFile: (path) async {
+          if (path == 'locked.png') throw const FileSystemException('locked');
+          throw GalleryImageCleanupException(cause);
+        },
+        removeGalleryImages: (paths) async => removed.addAll(paths),
+      );
+      final result = await service.deleteSavedFiles(['gone.png', 'locked.png']);
+      expect(result.deletedPaths, ['gone.png']);
+      expect(removed, ['gone.png']);
+      expect(result.cleanupFailures, {'gone.png': cause});
+      expect(result.failures.keys, ['locked.png']);
+    });
+
     test('没有真正删掉文件时不动图库', () async {
       final removals = <List<String>>[];
       final service = serviceWith(
@@ -424,26 +504,30 @@ void main() {
     });
 
     test('图库索引更新失败不影响删除结果', () async {
+      final cause = StateError('index busy');
       final service = serviceWith(
         deleteGalleryFile: (_) async => true,
-        removeGalleryImages: (_) async => throw StateError('index busy'),
+        removeGalleryImages: (_) async => throw cause,
       );
 
       final result = await service.deleteSavedFiles(['a.png']);
 
       expect(result.deletedPaths, ['a.png']);
       expect(result.failures, isEmpty);
+      expect(result.indexCleanupFailure, same(cause));
     });
   });
 }
 
-GenerationResultLifecycleService _serviceSavingTo(Directory directory) =>
-    GenerationResultLifecycleService(
+GenerationResultLifecycleService _serviceSavingTo(
+  Directory directory, {
+  ImageSaveNaming naming = ImageSaveNaming.standard,
+}) => GenerationResultLifecycleService(
       GenerationResultLifecycleDependencies(
         historyStorage: GenerationHistoryStorageService(enabled: false),
         resolveGalleryRootPath: () async => directory.path,
+        saveNaming: naming,
         addGalleryImages: (_) async => GalleryIndexAdmission.added,
-        refreshGallery: () async {},
         removeGalleryImages: _unexpectedGalleryRemoval,
         deleteGalleryFile: _unexpectedFileDeletion,
         incrementStatistics: (_) async {},
@@ -452,9 +536,6 @@ GenerationResultLifecycleService _serviceSavingTo(Directory directory) =>
 
 Future<bool> _unexpectedFileDeletion(String path) =>
     throw StateError('unexpected gallery file deletion: $path');
-
-Future<void> _unexpectedGalleryRefresh() =>
-    throw StateError('deleting files must not re-enumerate the gallery');
 
 Future<void> _unexpectedGalleryRemoval(List<String> paths) =>
     throw StateError('unexpected gallery removal: $paths');

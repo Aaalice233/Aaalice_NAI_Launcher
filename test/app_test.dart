@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:image/image.dart' as img;
 import 'package:mocktail/mocktail.dart';
 import 'package:nai_launcher/app.dart';
@@ -26,22 +26,15 @@ import 'package:nai_launcher/core/utils/file_explorer_utils.dart';
 import 'package:nai_launcher/core/utils/nai_resolution_adapter.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
 import 'package:nai_launcher/data/models/gallery/gallery_statistics.dart';
-import 'package:nai_launcher/data/models/gallery/local_image_record.dart';
 import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
-import 'package:nai_launcher/data/models/image/image_params.dart'
-    show ImageParams;
 import 'package:nai_launcher/data/models/tag/local_tag.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_library_entry.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_reference.dart';
-import 'package:nai_launcher/data/services/local_onnx_tagger_service.dart';
-import 'package:nai_launcher/data/services/statistics_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
-import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
 import 'package:nai_launcher/presentation/providers/generation/image_workflow_controller.dart';
 import 'package:nai_launcher/presentation/providers/local_gallery_provider.dart';
 import 'package:nai_launcher/presentation/providers/online_gallery_provider.dart';
-import 'package:nai_launcher/presentation/providers/queue_execution_provider.dart';
 import 'package:nai_launcher/presentation/providers/selection_mode_provider.dart';
 import 'package:nai_launcher/presentation/providers/share_image_settings_provider.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
@@ -67,27 +60,10 @@ import 'package:nai_launcher/presentation/widgets/prompt/unified/unified_prompt_
 import 'package:nai_launcher/presentation/widgets/prompt/unified/unified_prompt_input.dart';
 import 'package:nai_launcher/presentation/widgets/shortcuts/shortcut_aware_widget.dart';
 
+import 'helpers/app_bootstrap_effects_harness.dart';
+import 'helpers/grayscale_png_fixture.dart';
+
 class _MockDio extends Mock implements Dio {}
-
-class _IdleQueueExecutionNotifier extends QueueExecutionNotifier {
-  @override
-  QueueExecutionState build() => const QueueExecutionState();
-}
-
-class _InertGenerationParamsNotifier extends GenerationParamsNotifier {
-  @override
-  ImageParams build() => const ImageParams();
-
-  @override
-  Future<void> saveGenerationState() async {}
-}
-
-List<Override> _backgroundLifecycleOverrides() => [
-  queueExecutionNotifierProvider.overrideWith(_IdleQueueExecutionNotifier.new),
-  generationParamsNotifierProvider.overrideWith(
-    _InertGenerationParamsNotifier.new,
-  ),
-];
 
 void _returnFromBackground(WidgetTester tester) {
   for (final state in const [
@@ -140,9 +116,12 @@ void main() {
     });
 
     testWidgets('AppBootstrapEffects 监听 provider 变化时不重建子树', (tester) async {
-      final anlasWatcherProvider = StateProvider<int>((ref) => 0);
-      final kritaBridgeProvider = StateProvider<int>((ref) => 0);
-      final cooccurrenceDataPackProvider = StateProvider<int>((ref) => 0);
+      final anlasWatcherProvider =
+          NotifierProvider<_TestCounterNotifier, int>(_TestCounterNotifier.new);
+      final kritaBridgeProvider =
+          NotifierProvider<_TestCounterNotifier, int>(_TestCounterNotifier.new);
+      final cooccurrenceDataPackProvider =
+          NotifierProvider<_TestCounterNotifier, int>(_TestCounterNotifier.new);
       var buildCount = 0;
 
       await tester.pumpWidget(
@@ -168,16 +147,16 @@ void main() {
         tester.element(find.byType(AppBootstrapEffects)),
       );
 
-      expect(container.exists(anlasWatcherProvider), isTrue);
-      expect(container.exists(kritaBridgeProvider), isTrue);
-      expect(container.exists(cooccurrenceDataPackProvider), isTrue);
+      expect(container.read(anlasWatcherProvider.exists), isTrue);
+      expect(container.read(kritaBridgeProvider.exists), isTrue);
+      expect(container.read(cooccurrenceDataPackProvider.exists), isTrue);
       expect(buildCount, 1);
 
-      container.read(anlasWatcherProvider.notifier).state = 1;
+      container.read(anlasWatcherProvider.notifier).setValue(1);
       await tester.pump();
-      container.read(kritaBridgeProvider.notifier).state = 1;
+      container.read(kritaBridgeProvider.notifier).setValue(1);
       await tester.pump();
-      container.read(cooccurrenceDataPackProvider.notifier).state = 1;
+      container.read(cooccurrenceDataPackProvider.notifier).setValue(1);
       await tester.pump();
 
       expect(buildCount, 1);
@@ -185,10 +164,10 @@ void main() {
 
     testWidgets('AppBootstrapEffects 在启动和从后台返回时恢复云备份连接', (tester) async {
       var calls = 0;
-      final inert = StateProvider<int>((ref) => 0);
+      final inert = Provider<int>((ref) => 0);
       await tester.pumpWidget(
         ProviderScope(
-          overrides: _backgroundLifecycleOverrides(),
+          overrides: appBackgroundLifecycleOverrides(),
           child: MaterialApp(
             home: AppBootstrapEffects(
               anlasWatcher: inert,
@@ -216,7 +195,7 @@ void main() {
 
     testWidgets('仅切换窗口焦点时不重新恢复云备份连接', (tester) async {
       var calls = 0;
-      final inert = StateProvider<int>((ref) => 0);
+      final inert = Provider<int>((ref) => 0);
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
@@ -250,10 +229,10 @@ void main() {
     testWidgets('云备份连接恢复未完成时跳过重复 resumed', (tester) async {
       final release = Completer<void>();
       var calls = 0;
-      final inert = StateProvider<int>((ref) => 0);
+      final inert = Provider<int>((ref) => 0);
       await tester.pumpWidget(
         ProviderScope(
-          overrides: _backgroundLifecycleOverrides(),
+          overrides: appBackgroundLifecycleOverrides(),
           child: MaterialApp(
             home: AppBootstrapEffects(
               anlasWatcher: inert,
@@ -1274,28 +1253,6 @@ void main() {
   });
 
   group('Statistics dashboard', () {
-    test('ignores non-positive image dimensions in resolution statistics', () {
-      final service = StatisticsService();
-      final modifiedAt = DateTime(2026);
-
-      final stats = service.calculateStatistics([
-        LocalImageRecord(
-          path: 'zero.png',
-          size: 1024,
-          modifiedAt: modifiedAt,
-          metadata: const NaiImageMetadata(width: 0, height: 0),
-        ),
-        LocalImageRecord(
-          path: 'valid.png',
-          size: 1024,
-          modifiedAt: modifiedAt,
-          metadata: const NaiImageMetadata(width: 1024, height: 1024),
-        ),
-      ]);
-
-      expect(stats.resolutionDistribution.map((r) => r.label), ['1024x1024']);
-    });
-
     testWidgets('aspect ratio card skips invalid cached resolutions', (
       tester,
     ) async {
@@ -1855,7 +1812,7 @@ void main() {
               reasoningRequest: AssistantModelCatalog.resolveProvider(
                 provider: ProviderPreset.deepseek.createConfig(),
                 model: 'deepseek-chat',
-              ).resolveReasoningRequest(null),
+              ).resolveReasoningRequest('off'),
             ),
           )
           .toList();
@@ -2232,6 +2189,22 @@ void main() {
       );
     });
 
+    test(
+      'normalizes single-channel grayscale attachments to gray jpeg',
+      () async {
+        final optimized = await optimizePromptAssistantImagePartForUpload(
+          PromptAssistantImagePart(
+            bytes: grayscalePng(width: 64, height: 48),
+            mimeType: 'image/png',
+          ),
+          normalizeToJpeg: true,
+        );
+
+        expect(optimized.mimeType, 'image/jpeg');
+        expectUniformGray(img.decodeJpg(optimized.bytes)!, 160);
+      },
+    );
+
     test('compresses typed image payload before posting', () async {
       const maxBytes = 20 * 1024;
       final dio = _MockDio();
@@ -2487,44 +2460,11 @@ void main() {
     );
   });
 
-  group('ONNX tagger categories', () {
-    test('keeps only general and character label categories by default', () {
-      expect(
-        const OnnxTaggerLabel(name: '1girl', category: 'General').isGeneral,
-        isTrue,
-      );
-      expect(
-        const OnnxTaggerLabel(
-          name: 'hakurei_reimu',
-          category: 'Character',
-        ).isCharacter,
-        isTrue,
-      );
-      expect(
-        const OnnxTaggerLabel(name: '1girl', category: '0').isGeneral,
-        isTrue,
-      );
-      expect(
-        const OnnxTaggerLabel(name: 'hakurei_reimu', category: '4').isCharacter,
-        isTrue,
-      );
-      expect(
-        const OnnxTaggerLabel(name: 'general', category: 'Rating').isRating,
-        isTrue,
-      );
-      expect(
-        const OnnxTaggerLabel(
-          name: 'artist_name',
-          category: 'Artist',
-        ).labelCategory,
-        OnnxTaggerLabelCategory.other,
-      );
-    });
-  });
-
   group('Prompt injected history', () {
     test('supports external undo and redo for injected prompts', () {
-      final history = PromptAssistantHistoryNotifier();
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final history = container.read(promptAssistantHistoryProvider.notifier);
       history.recordExternalChange(
         PromptHistorySessionIds.generationPrompt,
         before: 'old prompt',
@@ -2567,6 +2507,9 @@ Future<void> _pumpOnlineGalleryScreen(WidgetTester tester) async {
       overrides: [
         onlineGalleryNotifierProvider.overrideWith(
           _FakeOnlineGalleryNotifier.new,
+        ),
+        shortcutConfigNotifierProvider.overrideWith(
+          _FakeShortcutConfigNotifier.new,
         ),
         autocompleteLocalSourcesProvider.overrideWithValue(const [
           _FakeCompletionSource(),
@@ -2646,7 +2589,7 @@ class _FakeLocalGalleryNotifier extends LocalGalleryNotifier {
   Future<void> setSearchQuery(String query) async {}
 
   @override
-  Future<void> clearAllFilters() async {}
+  Future<void> clearFiltersWithinScope() async {}
 }
 
 class _FakeShortcutConfigNotifier extends ShortcutConfigNotifier {
@@ -2689,5 +2632,14 @@ Uint8List _buildNoisyPngBytes({required int width, required int height}) {
       );
     }
   }
-  return Uint8List.fromList(img.encodePng(image));
+    return Uint8List.fromList(img.encodePng(image));
+}
+
+class _TestCounterNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void setValue(int value) {
+    state = value;
+  }
 }

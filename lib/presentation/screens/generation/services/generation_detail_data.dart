@@ -8,18 +8,18 @@ class GenerationDetailData {
   GenerationDetailData._();
 
   /// 已保存的图从文件解析元数据；未保存的图（关闭自动保存时）用内存字节兜底。
-  static ImageDetailData forImage(GeneratedImage image) {
+  static ImageDetailData forImage(
+    GeneratedImage image, {
+    ImageMetadataService? metadataService,
+  }) {
     final filePath = image.filePath;
     if (filePath != null && filePath.isNotEmpty) {
-      ImageMetadataService().enqueuePreload(
-        taskId: image.id,
-        filePath: filePath,
-      );
       return FileImageDetailData(
         filePath: filePath,
         cachedBytes: image.bytes,
         id: image.id,
         initialMetadata: image.metadata,
+        metadataService: metadataService,
         showCopyButton: image.canSave,
         showSaveAsButton: image.canSave,
       );
@@ -27,11 +27,13 @@ class GenerationDetailData {
     return GeneratedImageDetailData(
       imageBytes: image.bytes,
       metadata: image.metadata,
+      metadataService: metadataService,
       id: image.id,
       showSaveButton: image.canSave,
       showCopyButton: image.canSave,
       showSaveAsButton: image.canSave,
       preserveOriginalBytesOnSave: image.preserveOriginalBytesOnSave,
+      fileNameSuffix: image.fileNameSuffix,
       fixedTagUsageSnapshot: image.fixedTagUsageSnapshot,
     );
   }

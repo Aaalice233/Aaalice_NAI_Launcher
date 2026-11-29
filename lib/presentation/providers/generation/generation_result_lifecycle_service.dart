@@ -3,12 +3,15 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+import '../../../core/save_naming/image_save_naming.dart';
+import '../../../core/save_naming/save_name_context.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/image_save_utils.dart';
 import '../../../core/utils/nai_resolution_adapter.dart';
 import '../../../data/models/gallery/gallery_index_admission.dart';
 import '../../../data/models/image/image_params.dart';
 import '../../../data/models/fixed_tag/fixed_tag_usage_snapshot.dart';
+import '../../../data/services/gallery/gallery_image_file_deleter.dart';
 import '../../../data/services/image_metadata_service.dart';
 import '../../services/generation_history_storage_service.dart';
 import 'generation_models.dart';
@@ -17,8 +20,8 @@ class GenerationResultLifecycleDependencies {
   const GenerationResultLifecycleDependencies({
     required this.historyStorage,
     required this.resolveGalleryRootPath,
+    required this.saveNaming,
     required this.addGalleryImages,
-    required this.refreshGallery,
     required this.removeGalleryImages,
     required this.deleteGalleryFile,
     required this.incrementStatistics,
@@ -27,9 +30,9 @@ class GenerationResultLifecycleDependencies {
 
   final GenerationHistoryStorageService historyStorage;
   final Future<String?> Function() resolveGalleryRootPath;
+  final ImageSaveNaming saveNaming;
   final Future<GalleryIndexAdmission> Function(List<String> paths)
   addGalleryImages;
-  final Future<void> Function() refreshGallery;
   final Future<void> Function(List<String> paths) removeGalleryImages;
 
   /// 文件已不存在时返回 `false`。
@@ -55,10 +58,14 @@ class SavedFileDeletionResult {
   const SavedFileDeletionResult({
     this.deletedPaths = const [],
     this.failures = const {},
+    this.cleanupFailures = const {},
+    this.indexCleanupFailure,
   });
 
   final List<String> deletedPaths;
   final Map<String, Object> failures;
+  final Map<String, Object> cleanupFailures;
+  final Object? indexCleanupFailure;
 }
 
 class GeneratedImageRemovalResult {
@@ -124,6 +131,8 @@ class GenerationResultLifecycleService {
     ImageComparisonSource? comparisonSource,
     FixedTagUsageSnapshot? fixedTagUsageSnapshot,
     required bool embedNaiMetadata,
+    String fileNameSuffix = '',
+    DateTime? createdAt,
   }) async {
     final size =
         _resolveImageSize(bytes, width: width, height: height) ??
@@ -145,9 +154,11 @@ class GenerationResultLifecycleService {
         normalized,
         width: size.$1,
         height: size.$2,
+        createdAt: createdAt,
         comparisonSource: comparisonSource,
         fixedTagUsageSnapshot: fixedTagUsageSnapshot,
         preserveOriginalBytesOnSave: !embedNaiMetadata,
+        fileNameSuffix: fileNameSuffix,
       ),
       params: effectiveParams,
     );
@@ -177,12 +188,21 @@ class GenerationResultLifecycleService {
     final updated = <GeneratedImage>[];
     final paths = <String>[];
     var systemGalleryExportFailureCount = 0;
-    for (final image in images) {
+    for (final (index, image) in images.indexed) {
       try {
         final saved = await ImageSaveUtils.saveResultImage(
           rootPath: rootPath,
           imageBytes: image.bytes,
           preserveOriginalBytes: image.preserveOriginalBytesOnSave,
+          naming: dependencies.saveNaming,
+          context: SaveNameContext(
+            createdAt: image.createdAt,
+            imageId: image.id,
+            index: index,
+            width: image.width,
+            height: image.height,
+            fileNameSuffix: image.fileNameSuffix,
+          ),
           metadata: image.metadata,
           fixedTagUsageSnapshot: image.fixedTagUsageSnapshot,
         );
@@ -207,11 +227,8 @@ class GenerationResultLifecycleService {
     if (paths.isNotEmpty) {
       if (syncToGalleryIndex) {
         try {
-          // 全量重扫要枚举整个图库根目录，只有索引与磁盘真的对不上才值得付这个代价。
-          final admission = await dependencies.addGalleryImages(paths);
-          if (admission.requiresFullRescan) {
-            await dependencies.refreshGallery();
-          }
+          // 收录失败已由图库服务按单张重试并记录，全量重扫修不了单张写不进去的图
+          await dependencies.addGalleryImages(paths);
         } catch (error, stackTrace) {
           AppLogger.e('自动保存图库索引更新失败', error, stackTrace);
         }
@@ -221,7 +238,6 @@ class GenerationResultLifecycleService {
       } catch (error) {
         AppLogger.w('统计缓存增量更新失败: $error', 'AutoSave');
       }
-      preloadMetadata(updated.where((image) => image.filePath != null));
     }
     return GenerationSaveResult(
       updated,
@@ -236,36 +252,47 @@ class GenerationResultLifecycleService {
   ) async {
     final deleted = <String>[];
     final failures = <String, Object>{};
+    final cleanupFailures = <String, Object>{};
     for (final path in paths.toSet()) {
       try {
         if (await dependencies.deleteGalleryFile(path)) deleted.add(path);
-      } catch (error, stackTrace) {
-        AppLogger.e('删除生成结果的图库文件失败', error, stackTrace);
+      } on GalleryImageCleanupException catch (error) {
+        deleted.add(path);
+        cleanupFailures[path] = error.cause;
+        AppLogger.w(
+          '删除后清理衍生登记失败: ${error.cause.runtimeType}',
+          'GenerationResultLifecycle',
+        );
+      } on FileSystemException catch (error) {
+        AppLogger.w(
+          '删除生成结果的图库文件失败: ${error.runtimeType}',
+          'GenerationResultLifecycle',
+        );
         failures[path] = error;
       }
     }
+    Object? indexCleanupFailure;
     if (deleted.isNotEmpty) {
       try {
         await dependencies.removeGalleryImages(deleted);
-      } catch (error, stackTrace) {
-        AppLogger.e('删除后更新图库索引失败', error, stackTrace);
+      } on Exception catch (error) {
+        indexCleanupFailure = error;
+      } on StateError catch (error) {
+        indexCleanupFailure = error;
       }
+    }
+    if (indexCleanupFailure != null) {
+      AppLogger.w(
+        '删除后更新图库记录失败: ${indexCleanupFailure.runtimeType}',
+        'GenerationResultLifecycle',
+      );
     }
     return SavedFileDeletionResult(
       deletedPaths: List.unmodifiable(deleted),
       failures: Map.unmodifiable(failures),
+      cleanupFailures: Map.unmodifiable(cleanupFailures),
+      indexCleanupFailure: indexCleanupFailure,
     );
-  }
-
-  void preloadMetadata(Iterable<GeneratedImage> images) {
-    final service = ImageMetadataService();
-    for (final image in images) {
-      service.enqueuePreload(
-        taskId: image.id,
-        filePath: image.filePath,
-        bytes: image.filePath == null ? image.bytes : null,
-      );
-    }
   }
 
   (int, int)? _resolveImageSize(Uint8List bytes, {int? width, int? height}) {

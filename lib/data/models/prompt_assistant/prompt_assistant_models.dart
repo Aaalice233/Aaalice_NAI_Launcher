@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'assistant_execution_settings.dart';
+import 'vertex_target.dart';
 
 enum AssistantTaskType {
   llm,
@@ -11,11 +12,19 @@ enum AssistantTaskType {
   chat,
 }
 
-/// Agent 工具权限。除 [fullAccess] 外，文件访问始终限制在 Agent 工作区内。
+/// Agent 工具权限。除 [fullAccess] 与 [autopilot] 外，文件访问始终限制在
+/// Agent 工作区内。
 enum AgentPermissionMode {
   safe,
   askBeforeSensitiveActions,
-  fullAccess;
+  fullAccess,
+
+  /// 完全访问之上，扣点不再逐次确认，只在达到保护模式高消耗阈值时确认。
+  autopilot;
+
+  bool get grantsFullAccess => this == fullAccess || this == autopilot;
+
+  bool get autoApprovesCharges => this == autopilot;
 
   static AgentPermissionMode fromName(String? value) =>
       AgentPermissionMode.values.firstWhere(
@@ -53,6 +62,30 @@ enum ProviderProtocol {
   anthropicMessages,
   geminiGenerateContent,
   ollamaChatCompletions,
+}
+
+enum ModelReasoningFormat {
+  chatEffort,
+  responsesEffort,
+  geminiLevel,
+  geminiBudget,
+  anthropicAdaptive,
+  anthropicBudget;
+
+  static List<ModelReasoningFormat> forProtocol(ProviderProtocol protocol) =>
+      switch (protocol) {
+        ProviderProtocol.openaiChatCompletions ||
+        ProviderProtocol.ollamaChatCompletions => const [chatEffort],
+        ProviderProtocol.openaiResponses => const [responsesEffort],
+        ProviderProtocol.geminiGenerateContent => const [
+          geminiLevel,
+          geminiBudget,
+        ],
+        ProviderProtocol.anthropicMessages => const [
+          anthropicAdaptive,
+          anthropicBudget,
+        ],
+      };
 }
 
 extension ProviderProtocolLabel on ProviderProtocol {
@@ -93,6 +126,7 @@ enum ProviderPreset {
   openaiCompatibleResponses,
   anthropic,
   gemini,
+  googleVertex,
   deepseek,
   openRouter,
   xai,
@@ -107,6 +141,7 @@ enum ProviderPreset {
   qwenTokenPlan,
   qwenTokenPlanCn,
   qwenTokenPlanIndividual,
+  qwenTokenPlanIndividualCn,
   lmStudioChat,
   lmStudioResponses,
   ollama,
@@ -128,6 +163,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'Anthropic';
       case ProviderPreset.gemini:
         return 'Gemini';
+      case ProviderPreset.googleVertex:
+        return 'Google Vertex AI';
       case ProviderPreset.deepseek:
         return 'DeepSeek';
       case ProviderPreset.openRouter:
@@ -156,6 +193,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'Qwen Token Plan CN';
       case ProviderPreset.qwenTokenPlanIndividual:
         return 'Qwen Token Plan Individual';
+      case ProviderPreset.qwenTokenPlanIndividualCn:
+        return 'Qwen Token Plan Individual CN';
       case ProviderPreset.lmStudioChat:
         return 'LM Studio Chat';
       case ProviderPreset.lmStudioResponses:
@@ -181,6 +220,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'anthropic';
       case ProviderPreset.gemini:
         return 'gemini';
+      case ProviderPreset.googleVertex:
+        return 'google-vertex';
       case ProviderPreset.deepseek:
         return 'deepseek';
       case ProviderPreset.openRouter:
@@ -209,6 +250,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'qwen-token-plan-cn';
       case ProviderPreset.qwenTokenPlanIndividual:
         return 'qwen-token-plan-individual';
+      case ProviderPreset.qwenTokenPlanIndividualCn:
+        return 'qwen-token-plan-individual-cn';
       case ProviderPreset.lmStudioChat:
         return 'lmstudio_chat';
       case ProviderPreset.lmStudioResponses:
@@ -234,6 +277,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'Anthropic';
       case ProviderPreset.gemini:
         return 'Gemini';
+      case ProviderPreset.googleVertex:
+        return 'Google Vertex AI';
       case ProviderPreset.deepseek:
         return 'DeepSeek';
       case ProviderPreset.openRouter:
@@ -262,6 +307,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'Qwen Token Plan CN';
       case ProviderPreset.qwenTokenPlanIndividual:
         return 'Qwen Token Plan Individual';
+      case ProviderPreset.qwenTokenPlanIndividualCn:
+        return 'Qwen Token Plan Individual CN';
       case ProviderPreset.lmStudioChat:
         return 'LM Studio Chat';
       case ProviderPreset.lmStudioResponses:
@@ -285,6 +332,9 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'https://api.anthropic.com';
       case ProviderPreset.gemini:
         return 'https://generativelanguage.googleapis.com';
+      // 留空按区域与凭据的 universe_domain 推出主机。
+      case ProviderPreset.googleVertex:
+        return '';
       case ProviderPreset.deepseek:
         return 'https://api.deepseek.com';
       case ProviderPreset.openRouter:
@@ -302,18 +352,17 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.minimaxCn:
         return 'https://api.minimaxi.com/anthropic';
       case ProviderPreset.kimiCoding:
-        return 'https://api.kimi.com/coding';
+        return 'https://api.kimi.com/coding/v1';
       case ProviderPreset.moonshot:
         return 'https://api.moonshot.ai/v1';
       case ProviderPreset.moonshotCn:
         return 'https://api.moonshot.cn/v1';
       case ProviderPreset.qwenTokenPlan:
       case ProviderPreset.qwenTokenPlanIndividual:
-        return 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/'
-            'compatible-mode/v1';
+        return 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1';
       case ProviderPreset.qwenTokenPlanCn:
-        return 'https://token-plan.cn-beijing.maas.aliyuncs.com/'
-            'compatible-mode/v1';
+      case ProviderPreset.qwenTokenPlanIndividualCn:
+        return 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1';
       case ProviderPreset.lmStudioChat:
       case ProviderPreset.lmStudioResponses:
         return 'http://localhost:1234/v1';
@@ -333,11 +382,13 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.mistral:
       case ProviderPreset.groq:
       case ProviderPreset.cerebras:
+      case ProviderPreset.kimiCoding:
       case ProviderPreset.moonshot:
       case ProviderPreset.moonshotCn:
       case ProviderPreset.qwenTokenPlan:
       case ProviderPreset.qwenTokenPlanCn:
       case ProviderPreset.qwenTokenPlanIndividual:
+      case ProviderPreset.qwenTokenPlanIndividualCn:
       case ProviderPreset.lmStudioChat:
       case ProviderPreset.pollinations:
         return ProviderProtocol.openaiChatCompletions;
@@ -349,9 +400,9 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.anthropic:
       case ProviderPreset.minimax:
       case ProviderPreset.minimaxCn:
-      case ProviderPreset.kimiCoding:
         return ProviderProtocol.anthropicMessages;
       case ProviderPreset.gemini:
+      case ProviderPreset.googleVertex:
         return ProviderProtocol.geminiGenerateContent;
       case ProviderPreset.ollama:
         return ProviderProtocol.ollamaChatCompletions;
@@ -363,17 +414,18 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.openaiChat:
         return const ['gpt-4.1-mini'];
       case ProviderPreset.openaiResponses:
-        return const ['gpt-5.5'];
+        return const ['gpt-6.2-sol'];
       case ProviderPreset.anthropic:
-        return const ['claude-opus-4-8'];
+        return const ['claude-opus-5-5'];
       case ProviderPreset.gemini:
-        return const ['gemini-3.1-pro-preview'];
+      case ProviderPreset.googleVertex:
+        return const ['gemini-4-argon'];
       case ProviderPreset.deepseek:
         return const ['deepseek-v4-pro'];
       case ProviderPreset.openRouter:
-        return const ['moonshotai/kimi-k2.6'];
+        return const ['moonshotai/kimi-k2.7-code'];
       case ProviderPreset.xai:
-        return const ['grok-4.6'];
+        return const ['grok-4.7'];
       case ProviderPreset.mistral:
         return const ['devstral-medium-latest'];
       case ProviderPreset.groq:
@@ -382,16 +434,16 @@ extension ProviderPresetDefaults on ProviderPreset {
         return const ['gpt-oss-120b'];
       case ProviderPreset.minimax:
       case ProviderPreset.minimaxCn:
-        return const ['MiniMax-M2.7'];
+        return const ['MiniMax-M3'];
       case ProviderPreset.kimiCoding:
         return const ['kimi-for-coding'];
       case ProviderPreset.moonshot:
       case ProviderPreset.moonshotCn:
-        return const ['kimi-k2.6'];
+        return const ['kimi-k2.7-code'];
       case ProviderPreset.qwenTokenPlan:
       case ProviderPreset.qwenTokenPlanCn:
-        return const ['qwen3.7-max'];
       case ProviderPreset.qwenTokenPlanIndividual:
+      case ProviderPreset.qwenTokenPlanIndividualCn:
         return const ['qwen3.8-max'];
       case ProviderPreset.pollinations:
         return const ['openai-large'];
@@ -417,6 +469,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.openaiCompatibleResponses:
       case ProviderPreset.anthropic:
       case ProviderPreset.gemini:
+      case ProviderPreset.googleVertex:
       case ProviderPreset.deepseek:
       case ProviderPreset.openRouter:
       case ProviderPreset.xai:
@@ -431,6 +484,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.qwenTokenPlan:
       case ProviderPreset.qwenTokenPlanCn:
       case ProviderPreset.qwenTokenPlanIndividual:
+      case ProviderPreset.qwenTokenPlanIndividualCn:
         return true;
     }
   }
@@ -443,12 +497,16 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.openaiCompatibleResponses:
       case ProviderPreset.anthropic:
       case ProviderPreset.gemini:
+      case ProviderPreset.googleVertex:
       case ProviderPreset.openRouter:
       case ProviderPreset.xai:
       case ProviderPreset.kimiCoding:
       case ProviderPreset.moonshot:
       case ProviderPreset.moonshotCn:
+      case ProviderPreset.qwenTokenPlan:
+      case ProviderPreset.qwenTokenPlanCn:
       case ProviderPreset.qwenTokenPlanIndividual:
+      case ProviderPreset.qwenTokenPlanIndividualCn:
       case ProviderPreset.lmStudioChat:
       case ProviderPreset.lmStudioResponses:
         return true;
@@ -458,8 +516,6 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.cerebras:
       case ProviderPreset.minimax:
       case ProviderPreset.minimaxCn:
-      case ProviderPreset.qwenTokenPlan:
-      case ProviderPreset.qwenTokenPlanCn:
       case ProviderPreset.ollama:
       case ProviderPreset.pollinations:
         return false;
@@ -479,6 +535,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       baseUrl: defaultBaseUrl,
       allowImageInput: defaultAllowImageInput,
       enabled: true,
+      vertex: this == ProviderPreset.googleVertex ? const VertexTarget() : null,
     );
   }
 
@@ -494,6 +551,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.openaiCompatibleResponses:
       case ProviderPreset.anthropic:
       case ProviderPreset.gemini:
+      case ProviderPreset.googleVertex:
       case ProviderPreset.deepseek:
       case ProviderPreset.openRouter:
       case ProviderPreset.xai:
@@ -508,6 +566,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.qwenTokenPlan:
       case ProviderPreset.qwenTokenPlanCn:
       case ProviderPreset.qwenTokenPlanIndividual:
+      case ProviderPreset.qwenTokenPlanIndividualCn:
       case ProviderPreset.lmStudioChat:
       case ProviderPreset.lmStudioResponses:
         return ProviderType.openaiCompatible;
@@ -516,6 +575,10 @@ extension ProviderPresetDefaults on ProviderPreset {
 }
 
 class ProviderConfig {
+  final Map<String, ModelReasoningFormat> modelReasoningFormats;
+
+  /// 格式重置后即使再次声明相同格式，旧会话档位也不再适用。
+  final Map<String, String> modelReasoningFormatIds;
   final AssistantConcurrencySettings concurrency;
   final String id;
   final String name;
@@ -526,7 +589,12 @@ class ProviderConfig {
   final bool enabled;
   final bool allowImageInput;
 
+  /// 仅 [ProviderPreset.googleVertex] 使用。
+  final VertexTarget? vertex;
+
   const ProviderConfig({
+    this.modelReasoningFormats = const {},
+    this.modelReasoningFormatIds = const {},
     this.concurrency = const AssistantConcurrencySettings(),
     required this.id,
     required this.name,
@@ -536,9 +604,16 @@ class ProviderConfig {
     required this.baseUrl,
     this.enabled = true,
     this.allowImageInput = false,
+    this.vertex,
   });
 
+  bool get isVertex => preset == ProviderPreset.googleVertex;
+
+  VertexTarget get vertexTarget => vertex ?? const VertexTarget();
+
   ProviderConfig copyWith({
+    Map<String, ModelReasoningFormat>? modelReasoningFormats,
+    Map<String, String>? modelReasoningFormatIds,
     AssistantConcurrencySettings? concurrency,
     String? id,
     String? name,
@@ -549,8 +624,13 @@ class ProviderConfig {
     String? baseUrl,
     bool? enabled,
     bool? allowImageInput,
+    VertexTarget? vertex,
   }) {
     return ProviderConfig(
+      modelReasoningFormats:
+          modelReasoningFormats ?? this.modelReasoningFormats,
+      modelReasoningFormatIds:
+          modelReasoningFormatIds ?? this.modelReasoningFormatIds,
       concurrency: concurrency ?? this.concurrency,
       id: id ?? this.id,
       name: name ?? this.name,
@@ -560,6 +640,7 @@ class ProviderConfig {
       baseUrl: baseUrl ?? this.baseUrl,
       enabled: enabled ?? this.enabled,
       allowImageInput: allowImageInput ?? this.allowImageInput,
+      vertex: vertex ?? this.vertex,
     );
   }
 
@@ -573,6 +654,13 @@ class ProviderConfig {
     'enabled': enabled,
     'allowImageInput': allowImageInput,
     'concurrency': concurrency.toJson(),
+    if (vertex case final vertex?) 'vertex': vertex.toJson(),
+    if (modelReasoningFormats.isNotEmpty)
+      'modelReasoningFormats': modelReasoningFormats.map(
+        (id, format) => MapEntry(id, format.name),
+      ),
+    if (modelReasoningFormatIds.isNotEmpty)
+      'modelReasoningFormatIds': modelReasoningFormatIds,
   };
 
   factory ProviderConfig.fromJson(Map<String, dynamic> json) {
@@ -586,7 +674,22 @@ class ProviderConfig {
       legacyType: type,
       preset: preset,
     );
+    final rawFormats = json['modelReasoningFormats'];
+    final byName = ModelReasoningFormat.forProtocol(protocol).asNameMap();
+    final formats = {
+      if (rawFormats is Map<String, dynamic>)
+        for (final entry in rawFormats.entries)
+          if (byName[entry.value] case final format?) entry.key: format,
+    };
+    final ids = json['modelReasoningFormatIds'];
+    final rawVertex = json['vertex'];
     return ProviderConfig(
+      modelReasoningFormats: formats,
+      modelReasoningFormatIds: {
+        if (ids is Map)
+          for (final model in formats.keys)
+            if (ids[model] case final String id) model: id,
+      },
       concurrency: AssistantConcurrencySettings.fromJson(
         json['concurrency'] as Map<String, dynamic>? ?? const {},
       ),
@@ -600,6 +703,11 @@ class ProviderConfig {
       allowImageInput:
           json['allowImageInput'] as bool? ??
           (preset?.defaultAllowImageInput ?? protocol.supportsImagePayload),
+      vertex: rawVertex is Map<String, dynamic>
+          ? VertexTarget.fromJson(rawVertex)
+          : preset == ProviderPreset.googleVertex
+          ? const VertexTarget()
+          : null,
     );
   }
 
@@ -769,6 +877,19 @@ class TaskRoutingConfig {
 
   AssistantThinkingLevel thinkingFor(AssistantTaskType task) =>
       thinkingLevels[task] ?? AssistantThinkingLevel.automatic;
+
+  TaskRoutingConfig withoutThinkingFor(String providerId, Set<String> models) {
+    if (models.isEmpty) return this;
+    return copyWith(
+      thinkingLevels: {...thinkingLevels}
+        ..removeWhere(
+          (task, _) =>
+              providerIdFor(task) == providerId &&
+              models.contains(modelFor(task)),
+        ),
+    );
+  }
+
   final String llmProviderId;
   final String llmModel;
   final String translateProviderId;
@@ -1221,12 +1342,28 @@ class PromptAssistantConfigState {
     final json = jsonDecode(raw) as Map<String, dynamic>;
     final defaults = PromptAssistantConfigState.defaults();
 
+    var routing = TaskRoutingConfig.fromJson(
+      (json['routing'] as Map?)?.cast<String, dynamic>() ??
+          defaults.routing.toJson(),
+    );
     final providersRaw = json['providers'];
-    var providers = providersRaw is List && providersRaw.isNotEmpty
-        ? providersRaw
-              .map((e) => ProviderConfig.fromJson(e as Map<String, dynamic>))
-              .toList()
-        : defaults.providers;
+    var providers = defaults.providers;
+    if (providersRaw is List && providersRaw.isNotEmpty) {
+      providers = [];
+      for (final raw in providersRaw.cast<Map<String, dynamic>>()) {
+        final provider = ProviderConfig.fromJson(raw);
+        providers.add(provider);
+        if (raw['modelReasoningFormats']
+            case final Map<String, dynamic> formats) {
+          routing = routing.withoutThinkingFor(
+            provider.id,
+            formats.keys.toSet().difference(
+              provider.modelReasoningFormats.keys.toSet(),
+            ),
+          );
+        }
+      }
+    }
 
     final modelsRaw = json['models'];
     var decodedModels = modelsRaw is List && modelsRaw.isNotEmpty
@@ -1234,11 +1371,6 @@ class PromptAssistantConfigState {
               .map((e) => ModelConfig.fromJson(e as Map<String, dynamic>))
               .toList()
         : defaults.models;
-
-    var routing = TaskRoutingConfig.fromJson(
-      (json['routing'] as Map?)?.cast<String, dynamic>() ??
-          defaults.routing.toJson(),
-    );
 
     if (migrateLegacyChatRouting &&
         routing.chatProviderId.isEmpty &&

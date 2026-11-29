@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/platform/platform_capabilities.dart';
@@ -832,7 +833,7 @@ Widget _app(
   List<Override> overrides = const [],
 }) => ProviderScope(
   overrides: [
-    dlssProvider.overrideWith((ref) => controller),
+    dlssProvider.overrideWith(() => DlssNotifier(controller)),
     localStorageServiceProvider.overrideWith((ref) => controller.storage),
     ...overrides,
   ],
@@ -951,7 +952,7 @@ class _Registrar extends ImageGenerationNotifier {
   @override
   Future<void> ensureGenerationHistoryRestored() async {}
   @override
-  Future<String?> registerExternalImage(
+  Future<GeneratedImage?> registerExternalImageEntry(
     Uint8List imageBytes, {
     required ImageParams params,
     int? width,
@@ -963,9 +964,17 @@ class _Registrar extends ImageGenerationNotifier {
     bool addToDisplay = false,
     bool replaceCurrentDisplay = false,
     bool embedNaiMetadata = true,
+    String fileNameSuffix = '',
+    DateTime? createdAt,
   }) async {
     results.add(imageBytes);
     comparisonSources.add(comparisonSourceImage);
-    return savedPath;
+    return GeneratedImage(
+      id: 'adopted-${results.length}',
+      bytes: imageBytes,
+      width: 1,
+      height: 1,
+      filePath: savedPath,
+    );
   }
 }

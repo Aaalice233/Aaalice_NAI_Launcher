@@ -4,7 +4,6 @@ import 'dart:ui';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../core/constants/api_constants.dart';
@@ -20,6 +19,7 @@ import '../../models/image/image_stream_chunk.dart';
 import 'nai_generation_response_processor.dart';
 import 'nai_generation_transport.dart';
 import 'nai_image_enhancement_api_service.dart';
+import 'nai_image_upload_cache.dart';
 
 part 'nai_image_generation_api_service.g.dart';
 
@@ -33,7 +33,8 @@ class NAIImageGenerationApiService {
     this._enhancementService,
     NaiApiEndpointService endpointService, [
     CriticalNetworkActivityCoordinator? networkActivity,
-  ]) : _transport = NaiGenerationTransport(dio, endpointService),
+    NaiImageUploadCache? uploadCache,
+  ]) : _transport = NaiGenerationTransport(dio, endpointService, uploadCache),
        _responseProcessor = NaiGenerationResponseProcessor(),
        _networkActivity =
            networkActivity ?? CriticalNetworkActivityCoordinator.instance;
@@ -64,20 +65,17 @@ class NAIImageGenerationApiService {
   /// Maps model-specific sampler compatibility exactly as the legacy service.
   @visibleForTesting
   static String mapSamplerForModel(String sampler, String model) {
-    if (sampler == Samplers.ddim || sampler == Samplers.ddimV3) {
-      if (ImageModels.isV4Model(model) || model == 'N/A') {
-        AppLogger.w(
-          'Model $model does not support DDIM sampler, falling back to Euler Ancestral',
-          'ImgGen',
-        );
-        return Samplers.kEulerAncestral;
-      }
-      if (model.contains('diffusion-3')) {
-        AppLogger.i('Mapping DDIM to DDIM v3 for model: $model', 'ImgGen');
-        return Samplers.ddimV3;
-      }
+    final mapped = Samplers.resolveForModel(sampler, model);
+    if (mapped == sampler) return sampler;
+    if (mapped == Samplers.kEulerAncestral) {
+      AppLogger.w(
+        'Model $model does not support DDIM sampler, falling back to Euler Ancestral',
+        'ImgGen',
+      );
+    } else {
+      AppLogger.i('Mapping DDIM to DDIM v3 for model: $model', 'ImgGen');
     }
-    return sampler;
+    return mapped;
   }
 
   /// Retained for callers and tests that inspect the official multipart shape.
@@ -340,21 +338,10 @@ class NAIImageGenerationApiService {
       focusedRequest,
     );
 
-    if (effectiveParams.hasVibeReferencesV4 &&
-        effectiveParams.hasPreciseReferences) {
-      AppLogger.d(
-        'Both Vibe Transfer and Precise Reference are enabled; skipping vibe payload in favor of Precise Reference',
-        'ImgGen',
-      );
-    }
-    final preciseReferences = effectiveParams.isV45Model
-        ? effectiveParams.enabledPreciseReferences
-        : <PreciseReference>[];
     final buildResult =
         await NAIImageRequestBuilder(
           params: effectiveParams,
           encodeVibe: _enhancementService.encodeVibe,
-          preciseReferences: preciseReferences,
         ).build(
           sampler: mapSamplerForModel(
             effectiveParams.sampler,
@@ -395,8 +382,14 @@ class _PreparedGeneration {
 /// that started the in-flight request.
 @Riverpod(keepAlive: true)
 NAIImageGenerationApiService naiImageGenerationApiService(Ref ref) {
-  final dio = ref.watch(imageGenerationDioClientProvider);
+  final dio = ref.watch(dioClientProvider);
   final enhancementService = ref.watch(naiImageEnhancementApiServiceProvider);
   final endpointService = ref.watch(naiApiEndpointServiceProvider);
-  return NAIImageGenerationApiService(dio, enhancementService, endpointService);
+  return NAIImageGenerationApiService(
+    dio,
+    enhancementService,
+    endpointService,
+    CriticalNetworkActivityCoordinator.instance,
+    ref.watch(naiImageUploadCacheProvider),
+  );
 }

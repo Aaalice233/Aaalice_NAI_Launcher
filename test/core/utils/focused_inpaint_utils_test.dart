@@ -4,13 +4,46 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:nai_launcher/core/utils/focused_inpaint_input_exception.dart';
 import 'package:nai_launcher/core/utils/focused_inpaint_utils.dart';
 import 'package:nai_launcher/core/utils/inpaint_mask_utils.dart';
 import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart';
 
+import '../../helpers/corrupt_png.dart';
+import '../../helpers/exif_orientation_fixture.dart';
 import '../../helpers/image_pixel_matchers.dart';
 
 void main() {
+  test('decode failures expose only the code and fixed input label', () {
+    final png = img.encodePng(img.Image(width: 64, height: 64));
+    final corrupt = corruptPngPixelData(png);
+    expect(() => img.decodeImage(corrupt), throwsA(isA<img.ImageException>()));
+
+    const code = FocusedInpaintInputException.decodeFailedCode;
+    for (final (source, mask, input) in [
+      (corrupt, png, FocusedInpaintInput.source),
+      (png, corrupt, FocusedInpaintInput.mask),
+    ]) {
+      expect(
+        () => FocusedInpaintUtils.resolveRequestGeometry(
+          sourceImage: source,
+          maskImage: mask,
+          minContextMegaPixels: 96,
+        ),
+        throwsA(
+          isA<FocusedInpaintInputException>()
+              .having((error) => error.input, 'input', input)
+              .having((error) => error.toString(), 'error string', code)
+              .having(
+                (error) => error.logMessage,
+                'log message',
+                '$code input=${input.name}',
+              ),
+        ),
+      );
+    }
+  });
+
   group('FocusedInpaintUtils', () {
     group('geometry', () {
       FocusedInpaintGeometry resolve({
@@ -677,48 +710,45 @@ void main() {
       });
     });
 
-    test(
-      'resolvePreviewCrop should prefer explicit focused selection rect',
-      () {
-        final source = img.Image(width: 1000, height: 1000);
-        img.fill(source, color: img.ColorRgb8(0, 0, 0));
+    test('prepareRequest should prefer explicit focused selection rect', () {
+      final source = img.Image(width: 1000, height: 1000);
+      img.fill(source, color: img.ColorRgb8(0, 0, 0));
 
-        final mask = img.Image(width: 1000, height: 1000);
-        img.fill(mask, color: img.ColorRgb8(0, 0, 0));
-        for (var y = 620; y < 700; y++) {
-          for (var x = 700; x < 780; x++) {
-            mask.setPixelRgb(x, y, 255, 255, 255);
-          }
+      final mask = img.Image(width: 1000, height: 1000);
+      img.fill(mask, color: img.ColorRgb8(0, 0, 0));
+      for (var y = 620; y < 700; y++) {
+        for (var x = 700; x < 780; x++) {
+          mask.setPixelRgb(x, y, 255, 255, 255);
         }
+      }
 
-        final maskDrivenCrop = FocusedInpaintUtils.resolvePreviewCrop(
-          sourceImage: Uint8List.fromList(img.encodePng(source)),
-          maskImage: Uint8List.fromList(img.encodePng(mask)),
-          minContextMegaPixels: 32,
-        )!;
-        final focusedCrop = FocusedInpaintUtils.resolvePreviewCrop(
-          sourceImage: Uint8List.fromList(img.encodePng(source)),
-          maskImage: Uint8List.fromList(img.encodePng(mask)),
-          focusedSelectionRect: const Rect.fromLTWH(120, 160, 240, 280),
-          minContextMegaPixels: 48,
-        )!;
+      final maskDrivenCrop = FocusedInpaintUtils.prepareRequest(
+        sourceImage: Uint8List.fromList(img.encodePng(source)),
+        maskImage: Uint8List.fromList(img.encodePng(mask)),
+        minContextMegaPixels: 32,
+      )!.crop;
+      final focusedCrop = FocusedInpaintUtils.prepareRequest(
+        sourceImage: Uint8List.fromList(img.encodePng(source)),
+        maskImage: Uint8List.fromList(img.encodePng(mask)),
+        focusedSelectionRect: const Rect.fromLTWH(120, 160, 240, 280),
+        minContextMegaPixels: 48,
+      )!.crop;
 
-        expect(maskDrivenCrop.x, greaterThan(400));
-        expect(maskDrivenCrop.y, greaterThan(300));
-        expect(focusedCrop.x, lessThan(400));
-        expect(focusedCrop.y, lessThan(400));
-      },
-    );
+      expect(maskDrivenCrop.x, greaterThan(400));
+      expect(maskDrivenCrop.y, greaterThan(300));
+      expect(focusedCrop.x, lessThan(400));
+      expect(focusedCrop.y, lessThan(400));
+    });
 
     test(
-      'resolveContextCropForSelection should expand selection by the requested context band',
+      'selection geometry should expand the crop by the requested context band',
       () {
-        final crop = FocusedInpaintUtils.resolveContextCropForSelection(
+        final crop = FocusedInpaintUtils.resolveGeometryForSelection(
           sourceWidth: 1200,
           sourceHeight: 800,
           selectionRect: const Rect.fromLTWH(420, 180, 120, 96),
           minContextMegaPixels: 88,
-        )!;
+        )!.contextCrop;
 
         expect(crop.x, equals(332));
         expect(crop.y, equals(92));
@@ -727,28 +757,25 @@ void main() {
       },
     );
 
-    test(
-      'resolveContextCropForSelection should enforce minimum context band',
-      () {
-        final crop = FocusedInpaintUtils.resolveContextCropForSelection(
-          sourceWidth: 1200,
-          sourceHeight: 800,
-          selectionRect: const Rect.fromLTWH(420, 180, 120, 96),
-          minContextMegaPixels: 0,
-        )!;
+    test('selection geometry should enforce the minimum context band', () {
+      final crop = FocusedInpaintUtils.resolveGeometryForSelection(
+        sourceWidth: 1200,
+        sourceHeight: 800,
+        selectionRect: const Rect.fromLTWH(420, 180, 120, 96),
+        minContextMegaPixels: 0,
+      )!.contextCrop;
 
-        expect(crop.x, equals(404));
-        expect(crop.y, equals(164));
-        expect(crop.width, equals(152));
-        expect(crop.height, equals(128));
-      },
-    );
+      expect(crop.x, equals(404));
+      expect(crop.y, equals(164));
+      expect(crop.width, equals(152));
+      expect(crop.height, equals(128));
+    });
 
     test(
-      'resolveRequestSizeForSelection should match focused request target size without decoding images',
+      'selection geometry should match the focused request target size without decoding images',
       () {
         const selectionRect = Rect.fromLTWH(420, 180, 120, 96);
-        final requestSize = FocusedInpaintUtils.resolveRequestSizeForSelection(
+        final geometry = FocusedInpaintUtils.resolveGeometryForSelection(
           sourceWidth: 1200,
           sourceHeight: 800,
           selectionRect: selectionRect,
@@ -780,50 +807,91 @@ void main() {
           minContextMegaPixels: 88,
         );
 
-        expect(requestSize, isNotNull);
+        expect(geometry, isNotNull);
         expect(request, isNotNull);
-        expect(requestSize!.$1, equals(request!.targetWidth));
-        expect(requestSize.$2, equals(request.targetHeight));
+        expect(geometry!.requestWidth, equals(request!.targetWidth));
+        expect(geometry.requestHeight, equals(request.targetHeight));
       },
     );
 
     test(
-      'resolveRequestSizeForMask should match prepareRequest for irregular masks',
+      'mask extent geometry should match prepareRequest for irregular masks',
       () {
-        final source = img.Image(width: 1024, height: 768);
-        img.fill(source, color: img.ColorRgb8(0, 0, 0));
-        final mask = _buildIrregularMask(width: 1024, height: 768);
-        final sourceBytes = Uint8List.fromList(img.encodePng(source));
-        final maskBytes = Uint8List.fromList(img.encodePng(mask));
+        // 宽幅画布配大上下文时裁切区会被画布高度截住
+        for (final (width, height, minContext) in const [
+          (1024, 768, 88.0),
+          (1536, 640, 192.0),
+        ]) {
+          final source = img.Image(width: width, height: height);
+          img.fill(source, color: img.ColorRgb8(0, 0, 0));
+          final mask = _buildIrregularMask(width: width, height: height);
+          final sourceBytes = Uint8List.fromList(img.encodePng(source));
+          final maskBytes = Uint8List.fromList(img.encodePng(mask));
 
-        final lightweightSize = FocusedInpaintUtils.resolveRequestSizeForMask(
-          maskImage: maskBytes,
-          minContextMegaPixels: 88,
-        );
-        final request = FocusedInpaintUtils.prepareRequest(
-          sourceImage: sourceBytes,
-          maskImage: maskBytes,
-          minContextMegaPixels: 88,
-        );
+          final extent = FocusedInpaintUtils.resolveMaskExtent(maskBytes);
+          final lightweight = FocusedInpaintUtils.resolveGeometryForMaskExtent(
+            extent!,
+            minContextMegaPixels: minContext,
+          );
+          final request = FocusedInpaintUtils.prepareRequest(
+            sourceImage: sourceBytes,
+            maskImage: maskBytes,
+            minContextMegaPixels: minContext,
+          );
 
-        expect(lightweightSize, isNotNull);
-        expect(request, isNotNull);
-        expect(lightweightSize!.$1, equals(request!.targetWidth));
-        expect(lightweightSize.$2, equals(request.targetHeight));
+          expect(lightweight, isNotNull);
+          expect(request, isNotNull);
+          expect(lightweight!.requestWidth, equals(request!.targetWidth));
+          expect(lightweight.requestHeight, equals(request.targetHeight));
+          expect(lightweight.contextCrop.rect, request.crop.rect);
+        }
       },
     );
 
-    test('resolveRequestSizeForMask should return null for empty masks', () {
+    test('resolveMaskExtent should return null for empty masks', () {
       final mask = img.Image(width: 320, height: 240);
       img.fill(mask, color: img.ColorRgb8(0, 0, 0));
 
-      final size = FocusedInpaintUtils.resolveRequestSizeForMask(
-        maskImage: Uint8List.fromList(img.encodePng(mask)),
-        minContextMegaPixels: 88,
+      final extent = FocusedInpaintUtils.resolveMaskExtent(
+        Uint8List.fromList(img.encodePng(mask)),
       );
 
-      expect(size, isNull);
+      expect(extent, isNull);
     });
+
+    test(
+      'resolveGeometryForMaskAsync should match the sync geometry',
+      () async {
+        final mask = _buildIrregularMask(width: 640, height: 480);
+        final maskBytes = Uint8List.fromList(img.encodePng(mask));
+        final empty = img.Image(width: 64, height: 48);
+        img.fill(empty, color: img.ColorRgb8(0, 0, 0));
+
+        final syncGeometry = FocusedInpaintUtils.resolveGeometryForMask(
+          maskImage: maskBytes,
+          minContextMegaPixels: 40,
+        )!;
+        final asyncGeometry =
+            await FocusedInpaintUtils.resolveGeometryForMaskAsync(
+              maskImage: maskBytes,
+              minContextMegaPixels: 40,
+            );
+
+        expect(asyncGeometry, isNotNull);
+        expect(asyncGeometry!.requestWidth, syncGeometry.requestWidth);
+        expect(asyncGeometry.requestHeight, syncGeometry.requestHeight);
+        expect(asyncGeometry.requestMode, syncGeometry.requestMode);
+        expect(asyncGeometry.focusBounds.rect, syncGeometry.focusBounds.rect);
+        expect(asyncGeometry.contextCrop.rect, syncGeometry.contextCrop.rect);
+        expect(
+          await FocusedInpaintUtils.resolveGeometryForMaskAsync(
+            maskImage: Uint8List.fromList(img.encodePng(empty)),
+            minContextMegaPixels: 40,
+          ),
+          isNull,
+        );
+      },
+    );
 
     test(
       'prepareRequestAsync should match the sync path across the isolate boundary',
@@ -862,6 +930,131 @@ void main() {
         );
       },
     );
+
+    test('crops an EXIF-rotated webp source on its displayed axes', () {
+      for (final orientation in [1, 2, 3, 4, 5, 6, 7, 8]) {
+        final (width, height) = orientation >= 5 ? (400, 600) : (600, 400);
+        final mask = img.Image(width: width, height: height);
+        img.fill(mask, color: img.ColorRgb8(0, 0, 0));
+        img.fillRect(
+          mask,
+          x1: 180,
+          y1: 180,
+          x2: 219,
+          y2: 219,
+          color: img.ColorRgb8(255, 255, 255),
+        );
+
+        final request = FocusedInpaintUtils.prepareRequest(
+          sourceImage: orientedMarkedWebp(
+            width: 600,
+            height: 400,
+            orientation: orientation,
+          ),
+          maskImage: Uint8List.fromList(img.encodePng(mask)),
+          minContextMegaPixels: 1,
+        );
+
+        expect(request, isNotNull, reason: '$orientation');
+        expect(
+          (request!.originalSourceWidth, request.originalSourceHeight),
+          (width, height),
+          reason: '$orientation',
+        );
+      }
+    });
+  });
+
+  group('resolveRequestGeometry matches what prepareRequest sends', () {
+    Uint8List png(img.Image image) => Uint8List.fromList(img.encodePng(image));
+    img.Image black(int width, int height) => img.fill(
+      img.Image(width: width, height: height),
+      color: img.ColorRgb8(0, 0, 0),
+    );
+    final source = png(black(1200, 800));
+    final mask = png(_buildIrregularMask(width: 1200, height: 800));
+
+    final focusModes = <String, ({Rect? selection, Rect? crop})>{
+      'mask bounds': (selection: null, crop: null),
+      'explicit selection': (
+        selection: const Rect.fromLTWH(120, 160, 240, 280),
+        crop: null,
+      ),
+      'context crop': (
+        selection: null,
+        crop: const Rect.fromLTWH(300, 100, 640, 512),
+      ),
+    };
+    for (final MapEntry(key: name, value: focus) in focusModes.entries) {
+      test(name, () {
+        final request = FocusedInpaintUtils.prepareRequest(
+          sourceImage: source,
+          maskImage: mask,
+          focusedSelectionRect: focus.selection,
+          contextCrop: focus.crop,
+          minContextMegaPixels: 88,
+        )!;
+        final geometry = FocusedInpaintUtils.resolveRequestGeometry(
+          sourceImage: source,
+          maskImage: mask,
+          focusedSelectionRect: focus.selection,
+          contextCrop: focus.crop,
+          minContextMegaPixels: 88,
+        )!;
+
+        expect(
+          (geometry.requestWidth, geometry.requestHeight),
+          (request.targetWidth, request.targetHeight),
+        );
+        expect(
+          (
+            geometry.contextCrop.x,
+            geometry.contextCrop.y,
+            geometry.contextCrop.width,
+            geometry.contextCrop.height,
+          ),
+          (
+            request.crop.x,
+            request.crop.y,
+            request.crop.width,
+            request.crop.height,
+          ),
+        );
+      });
+    }
+
+    test('is null exactly when prepareRequest sends no focused request', () {
+      final rejected = <String, ({Uint8List mask, Rect? crop})>{
+        'empty mask': (mask: png(black(1200, 800)), crop: null),
+        'mask size differs': (mask: png(black(600, 400)), crop: null),
+        'crop without masked pixels': (
+          mask: mask,
+          crop: const Rect.fromLTWH(0, 0, 128, 128),
+        ),
+      };
+      for (final MapEntry(key: name, value: input) in rejected.entries) {
+        expect(
+          FocusedInpaintUtils.prepareRequest(
+            sourceImage: source,
+            maskImage: input.mask,
+            contextCrop: input.crop,
+            minContextMegaPixels: 88,
+          ),
+          isNull,
+          reason: name,
+        );
+        expect(
+          FocusedInpaintUtils.resolveRequestGeometry(
+            sourceImage: source,
+            maskImage: input.mask,
+            contextCrop: input.crop,
+            minContextMegaPixels: 88,
+          ),
+          isNull,
+          reason: name,
+        );
+      }
+    });
   });
 }
 

@@ -62,6 +62,7 @@
   "common_import": "Import",
   "common_loading": "Loading...",
   "common_error": "Error",
+  "common_secureStorageUnavailable": "Secure storage is temporarily unavailable. Antivirus or sync software may be using it; please try again shortly.",
   "promptAssistant_completed": "Prompt assistant finished",
   "common_success": "Success",
   "common_retry": "Retry",
@@ -257,7 +258,6 @@
   "settings_title": "Settings",
   "settings_account": "Account",
   "settings_appearance": "Appearance",
-  "settings_style": "Style",
   "settings_font": "Font",
   "settings_language": "Language",
   "settings_languageChinese": "简体中文",
@@ -294,7 +294,6 @@
   "settings_alphaModePremultipliedDescription": "Store RGB multiplied by alpha for compositing and rendering pipelines that expect premultiplied input.",
   "settings_promptAssistant": "Prompt Assistant",
   "settings_comfyUiDesktopOnly": "Available on desktop only",
-  "settings_selectStyle": "Select Style",
   "settings_defaultPreset": "Default",
   "settings_selectFont": "Select Font",
   "settings_selectLanguage": "Select Language",
@@ -309,6 +308,86 @@
   "settings_autoSaveSubtitle": "Automatically save images after generation",
   "settings_syncToSystemGallery": "Sync to photo gallery",
   "settings_syncToSystemGallerySubtitle": "When off, images are saved only to the app gallery and won't appear in your photo gallery. Images already synced are not affected.",
+  "settings_saveNaming": "Folders & File Names",
+  "settings_saveNamingSubtitle": "Example: {example}",
+  "@settings_saveNamingSubtitle": {"placeholders":{"example":{}}},
+  "settings_saveNamingFolderSection": "Subfolder",
+  "settings_saveNamingFileNameSection": "File Name",
+  "settings_saveNamingFolderByDate": "By date",
+  "settings_saveNamingFolderByMonth": "By month",
+  "settings_saveNamingFolderByYearMonth": "By year, then month",
+  "settings_saveNamingFolderNone": "No subfolder",
+  "settings_saveNamingFolderNoneExample": "Saved directly in the image save location",
+  "settings_saveNamingFileTimeSeed": "Time + seed",
+  "settings_saveNamingFileDateTimeSeed": "Date and time + seed",
+  "settings_saveNamingFilePromptSeed": "Prompt + seed",
+  "settings_saveNamingCustom": "Custom",
+  "settings_saveNamingFolderTemplate": "Subfolder template",
+  "settings_saveNamingFolderTemplateHelper": "Separate nested folders with /. Leave empty to save without a subfolder.",
+  "settings_saveNamingFileNameTemplate": "File name template",
+  "settings_saveNamingFileNameTemplateHelper": "The .png extension is added automatically.",
+  "settings_saveNamingFileNameEmpty": "File name template can't be empty",
+  "settings_saveNamingInsertField": "Insert field",
+  "settings_saveNamingPreview": "Preview",
+  "settings_saveNamingPreviewLatest": "Based on your latest generated image",
+  "settings_saveNamingPreviewSample": "Based on sample data",
+  "settings_saveNamingOmitsDateHint": "The path has no date, so images from different days end up together. Add a date to the subfolder or file name if you need to tell days apart.",
+  "settings_saveNamingAppliesToNewHint": "Applies to images saved from now on. Existing files are not renamed or moved.",
+  "settings_saveNamingRestoreDefaults": "Restore defaults",
+  "settings_saveNamingSyntaxHelp": "Template syntax",
+  "settings_saveNamingSyntaxIntro": "Insert image details with fields. Filters run from left to right; when a field is empty, its pre and suf are skipped too. Type two opening braces for a literal one.",
+  "settings_saveNamingSyntaxFields": "Fields",
+  "settings_saveNamingSyntaxFilters": "Filters",
+  "settings_saveNamingSyntaxCharacterFilters": "Character filters (characters only, before other filters)",
+  "settings_saveNamingSyntaxExamples": "Examples",
+  "settings_saveNamingFieldPrompt": "Prompt (first 80 characters unless a length filter is used)",
+  "settings_saveNamingFieldSeed": "Seed",
+  "settings_saveNamingFieldDate": "Generation date, e.g. 2026-10-12",
+  "settings_saveNamingFieldTime": "Generation time, e.g. 14-30-05",
+  "settings_saveNamingFieldYear": "Year, e.g. 2026",
+  "settings_saveNamingFieldMonth": "Month, e.g. 10",
+  "settings_saveNamingFieldDay": "Day, e.g. 12",
+  "settings_saveNamingFieldModel": "Model ID",
+  "settings_saveNamingFieldModelName": "Model name",
+  "settings_saveNamingFieldResolution": "Resolution, e.g. 832x1216",
+  "settings_saveNamingFieldWidth": "Width",
+  "settings_saveNamingFieldHeight": "Height",
+  "settings_saveNamingFieldIndex": "Position within one save, starting at 1",
+  "settings_saveNamingFieldId": "Image ID",
+  "settings_saveNamingFieldType": "Generation method: inpaint, image2image or vibe-transfer; empty for text-to-image",
+  "settings_saveNamingFieldCharacters": "Character names, first 3 joined with +",
+  "settings_saveNamingFilterFirst": "Keep the first N characters",
+  "settings_saveNamingFilterLast": "Keep the last N characters",
+  "settings_saveNamingFilterWords": "Keep the first N words; a negative number keeps the last ones",
+  "settings_saveNamingFilterTags": "Keep the first N comma-separated tags; a negative number keeps the last ones",
+  "settings_saveNamingFilterPre": "Add X before a non-empty value",
+  "settings_saveNamingFilterSuf": "Add X after a non-empty value",
+  "settings_saveNamingFilterPad": "Pad numbers with leading zeros to N digits",
+  "settings_saveNamingFilterLower": "Lowercase",
+  "settings_saveNamingFilterUpper": "Uppercase",
+  "settings_saveNamingFilterMax": "Use up to N characters (default 3)",
+  "settings_saveNamingFilterAt": "Use only character N",
+  "settings_saveNamingFilterEach": "Keep the first N characters of each name",
+  "settings_saveNamingFilterJoin": "Join names with X (default +)",
+  "settings_saveNamingFilterFull": "Use full character prompts instead of names",
+  "settings_saveNamingErrorUnclosedBrace": "Unclosed opening brace at character {position}",
+  "@settings_saveNamingErrorUnclosedBrace": {"placeholders":{"position":{"type":"int"}}},
+  "settings_saveNamingErrorUnknownField": "Unknown field \"{name}\"",
+  "@settings_saveNamingErrorUnknownField": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorUnknownFilter": "Unknown filter \"{name}\"",
+  "@settings_saveNamingErrorUnknownFilter": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterOnlyForCharacters": "Filter \"{name}\" only works with characters",
+  "@settings_saveNamingErrorFilterOnlyForCharacters": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorCharacterFilterOrder": "Filter \"{name}\" must come before filters like first or pre",
+  "@settings_saveNamingErrorCharacterFilterOrder": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterTakesNoValue": "Filter \"{name}\" doesn't take a value",
+  "@settings_saveNamingErrorFilterTakesNoValue": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterNeedsValue": "Filter \"{name}\" needs a value, e.g. {name}:-",
+  "@settings_saveNamingErrorFilterNeedsValue": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterNeedsPositiveNumber": "Filter \"{name}\" needs a positive whole number",
+  "@settings_saveNamingErrorFilterNeedsPositiveNumber": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterNeedsNonZeroNumber": "Filter \"{name}\" needs a non-zero whole number",
+  "@settings_saveNamingErrorFilterNeedsNonZeroNumber": {"placeholders":{"name":{}}},
   "settings_about": "About",
   "settings_version": "Version {version}",
   "@settings_version": {
@@ -514,6 +593,7 @@
   "agentChat_toolUpdateGeneration": "Update generation draft",
   "agentChat_toolCancelGeneration": "Cancel generation draft",
   "agentChat_toolSubmitGeneration": "Submit generation",
+  "agentChat_toolUpscaleImage": "Upscale image",
   "agentChat_toolCreateInpaint": "Create manual inpaint draft",
   "agentChat_toolListInpaint": "List manual inpaint drafts",
   "agentChat_toolInspectInpaint": "Inspect manual inpaint draft",
@@ -549,6 +629,12 @@
   "@agentChat_compactFailed": {"placeholders":{"error":{"type":"String"}}},
   "agentChat_requestFailed": "Request failed. Please try again.",
   "agentChat_errorDetails": "Error details",
+  "agentChat_autoRetryCountdown": "Retrying ({attempt}/{maxAttempts}) in {seconds}s",
+  "@agentChat_autoRetryCountdown": {"placeholders": {"attempt": {"type": "int"}, "maxAttempts": {"type": "int"}, "seconds": {"type": "int"}}},
+  "agentChat_autoRetryStarting": "Retrying ({attempt}/{maxAttempts})…",
+  "@agentChat_autoRetryStarting": {"placeholders": {"attempt": {"type": "int"}, "maxAttempts": {"type": "int"}}},
+  "agentChat_autoRetryExhausted": "Automatic retries: {count}",
+  "@agentChat_autoRetryExhausted": {"placeholders": {"count": {"type": "int"}}},
   "agentChat_modelLabel": "Model",
   "agentChat_modelPickerTitle": "Select model",
   "agentChat_searchModels": "Search models",
@@ -568,6 +654,8 @@
   "agentChat_permissionAskDescription": "Ask before sensitive actions",
   "agentChat_permissionFull": "Full access",
   "agentChat_permissionFullDescription": "Ask only to delete saved data or spend Anlas; allow outside files",
+  "agentChat_permissionAutopilot": "Autopilot",
+  "agentChat_permissionAutopilotDescription": "Spend Anlas without asking; ask only to delete saved data or at the high-cost threshold",
   "agentChat_approvalTitle": "Allow {toolName}?",
   "@agentChat_approvalTitle": {
     "placeholders": {
@@ -640,8 +728,13 @@
   },
   "generation_opusUsageRemaining": "{percent}% of Opus Generations remaining",
   "generation_opusUsageEstimate": "About {count} images left",
-  "generation_opusUsageRefill": "The allowance refills automatically over time",
+  "generation_opusUsageRefillRate": "Currently refills at {percent}% per day (~{count} images)",
+  "generation_opusUsageRefillPaused": "Recovery is paused above 100%",
   "generation_opusUsageExhausted": "Your Opus allowance is used up. V5 generations will cost Anlas until it refills.",
+  "generation_opusUsagePoolsTitle": "Opus Generations remaining",
+  "generation_opusUsageRegularPool": "Regular: {percent}%",
+  "generation_opusUsageExtraPool": "Extra Usage: +{percent}% (does not refill)",
+  "generation_opusUsageCombinedEstimate": "About {count} images left across both",
   "generation_imageSize": "Image Size",
   "generation_transparentBackground": "Transparent BG",
   "generation_e2eUpscaleHint": "Server outputs {size}",
@@ -666,6 +759,27 @@
     }
   },
   "@generation_opusUsageEstimate": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "@generation_opusUsageRefillRate": {
+    "placeholders": {
+      "percent": {},
+      "count": {}
+    }
+  },
+  "@generation_opusUsageRegularPool": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "@generation_opusUsageExtraPool": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "@generation_opusUsageCombinedEstimate": {
     "placeholders": {
       "count": {}
     }
@@ -788,13 +902,19 @@
   "prompt_smartAutocomplete": "Smart Autocomplete",
   "prompt_smartAutocompleteSubtitle": "Show tag suggestions while typing",
   "prompt_autoFormat": "Auto Format",
-  "prompt_autoFormatSubtitle": "Convert Chinese commas and tag spaces while preserving line breaks",
+  "prompt_autoFormatSubtitle": "Normalize commas and tag spacing by your preference; keeps line breaks and quoted text",
+  "prompt_replaceUnderscores": "Use Spaces Instead of Underscores",
+  "prompt_replaceUnderscoresSubtitle": "Shared by autocomplete and auto format; kaomoji keep their underscores",
   "prompt_highlightEmphasis": "Highlight Emphasis",
   "prompt_highlightEmphasisSubtitle": "Highlight brackets and weight syntax",
   "prompt_sdSyntaxAutoConvert": "SD Syntax Auto Convert",
   "prompt_sdSyntaxAutoConvertSubtitle": "Convert SD weight syntax to NAI format on blur",
+  "prompt_separateNumericWeightClosing": "Space After Numeric Tags",
+  "prompt_separateNumericWeightClosingSubtitle": "Add a space before :: so year_2025:: is not read as a new weight",
   "prompt_resolveAliasOnCopy": "Expand Library On Copy",
   "prompt_resolveAliasOnCopySubtitle": "Replace <library name> with its content when copying or cutting",
+  "prompt_detectMultiCharacterOnPaste": "Detect Characters On Paste",
+  "prompt_detectMultiCharacterOnPasteSubtitle": "Offer to import characters when pasting | or COUPLE multi-character syntax",
   "prompt_cooccurrenceRecommendation": "Co-occurrence Tag Recommendation",
   "prompt_cooccurrenceRecommendationSubtitle": "Suggest after accepting a tag; Ctrl+Shift+Space or Ctrl+click also opens related tags",
   "prompt_regexRulesManage": "Regex Replace Rules...",
@@ -854,6 +974,7 @@
   "regexRules_testNoChange": "No change",
   "regexRules_testNoRules": "No enabled rules",
   "prompt_formatted": "Formatted",
+  "prompt_numericWeightClosingSeparated": "Weight closings spaced",
 
   "image_save": "Save",
   "image_copy": "Copy",
@@ -911,7 +1032,7 @@
   "img2img_directorTools": "Director Tools",
   "img2img_directorToolsHint": "Send the current source image through a Director Tool. When the result is ready, you can apply it back as the new source image.",
   "img2img_directorPrompt": "Extra Prompt",
-  "img2img_directorPromptHint": "Add guidance when needed, such as target emotion or color direction",
+  "img2img_directorPromptHint": "Optional. Describe the effect you want",
   "img2img_directorRun": "Run {tool}",
   "@img2img_directorRun": {
     "placeholders": {
@@ -934,12 +1055,88 @@
       "tool": {}
     }
   },
+  "img2img_directorResultSaveFailed": "{tool} completed, but the result could not be saved",
+  "@img2img_directorResultSaveFailed": {
+    "placeholders": {
+      "tool": {}
+    }
+  },
+  "img2img_directorResultSelectedSaveFailed": "{tool} completed, but the selected result could not be saved ({failed} of {total} failed)",
+  "@img2img_directorResultSelectedSaveFailed": {
+    "placeholders": {
+      "tool": {},
+      "failed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "img2img_directorResultPartiallySaved": "{tool} completed, but {failed} of {total} results could not be saved",
+  "@img2img_directorResultPartiallySaved": {
+    "placeholders": {
+      "tool": {},
+      "failed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "img2img_directorApplied": "Applied the Director Tool result as the new source image",
+  "img2img_directorResultMasked": "Masked",
+  "img2img_directorResultGenerated": "Generated",
+  "img2img_directorResultBlend": "Blend",
+  "img2img_directorResultNumbered": "Result {index}",
+  "@img2img_directorResultNumbered": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "img2img_directorResultWithVariant": "{result} · {variant}",
+  "@img2img_directorResultWithVariant": {
+    "placeholders": {
+      "result": {
+        "type": "String"
+      },
+      "variant": {
+        "type": "String"
+      }
+    }
+  },
   "img2img_directorDefry": "Defry",
   "img2img_directorDefryHint": "Reduce noise or over-saturation in the result (0 = off, 5 = max)",
   "img2img_directorEmotionLevel": "Emotion Level",
-  "img2img_directorEmotionLevelHint": "How strongly the emotion is applied (0 = subtle, 5 = strong)",
-  "img2img_directorEmotionPresets": "Presets",
+  "img2img_directorEmotionLevelHint": "Higher values make the emotion weaker (0 = normal, 5 = weakest)",
+  "img2img_directorEmotionMood": "Emotion",
+  "img2img_directorEmotionNeutral": "Neutral",
+  "img2img_directorEmotionHappy": "Happy",
+  "img2img_directorEmotionSad": "Sad",
+  "img2img_directorEmotionAngry": "Angry",
+  "img2img_directorEmotionScared": "Scared",
+  "img2img_directorEmotionSurprised": "Surprised",
+  "img2img_directorEmotionTired": "Tired",
+  "img2img_directorEmotionExcited": "Excited",
+  "img2img_directorEmotionNervous": "Nervous",
+  "img2img_directorEmotionThinking": "Thinking",
+  "img2img_directorEmotionConfused": "Confused",
+  "img2img_directorEmotionShy": "Shy",
+  "img2img_directorEmotionDisgusted": "Disgusted",
+  "img2img_directorEmotionSmug": "Smug",
+  "img2img_directorEmotionBored": "Bored",
+  "img2img_directorEmotionLaughing": "Laughing",
+  "img2img_directorEmotionIrritated": "Irritated",
+  "img2img_directorEmotionAroused": "Aroused",
+  "img2img_directorEmotionEmbarrassed": "Embarrassed",
+  "img2img_directorEmotionWorried": "Worried",
+  "img2img_directorEmotionLove": "Love",
+  "img2img_directorEmotionDetermined": "Determined",
+  "img2img_directorEmotionHurt": "Hurt",
+  "img2img_directorEmotionPlayful": "Playful",
   "img2img_directorApplyAsSource": "Use as Source",
   "img2img_directorSourceImage": "Source Image",
   "img2img_variationsStarted": "Generating variations...",
@@ -1177,6 +1374,7 @@
   "editor_effectBlur": "Gaussian Blur",
   "editor_effectSharpen": "Sharpen",
   "editor_effectCropToSelection": "Crop to Selection",
+  "editor_cropNeedsSelection": "Make a selection first; only the pixels inside its bounding box are kept, in place.",
   "editor_effectRotateLeft": "Rotate Left 90°",
   "editor_effectRotateRight": "Rotate Right 90°",
   "editor_effectFlipHorizontal": "Flip Horizontal",
@@ -1540,8 +1738,6 @@
     }
   },
   "gallery_upscale": "Upscale",
-  "gallery_sentToImg2Img": "Image sent to Image2Image",
-  "gallery_sentToReversePrompt": "Image sent to reverse-prompt module",
   "gallery_sendFailed": "Send failed: {error}",
   "@gallery_sendFailed": {
     "placeholders": {
@@ -1704,6 +1900,14 @@
   "onlineGallery_blacklistMenuHint": "Hide gallery images containing this tag",
   "onlineGallery_outputFilteredTagTooltip": "Removed when copying, sending, or adding to queue; right-click to manage",
   "onlineGallery_tagContextMenuTooltip": "Right-click to add to the blacklist or output filter",
+  "onlineGallery_outputFilteredTagTooltipTouch": "Removed when copying, sending, or adding to queue; long-press to manage",
+  "@onlineGallery_outputFilteredTagTooltipTouch": {
+    "description": "Tooltip for an output-filtered tag chip on touch devices; mirrors onlineGallery_outputFilteredTagTooltip."
+  },
+  "onlineGallery_tagContextMenuTooltipTouch": "Long-press to add to the blacklist or output filter",
+  "@onlineGallery_tagContextMenuTooltipTouch": {
+    "description": "Tooltip for a tag chip on touch devices, where there is no right-click; mirrors onlineGallery_tagContextMenuTooltip."
+  },
   "onlineGallery_outputFilterTagAdded": "Added {tag} to the output filter",
   "@onlineGallery_outputFilterTagAdded": {
     "placeholders": {
@@ -1917,11 +2121,7 @@
   "tooltip_fullscreenEdit": "Fullscreen Edit",
   "tooltip_decreaseWeight": "Decrease Weight [-5%]",
   "tooltip_increaseWeight": "Increase Weight [+5%]",
-  "tooltip_edit": "Edit",
   "tooltip_copy": "Copy",
-  "tooltip_delete": "Delete",
-  "tooltip_enable": "Enable",
-  "tooltip_disable": "Disable",
   "tooltip_resetWeight": "Click to reset to 100%",
 
   "upscale_scale": "Scale Factor",
@@ -1956,16 +2156,7 @@
   "gelbooru_unknownError": "Gelbooru verification failed. Try again later.",
 
   "weight_title": "Weight",
-  "weight_reset": "Reset",
-  "weight_done": "Done",
-  "weight_noBrackets": "No brackets",
-  "weight_editTag": "Edit Tag",
-  "weight_tagName": "Tag Name",
-  "weight_tagNameHint": "Enter tag name...",
 
-  "tag_enable": "Enable",
-  "tag_disable": "Disable",
-  "tag_delete": "Delete",
   "tag_addTag": "Add Tag",
 
   "tagCategory_artist": "Artist",
@@ -2114,6 +2305,15 @@
       "height": { "type": "int" },
       "suggestedWidth": { "type": "int" },
       "suggestedHeight": { "type": "int" }
+    }
+  },
+  "generation_invalidInpaintFrameHint": "Keep the frame inside the image and paint a mask large enough to remain visible inside the frame at the output size.",
+  "generation_unreadableInpaintImageHint": "The source image or mask could not be read. Reload the image or mask and try again.",
+  "generation_emptyInpaintMask": "Inpaint mask is empty after sampling",
+  "generation_emptyInpaintMaskHint": "The mask is too thin or too small: nothing is left to repaint after sampling it on the {gridSize}-pixel grid. Make the mask thicker or larger and try again.",
+  "@generation_emptyInpaintMaskHint": {
+    "placeholders": {
+      "gridSize": { "type": "int" }
     }
   },
 
@@ -2341,6 +2541,26 @@
       "name": {}
     }
   },
+  "randomManager_branchOutputBadge": "Output by a branch of “{name}”",
+  "@randomManager_branchOutputBadge": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "randomManager_branchOutputBadgeMultiple": "Output by {count} branches, including “{name}”",
+  "@randomManager_branchOutputBadgeMultiple": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "count": {"type": "int"}
+    }
+  },
+  "randomManager_branchOutputTooltip": "This group is not drawn on its own; it is output only when a branch that references it is chosen. It returns to normal drawing once those branches are disabled or deleted. Tap to open the branch.",
+  "randomManager_deleteBranchTargetWarning": "Branches of “{names}” reference this group. After deletion, that entry in those branches will show as unavailable.",
+  "@randomManager_deleteBranchTargetWarning": {
+    "placeholders": {
+      "names": {"type": "String"}
+    }
+  },
   "randomManager_tagGroupCount": "{count} tag groups",
   "@randomManager_tagGroupCount": {
     "placeholders": {
@@ -2348,10 +2568,7 @@
     }
   },
   "randomManager_categories": "Categories",
-  "randomManager_tagGroups": "Tag Groups",
-  "randomManager_tags": "Tags",
   "randomManager_addTagGroup": "Add Tag Group",
-  "randomManager_locked": "Locked",
   "randomManager_addCategory": "Add Category",
   "randomManager_noCategories": "No categories",
   "randomManager_noCategoriesHint": "Click \"Add Category\" to start configuring",
@@ -2493,12 +2710,8 @@
   },
   "randomManager_previewHint": "No sample generated yet",
   "randomManager_moreActions": "More Actions",
-  "scope_global": "Main",
-  "scope_globalTooltip": "Prompt will appear in main prompt area\nSuitable for: background, scene, style, etc.",
   "scope_character": "Char",
-  "scope_characterTooltip": "Prompt will only appear in character prompts\nGenerated separately for each character\nSuitable for: hair color, eye color, clothing, expression, etc.",
   "scope_all": "Both",
-  "scope_allTooltip": "Prompt appears in both main and character prompts\nSuitable for: pose, interaction, and other universal tags",
 
   "vibeParseFailed": "Failed to parse Vibe file",
 
@@ -2516,6 +2729,7 @@
   },
   "localGallery_indexingLocalImages": "Indexing local images...",
   "localGallery_emptyTitle": "No local images",
+  "localGallery_emptyScopeTitle": "No images here yet",
   "localGallery_emptySubtitle": "Generated images will be saved here",
   "localGallery_noMatchingResults": "No matching results",
   "localGallery_loadingGroupedImages": "Loading grouped images...",
@@ -2559,6 +2773,14 @@
     }
   },
   "localGallery_imageDeleted": "Image deleted",
+  "localGallery_deleteCleanupFailed": "The image files are gone. Cleanup of their gallery records failed. {error}",
+  "@localGallery_deleteCleanupFailed": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "localGallery_deleteRegistryCleanupFailed": "The derivative records could not be cleared.",
+  "localGallery_deleteIndexCleanupFailed": "The gallery records could not be updated.",
   "localGallery_deleteFailed": "Delete failed: {error}",
   "@localGallery_deleteFailed": {
     "placeholders": {
@@ -2573,7 +2795,6 @@
   "localGallery_confirmMoveImageContent": "This will move the image to the target category folder. Confirm this was not an accidental drag.",
   "localGallery_confirmMove": "Confirm Move",
   "localGallery_imageMovedToCategory": "Image moved to category",
-  "localGallery_categoriesSynced": "Categories synced with folders",
   "localGallery_saveDirectoryNotSet": "Save directory is not set",
   "localGallery_folderNotFound": "Folder not found",
   "localGallery_openFolderFailed": "Failed to open folder: {error}",
@@ -2718,7 +2939,8 @@
   "statistics_totalImages": "Total Images",
   "statistics_totalSize": "Total Size",
   "statistics_favorites": "Favorites",
-  "statistics_samplerDistribution": "Sampler Distribution",
+  "statistics_parameterDistribution": "Parameter Distribution",
+  "statistics_parameterOther": "Other",
   "statistics_additionalStats": "Additional Statistics",
   "statistics_averageFileSize": "Average File Size",
   "statistics_withMetadata": "Images with Metadata",
@@ -2990,19 +3212,7 @@
       "error": {"type": "String"}
     }
   },
-  "collectionSelect_dialogTitle": "Select Collection",
   "collectionSelect_filterHint": "Search collections...",
-  "collectionSelect_noCollections": "No collections",
-  "collectionSelect_createCollectionHint": "Create a collection first",
-  "collectionSelect_noFilterResults": "No matching collections found",
-  "collectionSelect_imageCount": "{count} images",
-  "@collectionSelect_imageCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
 
   "statistics_chartTopTags": "Top Tags",
   "statistics_chartAspectRatio": "Aspect Ratio Distribution",
@@ -3200,7 +3410,8 @@
   "reversePrompt_localTaggerModelHint": "Configure model folder in Settings",
   "reversePrompt_generalThreshold": "General tag threshold",
   "reversePrompt_characterThreshold": "Character tag threshold",
-  "reversePrompt_taggerFilterHint": "Only General / Character tags are output. Rating, Artist, Copyright, Meta, and other categories are filtered.",
+  "reversePrompt_taggerCategories": "Output categories",
+  "reversePrompt_keepOneTaggerCategory": "Keep at least one output category selected",
   "reversePrompt_replacementEmptyHint": "No replacement target character selected. Choose a character from the tag library here; it will not be injected into the prompt.",
   "reversePrompt_selectReplacementCharacter": "Choose replacement target character from library",
   "reversePrompt_selectReplacementTargetTitle": "Choose Replacement Target Character",
@@ -3328,6 +3539,24 @@
   "modelServices_hideApiKey": "Hide key",
   "modelServices_clearApiKey": "Remove saved key",
   "modelServices_apiKeyCleared": "API key removed",
+  "modelServices_vertexCredential": "Credential",
+  "modelServices_vertexCredentialHint": "Service account JSON, gcloud ADC JSON or API key",
+  "modelServices_vertexCredentialInvalid": "Invalid credential: {error}",
+  "@modelServices_vertexCredentialInvalid": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "modelServices_vertexImportCredential": "Import from file",
+  "modelServices_vertexCredentialImported": "Credential imported",
+  "modelServices_vertexCredentialReadFailed": "Couldn't read the selected file",
+  "modelServices_vertexCredentialCleared": "Credential removed",
+  "modelServices_vertexProjectId": "Project ID",
+  "modelServices_vertexProjectIdHint": "Leave empty to use the project in the credential",
+  "modelServices_vertexLocation": "Location",
+  "modelServices_vertexLocationHint": "global, us-central1, etc.",
+  "modelServices_vertexLocationInvalid": "Use lowercase letters, digits and hyphens only",
+  "modelServices_vertexBaseUrlHint": "Leave empty to choose by location",
   "modelServices_baseUrl": "API address",
   "modelServices_checkConnection": "Check connection",
   "modelServices_connectionOk": "Connected. The provider lists {count} models.",
@@ -3736,7 +3965,7 @@
       "error": {}
     }
   },
-  "settings_proxyRestartHint": "Proxy settings changed, restart recommended",
+  "settings_proxyAppliedHint": "Proxy settings applied to new requests",
 
   "tagLibrary_categoryNameExists": "Category name already exists",
   "tagLibrary_addToLibrary": "Add to Library",
@@ -3765,6 +3994,7 @@
   "queue_noTasksToStart": "Queue is empty, cannot start",
 
   "queue_executionProgress": "Execution Progress",
+  "queue_stoppedStorageWriteFailed": "The queue stopped because saving it to local storage failed. Check disk space or permissions, then start it again.",
   "queue_totalTasks": "Total",
   "queue_completedTasks": "Completed",
   "queue_failedTasks": "Failed",
@@ -3835,6 +4065,47 @@
   "queue_size": "Size",
   "queue_addCurrentTask": "Add Current Task",
   "queue_taskAdded": "Added to queue",
+  "queue_imagesUnavailable": "Queued images can't be read right now",
+  "queue_imagesUnavailableHint": "The image files may be in use by another program, such as antivirus software. Try again later",
+  "queue_enqueueStartedUnsaved": "Couldn't save the queue, but {count} task(s) already started running. Don't add them again",
+  "@queue_enqueueStartedUnsaved": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueStartedAndWithdrawn": "Couldn't save the queue: {started} task(s) already started, so don't add them again; {withdrawn} other task(s) were withdrawn before execution",
+  "@queue_enqueueStartedAndWithdrawn": {
+    "placeholders": {
+      "started": {},
+      "withdrawn": {}
+    }
+  },
+  "queue_enqueueQueued": "{count} task(s) were saved in the queue",
+  "@queue_enqueueQueued": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueWithdrawn": "Couldn't save the queue; {count} task(s) were withdrawn before execution",
+  "@queue_enqueueWithdrawn": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueRemoved": "{count} task(s) were removed before the save finished and are not counted as added",
+  "@queue_enqueueRemoved": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueFailedBeforeSaved": "{count} task(s) failed before the save finished and are not counted as successfully added. Check the queue or Failed tab",
+  "@queue_enqueueFailedBeforeSaved": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueIndexUnsaved": "The queue index still isn't saved. Withdrawn or removed tasks may reappear after a restart. Check the queue before adding tasks again",
+  "queue_enqueueUnexpectedError": "An unexpected enqueue error occurred. Check the queue before trying again",
   "queue_negativePromptFromMain": "Undesired Content will use main page settings",
 
   "queue_pinToTop": "Pin to Top",
@@ -4004,6 +4275,30 @@
     }
   },
   "metadataImport_negativePrompt": "Undesired Content",
+  "metadataImport_characterMode": "Character import mode",
+  "metadataImport_characterReplace": "Replace existing characters",
+  "metadataImport_characterAppend": "Append to the end",
+  "metadataImport_characterAppendResult": "Characters added: {added}. Skipped: {skipped}. Limit: {limit}.",
+  "@metadataImport_characterAppendResult": {
+    "placeholders": {
+      "added": {"type": "int"},
+      "skipped": {"type": "int"},
+      "limit": {"type": "int"}
+    }
+  },
+  "metadataImport_characterModelConflict": "This model supports up to {limit} characters. Choose another model or turn off character import.",
+  "@metadataImport_characterModelConflict": {
+    "placeholders": {
+      "limit": {"type": "int"}
+    }
+  },
+  "metadataImport_characterAppendModelConflict": "You already have {count} characters, exceeding the selected model’s limit of {limit}. Uncheck “Model” to append, or choose “Replace existing characters”.",
+  "@metadataImport_characterAppendModelConflict": {
+    "placeholders": {
+      "count": {"type": "int"},
+      "limit": {"type": "int"}
+    }
+  },
   "metadataImport_characterPromptsCount": "Character Prompts ({count})",
   "@metadataImport_characterPromptsCount": {
     "placeholders": {
@@ -4100,6 +4395,8 @@
   "shortcut_action_reuse_params": "Reuse Parameters",
   "shortcut_action_previous_image": "Previous Image",
   "shortcut_action_next_image": "Next Image",
+  "shortcut_action_first_image": "First Image",
+  "shortcut_action_last_image": "Last Image",
   "shortcut_action_zoom_in": "Zoom In",
   "shortcut_action_zoom_out": "Zoom Out",
   "shortcut_action_reset_zoom": "Reset Zoom",
@@ -4265,10 +4562,16 @@
   "preciseRef_referenceType": "Reference Type",
   "preciseRef_strength": "Strength",
   "preciseRef_fidelity": "Fidelity",
-  "preciseRef_v4Only": "This feature is only available on V4.5 models",
+  "preciseRef_supportedModels": "Precise Reference is available on V4.5 and V5 models",
   "preciseRef_typeCharacter": "Character",
   "preciseRef_typeStyle": "Style",
   "preciseRef_typeCharacterAndStyle": "Character + Style",
+  "preciseRef_typeOutfit": "Outfit",
+  "preciseRef_preferSameOutfit": "Prefer the same outfit",
+  "preciseRef_outfitUnsupported": "This model skips outfit references during generation.",
+  "preciseRef_inpaintUnsupported": "This model skips Precise Reference during inpainting.",
+  "preciseRef_limitExceeded": "Use at most {max} precise references. Remove or disable the extras.",
+  "@preciseRef_limitExceeded": {"placeholders": {"max": {"type": "int"}}},
   "preciseRef_costHint": "Using Precise Reference consumes extra Anlas",
   "preciseRef_costBadge": "Uses Anlas",
   "preciseRef_dropToAdd": "Release to add precise reference",
@@ -4459,104 +4762,6 @@
   "categoryError_reorderFailed": "Failed to reorder categories: {error}",
   "@categoryError_reorderFailed": {
     "placeholders": {
-      "error": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorEntryNotFoundOrDeleteFailed": "{item} was not found or could not be deleted",
-  "@vibeBulk_errorEntryNotFoundOrDeleteFailed": {
-    "placeholders": {
-      "item": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorDeleteFailed": "Failed to delete {item}: {error}",
-  "@vibeBulk_errorDeleteFailed": {
-    "placeholders": {
-      "item": {"type": "String"},
-      "error": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorEntryNotFound": "Entry not found: {item}",
-  "@vibeBulk_errorEntryNotFound": {
-    "placeholders": {
-      "item": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorMoveFailed": "Failed to move {item}: {error}",
-  "@vibeBulk_errorMoveFailed": {
-    "placeholders": {
-      "item": {"type": "String"},
-      "error": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorFavoriteFailed": "Failed to update favorite status: {item}",
-  "@vibeBulk_errorFavoriteFailed": {
-    "placeholders": {
-      "item": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorFavoriteFailedWithDetails": "Failed to update favorite status for {item}: {error}",
-  "@vibeBulk_errorFavoriteFailedWithDetails": {
-    "placeholders": {
-      "item": {"type": "String"},
-      "error": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorAddTagsFailed": "Failed to add tags: {item}",
-  "@vibeBulk_errorAddTagsFailed": {
-    "placeholders": {
-      "item": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorAddTagsFailedWithDetails": "Failed to add tags to {item}: {error}",
-  "@vibeBulk_errorAddTagsFailedWithDetails": {
-    "placeholders": {
-      "item": {"type": "String"},
-      "error": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorRemoveTagsFailed": "Failed to remove tags: {item}",
-  "@vibeBulk_errorRemoveTagsFailed": {
-    "placeholders": {
-      "item": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorRemoveTagsFailedWithDetails": "Failed to remove tags from {item}: {error}",
-  "@vibeBulk_errorRemoveTagsFailedWithDetails": {
-    "placeholders": {
-      "item": {"type": "String"},
-      "error": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorExportNoFile": "Export failed because no file was created",
-  "vibeBulk_errorExportFailed": "Export failed: {error}",
-  "@vibeBulk_errorExportFailed": {
-    "placeholders": {
-      "error": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorFileNotFound": "File not found: {item}",
-  "@vibeBulk_errorFileNotFound": {
-    "placeholders": {
-      "item": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorNoVibeData": "No valid Vibe data was found in {item}",
-  "@vibeBulk_errorNoVibeData": {
-    "placeholders": {
-      "item": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorImportFailed": "Failed to import Vibe from {item}: {error}",
-  "@vibeBulk_errorImportFailed": {
-    "placeholders": {
-      "item": {"type": "String"},
-      "error": {"type": "String"}
-    }
-  },
-  "vibeBulk_errorProcessFileFailed": "Failed to process {item}: {error}",
-  "@vibeBulk_errorProcessFileFailed": {
-    "placeholders": {
-      "item": {"type": "String"},
       "error": {"type": "String"}
     }
   },
@@ -4993,7 +5198,7 @@
   "settings_mcpServerRegenerateToken": "Regenerate token",
   "settings_mcpServerRegenerateTokenTitle": "Regenerate access token",
   "settings_mcpServerRegenerateTokenMessage": "The current token stops working immediately and connected clients are disconnected. Update every client configuration with the new token.",
-  "settings_mcpServerAnlasNotice": "Anything that may spend Anlas is confirmed separately inside the launcher, regardless of the permission mode.",
+  "settings_mcpServerAnlasNotice": "Anything that may spend Anlas is confirmed separately inside the launcher. In Autopilot, only a single request reaching the Protection Mode high-cost threshold asks first.",
   "settings_mcpServerPendingApproval": "{client} is requesting {tool}",
   "@settings_mcpServerPendingApproval": {
     "placeholders": {
@@ -5034,6 +5239,7 @@
   "settings_mcpServerCursorHint": "Merge this into the Cursor mcp.json configuration file.",
   "settings_mcpServerCherryStudioHint": "Paste this into Cherry Studio's MCP server settings with “Import from JSON”; timeout is in seconds and already covers the in-app approval wait.",
   "settings_mcpServerPiHint": "Pi has no built-in MCP: install the pi-mcp-adapter package first, then merge this into ~/.pi/agent/mcp.json.",
+  "settings_mcpServerAntigravityHint": "Merge this into Antigravity's global ~/.gemini/config/mcp_config.json; timeoutSeconds already covers the in-app approval wait.",
   "settings_mcpServerClaudeDesktopHint": "Merge this into the Claude Desktop configuration; it connects over stdio through the bundled CLI.",
 
   "settings_fontScale": "Font Size",
@@ -5162,6 +5368,13 @@
   "settings_highAnlasCostTitle": "Protection Mode: High Anlas Cost",
   "settings_highAnlasCostContent": "This request is estimated to cost {cost} Anlas, which reaches or exceeds your {threshold} Anlas warning threshold. Continue generation?",
   "@settings_highAnlasCostContent": {
+    "placeholders": {
+      "cost": {},
+      "threshold": {}
+    }
+  },
+  "settings_highAnlasCostUnverifiedContent": "Your subscription could not be verified yet. If the free Opus allowance has run out, this request costs up to {cost} Anlas, which reaches or exceeds your {threshold} Anlas warning threshold. Continue generation?",
+  "@settings_highAnlasCostUnverifiedContent": {
     "placeholders": {
       "cost": {},
       "threshold": {}
@@ -5514,7 +5727,6 @@
   "toast_presetSaved": "Preset saved successfully",
   "toast_imagePromptCopied": "Prompt copied",
   "toast_imageHasNoPrompt": "This image has no Prompt",
-  "toast_useDeleteButton": "Use the delete button in the UI",
   "toast_imageHasNoMetadata": "This image has no metadata",
   "toast_imageDataUnavailable": "Image data is unavailable and cannot be copied",
   "toast_vibeDataCopied": "Vibe data copied",
@@ -5657,6 +5869,8 @@
   "detail_sendToReversePrompt": "Send to Reverse Prompt",
   "detail_loadingImage": "Loading image...",
   "detail_imageLoadFailed": "Failed to load image",
+  "detail_lockZoom": "Lock zoom",
+  "detail_unlockZoom": "Unlock zoom",
   "detail_noImage": "No image",
   "detail_parsingMetadata": "Parsing metadata...",
   "detail_noMetadata": "This image has no metadata",
@@ -5689,6 +5903,8 @@
   "detail_copyCharacterPrompt": "Copy Character Prompt",
   "detail_copyAllVibeData": "Copy all Vibe data",
   "detail_saveToVibeLibrary": "Save to Vibe Library",
+  "detail_collapseThumbnails": "Collapse thumbnails",
+  "detail_expandThumbnails": "Expand thumbnails",
 
   "pagination_firstPage": "First page",
   "pagination_previousPage": "Previous page",
@@ -5698,65 +5914,6 @@
   "pagination_jump": "Jump",
   "pagination_itemsPerPage": "Per page",
   "pagination_itemUnit": "items",
-
-  "diyGuide_title": "DIY Feature Guide",
-  "diyGuide_subtitle": "Learn advanced features and create your own library",
-  "diyGuide_intro": "This guide explains the core concepts and advanced features of the DIY system, helping you build powerful dynamic prompt libraries.",
-  "diyGuide_exampleLabel": "Example",
-  "diyGuide_hierarchyTitle": "Hierarchy",
-  "diyGuide_hierarchyDescription": "The DIY system uses a three-level category structure to organize prompts for easier management and lookup.",
-  "diyGuide_hierarchyExample": "Category: Character features\n  -> Group: Hairstyle\n      -> Tag: long hair, short hair, twintails",
-  "diyGuide_selectionModeTitle": "Selection Mode",
-  "diyGuide_selectionModeDescription": "Controls how many tags are selected from a group.",
-  "diyGuide_selectionModeExample": "• Random: select one item each time, such as a random hair color\n• All: select every tag in the group, such as a fixed feature set",
-  "diyGuide_weightTitle": "Weight Control",
-  "diyGuide_weightDescription": "Adjusts the influence of specific prompts during generation.",
-  "diyGuide_weightExample": "• Boost: curly brackets around masterpiece = 1.05x weight\n• Strong boost: triple curly brackets around masterpiece = 1.16x weight\n• Weaken: [bad hands] = 0.95x weight",
-  "diyGuide_genderTitle": "Gender Restriction",
-  "diyGuide_genderDescription": "Limits tags to specific character genders to avoid incompatible generated features.",
-  "diyGuide_genderExample": "• Female: only female characters, such as skirt\n• Male: only male characters, such as beard\n• Any: universal, such as T-shirt",
-  "diyGuide_scopeTitle": "Scope",
-  "diyGuide_scopeDescription": "Defines whether a tag applies to the character, background, or the whole image.",
-  "diyGuide_scopeExample": "• Character: character features, such as eyes and hair\n• Background: environment descriptions, such as blue sky and indoors\n• Global: art style and quality tags, such as best quality",
-  "diyGuide_conditionalTitle": "Conditional Branch",
-  "diyGuide_conditionalDescription": "Dynamically chooses later tags based on selected tags or other conditions.",
-  "diyGuide_conditionalExample": "IF selected \"rain\"\n  THEN add \"umbrella\" and \"wet clothes\"\n  ELSE add \"sunny\"",
-  "diyGuide_dependenciesTitle": "Dependencies",
-  "diyGuide_dependenciesDescription": "Creates links between tags so related tags are automatically introduced when one tag is selected.",
-  "diyGuide_dependenciesExample": "Selecting \"JK uniform\" -> automatically adds \"school background\" and \"school bag\"",
-  "diyGuide_visibilityTitle": "Visibility Rules",
-  "diyGuide_visibilityDescription": "Controls when tags are shown in the UI or become active during generation.",
-  "diyGuide_visibilityExample": "Only show the \"magic wand\" option group when the \"magical girl\" category is selected",
-  "diyGuide_timeTitle": "Time Condition",
-  "diyGuide_timeDescription": "Triggers specific tags based on real time or configured simulated time.",
-  "diyGuide_timeExample": "• 06:00-18:00 -> add \"daylight\"\n• 18:00-06:00 -> add \"night\"",
-  "diyGuide_postProcessingTitle": "Post-processing Rules",
-  "diyGuide_postProcessingDescription": "Runs text replacement or cleanup at the final stage of prompt generation.",
-  "diyGuide_postProcessingExample": "Replace every \"blue eyes\" with \"azure eyes\" for a more distinctive description",
-  "diyGuide_emphasisTitle": "Emphasis Probability",
-  "diyGuide_emphasisDescription": "Randomly adds weight syntax to tags to increase output variety.",
-  "diyGuide_emphasisExample": "Set a 30% probability: about 1/3 of outputs use a weighted tag and 2/3 output the plain tag",
-
-  "naiRules_title": "NAI Random Rules",
-  "naiRules_characterCountProbability": "Character Count Probability",
-  "naiRules_solo": "1 person (Solo)",
-  "naiRules_duo": "2 people (Duo)",
-  "naiRules_trio": "3 people (Trio)",
-  "naiRules_group": "4 people (Group)",
-  "naiRules_genderRules": "Gender Rules",
-  "naiRules_female": "Female",
-  "naiRules_male": "Male",
-  "naiRules_mixed": "Mixed / Other",
-  "naiRules_categoryProbability": "Category Probability",
-  "naiRules_dynamicTagWeightTitle": "Dynamic Tag Weight Adjustment",
-  "naiRules_dynamicTagWeightSubtitle": "Randomly combines multiple dimensions such as action, clothing, expression, and background, then adjusts category weights based on the image theme.",
-  "naiRules_specialMechanisms": "Special Mechanisms",
-  "naiRules_tagStrengthening": "Tag Strengthening",
-  "naiRules_seasonalLibraryTitle": "Seasonal Library",
-  "naiRules_seasonalLibrarySubtitle": "Automatically matches seasonal features, including seasonal clothing, weather, lighting, and atmosphere.",
-  "naiRules_v4CharacterPositioning": "V4 Multi-character Positioning",
-  "naiRules_smartPositionTitle": "Smart Position Assignment",
-  "naiRules_smartPositionSubtitle": "With V4 models, character positioning syntax is used to precisely control multi-character placement.",
 
   "comfyImport_detectedTitle": "Detected ComfyUI multi-character prompt",
   "comfyImport_characterList": "Character List ({count})",
@@ -5811,6 +5968,29 @@
   "updateErrorServiceUnavailable": "The update server is temporarily unavailable. Please try again later.",
   "updateErrorInvalidMetadata": "Update information could not be verified. Try again later or download from the Release page.",
   "updateErrorUnknown": "Unable to check for updates right now. Please try again later.",
+  "updateInstallErrorPackageNotFound": "No update package that can be installed automatically was found. Please download it manually from the Release page.",
+  "updateInstallErrorIncompleteMetadata": "The update package is missing verification information and cannot be installed safely. Please download it manually from the Release page.",
+  "updateInstallErrorDiskFull": "Not enough disk space to save the update package. Free up some space and try again.",
+  "updateInstallErrorFileSystem": "Failed to write the update package. Check your disk and try again.",
+  "updateInstallErrorVerificationFailed": "The update package failed verification. Please download it again.",
+  "updateInstallErrorResumeRejected": "The server rejected the request to resume the download. Please try again later.",
+  "updateInstallErrorEmptyResponse": "The update server returned an empty response. Please try again later.",
+  "updateInstallErrorDownloadFailed": "Failed to download the update package. Please try again later.",
+  "updateInstallErrorPackageMissing": "The update package has been cleaned up. Please download it again.",
+  "updateInstallErrorPackageCorrupted": "The update package is damaged. Please download it again.",
+  "updateInstallErrorInvalidAndroidPackage": "The Android update package has an invalid format. Please download it manually from the Release page.",
+  "updateInstallErrorAndroidInstaller": "Could not open Android's system installer. Please try again.",
+  "updateInstallErrorUpdaterLaunchFailed": "Could not launch the updater. The current version is unchanged; try again or download the new version manually.",
+  "updateInstallErrorUpdaterNotStarted": "The updater did not start. The current version is unchanged; please download the new version manually to update.",
+  "updateInstallErrorInstallFailed": "The previous update was not installed. You can try again or download and install the new version manually.",
+  "updateInstallErrorInterrupted": "The previous update did not finish installing. You can try again or download and install the new version manually.",
+  "updateInstallErrorUnknown": "The update could not be completed. Please try again later.",
+  "updateInstallLogPath": "Log: {path}",
+  "@updateInstallLogPath": {
+    "placeholders": {
+      "path": {}
+    }
+  },
   "currentVersion": "Current Version",
   "latestVersion": "Latest Version",
   "releaseNotes": "Release Notes",
@@ -6093,14 +6273,17 @@
     }
   },
 
-  "diy_editDependencyTitle": "Edit Dependency",
-  "diy_dependencyTitle": "Dependency Settings",
   "diy_dependencySubtitle": "Configure dependencies between tag selections",
   "diy_dependencyType": "Dependency Type",
   "diy_sourceCategory": "Source Category",
   "diy_selectSourceCategory": "Select a source category",
-  "diy_sourceCategoryId": "Source Category ID",
-  "diy_enterCategoryId": "Enter a category ID",
+  "diy_sourceCharacterCount": "Character count",
+  "diy_categoryUnavailable": "Unavailable: {reference}",
+  "@diy_categoryUnavailable": {
+    "placeholders": {
+      "reference": {"type": "String"}
+    }
+  },
   "diy_mappingRules": "Mapping Rules",
   "diy_noMappingRules": "No mapping rules",
   "diy_deleteRule": "Delete rule",
@@ -6121,8 +6304,13 @@
   "diy_dependencyExistsDescription": "Apply only when the source category has at least one selected tag",
   "diy_dependencyValueDescription": "Depend on a specific selected tag value in the source category",
   "diy_dependencyExcludesDescription": "Do not apply when the source category has a selected tag",
+  "diy_dependencyCountCharacterCountDescription": "Use the number of characters in this generation to determine the result count",
+  "diy_dependencyExistsCharacterCountDescription": "Apply only when the image has characters (character count above 0)",
+  "diy_dependencyValueCharacterCountDescription": "Depend on the character count in this generation, such as 1, 2, or 3",
+  "diy_dependencyExcludesCharacterCountDescription": "Apply only when the image has no characters (character count is 0)",
+  "diy_dependencyOverridesSelectionCount": "This group does not use Multiple Count mode. The count from this dependency overrides the selection mode: that many items are drawn by weight without repeats, or all of them if there are fewer. Nothing is drawn when no mapping matches and no default is set.",
+  "diy_dependencyOverridesSequentialCount": "This group uses Sequential mode. The count from this dependency overrides the selection mode: that many items are taken in rotation order, or all of them if there are fewer. Nothing is drawn when no mapping matches and no default is set.",
 
-  "diy_editConditionalTitle": "Edit Conditional Branches",
   "diy_conditionalDefaultName": "Conditional Branches",
   "diy_branchDefaultName": "Branch {index}",
   "@diy_branchDefaultName": {
@@ -6130,7 +6318,6 @@
       "index": {"type": "int"}
     }
   },
-  "diy_conditionalTitle": "Conditional Branches",
   "diy_conditionalSubtitle": "Choose a branch by probability",
   "diy_branchCount": "{count} branches",
   "@diy_branchCount": {
@@ -6157,6 +6344,42 @@
   "diy_branchName": "Branch Name",
   "diy_probability": "Probability",
   "diy_enableBranch": "Enable This Branch",
+  "diy_branchTargets": "Output tag groups",
+  "diy_branchTargetsHint": "Selected groups are output only when this branch is chosen, drawn with this group's selection mode. With none selected, this group's own tags are output.",
+  "diy_branchTargetsEmpty": "No other tag groups in this category",
+  "diy_branchTargetChild": "Child: {name}",
+  "@diy_branchTargetChild": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "diy_branchTargetCycle": "Would create a loop",
+  "diy_branchTargetCycleHint": "Greyed-out groups already output this group directly or indirectly; selecting them would create a loop",
+  "diy_branchTargetCount": "Outputs {count} groups",
+  "@diy_branchTargetCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "diy_branchConditions": "Conditions",
+  "diy_branchConditionsHint": "Only categories and branches generated before this group can be referenced. Values are compared as tags, ignoring case, underscores, and weight syntax. A branch without conditions is always eligible.",
+  "diy_addCondition": "Add condition",
+  "diy_deleteCondition": "Delete condition",
+  "diy_conditionSource": "Variable",
+  "diy_conditionValueRequired": "Enter a value",
+  "diy_conditionLogicAll": "Match all",
+  "diy_conditionLogicAny": "Match any",
+  "diy_conditionSourceGender": "Character gender",
+  "diy_conditionSourceBranch": "Branch of {name}",
+  "@diy_conditionSourceBranch": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "diy_conditionValueHintCategory": "e.g. blue eyes",
+  "diy_conditionValueHintGender": "e.g. girl, boy",
+  "diy_conditionValueHintCount": "e.g. 1, 2, 3",
+  "diy_conditionValueHintBranch": "Enter a branch name",
 
   "diy_ruleDefaultName": "Rule {index}",
   "@diy_ruleDefaultName": {
@@ -6174,7 +6397,6 @@
   "diy_editRule": "Edit Rule",
   "diy_ruleName": "Rule Name",
   "diy_enableRule": "Enable This Rule",
-  "diy_postProcessTitle": "Post-processing Rules",
   "diy_postProcessSubtitle": "Automatically resolve tag conflicts",
   "diy_sleepingRule": "Sleeping Rule",
   "diy_sleepingRuleDescription": "Remove eye-color descriptions when the character is sleeping",
@@ -6187,7 +6409,6 @@
   "diy_triggerTags": "Trigger Tags",
   "diy_commaSeparatedTagsHint": "Comma-separated tag list",
   "diy_targetCategories": "Target Categories",
-  "diy_commaSeparatedCategoryIdsHint": "Comma-separated category ID list",
   "diy_targetTags": "Target Tags",
   "diy_actionRemoveTags": "Remove Tags",
   "diy_actionReplaceTags": "Replace Tags",
@@ -6202,26 +6423,6 @@
     }
   },
 
-  "diy_emphasisTitle": "Global Emphasis",
-  "diy_emphasisSubtitle": "Adjust tag emphasis effects",
-  "diy_emphasisProbability": "Emphasis Probability",
-  "diy_emphasisProbabilityHint": "Each selected tag has a {percent}% chance of receiving emphasis brackets",
-  "@diy_emphasisProbabilityHint": {
-    "placeholders": {
-      "percent": {"type": "String"}
-    }
-  },
-  "diy_bracketCount": "Bracket Layers",
-  "diy_bracketLayers": "{count} layers",
-  "@diy_bracketLayers": {
-    "placeholders": {
-      "count": {"type": "int"}
-    }
-  },
-  "diy_effectPreview": "Effect Preview",
-  "diy_exampleTag": "example tag",
-  "diy_emphasisExplanation": "Emphasis brackets increase tag weight; more layers apply a higher weight",
-
   "diy_presetExportFailed": "Failed to export preset: {error}",
   "@diy_presetExportFailed": {
     "placeholders": {
@@ -6235,6 +6436,12 @@
       "error": {"type": "String"}
     }
   },
+  "diy_presetVersionTooNew": "This preset was exported by a newer app version (data version {version}). Update the app, then import it again",
+  "@diy_presetVersionTooNew": {
+    "placeholders": {
+      "version": {"type": "int"}
+    }
+  },
   "diy_presetExportTitle": "Export Preset",
   "diy_presetImportTitle": "Import Preset",
   "diy_unknown": "Unknown",
@@ -6246,12 +6453,12 @@
   "diy_categoryCount": "Categories",
   "diy_totalTagCount": "Total Tags",
 
-  "diy_visibilityTitle": "Visibility Rules",
   "diy_visibilitySubtitle": "Control category visibility with conditions",
   "diy_noVisibilityRules": "No visibility rules",
   "diy_noVisibilityRulesHint": "Add rules to control category visibility from the current composition",
   "diy_notSet": "Not set",
   "diy_targetCategory": "Target Category",
+  "diy_targetCurrentGroup": "This tag group",
   "diy_conditionType": "Condition Type",
   "diy_conditionValue": "Condition Value",
   "diy_conditionValueHint": "Tag name or value",
@@ -6263,9 +6470,7 @@
   "diy_conditionValueInList": "Value Is in List",
   "diy_conditionValueNotInList": "Value Is Not in List",
 
-  "diy_editTimeConditionTitle": "Edit Time Condition",
   "diy_timeDefaultName": "Time Condition",
-  "diy_timeTitle": "Time Condition",
   "diy_timeSubtitle": "Activate within a specific date range",
   "diy_enableTimeCondition": "Enable Time Condition",
   "diy_enableTimeConditionHint": "Apply only within the configured date range",
@@ -6286,6 +6491,9 @@
   "diy_conditionNameHint": "Enter a condition name",
   "diy_repeatYearly": "Repeat Yearly",
   "diy_repeatYearlyHint": "Activate automatically during the same date range every year",
+  "diy_repeatOnceHint": "Activate only during the date range of the selected year",
+  "diy_year": "Year",
+  "diy_yearUnsetHint": "No year selected yet, so it currently activates every year",
   "diy_currentlyActive": "Currently Active",
   "diy_inactive": "Inactive",
   "diy_daysRemaining": "{count} days remaining",
@@ -6451,6 +6659,8 @@
   "editor_toolGroupInpaint": "Inpaint",
   "editor_toolGroupEdit": "Edit",
   "editor_toolGroupCommon": "General",
+  "editor_toolbarFlyoutExpand": "Show related tools",
+  "editor_toolbarFlyoutHint": "Hover, right-click or long-press for related tools",
   "editor_toolMaskBrush": "Mask Brush",
   "editor_toolMaskEraser": "Mask Eraser",
   "editor_toolMaskColorFill": "Fill Mask by Color",
@@ -6462,6 +6672,30 @@
   "editor_moveNudgeHint": "Arrow keys move 1 pixel; hold Shift to move 10 pixels.",
   "editor_shortcutNudge": "Move 1 pixel",
   "editor_shortcutNudgeFar": "Move 10 pixels",
+  "editor_transformSection": "Transform",
+  "editor_transformWidth": "Width",
+  "editor_transformHeight": "Height",
+  "editor_transformAngle": "Angle",
+  "editor_transformCenterX": "Center X",
+  "editor_transformCenterY": "Center Y",
+  "editor_transformKeepAspect": "Lock Aspect Ratio",
+  "editor_transformFlipHorizontal": "Flip Horizontal",
+  "editor_transformFlipVertical": "Flip Vertical",
+  "editor_transformApply": "Apply Transform",
+  "editor_transformCancel": "Cancel Transform",
+  "editor_transformSizeReadout": "{width} × {height} px",
+  "@editor_transformSizeReadout": {
+    "placeholders": {
+      "width": {"type": "int"},
+      "height": {"type": "int"}
+    }
+  },
+  "editor_transformHandlesHint": "Drag a corner or edge to scale; drag the dot above the box to rotate.",
+  "editor_transformKeysHint": "Shift snaps to 15° or toggles the aspect lock; Alt scales from the center. Ctrl+T starts a transform, Enter applies it and Esc cancels it.",
+  "editor_transformTouchHint": "While transforming, use two fingers to scale, rotate and move; tap Apply Transform when done.",
+  "editor_shortcutFreeTransform": "Free transform",
+  "editor_shortcutApplyTransform": "Apply transform",
+  "layer_importImage": "Import Image",
   "selection_clearPixels": "Delete Selected Pixels",
   "selection_cutLayerName": "{name} Cut",
   "@selection_cutLayerName": {
@@ -6575,7 +6809,7 @@
   "autocomplete_autoComma": "Add a comma after insertion",
   "autocomplete_openOnTagClick": "Open autocomplete when clicking tags",
   "autocomplete_openOnTagClickSubtitle": "When enabled, clicking an existing tag opens normal autocomplete; Ctrl/Command-click still shows related tags",
-  "autocomplete_replaceUnderscores": "Replace underscores with spaces on insertion",
+  "autocomplete_replaceUnderscores": "Replace underscores with spaces on insertion and auto format",
   "autocomplete_dataSourcesTitle": "Data Sources & Cache",
   "autocomplete_relatedTagsTitle": "Co-occurrence and related tags",
   "autocomplete_relatedTagsSubtitle": "Suggest after accepting a tag; also use Ctrl+Shift+Space or Ctrl+click on a tag",
@@ -6618,6 +6852,7 @@
   "autocomplete_clearAiCache": "Clear AI translation cache",
   "autocomplete_cacheCleared": "Cleared {count} cached entries",
   "@autocomplete_cacheCleared": {"placeholders": {"count": {"type": "int"}}},
+  "autocomplete_cacheClearFailed": "The cache could not be cleared. Try again later.",
   "autocomplete_baseCatalog": "Base Danbooru catalog",
   "autocomplete_catalogStatus": "{count} tags · data version {version}",
   "@autocomplete_catalogStatus": {"placeholders": {"count": {"type": "String"}, "version": {"type": "String"}}},
@@ -6735,6 +6970,8 @@
   "@settings_localOnnxManagedFiles": {"placeholders":{"count":{"type":"int"}}},
   "settings_clearLocalOnnxModelsTitle": "Clear local ONNX models?",
   "settings_clearLocalOnnxModelsContent": "This removes the ONNX models and label files imported on this device.",
+  "settings_clearLocalOnnxModelsFailed": "Failed to clear local ONNX models: {error}",
+  "@settings_clearLocalOnnxModelsFailed": {"placeholders":{"error":{}}},
   "updateAndroidDownloadedHint": "v{version} has been downloaded and verified. Open Android's system installer to continue the update.",
   "@updateAndroidDownloadedHint": {"placeholders":{"version":{}}},
   "updateAndroidInstallingHint": "Opening Android's system installer. Follow the system prompt to confirm the update.",
@@ -6978,6 +7215,17 @@
   "agentSettings_permissionAskDescription": "Default. Ask before writing files, generating images, or other sensitive actions.",
   "agentSettings_permissionFull": "Full access",
   "agentSettings_permissionFullDescription": "Allow direct tool use and files outside the workspace; deleting saved data or spending Anlas still asks first. Use only for trusted tasks.",
+  "agentSettings_permissionAutopilot": "Autopilot",
+  "agentSettings_permissionAutopilotDescription": "Everything in Full access, plus generations and other Anlas spending run directly. Only a single request reaching the Protection Mode high-cost threshold, or deleting saved data, still asks first. For unattended batch work.",
+  "agentSettings_autopilotConfirmTitle": "Turn on Autopilot?",
+  "agentSettings_autopilotConfirmThreshold": "Generations, inpainting, queue runs and other Anlas spending will run without asking each time. A single request estimated at {threshold} Anlas or more (the Protection Mode high-cost threshold) still asks first, and so does deleting saved data.",
+  "@agentSettings_autopilotConfirmThreshold": {
+    "placeholders": {
+      "threshold": {}
+    }
+  },
+  "agentSettings_autopilotConfirmUnlimited": "Generations, inpainting, queue runs and other Anlas spending will run without asking each time. The Protection Mode high-cost warning is off, so any amount is spent directly; deleting saved data still asks first.",
+  "agentSettings_autopilotConfirmAction": "Turn on",
   "agentSettings_webPreference": "Web preference",
   "agentSettings_webEnabled": "Allow the Agent to use Web tools",
   "agentSettings_webDescription": "When enabled, the model can search and read public pages. Turning it off removes Web tools at runtime.",
@@ -7127,7 +7375,6 @@
   "watermark_undo": "Undo",
   "watermark_reset": "Reset",
   "watermark_noLayer": "Enable text or logo before saving.",
-  "watermark_cancelled": "Watermark rendering cancelled",
   "watermark_failed": "Could not create watermark copy: {error}",
   "@watermark_failed": {"placeholders":{"error":{}}},
   "watermark_failedGeneric": "Could not create the watermarked copy. Check the image and try again.",
@@ -7141,6 +7388,19 @@
   "watermark_moveUp": "Move layer up",
   "watermark_moveDown": "Move layer down",
   "watermark_sourceLoadFailed": "This image could not be opened. Check that it is a valid, static PNG, JPEG, WebP, or BMP image, then try again.",
+  "watermark_autoPlacement": "Auto placement",
+  "watermark_autoPlacementHint": "The anchor you set is preferred; when another corner is clearly cleaner, the whole watermark is mirrored there.",
+  "watermark_autoPlacementKept": "Auto placement: kept at the preferred position",
+  "watermark_autoPlacementMirroredHorizontal": "Auto placement: mirrored left to right",
+  "watermark_autoPlacementMirroredVertical": "Auto placement: mirrored top to bottom",
+  "watermark_autoPlacementMirroredBoth": "Auto placement: moved to the opposite corner",
+  "watermark_autoAnalyzing": "Analyzing image…",
+  "watermark_autoAnalysisFailed": "The image could not be analyzed, so the preview shows no automatic adjustments. Saving analyzes it again.",
+  "watermark_autoTone": "Auto grayscale",
+  "watermark_autoToneTextHint": "Picks a gray from the background under the text; the outline and shadow take the opposite side.",
+  "watermark_autoToneLogoHint": "Converts the logo to a gray matched to the background beneath it, keeping the logo’s own shading.",
+  "watermark_toneContrast": "Tone difference",
+  "watermark_colorFromAutoTone": "Color is set by auto grayscale",
   "promptAssistant_responseTimeoutTitle": "Response wait timeout",
   "promptAssistant_responseTimeoutDescription": "Shared by reverse prompting, optimization, translation, character replacement, and custom rewriting. Defaults to 5 minutes; increase it for slower models. You can still cancel at any time. Connection timeouts and agent chat are unchanged.",
   "tagMode_label": "Tag mode",
@@ -7226,7 +7486,6 @@
   "mosaic_saved": "Redacted copy saved",
   "mosaic_open": "Open",
   "mosaic_share": "Share",
-  "mosaic_cancelled": "Redaction rendering was cancelled.",
   "mosaic_failedGeneric": "The redacted copy could not be created.",
   "mosaic_galleryRefreshFailed": "The file was saved, but the local gallery could not be refreshed.",
   "mosaic_systemGalleryExportFailed": "The app copy was saved, but system gallery export failed.",
@@ -7241,6 +7500,12 @@
   "promptAssistant_concurrencyAutoDescription": "Starts with 5 concurrent requests and adapts to responses. All prompt assistant tasks using this provider share the limit.",
   "promptAssistant_thinkingLevel": "Thinking level",
   "promptAssistant_thinkingDefault": "Model default",
+  "promptAssistant_configureReasoning": "Configure reasoning",
+  "promptAssistant_reasoningFormat": "Reasoning format",
+  "promptAssistant_reasoningLevelFormat": "Level",
+  "promptAssistant_reasoningBudgetFormat": "Token budget",
+  "promptAssistant_reasoningAdaptiveFormat": "Adaptive",
+  "promptAssistant_reasoningRejectedHint": "Switch back to Model default and retry.",
   "promptAssistant_thinkingUnavailable": "No adjustable thinking levels identified. Uses the model default.",
   "promptAssistant_thinkingReset": "The saved level is unavailable for this model. Uses the model default.",
   "promptAssistant_thinkingEnabled": "On",
@@ -7385,5 +7650,15 @@
         "format": "yMMMd"
       }
     }
-  }
+  },
+  "nav_switchToLightMode": "Switch to light",
+  "nav_switchToDarkMode": "Switch to dark",
+  "settings_themeMode": "Theme Mode",
+  "settings_themeModeLight": "Light",
+  "settings_themeModeDark": "Dark",
+  "settings_themeModeSystem": "System",
+  "settings_lightTheme": "Light Theme",
+  "settings_darkTheme": "Dark Theme",
+  "settings_selectLightTheme": "Select Light Theme",
+  "settings_selectDarkTheme": "Select Dark Theme"
 }

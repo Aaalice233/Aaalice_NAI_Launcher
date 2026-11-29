@@ -284,5 +284,6 @@ mask_upload_*.md
 !macos/Flutter/
 !macos/Flutter/*.xcconfig
 flutter_windows.zip
-/dist/
+dist/*.zip
+dist/*.exe
 .kimi/

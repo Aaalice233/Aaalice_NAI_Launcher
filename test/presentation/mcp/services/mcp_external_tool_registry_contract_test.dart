@@ -30,8 +30,7 @@ void main() {
       overrides: [
         localStorageServiceProvider.overrideWithValue(_MemoryLocalStorage()),
         agentSettingsProvider.overrideWith(
-          (ref) => AgentSettingsNotifier(
-            ref,
+          () => AgentSettingsNotifier(
             supportDirectory: root,
             workspaceDirectory: root,
             environment: const {},
@@ -77,6 +76,23 @@ void main() {
         returnsNormally,
         reason: tool.name,
       );
+    }
+  });
+
+  test('external precise reference library schemas include outfit', () {
+    final tools = factory.build(AgentPermissionMode.fullAccess).tools;
+    for (final name in [
+      'list_precise_reference_library',
+      'create_precise_reference_entry',
+      'update_precise_reference_entry',
+    ]) {
+      final tool = tools.singleWhere((tool) => tool.name == name);
+      expect(tool.parameters['properties']['type']['enum'], [
+        'character',
+        'style',
+        'characterAndStyle',
+        'costume',
+      ]);
     }
   });
 
@@ -136,6 +152,16 @@ void main() {
         expect(names, isNot(contains(excluded)), reason: '$mode/$excluded');
       }
     }
+  });
+
+  test('autopilot exposes exactly the full access tool surface', () {
+    List<String> names(AgentPermissionMode mode) =>
+        factory.build(mode).tools.map((tool) => tool.name).toList();
+
+    expect(
+      names(AgentPermissionMode.autopilot),
+      names(AgentPermissionMode.fullAccess),
+    );
   });
 
   test('repeated builds keep tool order stable', () {

@@ -19,6 +19,7 @@ Future<String?> showProviderEditor(
       await AdaptivePresenter.showForm<PromptAssistantProviderFormResult>(
         context: context,
         dialogWidth: 520,
+        headerScrollsWithContent: true,
         title: provider == null
             ? context.l10n.promptAssistant_addProvider
             : context.l10n.promptAssistant_editProviderTitle,
@@ -38,21 +39,28 @@ Future<String?> showProviderEditor(
         state,
         _providerIdFromName(name, fallback: result.preset.defaultId),
       );
-  final next = ProviderConfig(
-    id: id,
+  final current =
+      state.providers.where((item) => item.id == id).firstOrNull ??
+      result.preset.createConfig(id: id);
+  final next = current.copyWith(
     name: name,
     type: result.preset.legacyType,
     protocol: result.preset.defaultProtocol,
     preset: result.preset,
     baseUrl: result.baseUrl,
-    enabled: provider?.enabled ?? true,
     allowImageInput: result.allowImageInput,
     concurrency: result.concurrency,
+    vertex: result.vertex,
   );
 
+  if (current.isVertex != next.isVertex) {
+    await notifier.setProviderApiKey(id, '');
+  }
   await notifier.upsertProvider(next);
   if (result.apiKey.trim().isNotEmpty) {
-    await notifier.setProviderApiKey(id, result.apiKey);
+    await (next.isVertex
+        ? notifier.setVertexCredential(id, result.apiKey)
+        : notifier.setProviderApiKey(id, result.apiKey));
   }
   if (provider == null) {
     await notifier.addProviderModels(

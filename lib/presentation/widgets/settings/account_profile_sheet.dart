@@ -12,6 +12,7 @@ import '../../../data/services/auth_provider.dart';
 import '../../../data/services/saved_account_removal_service.dart';
 import '../auth/account_avatar.dart';
 import '../auth/saved_account_removal_flow.dart';
+import '../auth/saved_account_token_reader.dart';
 import '../common/app_toast.dart';
 import '../common/themed_divider.dart';
 import 'nickname_edit_dialog.dart';
@@ -20,13 +21,11 @@ import 'nickname_edit_dialog.dart';
 class AccountProfileBottomSheet extends ConsumerStatefulWidget {
   /// 当前账号
   final SavedAccount account;
-  final bool presentationManaged;
   final ScrollController? scrollController;
 
   const AccountProfileBottomSheet({
     super.key,
     required this.account,
-    this.presentationManaged = false,
     this.scrollController,
   });
 
@@ -38,6 +37,7 @@ class AccountProfileBottomSheet extends ConsumerStatefulWidget {
     return AdaptivePresenter.showForm<void>(
       context: context,
       dialogWidth: 520,
+      headerScrollsWithContent: true,
       titleBuilder: (panelContext) => Row(
         children: [
           const Icon(Icons.manage_accounts_outlined, size: 21),
@@ -56,7 +56,6 @@ class AccountProfileBottomSheet extends ConsumerStatefulWidget {
       ),
       builder: (panelContext, scrollController) => AccountProfileBottomSheet(
         account: account,
-        presentationManaged: true,
         scrollController: scrollController,
       ),
     );
@@ -69,9 +68,6 @@ class AccountProfileBottomSheet extends ConsumerStatefulWidget {
 
 class _AccountProfileBottomSheetState
     extends ConsumerState<AccountProfileBottomSheet> {
-  /// 头像服务
-  final _avatarService = AvatarService();
-
   /// 操作锁定（防止竞态条件）
   bool _isOperationInProgress = false;
 
@@ -94,20 +90,22 @@ class _AccountProfileBottomSheetState
     // 防止重复点击
     if (_isOperationInProgress) return;
     _setOperationInProgress(true);
+    final avatarService = ref.read(avatarServiceProvider);
+    final accountNotifier = ref.read(accountManagerNotifierProvider.notifier);
+    final account = currentAccount;
 
     try {
-      final result = await _avatarService.pickAndSaveAvatar(currentAccount);
+      final result = await avatarService.pickAndSaveAvatar(account);
 
       if (result.isSuccess && result.path != null) {
-        final updatedAccount = currentAccount.copyWith(avatarPath: result.path);
-        await ref
-            .read(accountManagerNotifierProvider.notifier)
-            .updateAccount(updatedAccount);
+        final updatedAccount = (mounted ? currentAccount : account).copyWith(
+          avatarPath: result.path,
+        );
+        await accountNotifier.updateAccount(updatedAccount);
 
         // 刷新 UI
-        setState(() {});
-
         if (mounted) {
+          setState(() {});
           AppToast.success(context, context.l10n.settings_avatarUpdated);
         }
       } else if (result.isFailure && mounted) {
@@ -132,19 +130,21 @@ class _AccountProfileBottomSheetState
     // 防止重复点击
     if (_isOperationInProgress) return;
     _setOperationInProgress(true);
+    final avatarService = ref.read(avatarServiceProvider);
+    final accountNotifier = ref.read(accountManagerNotifierProvider.notifier);
+    final account = currentAccount;
 
     try {
-      await _avatarService.removeAvatar(currentAccount);
+      await avatarService.removeAvatar(account);
 
-      final updatedAccount = currentAccount.copyWith(avatarPath: null);
-      await ref
-          .read(accountManagerNotifierProvider.notifier)
-          .updateAccount(updatedAccount);
+      final updatedAccount = (mounted ? currentAccount : account).copyWith(
+        avatarPath: null,
+      );
+      await accountNotifier.updateAccount(updatedAccount);
 
       // 刷新 UI
-      setState(() {});
-
       if (mounted) {
+        setState(() {});
         AppToast.success(context, context.l10n.settings_avatarRemoved);
       }
     } catch (e) {
@@ -217,29 +217,23 @@ class _AccountProfileBottomSheetState
 
   /// 切换到指定账号
   Future<void> _switchToAccount(SavedAccount account) async {
-    // 关闭底部面板
+    // 面板关闭后会卸载，读取 Token 可能因存储重试持续数秒，await 之后不能再碰 ref
+    final authNotifier = ref.read(authNotifierProvider.notifier);
     Navigator.of(context).pop();
 
-    // 切换账号
-    final token = await ref
-        .read(accountManagerNotifierProvider.notifier)
-        .getAccountToken(account.id);
+    final token = await readSavedAccountTokenForSwitch(
+      context: context,
+      ref: ref,
+      account: account,
+    );
+    if (token == null) return;
 
-    if (token == null) {
-      if (mounted) {
-        AppToast.error(context, context.l10n.auth_tokenNotFound);
-      }
-      return;
-    }
-
-    final success = await ref
-        .read(authNotifierProvider.notifier)
-        .switchAccount(
-          account.id,
-          token,
-          displayName: account.displayName,
-          accountType: account.accountType,
-        );
+    final success = await authNotifier.switchAccount(
+      account.id,
+      token,
+      displayName: account.displayName,
+      accountType: account.accountType,
+    );
 
     if (!success && mounted) {
       AppToast.error(context, context.l10n.auth_loginFailed);
@@ -282,7 +276,6 @@ class _AccountProfileBottomSheetState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     // 使用 ref.watch 实现响应式更新
     final accounts = ref.watch(accountManagerNotifierProvider).accounts;
     final authState = ref.watch(authNotifierProvider);
@@ -295,24 +288,11 @@ class _AccountProfileBottomSheetState
     final isDefaultAccount = defaultAccount?.id == currentAccount.id;
     final hasMultipleAccounts = accounts.length > 1;
 
-    final content = ContentSizedAdaptiveForm(
+    return ContentSizedAdaptiveForm(
       scrollController: widget.scrollController,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       footer: isCurrentAccount ? _buildLogoutFooter(context) : null,
       content: [
-        if (!widget.presentationManaged)
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.symmetric(vertical: 12),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.outlineVariant,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-
         const SizedBox(height: 16),
         // 大头像
         _buildAvatarSection(context),
@@ -347,14 +327,6 @@ class _AccountProfileBottomSheetState
           const SizedBox(height: 16),
         ],
       ],
-    );
-    if (widget.presentationManaged) return content;
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      child: content,
     );
   }
 

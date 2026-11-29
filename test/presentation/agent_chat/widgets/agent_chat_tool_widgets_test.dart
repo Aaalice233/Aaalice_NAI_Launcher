@@ -25,6 +25,7 @@ import 'package:nai_launcher/presentation/widgets/common/image_detail/image_deta
 import 'package:nai_launcher/presentation/widgets/online_gallery/gallery_detail_dialog.dart';
 
 import '../../../helpers/ink_expectations.dart';
+import '../../../helpers/real_async_pump.dart';
 
 void main() {
   Future<void> pumpResult(WidgetTester tester, ToolResultMessage result) async {
@@ -246,6 +247,46 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  testWidgets('inline image previews keep the source aspect ratio', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(
+      () => PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages(),
+    );
+    final result = ToolResultMessage(
+      toolCallId: 'preview-wide',
+      toolName: 'preview_generated_image',
+      content: [
+        ToolResultImageContent(
+          ImageContent(
+            source: ImageSource.base64(
+              mimeType: 'image/png',
+              base64Data: base64Encode(
+                image_lib.encodePng(image_lib.Image(width: 640, height: 320)),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    await pumpResult(tester, result);
+    await tester.tap(
+      find.byKey(const ValueKey('agent-tool-result-preview-wide')),
+    );
+    await tester.pump();
+    await pumpUntilRealAsync(
+      tester,
+      () => tester.widget<RawImage>(find.byType(RawImage)).image != null,
+    );
+
+    expect(tester.getSize(find.byType(RawImage)), const Size(320, 160));
+  });
+
   testWidgets('read image results never create transcript previews', (
     tester,
   ) async {
@@ -341,14 +382,22 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    final viewer = tester.widget<ImageDetailViewer>(
-      find.byType(ImageDetailViewer),
-    );
+    final detail = find.byType(ImageDetailViewer);
+    final viewer = tester.widget<ImageDetailViewer>(detail);
     expect(viewer.images, hasLength(1));
     expect(
       (viewer.images.single as FileImageDetailData).filePath,
       imageFile.path,
     );
+    expect(viewer.callbacks?.onDelete, isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(ModalRoute.of(tester.element(detail))!.isCurrent, isTrue);
+    expect(
+      find.widgetWithIcon(ImageDetailViewer, Icons.delete_outline),
+      findsNothing,
+    );
+    expect(imageFile.existsSync(), isTrue);
   });
 
   testWidgets('renders persisted generation files without a display tool', (
@@ -447,6 +496,7 @@ void main() {
       find.byType(ImageDetailViewer),
     );
     final detail = viewer.images.single as GeneratedImageDetailData;
+    expect(viewer.callbacks?.onDelete, isNull);
     expect(detail.imageBytes, originalBytes);
     final decoded = image_lib.decodeImage(detail.imageBytes);
     expect(decoded?.width, 4);

@@ -6,6 +6,7 @@ import '../../../../core/constants/api_constants.dart';
 import '../../../../core/utils/localization_extension.dart';
 import '../../../../data/models/image/image_params.dart';
 import '../../../providers/image_generation_provider.dart';
+import '../../../providers/generation/generation_request_resolution.dart';
 import '../../../widgets/common/app_toast.dart';
 import '../../../widgets/common/themed_dropdown.dart';
 import '../../../widgets/common/model_family_icon.dart';
@@ -127,6 +128,7 @@ class SizeSection extends ConsumerWidget {
         SizeSelector(
           width: size.width,
           height: size.height,
+          requestGeometry: ref.watch(generationPageRequestGeometryProvider),
           onChanged: (width, height) {
             ref
                 .read(generationParamsNotifierProvider.notifier)
@@ -164,12 +166,7 @@ class SamplerSection extends ConsumerWidget {
         ),
       ),
     );
-    // V4 起官网不提供 DDIM；存量选择显示为实际会发送的 Euler Ancestral。
-    final isDdim =
-        data.sampler == Samplers.ddim || data.sampler == Samplers.ddimV3;
-    final displaySampler = data.isV4Model && isDdim
-        ? Samplers.kEulerAncestral
-        : data.sampler;
+    // V4 起官网不提供 DDIM，存量选择由 effectiveSampler 显示为实际会发送的采样器
     final availableSamplers = data.isV4Model
         ? Samplers.allSamplers
               .where(
@@ -184,7 +181,7 @@ class SamplerSection extends ConsumerWidget {
         ParamSectionTitle(context.l10n.generation_sampler),
         const SizedBox(height: 8),
         ThemedDropdown<String>(
-          value: displaySampler,
+          value: data.sampler,
           items: availableSamplers.map((sampler) {
             return DropdownMenuItem(
               value: sampler,
@@ -577,6 +574,7 @@ class _SeedSectionState extends ConsumerState<SeedSection> {
 ///
 /// 经典布局包在「高级选项」ExpansionTile 里；
 /// 官网式布局在参数抽屉内平铺展示。
+/// 两处都按 [ImageParamsExtension.hasAdvancedSamplingOptions] 决定是否渲染。
 class AdvancedSamplingOptions extends ConsumerWidget {
   const AdvancedSamplingOptions({super.key});
 
@@ -588,9 +586,8 @@ class AdvancedSamplingOptions extends ConsumerWidget {
     final data = ref.watch(
       generationParamsNotifierProvider.select(
         (params) => (
-          isV3Model: params.isV3Model,
-          isV4Model: params.isV4Model,
-          sampler: params.sampler,
+          showsSmeaOptions: params.showsSmeaOptions,
+          showsCfgRescaleOption: params.showsCfgRescaleOption,
           smeaAuto: params.smeaAuto,
           smea: params.smea,
           smeaDyn: params.smeaDyn,
@@ -599,12 +596,14 @@ class AdvancedSamplingOptions extends ConsumerWidget {
         ),
       ),
     );
+    if (!data.showsSmeaOptions && !data.showsCfgRescaleOption) {
+      return const SizedBox.shrink();
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // V3 模型: SMEA 选项 (非 DDIM 采样器时显示)
-        if (data.isV3Model && !data.sampler.contains('ddim')) ...[
+        if (data.showsSmeaOptions) ...[
           // 标题和说明
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 4),
@@ -675,10 +674,10 @@ class AdvancedSamplingOptions extends ConsumerWidget {
               ),
             ),
         ],
-        // V4 模型: CFG Rescale；不发送该字段的模型显示为停用
-        if (data.isV4Model && !data.supportsCfgRescale)
+        // 不发送 cfg_rescale 的模型显示为停用
+        if (data.showsCfgRescaleOption && !data.supportsCfgRescale)
           const _UnavailableCfgRescale()
-        else if (data.isV4Model)
+        else if (data.showsCfgRescaleOption)
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(

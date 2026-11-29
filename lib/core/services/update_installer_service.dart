@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -21,15 +20,43 @@ import 'windows_update_script.dart';
 
 part 'update_installer_service.g.dart';
 
+enum UpdateInstallFailure {
+  unsupported,
+  packageNotFound,
+  incompleteMetadata,
+  network,
+  diskFull,
+  fileSystem,
+  verificationFailed,
+  resumeRejected,
+  emptyResponse,
+  downloadFailed,
+  packageMissing,
+  packageCorrupted,
+  invalidAndroidPackage,
+  androidInstallerUnavailable,
+  updaterLaunchFailed,
+  updaterNotStarted,
+  installFailed,
+  installInterrupted,
+  unknown,
+}
+
 class UpdateInstallException implements Exception {
+  /// 供日志使用的简短错误消息；用户文案由 UI 按 [failure] 本地化。
   final String message;
+  final UpdateInstallFailure failure;
   final Object? originalError;
 
-  const UpdateInstallException(this.message, {this.originalError});
+  const UpdateInstallException(
+    this.message, {
+    required this.failure,
+    this.originalError,
+  });
 
   @override
   String toString() =>
-      'UpdateInstallException: $message${originalError != null ? ' ($originalError)' : ''}';
+      'UpdateInstallException(${failure.name}): $message${originalError != null ? ' ($originalError)' : ''}';
 }
 
 /// 更新下载被取消时抛出，调用方应将其与真正的失败区分开。
@@ -47,8 +74,9 @@ typedef UpdateProcessStarter =
     Future<void> Function(
       String executable,
       List<String> arguments,
-      ProcessStartMode mode,
-    );
+      ProcessStartMode mode, {
+      String? workingDirectory,
+    });
 
 /// 一次下载的实时进度快照。
 class UpdateDownloadProgress {
@@ -95,14 +123,16 @@ class RestoredDownloadedUpdate {
 class UpdateExecutionResult {
   final bool success;
   final String version;
-  final String? message;
   final String? logPath;
+
+  /// 脚本写出启动标记后没有留下结果。
+  final bool interrupted;
 
   const UpdateExecutionResult({
     required this.success,
     required this.version,
-    this.message,
     this.logPath,
+    this.interrupted = false,
   });
 }
 
@@ -163,20 +193,32 @@ class UpdateInstallerService {
     CancelToken? cancelToken,
   }) async {
     if (!_installationService.supportsInAppInstall) {
-      throw const UpdateInstallException('当前版本不支持应用内自动安装更新');
+      throw const UpdateInstallException(
+        '当前版本不支持应用内自动安装更新',
+        failure: UpdateInstallFailure.unsupported,
+      );
     }
 
-    final asset = versionInfo.primaryAsset;
+    final asset = await _resolveTargetAsset(versionInfo);
     if (asset == null || !asset.supportsInAppInstall) {
-      throw const UpdateInstallException('未找到可自动安装的更新包');
+      throw const UpdateInstallException(
+        '未找到可自动安装的更新包',
+        failure: UpdateInstallFailure.packageNotFound,
+      );
     }
     final expectedSha256 = asset.sha256;
     if (expectedSha256 == null || expectedSha256.isEmpty) {
-      throw const UpdateInstallException('更新包缺少 SHA256 校验信息');
+      throw const UpdateInstallException(
+        '更新包缺少 SHA256 校验信息',
+        failure: UpdateInstallFailure.incompleteMetadata,
+      );
     }
     final expectedSize = asset.size;
     if (expectedSize == null || expectedSize <= 0) {
-      throw const UpdateInstallException('更新包缺少大小校验信息');
+      throw const UpdateInstallException(
+        '更新包缺少大小校验信息',
+        failure: UpdateInstallFailure.incompleteMetadata,
+      );
     }
 
     final updateDir = await _ensureUpdateDir();
@@ -222,19 +264,65 @@ class UpdateInstallerService {
     return downloaded;
   }
 
+  Future<ReleaseAssetInfo?> _resolveTargetAsset(VersionInfo versionInfo) async {
+    if (_installationService.getInstallationType() ==
+        AppInstallationType.androidApk) {
+      final hasAndroidAssets = versionInfo.assets.any(
+        (asset) => asset.type == ReleaseAssetType.androidApk,
+      );
+      if (hasAndroidAssets) {
+        final supportedAbis = await _installationService
+            .getAndroidSupportedAbis();
+        return ReleaseAssetInfo.selectAndroidAsset(
+              versionInfo.assets,
+              supportedAbis: supportedAbis,
+            ) ??
+            versionInfo.primaryAsset;
+      }
+    }
+    return versionInfo.primaryAsset;
+  }
+
   static UpdateInstallException _mapDownloadError(
     VerifiedDownloadException error,
   ) {
-    final message = switch (error.failure) {
-      VerifiedDownloadFailure.diskFull => '磁盘空间不足，无法保存更新包',
-      VerifiedDownloadFailure.fileSystem => '写入更新包失败',
-      VerifiedDownloadFailure.sizeMismatch => '更新包大小校验失败',
-      VerifiedDownloadFailure.checksumMismatch => '更新包校验失败',
-      VerifiedDownloadFailure.rangeRejected => '服务器拒绝了更新包续传请求',
-      VerifiedDownloadFailure.emptyResponse => '更新服务器返回了空响应',
-      _ => '下载更新包失败',
+    final (message, failure) = switch (error.failure) {
+      VerifiedDownloadFailure.diskFull => (
+        '磁盘空间不足，无法保存更新包',
+        UpdateInstallFailure.diskFull,
+      ),
+      VerifiedDownloadFailure.fileSystem => (
+        '写入更新包失败',
+        UpdateInstallFailure.fileSystem,
+      ),
+      VerifiedDownloadFailure.sizeMismatch => (
+        '更新包大小校验失败',
+        UpdateInstallFailure.verificationFailed,
+      ),
+      VerifiedDownloadFailure.checksumMismatch => (
+        '更新包校验失败',
+        UpdateInstallFailure.verificationFailed,
+      ),
+      VerifiedDownloadFailure.rangeRejected => (
+        '服务器拒绝了更新包续传请求',
+        UpdateInstallFailure.resumeRejected,
+      ),
+      VerifiedDownloadFailure.emptyResponse => (
+        '更新服务器返回了空响应',
+        UpdateInstallFailure.emptyResponse,
+      ),
+      VerifiedDownloadFailure.network => (
+        '连接更新服务器失败',
+        UpdateInstallFailure.network,
+      ),
+      VerifiedDownloadFailure.invalidRequest || VerifiedDownloadFailure.http =>
+        ('下载更新包失败', UpdateInstallFailure.downloadFailed),
     };
-    return UpdateInstallException(message, originalError: error);
+    return UpdateInstallException(
+      message,
+      failure: failure,
+      originalError: error,
+    );
   }
 
   /// 恢复上次已经校验完成、但尚未安装的更新包。
@@ -253,11 +341,19 @@ class UpdateInstallerService {
         throw const FormatException('Missing pending update asset');
       }
       final type = ReleaseAssetInfo.parseType(assetData['type'] as String?);
+      final resolvedType = type ?? ReleaseAssetType.unknown;
+      final fileName = assetData['fileName'] as String? ?? '';
+      final abi =
+          ReleaseAssetInfo.normalizeAbi(assetData['abi']) ??
+          (resolvedType == ReleaseAssetType.androidApk
+              ? ReleaseAssetInfo.inferAbi(fileName: fileName)
+              : null);
       final asset = ReleaseAssetInfo(
-        type: type ?? ReleaseAssetType.unknown,
+        type: resolvedType,
         platform: assetData['platform'] as String? ?? 'unknown',
-        fileName: assetData['fileName'] as String? ?? '',
+        fileName: fileName,
         downloadUrl: assetData['downloadUrl'] as String? ?? '',
+        abi: abi,
         sha256: assetData['sha256'] as String?,
         size: (assetData['size'] as num?)?.toInt(),
         label: assetData['label'] as String?,
@@ -320,12 +416,18 @@ class UpdateInstallerService {
     try {
       final data = jsonDecode(await resultFile.readAsString());
       if (data is! Map<String, dynamic>) return null;
-      return UpdateExecutionResult(
+      final result = UpdateExecutionResult(
         success: data['success'] == true,
         version: data['version'] as String? ?? '',
-        message: data['message'] as String?,
         logPath: data['logPath'] as String?,
       );
+      if (!result.success) {
+        AppLogger.w(
+          'Updater reported failure for ${result.version}: ${data['message']}',
+          'UpdateInstaller',
+        );
+      }
+      return result;
     } catch (error) {
       AppLogger.w('Unable to read update result: $error', 'UpdateInstaller');
       return null;
@@ -348,7 +450,7 @@ class UpdateInstallerService {
     return UpdateExecutionResult(
       success: false,
       version: version,
-      message: '上次更新安装没有执行完成，可以重试或手动运行安装包',
+      interrupted: true,
     );
   }
 
@@ -356,27 +458,38 @@ class UpdateInstallerService {
   /// Package Installer 确认，应用不会自行绕过系统安装权限。
   Future<void> installAndRestart(DownloadedUpdate update) async {
     if (!await update.file.exists()) {
-      throw const UpdateInstallException('更新包已被清理，请重新下载');
+      throw const UpdateInstallException(
+        '更新包已被清理，请重新下载',
+        failure: UpdateInstallFailure.packageMissing,
+      );
     }
     if (!await _isPackageValid(update.file, update.asset)) {
-      throw const UpdateInstallException('更新包已损坏，请重新下载');
+      throw const UpdateInstallException(
+        '更新包已损坏，请重新下载',
+        failure: UpdateInstallFailure.packageCorrupted,
+      );
     }
 
     final installationType = _installationService.getInstallationType();
     if (installationType == AppInstallationType.androidApk) {
       if (update.asset.type != ReleaseAssetType.androidApk) {
-        throw const UpdateInstallException('Android 更新包格式不正确');
+        throw const UpdateInstallException(
+          'Android 更新包格式不正确',
+          failure: UpdateInstallFailure.invalidAndroidPackage,
+        );
       }
       try {
         await _androidApkInstaller(update.file.path);
       } on AndroidAppInstallException catch (error) {
         throw UpdateInstallException(
           '打开 Android 系统安装界面失败',
+          failure: UpdateInstallFailure.androidInstallerUnavailable,
           originalError: error,
         );
       } catch (error) {
         throw UpdateInstallException(
           '打开 Android 系统安装界面失败',
+          failure: UpdateInstallFailure.androidInstallerUnavailable,
           originalError: error,
         );
       }
@@ -384,7 +497,10 @@ class UpdateInstallerService {
     }
     if (installationType != AppInstallationType.windowsInstaller &&
         installationType != AppInstallationType.windowsPortable) {
-      throw const UpdateInstallException('当前平台不支持应用内自动更新');
+      throw const UpdateInstallException(
+        '当前平台不支持应用内自动更新',
+        failure: UpdateInstallFailure.unsupported,
+      );
     }
 
     // 上一轮留下的标记会让这次的启动确认直接通过，必须先清掉。
@@ -414,9 +530,15 @@ class UpdateInstallerService {
         // Windows 下 detached 模式可能在当前进程退出时让隐藏的 PowerShell
         // 尚未执行脚本就一并消失；normal 模式仍允许子进程在应用退出后继续。
         ProcessStartMode.normal,
+        // 不能继承应用目录作为工作目录，否则便携版更新脚本会锁住自身待移动的目录。
+        workingDirectory: Directory.systemTemp.path,
       );
     } catch (error) {
-      throw UpdateInstallException('启动更新程序失败', originalError: error);
+      throw UpdateInstallException(
+        '启动更新程序失败',
+        failure: UpdateInstallFailure.updaterLaunchFailed,
+        originalError: error,
+      );
     }
 
     if (!await _awaitUpdaterStart(startedMarker, update.version)) {
@@ -427,8 +549,8 @@ class UpdateInstallerService {
         'UpdateInstaller',
       );
       throw const UpdateInstallException(
-        '更新程序没有响应，可能被系统策略或安全软件拦截；'
-        '请手动运行下载好的安装包完成更新',
+        '更新程序未能启动',
+        failure: UpdateInstallFailure.updaterNotStarted,
       );
     }
 
@@ -438,8 +560,8 @@ class UpdateInstallerService {
   /// 等待脚本写出启动标记。
   ///
   /// 进程创建成功不代表脚本被执行：组策略锁定的 ExecutionPolicy、安全
-  /// 软件拦截或 AppLocker 都会让 PowerShell 直接退出。确认不到就不能退出
-  /// 应用，否则用户只会看到应用关闭后版本原样不变。
+  /// 软件拦截、AppLocker 或脚本解析失败都会让 PowerShell 直接退出。确认
+  /// 不到就不能退出应用，否则用户只会看到应用关闭后版本原样不变。
   Future<bool> _awaitUpdaterStart(File marker, String version) async {
     final deadline = DateTime.now().add(_updaterStartTimeout);
     while (true) {
@@ -514,7 +636,10 @@ class UpdateInstallerService {
             logPath: logFile.path,
           );
 
-    await scriptFile.writeAsString(script, flush: true);
+    await scriptFile.writeAsBytes(
+      WindowsUpdateScript.encode(script),
+      flush: true,
+    );
     return scriptFile;
   }
 
@@ -537,6 +662,7 @@ class UpdateInstallerService {
         'platform': update.asset.platform,
         'fileName': update.asset.fileName,
         'downloadUrl': update.asset.downloadUrl,
+        'abi': update.asset.abi,
         'sha256': update.asset.sha256,
         'size': update.asset.size,
         'label': update.asset.label,
@@ -568,7 +694,8 @@ class UpdateInstallerService {
   }
 
   Future<Directory> _ensureUpdateDir() async {
-    final updateDir = _updateDirectoryOverride ?? await resolveUpdateDirectory();
+    final updateDir =
+        _updateDirectoryOverride ?? await resolveUpdateDirectory();
     await updateDir.create(recursive: true);
     return updateDir;
   }
@@ -633,9 +760,17 @@ class UpdateInstallerService {
 Future<void> startUpdateProcess(
   String executable,
   List<String> arguments,
-  ProcessStartMode mode,
-) async {
-  final process = await Process.start(executable, arguments, mode: mode);
+  ProcessStartMode mode, {
+  String? workingDirectory,
+}) async {
+  final process = await Process.start(
+    executable,
+    arguments,
+    workingDirectory: workingDirectory ?? Directory.systemTemp.path,
+    environment: _updaterEnvironment(),
+    includeParentEnvironment: false,
+    mode: mode,
+  );
   try {
     await process.stdin.close();
   } catch (_) {
@@ -644,6 +779,14 @@ Future<void> startUpdateProcess(
   unawaited(_drainProcessOutput(process.stdout));
   unawaited(_drainProcessOutput(process.stderr));
 }
+
+/// 应用从 PowerShell 7 启动时会继承它的 PSModulePath，Windows PowerShell 5.1
+/// 会因此加载只支持 .NET Core 的 Archive 模块，Expand-Archive 直接失败。
+/// 去掉这个变量，让 5.1 使用自己的默认模块路径。
+Map<String, String> _updaterEnvironment() => {
+  for (final MapEntry(:key, :value) in Platform.environment.entries)
+    if (key.toUpperCase() != 'PSMODULEPATH') key: value,
+};
 
 Future<void> _drainProcessOutput(Stream<List<int>> output) async {
   try {

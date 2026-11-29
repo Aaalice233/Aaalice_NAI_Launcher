@@ -76,6 +76,9 @@ class CloneStampTool extends EditorTool {
   bool get followsLayerRole => true;
 
   @override
+  EditorToolFamily get family => EditorToolFamily.retouch;
+
+  @override
   String get name => 'Clone Stamp';
 
   @override
@@ -300,6 +303,16 @@ class CloneStampTool extends EditorTool {
     _sourceMarker.value = null;
     _canvasSnapshot?.dispose();
     _canvasSnapshot = null;
+  }
+
+  @override
+  void dispose() {
+    _canvasSnapshot?.dispose();
+    _canvasSnapshot = null;
+    _sourcePoint.dispose();
+    _pickingSource.dispose();
+    _sourceMarker.dispose();
+    super.dispose();
   }
 
   @override

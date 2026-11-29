@@ -41,6 +41,45 @@ void main() {
     expect(find.text('保留的反推结果'), findsOneWidget);
   });
 
+  testWidgets('本地模型列表跨重建复用，只在刷新时重新扫描目录', (tester) async {
+    late _CountingTaggerModels models;
+    final container = createStorageFreeContainer(
+      overrides: [
+        localOnnxModelServiceProvider.overrideWith(
+          (ref) => models = _CountingTaggerModels(
+            ref.read(localStorageServiceProvider),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container
+        .read(generationPanelExpansionProvider.notifier)
+        .setExpanded(GenerationWorkbenchPanel.reversePrompt, true);
+    await pumpPanelInLightTheme(
+      tester,
+      container: container,
+      panel: const ReversePromptPanel(),
+      surfaceSize: const Size(600, 1200),
+    );
+
+    expect(models.scans, 1);
+
+    final notifier = container.read(reversePromptProvider.notifier);
+    for (final threshold in const [0.4, 0.45, 0.5]) {
+      await notifier.setTaggerGeneralThreshold(threshold);
+      await tester.pumpAndSettle();
+    }
+    expect(models.scans, 1);
+
+    final refresh = find.byTooltip('刷新');
+    expect(refresh, findsOneWidget);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+
+    expect(models.scans, 2);
+  });
+
   for (final locale in const ['zh', 'ja', 'en']) {
     for (final width in labeledRowWidths) {
       for (final scale in labeledRowTextScales) {
@@ -107,21 +146,38 @@ class _NoTaggerModels extends LocalOnnxModelService {
   Future<List<LocalOnnxModelDescriptor>> scanTaggerModels() async => const [];
 }
 
+class _CountingTaggerModels extends LocalOnnxModelService {
+  _CountingTaggerModels(super.storage);
+
+  var scans = 0;
+
+  @override
+  Future<List<LocalOnnxModelDescriptor>> scanTaggerModels() async {
+    scans++;
+    return const [
+      LocalOnnxModelDescriptor(
+        name: 'wd-v1-4-convnext.onnx',
+        path: 'models/wd-v1-4-convnext.onnx',
+        kind: LocalOnnxModelKind.wd14Tagger,
+      ),
+    ];
+  }
+}
+
 final Uint8List _testImageBytes = Uint8List.fromList(
   img.encodePng(img.Image(width: 8, height: 8)),
 );
 
 class _SeededReversePromptNotifier extends ReversePromptNotifier {
-  _SeededReversePromptNotifier(super.ref) {
-    state = ReversePromptState(
-      images: [
-        ReversePromptImage(
-          id: 'test-image',
-          bytes: _testImageBytes,
-          name: 'test.png',
-        ),
-      ],
-      finalPrompt: '保留的反推结果',
-    );
-  }
+  @override
+  ReversePromptState build() => ReversePromptState(
+    images: [
+      ReversePromptImage(
+        id: 'test-image',
+        bytes: _testImageBytes,
+        name: 'test.png',
+      ),
+    ],
+    finalPrompt: '保留的反推结果',
+  );
 }

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:nai_launcher/presentation/widgets/common/horizontal_action_strip.dart';
 import 'package:flutter/material.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
@@ -11,7 +13,9 @@ import '../../providers/character_position_canvas_provider.dart';
 import '../../providers/character_prompt_provider.dart';
 import '../../providers/image_generation_provider.dart';
 import '../../providers/tag_library_page_provider.dart';
+import '../common/app_toast.dart';
 import '../common/ink_host.dart';
+import '../common/menu_action_label.dart';
 import '../tag_library/tag_library_picker_dialog.dart';
 import 'add_to_library_dialog.dart';
 import 'character_position_canvas.dart';
@@ -33,7 +37,7 @@ class _InlineCharacterHeader extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
-    final controlExtent = context.interactionPolicy.minimumControlExtent;
+    final interactionPolicy = context.interactionPolicy;
     final modeOrTitle = count == 0
         ? Row(
             mainAxisSize: MainAxisSize.min,
@@ -83,16 +87,24 @@ class _InlineCharacterHeader extends ConsumerWidget {
           ),
         if (count > 0) ...[
           SizedBox(width: compact ? 4 : 8),
-          TextButton.icon(
-            key: const ValueKey('character-manager-clear-all'),
-            onPressed: () => confirmClearAllCharacters(context, ref),
-            icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-            label: Text(l10n.characterEditor_clearAll),
-            style: TextButton.styleFrom(
-              foregroundColor: theme.colorScheme.error,
-              minimumSize: Size(0, controlExtent),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              visualDensity: VisualDensity.compact,
+          Flexible(
+            child: TextButton.icon(
+              key: const ValueKey('character-manager-clear-all'),
+              onPressed: () => confirmClearAllCharacters(context, ref),
+              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+              label: Text(
+                l10n.characterEditor_clearAll,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.error,
+                minimumSize: Size(0, interactionPolicy.minimumControlExtent),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                visualDensity: interactionPolicy.touchAvailable
+                    ? VisualDensity.comfortable
+                    : VisualDensity.compact,
+              ),
             ),
           ),
         ],
@@ -532,6 +544,13 @@ class _PanelIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final interactionPolicy = context.interactionPolicy;
+    final baseExtent = comfortable ? 40.0 : 23.0;
+    // 紧凑态的 23pt 远低于 44pt 的触摸下限，而手机参数面板里的角色行走的正是
+    // 紧凑态。观察到触屏时抬到 minimumControlExtent，指针环境保持原有密度。
+    final extent = interactionPolicy.touchAvailable
+        ? math.max(baseExtent, interactionPolicy.minimumControlExtent)
+        : baseExtent;
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 500),
@@ -539,7 +558,7 @@ class _PanelIconButton extends StatelessWidget {
         onTap: enabled ? onTap : null,
         borderRadius: BorderRadius.circular(8),
         child: SizedBox.square(
-          dimension: comfortable ? 40 : 23,
+          dimension: extent,
           child: Icon(
             icon,
             size: comfortable ? 20 : 15,
@@ -568,11 +587,16 @@ class _AddCharacterChip extends ConsumerWidget {
       final limit = ref
           .read(characterPromptNotifierProvider.notifier)
           .characterLimit;
+      final message = l10n.character_limitReached(limit.toString());
       return Tooltip(
-        message: l10n.character_limitReached(limit.toString()),
+        message: message,
         child: Opacity(
           opacity: 0.4,
-          child: IgnorePointer(
+          // 禁用原因原本只在 tooltip 里，触屏没有 hover，要长按才看得到，表现
+          // 为点了没反应。仍然不添加角色，但点击时用同一句话给出可见反馈。
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => AppToast.warning(context, message),
             child: _buildChipSurface(theme, _buildChipBody(theme, l10n)),
           ),
         ),
@@ -653,11 +677,15 @@ class _AddCharacterChip extends ConsumerWidget {
             ),
             if (showLabel) ...[
               const SizedBox(width: 8),
-              Text(
-                l10n.character_addCharacter,
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
+              Flexible(
+                child: Text(
+                  l10n.character_addCharacter,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -668,12 +696,11 @@ class _AddCharacterChip extends ConsumerWidget {
   }
 
   Widget _menuRow(IconData icon, String label, Color color) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(width: 10),
-        Text(label),
-      ],
+    return MenuActionLabel(
+      leading: Icon(icon),
+      label: label,
+      iconColor: color,
+      gap: 10,
     );
   }
 

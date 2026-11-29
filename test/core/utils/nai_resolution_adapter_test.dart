@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/utils/nai_resolution_adapter.dart';
 
+import '../../helpers/exif_orientation_fixture.dart';
+
 void main() {
   group('NaiResolutionAdapter official import sizing', () {
     test('reads encoded image dimensions from the image header', () {
@@ -439,6 +441,23 @@ void main() {
       }
     });
 
+    test('adapts an illegal current size even when the source matches it', () {
+      for (final (width, height, expected) in [
+        (1664, 2432, (1472, 2112)),
+        (2432, 1664, (2112, 1472)),
+        (1080, 1920, (1088, 1920)),
+        (64, 4160, (64, 4096)),
+      ]) {
+        final resolution = NaiResolutionAdapter.findImportResolution(
+          width,
+          height,
+          currentWidth: width,
+          currentHeight: height,
+        );
+        expect((resolution.width, resolution.height), expected);
+      }
+    });
+
     test('keeps the official buckets for Stable Diffusion family models', () {
       final result = NaiResolutionAdapter.findImportResolution(
         4096,
@@ -451,16 +470,19 @@ void main() {
       expect((result.width, result.height), equals((512, 512)));
     });
 
-    test('keeps the current parameter size for a smaller same-aspect source', () {
-      final result = NaiResolutionAdapter.findImportResolution(
-        512,
-        768,
-        currentWidth: 1024,
-        currentHeight: 1536,
-      );
+    test(
+      'keeps the current parameter size for a smaller same-aspect source',
+      () {
+        final result = NaiResolutionAdapter.findImportResolution(
+          512,
+          768,
+          currentWidth: 1024,
+          currentHeight: 1536,
+        );
 
-      expect((result.width, result.height), equals((1024, 1536)));
-    });
+        expect((result.width, result.height), equals((1024, 1536)));
+      },
+    );
 
     test('describeImageForImport follows the default sizing', () {
       final info = NaiResolutionAdapter.describeImageForImport(
@@ -474,10 +496,231 @@ void main() {
       expect((info.originalWidth, info.originalHeight), equals((2048, 2048)));
     });
   });
+
+  group('NaiResolutionAdapter EXIF-oriented sources', () {
+    final formats = <String, _MarkedSource>{
+      'jpeg': (width, height, orientation) => orientedMarkedJpeg(
+        width: width,
+        height: height,
+        orientation: orientation,
+      ),
+      'webp': (width, height, orientation) => orientedMarkedWebp(
+        width: width,
+        height: height,
+        orientation: orientation,
+      ),
+    };
+
+    test('reads the upright size for every orientation', () {
+      for (final MapEntry(key: format, value: source) in formats.entries) {
+        for (final orientation in [1, 2, 3, 4, 5, 6, 7, 8]) {
+          expect(
+            NaiResolutionAdapter.readImageSize(source(20, 14, orientation)),
+            uprightSizeOf(20, 14, orientation),
+            reason: '$format $orientation',
+          );
+        }
+      }
+    });
+
+    test('keeps header sizes for other formats and plain jpeg', () {
+      final cases = <String, (Uint8List, (int, int))>{
+        'png': (_png(width: 6, height: 4), (6, 4)),
+        'jpeg without exif': (
+          Uint8List.fromList(img.encodeJpg(img.Image(width: 6, height: 4))),
+          (6, 4),
+        ),
+        'gif': (
+          Uint8List.fromList(img.encodeGif(img.Image(width: 6, height: 4))),
+          (6, 4),
+        ),
+        'bmp': (
+          Uint8List.fromList(img.encodeBmp(img.Image(width: 5, height: 3))),
+          (5, 3),
+        ),
+      };
+
+      for (final MapEntry(key: name, value: (bytes, size)) in cases.entries) {
+        expect(NaiResolutionAdapter.readImageSize(bytes), size, reason: name);
+      }
+    });
+
+    test('describes imports from the upright size, sync and async', () async {
+      for (final MapEntry(key: format, value: source) in formats.entries) {
+        final bytes = source(128, 64, 6);
+        final infos = [
+          NaiResolutionAdapter.describeImageForImport(bytes)!,
+          (await NaiResolutionAdapter.describeImageForImportAsync(bytes))!,
+        ];
+
+        for (final info in infos) {
+          expect(
+            (info.originalWidth, info.originalHeight),
+            (64, 128),
+            reason: format,
+          );
+          expect((info.width, info.height), (64, 128), reason: format);
+        }
+      }
+    });
+
+    test('adapts imports on the upright axes', () {
+      for (final MapEntry(key: format, value: source) in formats.entries) {
+        final bytes = source(130, 64, 6);
+        final adapted = NaiResolutionAdapter.adaptImageForImport(bytes)!;
+
+        expect(
+          (adapted.originalWidth, adapted.originalHeight),
+          (64, 130),
+          reason: format,
+        );
+        expect((adapted.width, adapted.height), (64, 128), reason: format);
+        _expectUprightMarker(adapted.bytes, (64, 128), reason: format);
+      }
+    });
+
+    test('scales large editor images on the upright axes', () async {
+      for (final MapEntry(key: format, value: source) in formats.entries) {
+        final bytes = source(2600, 40, 6);
+        final results = [
+          NaiResolutionAdapter.prepareImageForEditor(
+            bytes,
+            alignForInpaint: false,
+          )!,
+          (await NaiResolutionAdapter.prepareImageForEditorAsync(
+            bytes,
+            alignForInpaint: false,
+          ))!,
+        ];
+
+        for (final working in results) {
+          expect(
+            (working.originalWidth, working.originalHeight),
+            (40, 2600),
+            reason: format,
+          );
+          expect(
+            working.resizeMode,
+            NaiEditorResizeMode.picaLanczos3,
+            reason: format,
+          );
+          _expectUprightMarker(working.bytes, (39, 2560), reason: format);
+        }
+      }
+    });
+
+    test('keeps small editor images on the upright axes', () {
+      for (final MapEntry(key: format, value: source) in formats.entries) {
+        final bytes = source(96, 40, 6);
+        final edit = NaiResolutionAdapter.prepareImageForEditor(
+          bytes,
+          alignForInpaint: false,
+        )!;
+        final inpaint = NaiResolutionAdapter.prepareImageForEditor(
+          bytes,
+          alignForInpaint: true,
+        )!;
+
+        expect((edit.width, edit.height), (40, 96), reason: format);
+        expect(
+          edit.resizeMode,
+          NaiEditorResizeMode.passthrough,
+          reason: format,
+        );
+        expect((inpaint.width, inpaint.height), (64, 128), reason: format);
+        expect(inpaint.resizeMode, NaiEditorResizeMode.medium, reason: format);
+      }
+    });
+
+    test('sends oriented request sources as upright png', () async {
+      for (final MapEntry(key: format, value: source) in formats.entries) {
+        final bytes = source(128, 64, 6);
+
+        for (final (width, height) in [(64, 128), (128, 64)]) {
+          final reason = '$format ${width}x$height';
+          final results = [
+            NaiResolutionAdapter.normalizeImageForRequest(
+              bytes,
+              targetWidth: width,
+              targetHeight: height,
+            ),
+            await NaiResolutionAdapter.normalizeImageForRequestAsync(
+              bytes,
+              targetWidth: width,
+              targetHeight: height,
+            ),
+          ];
+
+          for (final normalized in results) {
+            expect(img.decodePng(normalized!), isNotNull, reason: reason);
+            expect(_decodedSize(normalized), (width, height), reason: reason);
+          }
+        }
+        _expectUprightMarker(
+          NaiResolutionAdapter.normalizeImageForRequest(
+            bytes,
+            targetWidth: 64,
+            targetHeight: 128,
+          )!,
+          (64, 128),
+          reason: format,
+        );
+      }
+    });
+
+    test('passes unrotated request sources through byte for byte', () async {
+      final cases = <String, Uint8List>{
+        for (final MapEntry(key: format, value: source) in formats.entries)
+          '$format orientation 1': source(128, 64, 1),
+        'jpeg without exif': Uint8List.fromList(
+          img.encodeJpg(img.Image(width: 128, height: 64)),
+        ),
+        'png': _png(width: 128, height: 64),
+        'webp without exif': plainWebp,
+      };
+
+      for (final MapEntry(key: name, value: bytes) in cases.entries) {
+        final (width, height) = _decodedSize(bytes)!;
+        final normalized = NaiResolutionAdapter.normalizeImageForRequest(
+          bytes,
+          targetWidth: width,
+          targetHeight: height,
+        );
+        final normalizedAsync =
+            await NaiResolutionAdapter.normalizeImageForRequestAsync(
+              bytes,
+              targetWidth: width,
+              targetHeight: height,
+            );
+
+        expect(identical(normalized, bytes), isTrue, reason: name);
+        expect(identical(normalizedAsync, bytes), isTrue, reason: name);
+      }
+    });
+  });
+}
+
+typedef _MarkedSource =
+    Uint8List Function(int width, int height, int orientation);
+
+/// 方向 6 显示时顺时针转 90°：存储在左上角的标记应出现在 [output] 的右上角。
+void _expectUprightMarker(
+  Uint8List output,
+  (int, int) size, {
+  required String reason,
+}) {
+  final decoded = img.decodeImage(output)!;
+  expect((decoded.width, decoded.height), size, reason: reason);
+  expect(markerCorners(decoded), [false, true, false, false], reason: reason);
 }
 
 Uint8List _png({required int width, required int height}) {
   return Uint8List.fromList(
     img.encodePng(img.Image(width: width, height: height)),
   );
+}
+
+(int, int)? _decodedSize(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  return decoded == null ? null : (decoded.width, decoded.height);
 }

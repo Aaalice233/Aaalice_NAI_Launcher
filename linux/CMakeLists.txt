@@ -48,6 +48,27 @@ set_target_properties(${BINARY_NAME}
 
 include(flutter/generated_plugins.cmake)
 
+# Keep Flutter's native exit request connected without changing the Pub cache.
+find_program(PATCH_EXECUTABLE patch REQUIRED)
+get_target_property(WINDOW_MANAGER_DIR window_manager_plugin SOURCE_DIR)
+set(WINDOW_MANAGER_SOURCE "${WINDOW_MANAGER_DIR}/window_manager_plugin.cc")
+set(WINDOW_MANAGER_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/window-manager-close.patch")
+set(WINDOW_MANAGER_PATCHED "${CMAKE_CURRENT_BINARY_DIR}/window_manager_plugin.cc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${WINDOW_MANAGER_SOURCE}" "${WINDOW_MANAGER_PATCH}")
+execute_process(
+  COMMAND "${PATCH_EXECUTABLE}" --batch --forward --fuzz=0 --ignore-whitespace
+    --output "${WINDOW_MANAGER_PATCHED}" "${WINDOW_MANAGER_SOURCE}"
+    "${WINDOW_MANAGER_PATCH}"
+  RESULT_VARIABLE WINDOW_MANAGER_PATCH_RESULT
+  OUTPUT_VARIABLE WINDOW_MANAGER_PATCH_OUTPUT
+  ERROR_VARIABLE WINDOW_MANAGER_PATCH_ERROR)
+if(NOT WINDOW_MANAGER_PATCH_RESULT STREQUAL "0")
+  message(FATAL_ERROR "Failed to patch window_manager: ${WINDOW_MANAGER_PATCH_OUTPUT}${WINDOW_MANAGER_PATCH_ERROR}")
+endif()
+set_property(TARGET window_manager_plugin PROPERTY SOURCES "${WINDOW_MANAGER_PATCHED}")
+target_include_directories(window_manager_plugin PRIVATE "${WINDOW_MANAGER_DIR}")
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(tray_manager_plugin PRIVATE
     -Wno-error=deprecated-declarations)

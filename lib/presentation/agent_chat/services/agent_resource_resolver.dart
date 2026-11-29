@@ -8,9 +8,7 @@ import '../../../core/agent/resources/agent_chat_resource_reference.dart';
 import '../../../core/agent/resources/agent_chat_resource_reference_codec.dart';
 import '../../../core/cache/online_gallery_image_cache_manager.dart';
 import '../../../core/database/database_providers.dart';
-import '../../../data/datasources/remote/online_gallery/gallery_source_adapter.dart';
 import '../../../data/models/online_gallery/gallery_item.dart';
-import '../../../data/models/online_gallery/gallery_source.dart';
 import '../../providers/fixed_tags_provider.dart';
 import '../../providers/image_generation_provider.dart';
 import '../../providers/online_gallery_provider.dart';
@@ -18,6 +16,8 @@ import '../../providers/precise_ref_library_provider.dart';
 import '../../providers/tag_library_page_provider.dart';
 import '../../providers/vibe_library_provider.dart';
 import 'generation_image_resource.dart';
+import 'online_gallery_item_lookup.dart';
+import 'online_gallery_resource_identity.dart';
 
 final class ResolvedAgentResource {
   const ResolvedAgentResource({
@@ -129,7 +129,8 @@ class AgentResourceResolver {
             .findImageById(reference.resourceId);
         return image != null && !image.isFailedStreamSnapshot;
       case AgentChatResourceKind.onlineGalleryMedia:
-        return _onlineExists(reference);
+        final identity = OnlineGalleryResourceIdentity.fromReference(reference);
+        return identity != null && await _onlineExists(identity);
       case AgentChatResourceKind.inpaintDraft:
         return await loadInpaintDraftImage?.call(
               reference.resourceId,
@@ -172,24 +173,8 @@ class AgentResourceResolver {
   ) async {
     switch (reference.kind) {
       case AgentChatResourceKind.onlineGalleryMedia:
-        final source = GallerySourceId.values
-            .where((value) => value.key == reference.source)
-            .firstOrNull;
-        if (source == null) return false;
-        final visibleItem = _ref
-            .read(onlineGalleryNotifierProvider)
-            .posts
-            .where(
-              (value) =>
-                  value.sourceId == source &&
-                  value.sourceWorkId == reference.resourceId,
-            )
-            .firstOrNull;
-        if (visibleItem == null) {
-          return _ref.read(onlineGallerySourceAdaptersProvider)[source] != null;
-        }
-        return reference.mediaId == null ||
-            reference.mediaId == visibleItem.cover.id;
+        final identity = OnlineGalleryResourceIdentity.fromReference(reference);
+        return identity != null && _onlineExistsLocally(identity);
       case AgentChatResourceKind.vibeLibraryEntry:
         final entries = _ref.read(vibeLibraryNotifierProvider).entries;
         return entries.isEmpty ||
@@ -206,53 +191,56 @@ class AgentResourceResolver {
     }
   }
 
-  Future<bool> _onlineExists(AgentChatResourceReference reference) async {
-    final source = GallerySourceId.values
-        .where((value) => value.key == reference.source)
-        .firstOrNull;
-    if (source == null) return false;
-    final visibleItem = _ref
-        .read(onlineGalleryNotifierProvider)
-        .posts
-        .where(
-          (value) =>
-              value.sourceId == source &&
-              value.sourceWorkId == reference.resourceId,
-        )
-        .firstOrNull;
+  AgentChatResourceReference _withResolvableMedia(
+    AgentChatResourceReference reference,
+    OnlineGalleryResourceIdentity identity,
+  ) {
+    if (identity.mediaId != null || reference.mediaId == null) {
+      return reference;
+    }
+    return AgentChatResourceReference(
+      version: reference.version,
+      kind: reference.kind,
+      source: reference.source,
+      resourceId: reference.resourceId,
+      display: reference.display,
+      provenance: reference.provenance,
+    );
+  }
+
+  bool _onlineExistsLocally(OnlineGalleryResourceIdentity identity) {
+    final visibleItem = visibleOnlineGalleryItem(_ref, identity);
+    if (visibleItem == null) {
+      return _ref.read(onlineGallerySourceAdaptersProvider)[identity.source] !=
+          null;
+    }
+    final mediaId = identity.mediaId;
+    if (mediaId == null || mediaId == visibleItem.coverMediaId) return true;
+    final detail = _ref
+        .read(onlineGalleryNotifierProvider.notifier)
+        .peekDetail(visibleItem);
+    return detail == null || detail.media.any((media) => media.id == mediaId);
+  }
+
+  Future<bool> _onlineExists(OnlineGalleryResourceIdentity identity) async {
+    final source = identity.source;
+    final visibleItem = visibleOnlineGalleryItem(_ref, identity);
     if (visibleItem != null &&
-        (reference.mediaId == null ||
-            reference.mediaId == visibleItem.cover.id)) {
+        (identity.mediaId == null ||
+            identity.mediaId == visibleItem.coverMediaId)) {
       return true;
     }
     final adapter = _ref.read(onlineGallerySourceAdaptersProvider)[source];
     if (adapter == null) return false;
-    GalleryItem? item = visibleItem;
-    if (item == null &&
-        (source == GallerySourceId.danbooru ||
-            source == GallerySourceId.safebooru ||
-            source == GallerySourceId.gelbooru)) {
-      final page = await adapter.search(
-        GallerySearchRequest(
-          cursor: '1',
-          pageSize: 1,
-          query: 'id:${reference.resourceId}',
-        ),
-      );
-      item = page.items
-          .where((value) => value.sourceWorkId == reference.resourceId)
-          .firstOrNull;
-      if (item == null) return false;
-    }
-    item ??= GalleryItem(
-      id: int.tryParse(reference.resourceId) ?? 0,
-      workId: reference.resourceId,
-      sourceId: source,
-      focusedMediaId: reference.mediaId,
+    final item = await locateOnlineGalleryItem(
+      identity,
+      visibleItem: visibleItem,
+      adapter: adapter,
     );
+    if (item == null) return false;
     final detail = await adapter.detail(item, cancelToken: CancelToken());
-    return reference.mediaId == null ||
-        detail.media.any((media) => media.id == reference.mediaId);
+    return identity.mediaId == null ||
+        detail.media.any((media) => media.id == identity.mediaId);
   }
 
   Future<ResolvedAgentResource?> _resolveLocal(
@@ -296,49 +284,21 @@ class AgentResourceResolver {
   Future<ResolvedAgentResource?> _resolveOnline(
     AgentChatResourceReference reference,
   ) async {
-    final source = GallerySourceId.values
-        .where((value) => value.key == reference.source)
-        .firstOrNull;
-    if (source == null) return null;
-    GalleryItem? item = _ref
-        .read(onlineGalleryNotifierProvider)
-        .posts
-        .where(
-          (value) =>
-              value.sourceId == source &&
-              value.sourceWorkId == reference.resourceId,
-        )
-        .firstOrNull;
+    final identity = OnlineGalleryResourceIdentity.fromReference(reference);
+    if (identity == null) return null;
+    final source = identity.source;
     final adapter = _ref.read(onlineGallerySourceAdaptersProvider)[source]!;
-    if (item == null) {
-      if (source == GallerySourceId.danbooru ||
-          source == GallerySourceId.safebooru ||
-          source == GallerySourceId.gelbooru) {
-        final page = await adapter.search(
-          GallerySearchRequest(
-            cursor: '1',
-            pageSize: 1,
-            query: 'id:${reference.resourceId}',
-          ),
-        );
-        item = page.items
-            .where((value) => value.sourceWorkId == reference.resourceId)
-            .firstOrNull;
-      } else {
-        item = GalleryItem(
-          id: int.tryParse(reference.resourceId) ?? 0,
-          workId: reference.resourceId,
-          sourceId: source,
-          focusedMediaId: reference.mediaId,
-        );
-      }
-    }
+    final item = await locateOnlineGalleryItem(
+      identity,
+      visibleItem: visibleOnlineGalleryItem(_ref, identity),
+      adapter: adapter,
+    );
     if (item == null) return null;
     final detail = await adapter.detail(item, cancelToken: CancelToken());
-    final media = reference.mediaId == null
+    final media = identity.mediaId == null
         ? detail.media.firstOrNull
         : detail.media
-              .where((value) => value.id == reference.mediaId)
+              .where((value) => value.id == identity.mediaId)
               .firstOrNull;
     if (media == null) return null;
     final url = media.downloadUrl.isNotEmpty
@@ -351,11 +311,11 @@ class AgentResourceResolver {
       headers: onlineGalleryImageHeadersForUrl(url),
     );
     return ResolvedAgentResource(
-      reference: reference,
+      reference: _withResolvableMedia(reference, identity),
       label:
           reference.display['label'] ??
           detail.item.title ??
-          '${source.label} ${reference.resourceId}',
+          '${source.label} ${identity.workId}',
       bytes: await file.readAsBytes(),
       filePath: file.path,
       text: media.prompt ?? detail.prompt,

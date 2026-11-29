@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/autocomplete/cooccurrence_data_pack_provider.dart';
 import 'core/cache/gallery_cache_manager.dart';
 import 'core/cache/local_gallery_thumbnail_provider.dart';
+import 'core/utils/app_background_return.dart';
+import 'core/utils/app_lifecycle_visibility.dart';
 import 'core/utils/app_logger.dart';
 import 'core/platform/platform_capabilities.dart';
 import 'core/services/desktop_app_shutdown_service.dart';
@@ -68,9 +71,10 @@ class _AppBootstrapEffectsState extends ConsumerState<AppBootstrapEffects>
   ProviderSubscription<dynamic>? _kritaBridgeSubscription;
   ProviderSubscription<dynamic>? _mcpServerSubscription;
   ProviderSubscription<dynamic>? _cooccurrenceDataPackSubscription;
-  bool _queuePausedForBackground = false;
+  ProviderSubscription<QueueExecutionState>? _queueBackgroundPause;
   bool _cloudSyncLifecycleRunning = false;
-  bool _cloudSyncRestoreOnResume = false;
+  final AppBackgroundReturnTracker _backgroundReturn =
+      AppBackgroundReturnTracker();
 
   @override
   void initState() {
@@ -97,24 +101,15 @@ class _AppBootstrapEffectsState extends ConsumerState<AppBootstrapEffects>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final isForeground = state == AppLifecycleState.resumed;
-    ref
-        .read(subscriptionNotifierProvider.notifier)
-        .setAppForeground(isForeground);
-    LocalGalleryThumbnailProvider.setAppForeground(isForeground);
+    final visible = AppLifecycleVisibility.isVisible(state);
+    final returnedToView = _backgroundReturn.returnedToView(state);
+    ref.read(subscriptionNotifierProvider.notifier).setAppVisible(visible);
+    LocalGalleryThumbnailProvider.setAppLifecycleState(state);
 
-    if (state == AppLifecycleState.resumed) {
-      InteractiveWorkGate.instance.markInteraction();
+    if (returnedToView) {
+      unawaited(_restoreCloudBackupConnection());
       unawaited(_resumeQueueAfterBackground());
-      // 桌面端切换窗口焦点也会 inactive→resumed，只有真正进过后台才重新恢复连接
-      if (_cloudSyncRestoreOnResume) {
-        _cloudSyncRestoreOnResume = false;
-        unawaited(_restoreCloudBackupConnection());
-      }
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
-      _cloudSyncRestoreOnResume = true;
+    } else if (!visible) {
       unawaited(_persistAndPauseForBackground());
     }
   }
@@ -196,28 +191,53 @@ class _AppBootstrapEffectsState extends ConsumerState<AppBootstrapEffects>
     }
   }
 
+  // 等待期间根组件可能已卸载，之后不能再读 ref，句柄要在第一个 await 之前取好
   Future<void> _persistAndPauseForBackground() async {
-    final queueState = ref.read(queueExecutionNotifierProvider);
-    if (!_queuePausedForBackground &&
-        (queueState.isRunning || queueState.isReady)) {
-      _queuePausedForBackground = true;
-      await ref.read(queueExecutionNotifierProvider.notifier).pause();
-    }
+    final generationParams = ref.read(
+      generationParamsNotifierProvider.notifier,
+    );
+    final imageGeneration = ref.read(imageGenerationNotifierProvider.exists)
+        ? ref.read(imageGenerationNotifierProvider.notifier)
+        : null;
 
-    await ref
-        .read(generationParamsNotifierProvider.notifier)
-        .saveGenerationState();
-    if (ref.exists(imageGenerationNotifierProvider)) {
-      await ref
-          .read(imageGenerationNotifierProvider.notifier)
-          .flushGenerationHistory();
-    }
+    await _pauseQueueForBackground();
+    await generationParams.saveGenerationState();
+    await imageGeneration?.flushGenerationHistory();
+  }
+
+  Future<void> _pauseQueueForBackground() async {
+    if (_queueBackgroundPause != null) return;
+    final queueState = ref.read(queueExecutionNotifierProvider);
+    if (!queueState.isRunning && !queueState.isReady) return;
+
+    // 根层在面板静音时仍跟踪恢复和停止，避免回来时接管其他入口的暂停。
+    late final ProviderSubscription<QueueExecutionState> backgroundPause;
+    backgroundPause = ref.listenManual(queueExecutionNotifierProvider, (
+      _,
+      next,
+    ) {
+      if (!next.isPaused || next.pausedForFailure) {
+        _releaseQueueBackgroundPause(backgroundPause);
+      }
+    });
+    _queueBackgroundPause = backgroundPause;
+    await ref.read(queueExecutionNotifierProvider.notifier).pause();
   }
 
   Future<void> _resumeQueueAfterBackground() async {
-    if (!_queuePausedForBackground) return;
-    _queuePausedForBackground = false;
+    final backgroundPause = _queueBackgroundPause;
+    if (backgroundPause == null) return;
+    _releaseQueueBackgroundPause(backgroundPause);
     await ref.read(queueExecutionNotifierProvider.notifier).resume();
+  }
+
+  void _releaseQueueBackgroundPause(
+    ProviderSubscription<QueueExecutionState> backgroundPause,
+  ) {
+    backgroundPause.close();
+    if (identical(_queueBackgroundPause, backgroundPause)) {
+      _queueBackgroundPause = null;
+    }
   }
 
   Future<void> _restoreCloudBackupConnection() async {
@@ -264,6 +284,7 @@ class _AppBootstrapEffectsState extends ConsumerState<AppBootstrapEffects>
     _kritaBridgeSubscription?.close();
     _mcpServerSubscription?.close();
     _cooccurrenceDataPackSubscription?.close();
+    _queueBackgroundPause?.close();
     super.dispose();
   }
 
@@ -279,7 +300,7 @@ class NAILauncherApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final themeType = ref.watch(themeNotifierProvider);
+    final themeSettings = ref.watch(themeNotifierProvider);
     final fontType = ref.watch(fontNotifierProvider);
     final fontScale = ref.watch(fontScaleNotifierProvider);
     final locale = ref.watch(localeNotifierProvider);
@@ -326,9 +347,7 @@ class NAILauncherApp extends ConsumerWidget {
         },
       },
       ShortcutIds.toggleQueue: () {
-        final activePanel = ref.read(shellPanelProvider);
-        ref.read(shellPanelProvider.notifier).state =
-            activePanel == ShellPanel.queue ? null : ShellPanel.queue;
+        ref.read(shellPanelProvider.notifier).toggle(ShellPanel.queue);
       },
       ShortcutIds.toggleQueuePause: () {
         final executionState = ref.read(queueExecutionNotifierProvider);
@@ -339,7 +358,11 @@ class NAILauncherApp extends ConsumerWidget {
         }
       },
       ShortcutIds.toggleTheme: () {
-        ref.read(themeNotifierProvider.notifier).nextTheme();
+        ref
+            .read(themeNotifierProvider.notifier)
+            .nextStyle(
+              WidgetsBinding.instance.platformDispatcher.platformBrightness,
+            );
       },
     };
 
@@ -353,16 +376,16 @@ class NAILauncherApp extends ConsumerWidget {
 
           // 主题 (fontFamily 为空时使用主题原生字体)
           theme: AppTheme.getTheme(
-            themeType,
+            themeSettings.lightStyle,
             Brightness.light,
             fontConfig: fontType.fontFamily.isEmpty ? null : fontType,
           ),
           darkTheme: AppTheme.getTheme(
-            themeType,
+            themeSettings.darkStyle,
             Brightness.dark,
             fontConfig: fontType.fontFamily.isEmpty ? null : fontType,
           ),
-          themeMode: ThemeMode.dark, // 默认深色模式
+          themeMode: themeSettings.themeMode,
           // 国际化
           locale: locale,
           supportedLocales: AppLocalizations.supportedLocales,

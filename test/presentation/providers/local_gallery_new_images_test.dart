@@ -9,17 +9,24 @@ import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
 import 'package:nai_launcher/data/services/gallery/gallery_filter_service.dart';
 import 'package:nai_launcher/data/services/gallery/unified_gallery_service.dart';
 import 'package:nai_launcher/presentation/providers/local_gallery_provider.dart';
+import 'package:nai_launcher/presentation/providers/gallery_category_provider.dart';
+import '../../helpers/gallery_folder_notifications.dart';
+
+import '../../helpers/gallery_statistics_probe.dart';
 
 void main() {
   late _RecordingGalleryService service;
+  late RecordingGalleryFolders folders;
 
   setUp(() {
     service = _RecordingGalleryService();
+    folders = RecordingGalleryFolders();
   });
 
   ProviderContainer createContainer({Future<void>? gate}) {
     final container = ProviderContainer(
       overrides: [
+        galleryCategoryNotifierProvider.overrideWith(() => folders),
         galleryServiceProvider.overrideWith(
           () => _StubGalleryService(service, gate: gate),
         ),
@@ -38,7 +45,6 @@ void main() {
     final admission = await notifierOf(container).addNewlySavedImages([]);
 
     expect(admission, GalleryIndexAdmission.alreadyIndexed);
-    expect(admission.requiresFullRescan, isFalse);
     expect(service.admitted, isEmpty);
   });
 
@@ -56,6 +62,7 @@ void main() {
     expect(admission, GalleryIndexAdmission.added);
     expect(service.admitted, [r'G:\gallery\new.png']);
     expect(service.loadedPages, isEmpty);
+    expect(folders.notifications, [service.admitted]);
     expect(container.read(localGalleryNotifierProvider).totalCount, 1);
   });
 
@@ -78,6 +85,7 @@ void main() {
     await favorite;
 
     expect(service.admitted, [r'G:\gallery\new.png']);
+    expect(folders.notifications, [service.admitted]);
   });
 
   test('服务与页面都未初始化时保存的新图，首次初始化后不会丢', () async {
@@ -117,11 +125,117 @@ void main() {
     expect(service.admitted, [r'G:\gallery\new.png']);
     expect(service.loadedPages, [0, 0]);
   });
+
+  test('收录失败只交回结果，不触发全量重扫也不重取首页', () async {
+    final container = createContainer();
+    final notifier = notifierOf(container);
+    await notifier.initialize();
+    service.nextAdmission = GalleryIndexAdmission.failed;
+
+    final admission = await notifier.addNewlySavedImages([
+      r'G:\gallery\broken.png',
+    ]);
+
+    expect(admission, GalleryIndexAdmission.failed);
+    expect(service.admitted, [r'G:\gallery\broken.png']);
+    expect(service.refreshes, 0);
+    expect(service.loadedPages, [0]);
+  });
+
+  test('一批里部分收录失败时，收录成功的图仍即时出现在首页', () async {
+    final container = createContainer();
+    final notifier = notifierOf(container);
+    await notifier.initialize();
+    service.admissionsByPath[r'G:\gallery\broken.png'] =
+        GalleryIndexAdmission.failed;
+
+    final admission = await notifier.addNewlySavedImages([
+      r'G:\gallery\new.png',
+      r'G:\gallery\broken.png',
+    ]);
+
+    expect(admission, GalleryIndexAdmission.failed);
+    expect(
+      container
+          .read(localGalleryNotifierProvider)
+          .currentImages
+          .map((record) => record.path),
+      [r'G:\gallery\new.png'],
+    );
+  });
+
+  test('分组视图下收录新图后分组列表包含新图', () async {
+    final container = createContainer();
+    final notifier = notifierOf(container);
+    await notifier.initialize();
+    await notifier.setGroupedView(true);
+    expect(container.read(localGalleryNotifierProvider).groupedImages, isEmpty);
+
+    await notifier.addNewlySavedImages([r'G:\gallery\new.png']);
+
+    expect(
+      container
+          .read(localGalleryNotifierProvider)
+          .groupedImages
+          .map((record) => record.path),
+      [r'G:\gallery\new.png'],
+    );
+  });
+
+  group('缓存统计失效', () {
+    final statistics = useGalleryStatisticsProbe();
+
+    test('一批新图即时收录完成后只失效一次', () async {
+      final container = createContainer();
+      final notifier = notifierOf(container);
+      await notifier.initialize();
+
+      await notifier.addNewlySavedImages([
+        r'G:\gallery\a.png',
+        r'G:\gallery\b.png',
+        r'G:\gallery\c.png',
+      ]);
+
+      expect(service.admitted, hasLength(3));
+      expect(statistics.invalidations, 1);
+    });
+
+    test('服务就绪后补收录一批新图只失效一次', () async {
+      final container = createContainer();
+      final notifier = notifierOf(container);
+      await notifier.addNewlySavedImages([
+        r'G:\gallery\a.png',
+        r'G:\gallery\b.png',
+      ]);
+      expect(statistics.invalidations, 0);
+
+      await notifier.initialize();
+
+      expect(service.admitted, hasLength(2));
+      expect(statistics.invalidations, 1);
+    });
+
+    test('全部已被收录时不失效', () async {
+      service.nextAdmission = GalleryIndexAdmission.alreadyIndexed;
+      final container = createContainer();
+      final notifier = notifierOf(container);
+      await notifier.initialize();
+
+      await notifier.addNewlySavedImages([r'G:\gallery\a.png']);
+
+      expect(statistics.invalidations, 0);
+    });
+  });
 }
 
 class _RecordingGalleryService extends Mock implements LocalGalleryService {
   final List<String> admitted = <String>[];
   final List<int> loadedPages = <int>[];
+  final List<LocalImageRecord> _records = <LocalImageRecord>[];
+  GalleryIndexAdmission nextAdmission = GalleryIndexAdmission.added;
+  final Map<String, GalleryIndexAdmission> admissionsByPath =
+      <String, GalleryIndexAdmission>{};
+  int refreshes = 0;
   int _totalCount = 0;
 
   @override
@@ -142,14 +256,23 @@ class _RecordingGalleryService extends Mock implements LocalGalleryService {
     NaiImageMetadata? metadata,
   }) async {
     admitted.add(filePath);
-    _totalCount++;
-    return GalleryIndexAdmission.added;
+    final admission = admissionsByPath[filePath] ?? nextAdmission;
+    if (admission == GalleryIndexAdmission.added) {
+      _totalCount++;
+      _records.add(
+        LocalImageRecord(path: filePath, size: 0, modifiedAt: DateTime(2026)),
+      );
+    }
+    return admission;
   }
+
+  @override
+  Future<void> refresh({bool scan = true}) async => refreshes++;
 
   @override
   Future<List<LocalImageRecord>> getPage(int page, {int? pageSize}) async {
     loadedPages.add(page);
-    return const <LocalImageRecord>[];
+    return page == 0 ? List.of(_records) : const <LocalImageRecord>[];
   }
 
   @override

@@ -21,4 +21,25 @@ void main() {
       expect(constantTimeEquals('密钥', '密鑰'), isFalse);
     });
   });
+
+  group('secretsMatch', () {
+    test('accepts identical non-empty secrets', () {
+      expect(secretsMatch('token-value', 'token-value'), isTrue);
+      expect(secretsMatch('密钥', '密钥'), isTrue);
+    });
+
+    test('rejects a missing or empty secret on either side', () {
+      for (final expected in const <String?>[null, '']) {
+        expect(secretsMatch(expected, ''), isFalse);
+        expect(secretsMatch(expected, 'token'), isFalse);
+      }
+      expect(secretsMatch('token', ''), isFalse);
+    });
+
+    test('rejects different secrets', () {
+      expect(secretsMatch('token', 'Token'), isFalse);
+      expect(secretsMatch('token', 'token '), isFalse);
+      expect(secretsMatch('token', 'token-extra'), isFalse);
+    });
+  });
 }

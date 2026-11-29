@@ -9,11 +9,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/agent/agent_types.dart';
 import '../../../core/agent/resources/agent_chat_resource_reference_codec.dart';
 import '../../../core/agent/resources/agent_chat_resource_reference.dart';
+import '../../../core/platform/image_file_picker.dart';
 import '../../../core/utils/localization_extension.dart';
 import '../../../core/utils/token_count_format.dart';
+import '../../../data/models/prompt_assistant/prompt_assistant_models.dart';
 import 'package:nai_launcher/presentation/providers/layout_state_provider.dart';
 
 import '../../agent_settings/providers/agent_settings_provider.dart';
+import '../../agent_settings/widgets/agent_permission_mode_confirmation.dart';
 import '../../utils/clipboard_image.dart';
 import '../../utils/dropped_file_reader.dart';
 import '../../widgets/common/app_toast.dart';
@@ -70,7 +73,7 @@ class AgentChatPanelCoordinator {
       selectModel: (providerId, model) =>
           _notifier.selectChatModel(providerId, model),
       selectThinkingLevel: _notifier.setThinkingLevel,
-      selectPermissionMode: _notifier.setPermissionMode,
+      selectPermissionMode: (mode) => _selectPermissionMode(context, mode),
       setWebAccessEnabled: (enabled) => _ref
           .read(agentSettingsProvider.notifier)
           .setWebAccessEnabled(enabled),
@@ -135,22 +138,33 @@ class AgentChatPanelCoordinator {
       );
       return;
     }
-    if (!await _notifier.validatePendingResourcesForSend()) {
-      if (!context.mounted) return;
+    final canSend = await _notifier.validatePendingResourcesForSend();
+    if (!context.mounted) return;
+    if (!canSend) {
       AppToast.error(context, context.l10n.agentChat_resourceUnavailable);
       return;
     }
     final text = _controller.inputController.text.trim();
     final images = _controller.pendingImages;
     final content = _controller.buildInlineUserContent(text, images);
-    if (content.isEmpty) return;
-    final editingMessageIndex = _controller.editingUserMessageIndex;
-    AgentChatRewindCheckpoint? checkpoint;
-    if (editingMessageIndex != null) {
-      if (!await _notifier.prepareEditedSend()) return;
-      checkpoint = await _notifier.beginEditedMessageRewind();
-      if (checkpoint == null || !_isMounted()) return;
+    if (content.isEmpty) {
+      if (context.mounted) {
+        AppToast.info(context, context.l10n.agentChat_sendEmptyHint);
+      }
+      return;
     }
+    final entryId = _controller.editingUserMessageEntryId;
+    AgentChatRewindCheckpoint? checkpoint;
+    if (entryId != null && entryId == _notifier.lastVisibleUserEntry?.id) {
+      if (await _notifier.prepareEditedSend() && _isMounted()) {
+        checkpoint = await _notifier.beginEditedMessageRewind(entryId);
+      }
+      if (!_isMounted()) return;
+      if (checkpoint == null && entryId == _notifier.lastVisibleUserEntry?.id) {
+        return;
+      }
+    }
+    if (checkpoint == null) _controller.finishEditingUserMessage();
     _controller.followLatest();
     var accepted = false;
     final sent = await _notifier.sendContent(
@@ -175,11 +189,7 @@ class AgentChatPanelCoordinator {
   }
 
   Future<void> _pickImages(BuildContext context) async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.image,
-      allowMultiple: true,
-      withData: true,
-    );
+    final result = await pickImageFiles(allowMultiple: true, withData: true);
     if (result == null || !_isMounted()) return;
     final files = <DroppedFileData>[];
     for (final file in result.files) {
@@ -318,6 +328,8 @@ class AgentChatPanelCoordinator {
         state.pendingResources.isEmpty &&
         messageIndex == lastUserIndex;
     if (!safe) return;
+    final entry = _notifier.lastVisibleUserEntry;
+    if (entry == null || !identical(entry.message, sourceMessage)) return;
     final UserMessage message;
     final references = <AgentChatResourceReference>[];
     final envelope = asAgentPromptEnvelope(sourceMessage);
@@ -348,7 +360,7 @@ class AgentChatPanelCoordinator {
     }
     await _notifier.validatePendingResourcesForSend();
     if (!_isMounted()) return;
-    _controller.beginEditingUserMessage(messageIndex, draft.text, draft.images);
+    _controller.beginEditingUserMessage(entry.id, draft.text, draft.images);
     _controller.inputFocus.requestFocus();
   }
 
@@ -395,10 +407,8 @@ class AgentChatPanelCoordinator {
   }
 
   Future<void> _retryLastMessage() async {
-    final message = await _notifier.rewindLastUserMessage();
-    if (message == null || !_isMounted()) return;
     _controller.followLatest();
-    await _notifier.sendContent(message.content);
+    await _notifier.retryLastMessage();
   }
 
   _AgentChatMessageDraft? _draftForUserMessage(UserMessage message) {
@@ -452,6 +462,20 @@ class AgentChatPanelCoordinator {
     final path = file.path;
     if (path == null || path.isEmpty) return null;
     return File(path).readAsBytes();
+  }
+
+  Future<void> _selectPermissionMode(
+    BuildContext context,
+    AgentPermissionMode mode,
+  ) async {
+    final confirmed = await confirmAgentPermissionModeChange(
+      context: context,
+      ref: _ref,
+      from: _ref.read(agentSettingsProvider).settings.chat.permissionMode,
+      to: mode,
+    );
+    if (!confirmed || !_isMounted()) return;
+    await _notifier.setPermissionMode(mode);
   }
 
   Future<void> _renameSession(BuildContext context, String sessionId) async {
@@ -534,6 +558,8 @@ class AgentChatPanelCoordinator {
         });
       case AgentChatCompactionFailed(:final message):
         AppToast.error(context, l10n.agentChat_compactFailed(message));
+      case AgentChatCompactionCancelled():
+        break;
     }
   }
 }

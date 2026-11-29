@@ -192,14 +192,18 @@ class ImageModels {
     return model;
   }
 
+  /// 迁移历史键后仍是可生成模型时返回其 ID，否则返回 null。
+  static String? importableModelId(String? model) {
+    if (model == null || model.isEmpty) return null;
+    final normalized = migrateLegacyModel(model);
+    return supportedModels.contains(normalized) ? normalized : null;
+  }
+
   /// 判断是否使用 V4 起的提示词结构（V4、V4.5、V5 均为 true）
   static bool isV4Model(String model) =>
       ModelCapabilityRegistry.of(model).promptStructure == PromptStructure.v4;
 
   /// 判断是否为 V4.5 家族。
-  ///
-  /// 语义严格限定在 V4.5，V5 返回 false：精准参考等 V4.5 专属功能在 V5
-  /// 测试期尚未开放，靠这个判定继续保持隐藏。
   static bool isV45Model(String model) => model.contains('diffusion-4-5');
 
   /// 判断是否为 V5 家族，包含测试期的历史模型键。
@@ -217,7 +221,7 @@ class ImageModels {
     if (!ModelCapabilityRegistry.of(model).hasInpaintingVariant) return model;
 
     return switch (model) {
-      // V5 Curated 的重绘权重尚未就绪，网页端映射到 V4.5 Curated Inpainting。
+      // 正式站把 V5 Curated 重绘映射到 V4.5 Curated Inpainting。
       animeDiffusionV5Curated => animeDiffusionV45CuratedInpainting,
       animeDiffusionV5Full => animeDiffusionV5FullInpainting,
       animeDiffusionV5FullMedium => animeDiffusionV5FullMediumInpainting,
@@ -304,6 +308,14 @@ class Samplers {
     ddim: 'DDIM',
     ddimV3: 'DDIM V3',
   };
+
+  // V4 起不支持 DDIM，回退为 Euler Ancestral；V3 的 DDIM 发送为 ddim_v3
+  static String resolveForModel(String sampler, String model) {
+    if (sampler != ddim && sampler != ddimV3) return sampler;
+    if (ImageModels.isV4Model(model) || model == 'N/A') return kEulerAncestral;
+    if (model.contains('diffusion-3')) return ddimV3;
+    return sampler;
+  }
 }
 
 /// 噪声调度枚举
@@ -745,6 +757,9 @@ enum UcPresetType {
   none, // 不添加预设
 }
 
+/// 负面提示词开头的 UC 预设与其后的内容；未命中预设时 preset 为空。
+typedef UcPresetSplit = ({String preset, String body});
+
 class UcPresets {
   UcPresets._();
 
@@ -763,17 +778,26 @@ class UcPresets {
     };
   }
 
+  static const Map<int, int> _tagHintByApiValue = {
+    heavyApiValue: 2,
+    lightApiValue: 3,
+    humanFocusApiValue: 4,
+    noneApiValue: 0,
+    UCPresets.furryFocus: 5,
+  };
+
   /// 将旧版请求字段的 UC 取值转换为官网的数字提示。
   static int? toTagHint(int apiValue, {bool omit = false}) {
     if (omit) return null;
-    return switch (apiValue) {
-      heavyApiValue => 2,
-      lightApiValue => 3,
-      humanFocusApiValue => 4,
-      noneApiValue => 0,
-      UCPresets.furryFocus => 5,
-      _ => null,
-    };
+    return _tagHintByApiValue[apiValue];
+  }
+
+  /// 官网数字提示还原为旧版请求字段的 UC 取值，无法识别时返回 null。
+  static int? fromTagHint(int tagHint) {
+    for (final entry in _tagHintByApiValue.entries) {
+      if (entry.value == tagHint) return entry.key;
+    }
+    return null;
   }
 
   /// V5 预设（Curated/Full 共用一套）
@@ -1042,42 +1066,74 @@ class UcPresets {
     String negativePrompt,
     String model,
     UcPresetType type,
-  ) {
-    final trimmedNegative = negativePrompt.trim();
-    if (trimmedNegative.isEmpty || type == UcPresetType.none) {
-      return trimmedNegative;
-    }
+  ) => splitPreset(negativePrompt, model, type).body;
 
-    for (final presetContent in _getPresetVariants(model, type)) {
-      final stripped = _stripPresetContent(trimmedNegative, presetContent);
-      if (stripped != null) {
-        return stripped;
-      }
+  /// 把负面提示词拆成开头的预设与其后的内容；未命中预设时 preset 为空。
+  static UcPresetSplit splitPreset(
+    String negativePrompt,
+    String model,
+    UcPresetType type,
+  ) => _splitByVariants(negativePrompt, type, _getPresetVariants(model, type));
+
+  /// 根据整数 ucPreset 值剥离预设内容，恢复用户输入的负面提示词。
+  static String stripPresetByInt(
+    String negativePrompt,
+    String model,
+    int ucPreset,
+  ) => splitPresetByInt(negativePrompt, model, ucPreset).body;
+
+  /// 按整数 ucPreset 拆分：先用 [model] 的同档文案，未命中再用所有模型的同档文案取最长命中。
+  /// [model] 可能只是 Source 的家族归类；不同模型的同档文案又可能互为前缀（如 V4 Full 与 V4 Curated 的 light）。
+  static UcPresetSplit splitPresetByInt(
+    String negativePrompt,
+    String? model,
+    int ucPreset,
+  ) {
+    final type = getPresetTypeFromInt(ucPreset);
+    if (model != null) {
+      final split = _splitByVariants(
+        negativePrompt,
+        type,
+        _getPresetVariants(model, type),
+      );
+      if (split.preset.isNotEmpty) return split;
     }
-    return trimmedNegative;
+    return _splitByVariants(
+      negativePrompt,
+      type,
+      _allPresetVariantsLongestFirst(type),
+    );
   }
 
-  static String? _stripPresetContent(
+  static UcPresetSplit _splitByVariants(
     String negativePrompt,
-    String presetContent,
+    UcPresetType type,
+    Iterable<String> variants,
   ) {
-    final trimmedPreset = presetContent.trim();
-    if (trimmedPreset.isEmpty) {
-      return null;
-    }
-    final promptTags = _splitPromptTags(negativePrompt);
-    final presetTags = _splitPromptTags(trimmedPreset);
-    if (promptTags.length < presetTags.length) {
-      return null;
+    final trimmedNegative = negativePrompt.trim();
+    final unmatched = (preset: '', body: trimmedNegative);
+    if (trimmedNegative.isEmpty || type == UcPresetType.none) {
+      return unmatched;
     }
 
-    for (var i = 0; i < presetTags.length; i++) {
-      if (promptTags[i].toLowerCase() != presetTags[i].toLowerCase()) {
-        return null;
-      }
+    final promptTags = _splitPromptTags(trimmedNegative);
+    for (final variant in variants) {
+      final presetTags = _splitPromptTags(variant);
+      if (!_startsWithTags(promptTags, presetTags)) continue;
+      return (
+        preset: promptTags.sublist(0, presetTags.length).join(', '),
+        body: promptTags.sublist(presetTags.length).join(', '),
+      );
     }
+    return unmatched;
+  }
 
-    return promptTags.sublist(presetTags.length).join(', ');
+  static bool _startsWithTags(List<String> promptTags, List<String> prefix) {
+    if (prefix.isEmpty || promptTags.length < prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (promptTags[i].toLowerCase() != prefix[i].toLowerCase()) return false;
+    }
+    return true;
   }
 
   static List<String> _getPresetVariants(String model, UcPresetType type) {
@@ -1089,14 +1145,15 @@ class UcPresets {
     ];
   }
 
-  /// 根据整数 ucPreset 值剥离预设内容，恢复用户输入的负面提示词。
-  static String stripPresetByInt(
-    String negativePrompt,
-    String model,
-    int ucPreset,
-  ) {
-    final presetType = getPresetTypeFromInt(ucPreset);
-    return stripPreset(negativePrompt, model, presetType);
+  static List<String> _allPresetVariantsLongestFirst(UcPresetType type) {
+    final variants = {
+      for (final model in ImageModels.supportedModels)
+        ..._getPresetVariants(model, type),
+    }.toList();
+    final tagCounts = {
+      for (final variant in variants) variant: _splitPromptTags(variant).length,
+    };
+    return variants..sort((a, b) => tagCounts[b]!.compareTo(tagCounts[a]!));
   }
 
   static List<String> _splitPromptTags(String prompt) {

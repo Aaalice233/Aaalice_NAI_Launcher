@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:collection/collection.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -131,6 +130,7 @@ class VibeImportHandler {
   ) async {
     final notifier = ref.read(generationParamsNotifierProvider.notifier);
     final storage = ref.read(vibeLibraryStorageServiceProvider);
+    final fileStorage = ref.read(vibeFileStorageServiceProvider);
     final groups = <({List<VibeReference> vibes, String? libraryId})>[];
     for (final resource in resources) {
       final entry = resource.vibe;
@@ -143,7 +143,7 @@ class VibeImportHandler {
         if (path == null) {
           throw StateError('Vibe Bundle file is unavailable: ${entry.id}');
         }
-        vibes = (await VibeFileStorageService().extractVibesFromBundle(path))
+        vibes = (await fileStorage.extractVibesFromBundle(path))
             .map((vibe) => vibe.copyWith(bundleSource: entry.displayName))
             .toList();
         if (vibes.length != entry.bundledVibeCount) {
@@ -313,7 +313,7 @@ class VibeImportHandler {
     try {
       if (availableSlots <= 0 || entry.filePath == null) return 0;
 
-      final fileStorage = VibeFileStorageService();
+      final fileStorage = ref.read(vibeFileStorageServiceProvider);
       final extractLimit = entry.bundledVibeCount
           .clamp(0, availableSlots)
           .toInt();
@@ -679,26 +679,6 @@ Widget _buildVibeLibraryDialogSlider(
       ),
     ],
   );
-}
-
-VibeLibraryEntry? findOriginalLibraryEntryForOverwrite(
-  List<VibeReference> vibes,
-  List<VibeLibraryEntry> entries,
-) {
-  if (vibes.length != 1) {
-    return null;
-  }
-
-  final vibe = vibes.single;
-  return entries.firstWhereOrNull((entry) {
-    final sameDisplayName = entry.displayName == vibe.displayName;
-    final sameEncoding = entry.vibeEncoding == vibe.vibeEncoding;
-    final sameRawImage = const ListEquality<int>().equals(
-      entry.rawImageData,
-      vibe.rawImageData,
-    );
-    return sameDisplayName && (sameEncoding || sameRawImage);
-  });
 }
 
 bool shouldShowInfoExtractedForLibrarySave(List<VibeReference> vibes) {

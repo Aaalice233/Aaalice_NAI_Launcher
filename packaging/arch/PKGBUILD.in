@@ -1,6 +1,6 @@
 pkgname=nai-launcher
 pkgver=@VERSION@
-pkgrel=1
+pkgrel=2
 pkgdesc='NovelAI third-party creation client (community Linux build)'
 arch=('x86_64')
 url='https://github.com/Aaalice233/Aaalice_NAI_Launcher'

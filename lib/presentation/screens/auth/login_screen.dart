@@ -17,6 +17,7 @@ import '../../widgets/auth/account_avatar.dart';
 import '../../widgets/auth/login_form_container.dart';
 import '../../widgets/auth/network_troubleshooting_dialog.dart';
 import '../../widgets/auth/saved_account_removal_flow.dart';
+import '../../widgets/auth/saved_account_token_reader.dart';
 import '../../widgets/common/app_toast.dart';
 import '../../widgets/common/themed_divider.dart';
 import '../../widgets/common/update_notice_banner.dart';
@@ -30,10 +31,6 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  final _avatarService = AvatarService();
-  final _authErrorService = AuthErrorService();
-  final _dateFormattingService = DateFormattingService();
-
   OverlayEntry? _loadingOverlayEntry;
   bool _showTroubleshootingButton = false;
 
@@ -225,12 +222,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
 
     final l10n = context.l10n;
-    final errorText = _authErrorService.getErrorText(
+    final authErrorService = ref.read(authErrorServiceProvider);
+    final errorText = authErrorService.getErrorText(
       l10n,
       state.errorCode!,
       state.httpStatusCode,
     );
-    final recoveryHint = _authErrorService.getErrorRecoveryHint(
+    final recoveryHint = authErrorService.getErrorRecoveryHint(
       l10n,
       state.errorCode!,
       state.httpStatusCode,
@@ -263,13 +261,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     // 如果已经认证，不执行
     if (ref.read(authNotifierProvider).isAuthenticated) return;
 
-    final token = await accountNotifier.getAccountToken(account.id);
-
-    if (!context.mounted) return;
-    if (token == null) {
-      AppToast.info(context, context.l10n.auth_tokenNotFound);
-      return;
-    }
+    final token = await readSavedAccountTokenForSwitch(
+      context: context,
+      ref: ref,
+      account: account,
+    );
+    if (token == null || !context.mounted) return;
 
     // 再次检查是否已认证
     if (ref.read(authNotifierProvider).isAuthenticated) return;
@@ -301,6 +298,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     List<SavedAccount> accounts,
     SavedAccount currentAccount,
   ) {
+    final dateFormattingService = ref.read(dateFormattingServiceProvider);
     final sortedAccounts = List<SavedAccount>.from(accounts)
       ..sort((a, b) {
         final aTime = a.lastUsedAt ?? a.createdAt;
@@ -323,7 +321,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               account: account,
               isSelected: account.id == currentAccount.id,
               isDefault: account.id == defaultAccount.id,
-              createdDate: _dateFormattingService.formatDate(account.createdAt),
+              createdDate: dateFormattingService.formatDate(account.createdAt),
               onTap: () {
                 Navigator.pop(panelContext);
                 _handleQuickLogin(context, ref, account);
@@ -433,14 +431,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     WidgetRef ref,
     SavedAccount account,
   ) async {
+    final avatarService = ref.read(avatarServiceProvider);
+    final accountNotifier = ref.read(accountManagerNotifierProvider.notifier);
     try {
-      final result = await _avatarService.pickAndSaveAvatar(account);
+      final result = await avatarService.pickAndSaveAvatar(account);
 
       if (result.isSuccess && result.path != null) {
         final updatedAccount = account.copyWith(avatarPath: result.path);
-        await ref
-            .read(accountManagerNotifierProvider.notifier)
-            .updateAccount(updatedAccount);
+        await accountNotifier.updateAccount(updatedAccount);
 
         if (context.mounted) {
           AppToast.success(context, context.l10n.common_success);
@@ -463,12 +461,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     WidgetRef ref,
     SavedAccount account,
   ) async {
+    final avatarService = ref.read(avatarServiceProvider);
+    final accountNotifier = ref.read(accountManagerNotifierProvider.notifier);
     try {
-      await _avatarService.removeAvatar(account);
+      await avatarService.removeAvatar(account);
       final updatedAccount = account.copyWith(avatarPath: null);
-      await ref
-          .read(accountManagerNotifierProvider.notifier)
-          .updateAccount(updatedAccount);
+      await accountNotifier.updateAccount(updatedAccount);
 
       if (context.mounted) {
         AppToast.success(context, context.l10n.common_success);

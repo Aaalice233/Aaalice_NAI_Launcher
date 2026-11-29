@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../platform/directory_picker.dart';
 import '../platform/platform_capabilities.dart';
 import '../utils/file_name_sanitizer.dart';
 
@@ -124,7 +125,7 @@ class FileExportService {
     if (_isAndroid) {
       return _channel.invokeMethod<String>('pickExportDirectory');
     }
-    return FilePicker.platform.getDirectoryPath(dialogTitle: dialogTitle);
+    return pickDirectoryPath(dialogTitle: dialogTitle);
   }
 
   static Future<String> writeBytesToDirectory({
@@ -208,21 +209,33 @@ class FileExportService {
     required String fileName,
     required Future<T> Function(String path) action,
   }) async {
-    final tempRoot = await getTemporaryDirectory();
-    final exportDirectory = Directory(p.join(tempRoot.path, 'exports'));
+    final exportDirectory = await _temporaryOutputRoot();
     await exportDirectory.create(recursive: true);
-    final suffix = DateTime.now().microsecondsSinceEpoch;
-    final temporaryFile = File(
-      p.join(exportDirectory.path, '${suffix}_${_safeFileName(fileName)}'),
-    );
+    // A unique directory lets the leaf keep its plain name without a prefix.
+    final workDirectory = await exportDirectory.createTemp();
     try {
-      return await action(temporaryFile.path);
+      return await action(p.join(workDirectory.path, _safeFileName(fileName)));
     } finally {
-      if (await temporaryFile.exists()) {
-        await temporaryFile.delete();
+      await workDirectory.delete(recursive: true);
+    }
+  }
+
+  /// Call at startup: no export is running yet, so every entry is a leftover
+  /// of a process that exited inside [withTemporaryOutput].
+  static Future<void> cleanupTemporaryOutputs() async {
+    final exportDirectory = await _temporaryOutputRoot();
+    if (!await exportDirectory.exists()) return;
+    await for (final entity in exportDirectory.list(followLinks: false)) {
+      try {
+        await entity.delete(recursive: true);
+      } on FileSystemException {
+        // A locked leftover is retried on the next launch.
       }
     }
   }
+
+  static Future<Directory> _temporaryOutputRoot() async =>
+      Directory(p.join((await getTemporaryDirectory()).path, 'exports'));
 
   static Future<String?> _withTemporaryFile({
     required Uint8List bytes,
@@ -238,22 +251,8 @@ class FileExportService {
     );
   }
 
-  static String _safeFileName(String fileName) {
-    final leafName = p.basename(fileName);
-    final rawExtension = p.extension(leafName);
-    final extension = RegExp(r'^\.[A-Za-z0-9]{1,24}$').hasMatch(rawExtension)
-        ? rawExtension.toLowerCase()
-        : '';
-    final baseName = extension.isEmpty
-        ? leafName
-        : p.basenameWithoutExtension(leafName);
-    final safeBaseName = FileNameSanitizer.sanitize(
-      baseName,
-      fallback: 'export',
-      maxLength: 120,
-    );
-    return '$safeBaseName$extension';
-  }
+  static String _safeFileName(String fileName) =>
+      FileNameSanitizer.fileName(fileName, fallback: 'export');
 
   static Future<String?> _pickDesktopSavePath({
     required String dialogTitle,

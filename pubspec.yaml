@@ -1,7 +1,7 @@
 name: nai_launcher
 description: NovelAI Universal Launcher - 跨平台第三方客户端
 publish_to: "none"
-version: 4.3.0+45
+version: 4.4.1+48
 
 environment:
   sdk: ">=3.10.7 <4.0.0"
@@ -17,12 +17,11 @@ dependencies:
     sdk: flutter
 
   # 状态管理
-  flutter_riverpod: ^2.5.1
-  riverpod_annotation: ^2.3.5
+  flutter_riverpod: ^3.5.0
+  riverpod_annotation: ^4.0.8
 
   # 网络请求
   dio: ^5.4.0
-  dio_http2_adapter: ^2.3.0
   html: ^0.15.6
   xml: ^6.6.1
 
@@ -36,8 +35,11 @@ dependencies:
   flutter_appauth: ^12.0.2
   google_sign_in: ^7.2.0
   flutter_secure_storage: ^9.2.4
-  hive: ^2.2.3
-  hive_flutter: ^1.1.0
+  # Windows 端用自有实现替换插件的 DPAPI 文件存储
+  flutter_secure_storage_platform_interface: ^1.1.2
+  win32: ^5.15.0
+  hive_ce: ^2.23.3
+  hive_ce_flutter: ^2.5.0
   shared_preferences: ^2.2.3
 
   # SQLite数据库（画廊索引）
@@ -48,6 +50,8 @@ dependencies:
   cryptography: ^2.7.0
   args: ^2.7.0
   crypto: ^3.0.3
+  # Vertex AI 服务账号 JWT 的 RS256 签名
+  pointycastle: ^4.0.0
   dart_mcp: ^0.5.2
   # MCP 服务器用内存通道把 HTTP 传输接到 dart_mcp 协议层
   stream_channel: ^2.1.4
@@ -70,7 +74,7 @@ dependencies:
   super_drag_and_drop: ^0.9.1
 
   # 路由
-  go_router: ^14.2.0
+  go_router: ^18.1.4
 
   # UI 组件
   flex_color_scheme: ^7.3.1
@@ -80,8 +84,8 @@ dependencies:
   visibility_detector: ^0.4.0+2
 
   # 数据模型
-  freezed_annotation: ^2.4.1
-  json_annotation: ^4.9.0
+  freezed_annotation: ^3.1.0
+  json_annotation: ^4.12.0
 
   # 工具库
   path_provider: ^2.1.3
@@ -112,6 +116,7 @@ dependencies:
   # 屏幕信息（读取工作区，避免窗口超出屏幕；window_manager 的传递依赖，此处提为直接依赖）
   screen_retriever: any
   tray_manager: ^0.2.3
+  dbus: 0.7.15
 
   # 音效
   audioplayers: ^6.0.0
@@ -147,11 +152,11 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
-  build_runner: ^2.4.9
-  riverpod_generator: ^2.4.0
-  freezed: ^2.5.2
-  json_serializable: ^6.8.0
-  hive_generator: ^2.0.1
+  build_runner: ^2.17.1
+  riverpod_generator: ^4.0.10
+  freezed: ^4.0.3
+  json_serializable: ^6.15.2
+  hive_ce_generator: ^1.12.1
   # Mock 测试
   mocktail: ^1.0.3
   # 指针设备检测器回归测试直接引用（与 super_drag_and_drop 同版本锁定）
@@ -164,6 +169,17 @@ dev_dependencies:
   path_provider_platform_interface: any
   plugin_platform_interface: any
   sqlite3: ^2.9.4
+  # 安全存储兼容测试以插件原实现为对照，确认新旧版本读写同一文件
+  flutter_secure_storage_windows: ^3.1.2
+dependency_overrides:
+  # 上游 Windows 原生插件注册时就订阅定位，应用一启动即占用定位；
+  # Baseflow/flutter-permission-handler#1394 修复后移除
+  permission_handler_windows:
+    path: packages/permission_handler_windows
+  # 上游把 Compositor 等 WinRT 对象放在静态成员里，进程退出卸载 DLL 时释放会崩；
+  # pichillilorenzo/flutter_inappwebview#2733 修复后移除
+  flutter_inappwebview_windows:
+    path: packages/flutter_inappwebview_windows
 flutter:
   uses-material-design: true
   generate: true

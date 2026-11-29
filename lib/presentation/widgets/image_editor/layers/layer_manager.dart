@@ -30,6 +30,8 @@ class LayerManager extends ChangeNotifier {
   /// 是否正在更新缩略图（防止并发）
   bool _isUpdatingThumbnails = false;
 
+  bool _disposed = false;
+
   // ===== 批量操作支持 =====
 
   /// 批量操作嵌套深度
@@ -82,6 +84,16 @@ class LayerManager extends ChangeNotifier {
   void _rememberActiveRole(String? layerId) {
     final layer = layerId == null ? null : getLayerById(layerId);
     if (layer != null) _lastActiveIdByRole[layer.role] = layer.id;
+  }
+
+  /// 会话开始时选定活动图层：图片层记住 [drawing]，编辑工具不会直接落在载入的原图上；
+  /// 有蒙版层时从最上方的蒙版层开始
+  void selectInitialLayers(Layer drawing) {
+    setActiveLayer(drawing.id);
+    final mask = maskLayers.firstOrNull;
+    if (mask != null) {
+      setActiveLayer(mask.id);
+    }
   }
 
   /// 切到 [role] 时落到的图层：最近激活过且未锁定的同角色图层，其次最上方未锁定的
@@ -214,6 +226,10 @@ class LayerManager extends ChangeNotifier {
     try {
       // 设置基础图像
       await layer.setBaseImage(imageBytes);
+      if (_disposed) {
+        layer.dispose();
+        return null;
+      }
       if (offset != Offset.zero) {
         layer.setBaseImageOffset(offset);
       }
@@ -236,14 +252,8 @@ class LayerManager extends ChangeNotifier {
     return layer;
   }
 
-  Future<bool> replaceLayerImage(String layerId, Uint8List imageBytes) async {
-    final layer = getLayerById(layerId);
-    if (layer == null) return false;
-
-    await layer.setBaseImage(imageBytes);
-    _markContentChanged();
-    return true;
-  }
+  Future<bool> replaceLayerImage(String layerId, Uint8List imageBytes) async =>
+      await replaceLayerBaseImage(layerId, imageBytes) != null;
 
   /// 从 ui.Image 创建图层
   ///
@@ -299,7 +309,7 @@ class LayerManager extends ChangeNotifier {
     _markContentChanged();
   }
 
-  /// 替换图层底图(3D 图层再编辑用),保留图层其余状态
+  /// 替换图层底图，保留图层其余状态
   Future<Layer?> replaceLayerBaseImage(
     String layerId,
     Uint8List imageBytes, {
@@ -307,7 +317,8 @@ class LayerManager extends ChangeNotifier {
   }) async {
     final layer = getLayerById(layerId);
     if (layer == null) return null;
-    await layer.setBaseImage(imageBytes);
+    final adopted = await layer.setBaseImage(imageBytes);
+    if (!adopted) return null;
     if (offset != Offset.zero) {
       layer.setBaseImageOffset(offset);
     }
@@ -522,16 +533,21 @@ class LayerManager extends ChangeNotifier {
 
   /// 以文档坐标渲染所有可见图层，使用 renderWithCache 优先利用缓存
   /// [viewportBounds] 视口边界，用于空间剔除优化（可选）
+  /// [pixelScale] 文档到设备像素的缩放；[liveStroke] 正在画进当前图层的一笔
   void renderAll(
     Canvas canvas, {
     Rect? viewportBounds,
     FilterQuality filterQuality = FilterQuality.none,
+    double pixelScale = 1,
+    StrokeData? liveStroke,
   }) {
     renderWhere(
       canvas,
       (_) => true,
       viewportBounds: viewportBounds,
       filterQuality: filterQuality,
+      pixelScale: pixelScale,
+      liveStroke: liveStroke,
     );
   }
 
@@ -541,16 +557,43 @@ class LayerManager extends ChangeNotifier {
     bool Function(Layer layer) include, {
     Rect? viewportBounds,
     FilterQuality filterQuality = FilterQuality.none,
+    double pixelScale = 1,
+    StrokeData? liveStroke,
   }) {
     // 索引 0 在最上层，所以从末尾往前画
-    for (final layer in _layers.reversed) {
-      if (layer.visible && include(layer)) {
+    final drawn = [
+      for (final layer in _layers.reversed)
+        if (layer.visible && include(layer)) layer,
+    ];
+    var index = 0;
+    while (index < drawn.length) {
+      final layer = drawn[index];
+      if (!layer.isMask) {
         layer.renderWithCache(
           canvas,
           viewportBounds: viewportBounds,
           filterQuality: filterQuality,
+          pixelScale: pixelScale,
+          liveStroke: layer.id == _activeLayerId ? liveStroke : null,
         );
+        index++;
+        continue;
       }
+      // 相邻的蒙版层同属一层叠加色，分开画会在重叠处叠深
+      var end = index + 1;
+      while (end < drawn.length && drawn[end].isMask) {
+        end++;
+      }
+      Layer.renderMaskOverlay(
+        canvas,
+        drawn.sublist(index, end),
+        viewportBounds: viewportBounds,
+        filterQuality: filterQuality,
+        pixelScale: pixelScale,
+        liveStroke: liveStroke,
+        liveLayerId: _activeLayerId,
+      );
+      index = end;
     }
   }
 
@@ -576,13 +619,11 @@ class LayerManager extends ChangeNotifier {
     renderWhere(canvas, include ?? (_) => true);
 
     final picture = recorder.endRecording();
-    final image = await picture.toImage(
-      region.width.round(),
-      region.height.round(),
-    );
-    picture.dispose();
-
-    return image;
+    try {
+      return await picture.toImage(region.width.round(), region.height.round());
+    } finally {
+      picture.dispose();
+    }
   }
 
   // ===== 批量操作方法 =====
@@ -739,6 +780,7 @@ class LayerManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _snapshotManager.dispose();
     activeLayerNotifier.dispose();
     uiUpdateNotifier.dispose();

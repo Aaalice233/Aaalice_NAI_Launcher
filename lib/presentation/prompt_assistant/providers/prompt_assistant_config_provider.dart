@@ -1,49 +1,70 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/storage_keys.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/storage/secure_storage_service.dart';
+import '../../../data/models/prompt_assistant/assistant_execution_settings.dart';
 import '../../../data/models/prompt_assistant/prompt_assistant_models.dart';
+import '../../../data/models/prompt_assistant/vertex_target.dart';
+import '../models/assistant_model_capability.dart';
+import '../services/provider_adapters/vertex/vertex_credential.dart';
+import '../services/provider_adapters/vertex/vertex_credential_check.dart';
 
 final promptAssistantConfigProvider =
-    StateNotifierProvider<
-      PromptAssistantConfigNotifier,
-      PromptAssistantConfigState
-    >((ref) => PromptAssistantConfigNotifier(ref));
+    NotifierProvider<PromptAssistantConfigNotifier, PromptAssistantConfigState>(
+      PromptAssistantConfigNotifier.new,
+    );
 
 class PromptAssistantConfigNotifier
-    extends StateNotifier<PromptAssistantConfigState> {
-  PromptAssistantConfigNotifier(this._ref)
-    : super(PromptAssistantConfigState.defaults()) {
-    _load();
+    extends Notifier<PromptAssistantConfigState> {
+  LocalStorageService get _local => ref.read(localStorageServiceProvider);
+  SecureStorageService get _secure => ref.read(secureStorageServiceProvider);
+
+  @override
+  PromptAssistantConfigState build() {
+    final initial = _loadInitial();
+    Future<void>.microtask(() => _loadApiKeys(initial));
+    return initial;
   }
 
-  final Ref _ref;
-
-  LocalStorageService get _local => _ref.read(localStorageServiceProvider);
-  SecureStorageService get _secure => _ref.read(secureStorageServiceProvider);
-
-  Future<void> _load() async {
+  PromptAssistantConfigState _loadInitial() {
     final raw = _local.getSetting<String>(
       StorageKeys.promptAssistantConfigJson,
     );
     if (raw != null && raw.isNotEmpty) {
       try {
-        state = PromptAssistantConfigState.decode(raw);
+        return PromptAssistantConfigState.decode(raw);
       } catch (_) {
-        state = PromptAssistantConfigState.defaults();
+        return PromptAssistantConfigState.defaults();
       }
     }
+    return PromptAssistantConfigState.defaults();
+  }
 
+  Future<void> _loadApiKeys(PromptAssistantConfigState initial) async {
+    if (!ref.mounted) return;
     final keyMap = <String, bool>{};
-    for (final provider in state.providers) {
+    for (final provider in initial.providers) {
       final key = await _secure.getPromptAssistantApiKey(provider.id);
+      if (!ref.mounted) return;
       keyMap[provider.id] = key != null && key.isNotEmpty;
     }
-    state = state.copyWith(providerHasApiKey: keyMap);
+    if (!ref.mounted) return;
+    final merged = <String, bool>{
+      for (final provider in state.providers)
+        provider.id:
+            state.providerHasApiKey[provider.id] ??
+            keyMap[provider.id] ??
+            false,
+    };
+    state = state.copyWith(providerHasApiKey: merged);
   }
 
   Future<void> _save() async {
+    if (!ref.mounted) return;
     await _local.setSetting(
       StorageKeys.promptAssistantConfigJson,
       state.encode(),
@@ -56,6 +77,7 @@ class PromptAssistantConfigNotifier
 
   /// 服务商已删除时忽略：页内编辑可能在删除之后才提交，不能留下孤立密钥。
   Future<void> setProviderApiKey(String providerId, String apiKey) async {
+    if (!ref.mounted) return;
     if (!state.providers.any((provider) => provider.id == providerId)) return;
     final trimmed = apiKey.trim();
     if (trimmed.isEmpty) {
@@ -63,9 +85,49 @@ class PromptAssistantConfigNotifier
     } else {
       await _secure.savePromptAssistantApiKey(providerId, trimmed);
     }
+    if (!ref.mounted) return;
+    if (!state.providers.any((provider) => provider.id == providerId)) return;
     final next = Map<String, bool>.from(state.providerHasApiKey)
       ..[providerId] = trimmed.isNotEmpty;
     state = state.copyWith(providerHasApiKey: next);
+  }
+
+  /// 先校验再写入；格式无效抛 [VertexCredentialFormatException]，不会写入安全存储。
+  /// 项目 ID 为空或仍是旧凭据带来的值时改填新凭据的项目，手填的其他值保留。
+  Future<void> setVertexCredential(String providerId, String raw) async {
+    final credential = checkVertexCredential(raw);
+    final previousRaw = await getProviderApiKey(providerId);
+    await setProviderApiKey(providerId, raw);
+    if (!ref.mounted) return;
+    final provider = state.providers
+        .where((item) => item.id == providerId)
+        .firstOrNull;
+    if (provider == null) return;
+    final target = provider.vertexTarget;
+    final project = target.projectId.trim();
+    if (project.isNotEmpty &&
+        (previousRaw == null ||
+            VertexCredential.parse(previousRaw).projectId != project)) {
+      return;
+    }
+    await setVertexTarget(
+      providerId,
+      target.copyWith(projectId: credential.projectId ?? ''),
+    );
+  }
+
+  Future<void> setVertexTarget(String providerId, VertexTarget target) async {
+    if (!ref.mounted) return;
+    final provider = state.providers
+        .where((item) => item.id == providerId)
+        .firstOrNull;
+    if (provider == null) return;
+    final next = VertexTarget(
+      projectId: target.projectId.trim(),
+      location: target.location.trim(),
+    );
+    if (provider.vertexTarget == next) return;
+    await upsertProvider(provider.copyWith(vertex: next));
   }
 
   Future<void> setResponseTimeoutSeconds(int seconds) async {
@@ -96,19 +158,53 @@ class PromptAssistantConfigNotifier
   }
 
   Future<void> upsertProvider(ProviderConfig provider) async {
+    state = _withProvider(provider);
+    await _save();
+  }
+
+  PromptAssistantConfigState _withProvider(ProviderConfig provider) {
     final providers = [...state.providers];
     final idx = providers.indexWhere((p) => p.id == provider.id);
+    final previous = idx < 0 ? null : providers[idx];
+    final supported = ModelReasoningFormat.forProtocol(provider.protocol);
+    final formats = Map.fromEntries(
+      provider.modelReasoningFormats.entries.where(
+        (entry) => supported.contains(entry.value),
+      ),
+    );
+    final changed = {
+      for (final model in {
+        ...?previous?.modelReasoningFormats.keys,
+        ...provider.modelReasoningFormats.keys,
+      })
+        if (previous?.modelReasoningFormats[model] != formats[model] ||
+            !formats.containsKey(model))
+          model,
+    };
+    final next = provider.copyWith(
+      modelReasoningFormats: formats,
+      modelReasoningFormatIds: {
+        for (final model in formats.keys)
+          if (changed.contains(model))
+            model: const Uuid().v4()
+          else if (previous?.modelReasoningFormatIds[model] case final id?)
+            model: id,
+      },
+    );
     if (idx >= 0) {
-      providers[idx] = provider;
+      providers[idx] = next;
     } else {
-      providers.add(provider);
+      providers.add(next);
     }
-    state = state.copyWith(providers: providers);
-    await _save();
+    return state.copyWith(
+      providers: providers,
+      routing: state.routing.withoutThinkingFor(provider.id, changed),
+    );
   }
 
   /// 同 [setProviderApiKey]，服务商已删除时不能被延迟提交写回来。
   Future<void> setProviderBaseUrl(String providerId, String baseUrl) async {
+    if (!ref.mounted) return;
     final index = state.providers.indexWhere((p) => p.id == providerId);
     if (index < 0) return;
     final trimmed = baseUrl.trim();
@@ -242,6 +338,18 @@ class PromptAssistantConfigNotifier
     ];
     if (models.length == state.models.length) return;
     state = state.copyWith(
+      providers: [
+        for (final provider in state.providers)
+          if (provider.id == providerId)
+            provider.copyWith(
+              modelReasoningFormats: {...provider.modelReasoningFormats}
+                ..removeWhere((id, _) => removed.contains(id)),
+              modelReasoningFormatIds: {...provider.modelReasoningFormatIds}
+                ..removeWhere((id, _) => removed.contains(id)),
+            )
+          else
+            provider,
+      ],
       models: models,
       routing: _repointRoutes(providerId, models),
     );
@@ -305,6 +413,89 @@ class PromptAssistantConfigNotifier
 
   Future<void> setRouting(TaskRoutingConfig routing) async {
     state = state.copyWith(routing: routing);
+    await _save();
+  }
+
+  PromptAssistantConfigState _withReasoningFormat(
+    ProviderConfig provider,
+    String model,
+    ModelReasoningFormat? format,
+  ) {
+    if (provider.modelReasoningFormats[model] == format) return state;
+    final formats = {...provider.modelReasoningFormats}..remove(model);
+    if (format != null) formats[model] = format;
+    return _withProvider(provider.copyWith(modelReasoningFormats: formats));
+  }
+
+  Future<String?> setModelReasoningFormat(
+    String providerId,
+    String model,
+    ModelReasoningFormat? format,
+  ) async {
+    if (!state.models.any(
+      (item) =>
+          item.providerId == providerId &&
+          item.name == model &&
+          !item.isPlaceholder,
+    )) {
+      return null;
+    }
+    final provider = state.providers.firstWhere(
+      (item) => item.id == providerId,
+    );
+    if (format != null &&
+        !AssistantModelCatalog.resolveProvider(
+          provider: provider,
+          model: model,
+        ).configurableFormats.contains(format)) {
+      return null;
+    }
+    state = _withReasoningFormat(provider, model, format);
+    final formatId = state.providers
+        .firstWhere((item) => item.id == providerId)
+        .modelReasoningFormatIds[model];
+    await _save();
+    return formatId;
+  }
+
+  Future<void> setTaskThinkingLevel(
+    AssistantTaskType task,
+    String providerId,
+    String model,
+    AssistantThinkingLevel level,
+  ) async {
+    if (!state
+        .modelsForProviderTask(providerId: providerId, taskType: task)
+        .any((item) => item.name == model && !item.isPlaceholder)) {
+      return;
+    }
+    final provider = state.providers.firstWhere(
+      (item) => item.id == providerId,
+    );
+    final metadata = AssistantModelCatalog.resolveProvider(
+      provider: provider,
+      model: model,
+    );
+    if (level != AssistantThinkingLevel.automatic &&
+        !metadata.offeredThinkingLevels.any(
+          (item) => item.name == level.name,
+        )) {
+      return;
+    }
+    final format = metadata.quickFormat;
+    final next = format != null && level != AssistantThinkingLevel.automatic
+        ? _withReasoningFormat(provider, model, format)
+        : state;
+    final route = next.routing.copyWithTask(
+      taskType: task,
+      providerId: providerId,
+      model: model,
+    );
+    state = next.copyWith(
+      routing: route.copyWith(
+        thinkingLevels: {...route.thinkingLevels, task: level},
+      ),
+    );
     await _save();
   }
 

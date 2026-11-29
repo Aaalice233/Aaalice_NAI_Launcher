@@ -59,6 +59,7 @@
   "common_import": "匯入",
   "common_loading": "載入中...",
   "common_error": "錯誤",
+  "common_secureStorageUnavailable": "安全儲存暫時無法存取，可能正被防毒或同步軟體佔用，請稍後重試",
   "promptAssistant_completed": "提示詞助手處理完成",
   "common_success": "成功",
   "common_retry": "重試",
@@ -251,7 +252,6 @@
   "settings_title": "設定",
   "settings_account": "賬戶",
   "settings_appearance": "外觀",
-  "settings_style": "風格",
   "settings_font": "字型",
   "settings_language": "語言",
   "settings_languageChinese": "簡體中文",
@@ -288,7 +288,6 @@
   "settings_alphaModePremultipliedDescription": "RGB 已乘 Alpha，適合要求預乘輸入的合成與渲染流程。",
   "settings_promptAssistant": "提示詞助手",
   "settings_comfyUiDesktopOnly": "僅桌面版可用",
-  "settings_selectStyle": "選擇風格",
   "settings_defaultPreset": "預設",
   "settings_selectFont": "選擇字型",
   "settings_selectLanguage": "選擇語言",
@@ -298,6 +297,86 @@
   "settings_autoSaveSubtitle": "生成後自動儲存圖片",
   "settings_syncToSystemGallery": "同步到系統相簿",
   "settings_syncToSystemGallerySubtitle": "關閉後僅儲存到應用程式圖庫，不再出現在系統相簿；已同步的圖片不受影響",
+  "settings_saveNaming": "資料夾與檔案名稱",
+  "settings_saveNamingSubtitle": "範例：{example}",
+  "@settings_saveNamingSubtitle": {"placeholders":{"example":{}}},
+  "settings_saveNamingFolderSection": "子資料夾",
+  "settings_saveNamingFileNameSection": "檔案名稱",
+  "settings_saveNamingFolderByDate": "按日期",
+  "settings_saveNamingFolderByMonth": "按月份",
+  "settings_saveNamingFolderByYearMonth": "按年、月兩層",
+  "settings_saveNamingFolderNone": "不建立子資料夾",
+  "settings_saveNamingFolderNoneExample": "直接儲存在圖片儲存位置",
+  "settings_saveNamingFileTimeSeed": "時間 + 種子",
+  "settings_saveNamingFileDateTimeSeed": "日期時間 + 種子",
+  "settings_saveNamingFilePromptSeed": "提示詞 + 種子",
+  "settings_saveNamingCustom": "自訂",
+  "settings_saveNamingFolderTemplate": "子資料夾範本",
+  "settings_saveNamingFolderTemplateHelper": "以 / 分隔多層資料夾；留空則不建立子資料夾",
+  "settings_saveNamingFileNameTemplate": "檔案名稱範本",
+  "settings_saveNamingFileNameTemplateHelper": "自動加上 .png 副檔名",
+  "settings_saveNamingFileNameEmpty": "檔案名稱範本不能為空",
+  "settings_saveNamingInsertField": "插入欄位",
+  "settings_saveNamingPreview": "預覽",
+  "settings_saveNamingPreviewLatest": "範例取自最近一張生成圖",
+  "settings_saveNamingPreviewSample": "範例使用內建樣本資料",
+  "settings_saveNamingOmitsDateHint": "路徑中沒有日期，不同日期的圖片會混在一起；需要依日期區分時，請在子資料夾或檔案名稱中加入日期。",
+  "settings_saveNamingAppliesToNewHint": "只影響之後儲存的圖片，既有檔案不會重新命名或移動。",
+  "settings_saveNamingRestoreDefaults": "恢復預設",
+  "settings_saveNamingSyntaxHelp": "範本語法",
+  "settings_saveNamingSyntaxIntro": "用欄位插入圖片資訊，過濾器由左至右依序生效；欄位沒有值時，它的 pre 和 suf 也一併省略。連寫兩個左大括號可輸出一個左大括號。",
+  "settings_saveNamingSyntaxFields": "欄位",
+  "settings_saveNamingSyntaxFilters": "過濾器",
+  "settings_saveNamingSyntaxCharacterFilters": "角色過濾器（僅限 characters，寫在其他過濾器之前）",
+  "settings_saveNamingSyntaxExamples": "範例",
+  "settings_saveNamingFieldPrompt": "提示詞（未使用長度過濾器時擷取前 80 個字元）",
+  "settings_saveNamingFieldSeed": "種子",
+  "settings_saveNamingFieldDate": "生成日期，如 2026-10-12",
+  "settings_saveNamingFieldTime": "生成時刻，如 14-30-05",
+  "settings_saveNamingFieldYear": "年份，如 2026",
+  "settings_saveNamingFieldMonth": "月份，如 10",
+  "settings_saveNamingFieldDay": "日，如 12",
+  "settings_saveNamingFieldModel": "模型 ID",
+  "settings_saveNamingFieldModelName": "模型名稱",
+  "settings_saveNamingFieldResolution": "解析度，如 832x1216",
+  "settings_saveNamingFieldWidth": "寬度",
+  "settings_saveNamingFieldHeight": "高度",
+  "settings_saveNamingFieldIndex": "同一次儲存中的序號，從 1 開始",
+  "settings_saveNamingFieldId": "圖片 ID",
+  "settings_saveNamingFieldType": "生成方式：inpaint、image2image 或 vibe-transfer，文生圖為空",
+  "settings_saveNamingFieldCharacters": "角色名稱，預設取前 3 個並以 + 連接",
+  "settings_saveNamingFilterFirst": "保留前 N 個字元",
+  "settings_saveNamingFilterLast": "保留後 N 個字元",
+  "settings_saveNamingFilterWords": "保留前 N 個詞，負數保留末尾幾個",
+  "settings_saveNamingFilterTags": "保留前 N 個以逗號分隔的標籤，負數保留末尾幾個",
+  "settings_saveNamingFilterPre": "值非空時在前面加上 X",
+  "settings_saveNamingFilterSuf": "值非空時在後面加上 X",
+  "settings_saveNamingFilterPad": "數字左側補 0 至 N 位",
+  "settings_saveNamingFilterLower": "轉為小寫",
+  "settings_saveNamingFilterUpper": "轉為大寫",
+  "settings_saveNamingFilterMax": "最多取 N 個角色（預設 3）",
+  "settings_saveNamingFilterAt": "只取第 N 個角色",
+  "settings_saveNamingFilterEach": "每個角色名稱保留前 N 個字元",
+  "settings_saveNamingFilterJoin": "以 X 連接角色名稱（預設 +）",
+  "settings_saveNamingFilterFull": "使用完整角色提示詞而非角色名稱",
+  "settings_saveNamingErrorUnclosedBrace": "第 {position} 個字元處的左大括號沒有閉合",
+  "@settings_saveNamingErrorUnclosedBrace": {"placeholders":{"position":{"type":"int"}}},
+  "settings_saveNamingErrorUnknownField": "未知欄位「{name}」",
+  "@settings_saveNamingErrorUnknownField": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorUnknownFilter": "未知過濾器「{name}」",
+  "@settings_saveNamingErrorUnknownFilter": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterOnlyForCharacters": "過濾器「{name}」只能用於 characters",
+  "@settings_saveNamingErrorFilterOnlyForCharacters": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorCharacterFilterOrder": "過濾器「{name}」必須寫在 first、pre 等過濾器之前",
+  "@settings_saveNamingErrorCharacterFilterOrder": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterTakesNoValue": "過濾器「{name}」不需要參數",
+  "@settings_saveNamingErrorFilterTakesNoValue": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterNeedsValue": "過濾器「{name}」需要參數，例如 {name}:-",
+  "@settings_saveNamingErrorFilterNeedsValue": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterNeedsPositiveNumber": "過濾器「{name}」需要正整數",
+  "@settings_saveNamingErrorFilterNeedsPositiveNumber": {"placeholders":{"name":{}}},
+  "settings_saveNamingErrorFilterNeedsNonZeroNumber": "過濾器「{name}」需要非零整數",
+  "@settings_saveNamingErrorFilterNeedsNonZeroNumber": {"placeholders":{"name":{}}},
   "settings_about": "關於",
   "settings_version": "版本 {version}",
   "settings_openSource": "開源專案",
@@ -494,6 +573,7 @@
   "agentChat_toolUpdateGeneration": "修改生成草稿",
   "agentChat_toolCancelGeneration": "取消生成草稿",
   "agentChat_toolSubmitGeneration": "提交生成任務",
+  "agentChat_toolUpscaleImage": "放大圖像",
   "agentChat_toolCreateInpaint": "建立手動局部重繪草稿",
   "agentChat_toolListInpaint": "查看局部重繪草稿列表",
   "agentChat_toolInspectInpaint": "查看局部重繪草稿",
@@ -529,6 +609,12 @@
   "@agentChat_compactFailed": {"placeholders":{"error":{"type":"String"}}},
   "agentChat_requestFailed": "請求失敗，請重試。",
   "agentChat_errorDetails": "錯誤詳情",
+  "agentChat_autoRetryCountdown": "第 {attempt}/{maxAttempts} 次自動重試，{seconds} 秒後開始",
+  "@agentChat_autoRetryCountdown": {"placeholders": {"attempt": {"type": "int"}, "maxAttempts": {"type": "int"}, "seconds": {"type": "int"}}},
+  "agentChat_autoRetryStarting": "正在進行第 {attempt}/{maxAttempts} 次自動重試",
+  "@agentChat_autoRetryStarting": {"placeholders": {"attempt": {"type": "int"}, "maxAttempts": {"type": "int"}}},
+  "agentChat_autoRetryExhausted": "已自動重試 {count} 次",
+  "@agentChat_autoRetryExhausted": {"placeholders": {"count": {"type": "int"}}},
   "agentChat_modelLabel": "模型",
   "agentChat_modelPickerTitle": "選擇模型",
   "agentChat_searchModels": "搜尋模型",
@@ -548,6 +634,8 @@
   "agentChat_permissionAskDescription": "敏感操作執行前詢問",
   "agentChat_permissionFull": "完全存取",
   "agentChat_permissionFullDescription": "僅刪除已存資料或消耗 Anlas 時詢問，可存取工作區外檔案",
+  "agentChat_permissionAutopilot": "全自動",
+  "agentChat_permissionAutopilotDescription": "消耗 Anlas 不再詢問，僅刪除已存資料或達到高消耗閾值時詢問",
   "agentChat_approvalTitle": "允許執行 {toolName}？",
   "@agentChat_approvalTitle": {
     "placeholders": {
@@ -620,8 +708,13 @@
   },
   "generation_opusUsageRemaining": "Opus 免費生成剩餘 {percent}%",
   "generation_opusUsageEstimate": "約可再生成 {count} 張",
-  "generation_opusUsageRefill": "額度會隨時間自動恢復",
+  "generation_opusUsageRefillRate": "目前每天恢復 {percent}%（約 {count} 張）",
+  "generation_opusUsageRefillPaused": "超過 100% 時暫停恢復",
   "generation_opusUsageExhausted": "Opus 免費額度已用完，V5 生成將消耗 Anlas，額度會隨時間自動恢復",
+  "generation_opusUsagePoolsTitle": "Opus 免費生成剩餘額度",
+  "generation_opusUsageRegularPool": "一般額度 {percent}%",
+  "generation_opusUsageExtraPool": "額外用量 +{percent}%（不會自動恢復）",
+  "generation_opusUsageCombinedEstimate": "兩項合計約可再生成 {count} 張",
   "generation_imageSize": "影象尺寸",
   "generation_transparentBackground": "透明背景",
   "generation_e2eUpscaleHint": "服務端輸出 {size}",
@@ -733,13 +826,19 @@
   "prompt_smartAutocomplete": "智慧補全",
   "prompt_smartAutocompleteSubtitle": "輸入時顯示標籤建議",
   "prompt_autoFormat": "自動格式化",
-  "prompt_autoFormatSubtitle": "中文逗號轉英文、標籤內空格轉下劃線（保留換行）",
+  "prompt_autoFormatSubtitle": "依空格偏好整理逗號與標籤，保留換行與引號內文字",
+  "prompt_replaceUnderscores": "標籤用空格代替下劃線",
+  "prompt_replaceUnderscoresSubtitle": "補全插入與自動格式化共用此偏好，顏文字保留下劃線",
   "prompt_highlightEmphasis": "高亮強調",
   "prompt_highlightEmphasisSubtitle": "括號和權重語法高亮顯示",
   "prompt_sdSyntaxAutoConvert": "SD語法自動轉換",
   "prompt_sdSyntaxAutoConvertSubtitle": "失焦時將SD權重語法轉換為NAI格式",
+  "prompt_separateNumericWeightClosing": "數字結尾標籤補空格",
+  "prompt_separateNumericWeightClosingSubtitle": "在 :: 前補空格，避免 year_2025:: 被讀成新權重",
   "prompt_resolveAliasOnCopy": "複製時展開詞庫",
   "prompt_resolveAliasOnCopySubtitle": "複製或剪下時把 <詞庫名> 替換為詞庫內容",
+  "prompt_detectMultiCharacterOnPaste": "貼上時識別多角色",
+  "prompt_detectMultiCharacterOnPasteSubtitle": "貼上含 | 或 COUPLE 等多角色語法時提示匯入角色",
   "prompt_regexRulesManage": "正則替換規則…",
   "prompt_regexRulesCount": "已配置 {count} 條規則",
   "@prompt_regexRulesCount": {
@@ -797,6 +896,7 @@
   "regexRules_testNoChange": "無變化",
   "regexRules_testNoRules": "沒有啟用中的規則",
   "prompt_formatted": "已格式化",
+  "prompt_numericWeightClosingSeparated": "已補權重空格",
   "prompt_cooccurrenceRecommendation": "共現標籤推薦",
   "prompt_cooccurrenceRecommendationSubtitle": "選中標籤後自動推薦，也可按 Ctrl+Shift+Space 或 Ctrl+單擊",
   "image_save": "儲存",
@@ -834,7 +934,7 @@
   "img2img_directorTools": "導演工具",
   "img2img_directorToolsHint": "將當前源圖送入導演工具處理。處理完成後，可以把結果回填為新的源圖繼續生成。",
   "img2img_directorPrompt": "附加提示詞",
-  "img2img_directorPromptHint": "需要時補充描述，例如目標情緒或上色方向",
+  "img2img_directorPromptHint": "選填，補充想要的效果描述",
   "img2img_directorRun": "執行 {tool}",
   "@img2img_directorRun": {
     "placeholders": {
@@ -857,12 +957,88 @@
       "tool": {}
     }
   },
+  "img2img_directorResultSaveFailed": "{tool} 處理完成，但結果儲存失敗",
+  "@img2img_directorResultSaveFailed": {
+    "placeholders": {
+      "tool": {}
+    }
+  },
+  "img2img_directorResultSelectedSaveFailed": "{tool} 處理完成，但目前選取的結果儲存失敗（{failed}/{total} 張失敗）",
+  "@img2img_directorResultSelectedSaveFailed": {
+    "placeholders": {
+      "tool": {},
+      "failed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "img2img_directorResultPartiallySaved": "{tool} 處理完成，{failed}/{total} 張結果儲存失敗",
+  "@img2img_directorResultPartiallySaved": {
+    "placeholders": {
+      "tool": {},
+      "failed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "img2img_directorApplied": "已將導演工具結果設為新的源圖",
+  "img2img_directorResultMasked": "蒙版摳圖",
+  "img2img_directorResultGenerated": "生成",
+  "img2img_directorResultBlend": "混合",
+  "img2img_directorResultNumbered": "結果 {index}",
+  "@img2img_directorResultNumbered": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "img2img_directorResultWithVariant": "{result} · {variant}",
+  "@img2img_directorResultWithVariant": {
+    "placeholders": {
+      "result": {
+        "type": "String"
+      },
+      "variant": {
+        "type": "String"
+      }
+    }
+  },
   "img2img_directorDefry": "Defry",
   "img2img_directorDefryHint": "降低結果中的噪聲或過飽和程度（0 = 關閉，5 = 最強）",
-  "img2img_directorEmotionLevel": "表情強度",
-  "img2img_directorEmotionLevelHint": "AI 改變表情的力度（0 = 輕微，5 = 強烈）",
-  "img2img_directorEmotionPresets": "快速預設",
+  "img2img_directorEmotionLevel": "表情等級",
+  "img2img_directorEmotionLevelHint": "數值越大，表情越弱（0 = 正常，5 = 最弱）",
+  "img2img_directorEmotionMood": "情緒",
+  "img2img_directorEmotionNeutral": "平靜",
+  "img2img_directorEmotionHappy": "開心",
+  "img2img_directorEmotionSad": "悲傷",
+  "img2img_directorEmotionAngry": "生氣",
+  "img2img_directorEmotionScared": "害怕",
+  "img2img_directorEmotionSurprised": "驚訝",
+  "img2img_directorEmotionTired": "疲憊",
+  "img2img_directorEmotionExcited": "興奮",
+  "img2img_directorEmotionNervous": "緊張",
+  "img2img_directorEmotionThinking": "思考",
+  "img2img_directorEmotionConfused": "困惑",
+  "img2img_directorEmotionShy": "害羞",
+  "img2img_directorEmotionDisgusted": "厭惡",
+  "img2img_directorEmotionSmug": "得意",
+  "img2img_directorEmotionBored": "無聊",
+  "img2img_directorEmotionLaughing": "大笑",
+  "img2img_directorEmotionIrritated": "煩躁",
+  "img2img_directorEmotionAroused": "情動",
+  "img2img_directorEmotionEmbarrassed": "尷尬",
+  "img2img_directorEmotionWorried": "擔心",
+  "img2img_directorEmotionLove": "愛意",
+  "img2img_directorEmotionDetermined": "堅定",
+  "img2img_directorEmotionHurt": "受傷/難過",
+  "img2img_directorEmotionPlayful": "調皮",
   "img2img_directorApplyAsSource": "設為源圖",
   "img2img_directorSourceImage": "源圖",
   "img2img_variationsStarted": "正在生成變體...",
@@ -1099,6 +1275,7 @@
   "editor_effectBlur": "高斯模糊",
   "editor_effectSharpen": "銳化",
   "editor_effectCropToSelection": "裁剪到選區",
+  "editor_cropNeedsSelection": "請先建立選區；裁剪會原位保留選區外接矩形內的像素。",
   "editor_effectRotateLeft": "向左旋轉 90°",
   "editor_effectRotateRight": "向右旋轉 90°",
   "editor_effectFlipHorizontal": "水平翻轉",
@@ -1467,8 +1644,6 @@
     }
   },
   "gallery_upscale": "放大",
-  "gallery_sentToImg2Img": "圖片已傳送到圖生圖",
-  "gallery_sentToReversePrompt": "圖片已傳送到反推模組",
   "gallery_sendFailed": "傳送失敗: {error}",
   "@gallery_sendFailed": {
     "placeholders": {
@@ -1625,6 +1800,14 @@
   "onlineGallery_blacklistMenuHint": "隱藏包含此標籤的畫廊圖片",
   "onlineGallery_outputFilteredTagTooltip": "此標籤會在複製、傳送和加入佇列時被剔除；右鍵可管理",
   "onlineGallery_tagContextMenuTooltip": "右鍵可加入黑名單或輸出過濾",
+  "onlineGallery_outputFilteredTagTooltipTouch": "此標籤會在複製、傳送和加入佇列時被剔除；長按可管理",
+  "@onlineGallery_outputFilteredTagTooltipTouch": {
+    "description": "Tooltip for an output-filtered tag chip on touch devices; mirrors onlineGallery_outputFilteredTagTooltip."
+  },
+  "onlineGallery_tagContextMenuTooltipTouch": "長按可加入黑名單或輸出過濾",
+  "@onlineGallery_tagContextMenuTooltipTouch": {
+    "description": "Tooltip for a tag chip on touch devices, where there is no right-click; mirrors onlineGallery_tagContextMenuTooltip."
+  },
   "onlineGallery_outputFilterTagAdded": "已將 {tag} 加入輸出過濾",
   "@onlineGallery_outputFilterTagAdded": {
     "placeholders": {
@@ -1849,11 +2032,7 @@
   "tooltip_fullscreenEdit": "全屏編輯",
   "tooltip_decreaseWeight": "減少權重 [-5%]",
   "tooltip_increaseWeight": "增加權重 [+5%]",
-  "tooltip_edit": "編輯",
   "tooltip_copy": "複製",
-  "tooltip_delete": "刪除",
-  "tooltip_enable": "啟用",
-  "tooltip_disable": "禁用",
   "tooltip_resetWeight": "點選重置為100%",
   "upscale_scale": "放大倍數",
   "danbooru_loginTitle": "登入 Danbooru",
@@ -1886,15 +2065,6 @@
   "gelbooru_storageError": "無法安全儲存或讀取 Gelbooru 憑據。",
   "gelbooru_unknownError": "Gelbooru 驗證失敗，請稍後重試。",
   "weight_title": "權重",
-  "weight_reset": "重置",
-  "weight_done": "完成",
-  "weight_noBrackets": "無括號",
-  "weight_editTag": "編輯標籤",
-  "weight_tagName": "標籤名稱",
-  "weight_tagNameHint": "輸入標籤名稱...",
-  "tag_enable": "啟用",
-  "tag_disable": "禁用",
-  "tag_delete": "刪除",
   "tag_addTag": "新增標籤",
   "tagCategory_artist": "藝術家",
   "tagCategory_copyright": "版權",
@@ -2051,6 +2221,17 @@
       }
     }
   },
+  "generation_invalidInpaintFrameHint": "請將取景框移到影像範圍內，並在框內塗畫蒙版，使其縮放到輸出尺寸後仍涵蓋像素。",
+  "generation_unreadableInpaintImageHint": "無法讀取底圖或蒙版。請重新載入底圖或蒙版後再試一次。",
+  "generation_emptyInpaintMask": "重繪蒙版取樣後為空",
+  "generation_emptyInpaintMaskHint": "蒙版太細或太小，按 {gridSize} 像素網格取樣後沒有留下可重繪的區域。請加粗或擴大蒙版後重試。",
+  "@generation_emptyInpaintMaskHint": {
+    "placeholders": {
+      "gridSize": {
+        "type": "int"
+      }
+    }
+  },
   "api_error_429": "併發限制",
   "api_error_429_hint": "請求過於頻繁，請稍後重試（常見於合租賬號）",
   "api_error_401": "認證失敗",
@@ -2159,10 +2340,16 @@
   "preciseRef_referenceType": "參考型別",
   "preciseRef_strength": "參考強度",
   "preciseRef_fidelity": "保真度",
-  "preciseRef_v4Only": "此功能僅 V4.5 模型支援",
+  "preciseRef_supportedModels": "精準參考適用於 V4.5 和 V5 模型",
   "preciseRef_typeCharacter": "角色",
   "preciseRef_typeStyle": "風格",
   "preciseRef_typeCharacterAndStyle": "角色+風格",
+  "preciseRef_typeOutfit": "服裝",
+  "preciseRef_preferSameOutfit": "優先同款服裝",
+  "preciseRef_outfitUnsupported": "目前的模型不支援服裝參考，生成時會略過。",
+  "preciseRef_inpaintUnsupported": "目前的模型在局部重繪時不會傳送精準參考。",
+  "preciseRef_limitExceeded": "精準參考最多 {max} 個，請移除或停用多餘的參考。",
+  "@preciseRef_limitExceeded": {"placeholders": {"max": {"type": "int"}}},
   "preciseRef_costHint": "使用精準參考會消耗額外點數",
   "preciseRef_costBadge": "消耗點數",
   "preciseRef_dropToAdd": "鬆開後新增精準參考",
@@ -2380,6 +2567,26 @@
       "name": {}
     }
   },
+  "randomManager_branchOutputBadge": "由「{name}」的條件分支輸出",
+  "@randomManager_branchOutputBadge": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "randomManager_branchOutputBadgeMultiple": "由「{name}」等 {count} 處條件分支輸出",
+  "@randomManager_branchOutputBadgeMultiple": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "count": {"type": "int"}
+    }
+  },
+  "randomManager_branchOutputTooltip": "這個片語不參與類別的常規抽取，只在參照它的分支被選中時輸出；停用或刪除這些分支後恢復常規抽取。點按可跳轉到該分支",
+  "randomManager_deleteBranchTargetWarning": "「{names}」的條件分支參照了這個片語，刪除後這些分支裡的這一項會顯示為已失效",
+  "@randomManager_deleteBranchTargetWarning": {
+    "placeholders": {
+      "names": {"type": "String"}
+    }
+  },
   "randomManager_tagGroupCount": "{count} 個片語",
   "@randomManager_tagGroupCount": {
     "placeholders": {
@@ -2387,10 +2594,7 @@
     }
   },
   "randomManager_categories": "類別",
-  "randomManager_tagGroups": "片語",
-  "randomManager_tags": "標籤",
   "randomManager_addTagGroup": "新增片語",
-  "randomManager_locked": "已鎖定",
   "randomManager_addCategory": "新增類別",
   "randomManager_noCategories": "暫無類別",
   "randomManager_noCategoriesHint": "點選“新增類別”開始配置",
@@ -2532,12 +2736,8 @@
   },
   "randomManager_previewHint": "尚未生成範例",
   "randomManager_moreActions": "更多操作",
-  "scope_global": "主提示詞",
-  "scope_globalTooltip": "提示詞將出現在主提示詞區域\n適合：背景、場景、畫面風格等",
   "scope_character": "角色",
-  "scope_characterTooltip": "提示詞將只出現在角色提示詞內\n每個角色單獨生成\n適合：髮色、眵色、服裝、表情等",
   "scope_all": "通用",
-  "scope_allTooltip": "提示詞同時出現在主提示詞和角色提示詞\n適合：姿勢、互動等通用標籤",
   "vibeParseFailed": "無法解析 Vibe 檔案",
   "localGallery_progressiveLoadError": "圖片載入失敗",
   "localGallery_noImagesFound": "未找到圖片",
@@ -2550,6 +2750,7 @@
   },
   "localGallery_indexingLocalImages": "索引本地圖片中...",
   "localGallery_emptyTitle": "暫無本地圖片",
+  "localGallery_emptyScopeTitle": "這裡還沒有圖片",
   "localGallery_emptySubtitle": "生成的圖片將儲存在此處",
   "localGallery_noMatchingResults": "無匹配結果",
   "localGallery_loadingGroupedImages": "載入分組圖片中...",
@@ -2593,6 +2794,14 @@
     }
   },
   "localGallery_imageDeleted": "圖片已刪除",
+  "localGallery_deleteCleanupFailed": "圖片檔案已不存在，清理圖庫記錄時發生錯誤。{error}",
+  "@localGallery_deleteCleanupFailed": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "localGallery_deleteRegistryCleanupFailed": "無法清理衍生圖片登記。",
+  "localGallery_deleteIndexCleanupFailed": "無法更新圖庫記錄。",
   "localGallery_deleteFailed": "刪除失敗: {error}",
   "@localGallery_deleteFailed": {
     "placeholders": {
@@ -2607,7 +2816,6 @@
   "localGallery_confirmMoveImageContent": "將把圖片移動到目標分類資料夾。請確認不是誤拖拽。",
   "localGallery_confirmMove": "確認移動",
   "localGallery_imageMovedToCategory": "圖片已移動到分類",
-  "localGallery_categoriesSynced": "分類已與資料夾同步",
   "localGallery_saveDirectoryNotSet": "未設定儲存目錄",
   "localGallery_folderNotFound": "資料夾不存在",
   "localGallery_openFolderFailed": "開啟資料夾失敗: {error}",
@@ -2750,7 +2958,8 @@
   "statistics_totalImages": "總圖片數",
   "statistics_totalSize": "總大小",
   "statistics_favorites": "收藏",
-  "statistics_samplerDistribution": "取樣器分佈",
+  "statistics_parameterDistribution": "參數分佈",
+  "statistics_parameterOther": "其他",
   "statistics_additionalStats": "其他統計",
   "statistics_averageFileSize": "平均檔案大小",
   "statistics_withMetadata": "有後設資料的圖片",
@@ -3040,19 +3249,7 @@
       }
     }
   },
-  "collectionSelect_dialogTitle": "選擇集合",
   "collectionSelect_filterHint": "搜尋集合...",
-  "collectionSelect_noCollections": "暫無集合",
-  "collectionSelect_createCollectionHint": "請先建立一個集合",
-  "collectionSelect_noFilterResults": "沒有找到匹配的集合",
-  "collectionSelect_imageCount": "{count} 張圖片",
-  "@collectionSelect_imageCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "statistics_chartTopTags": "熱門標籤",
   "statistics_chartAspectRatio": "寬高比分佈",
   "statistics_chartActivityHeatmap": "活動熱力圖",
@@ -3244,7 +3441,8 @@
   "reversePrompt_localTaggerModelHint": "請在設定中配置模型資料夾",
   "reversePrompt_generalThreshold": "通用標籤閾值",
   "reversePrompt_characterThreshold": "角色標籤閾值",
-  "reversePrompt_taggerFilterHint": "只輸出 General / Character 分類標籤；Rating、Artist、Copyright、Meta 等分類會被過濾。",
+  "reversePrompt_taggerCategories": "輸出分類",
+  "reversePrompt_keepOneTaggerCategory": "至少保留一個輸出分類",
   "reversePrompt_replacementEmptyHint": "替換目標角色為空。這裡從詞庫選擇一個角色作為替換目標，不會注入到正向提示詞。",
   "reversePrompt_selectReplacementCharacter": "從詞庫選擇替換目標角色",
   "reversePrompt_selectReplacementTargetTitle": "選擇替換目標角色",
@@ -3371,6 +3569,24 @@
   "modelServices_hideApiKey": "隱藏金鑰",
   "modelServices_clearApiKey": "清除已儲存的金鑰",
   "modelServices_apiKeyCleared": "API 金鑰已清除",
+  "modelServices_vertexCredential": "憑據",
+  "modelServices_vertexCredentialHint": "服務帳戶 JSON、gcloud ADC JSON 或 API 金鑰",
+  "modelServices_vertexCredentialInvalid": "憑據無效：{error}",
+  "@modelServices_vertexCredentialInvalid": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "modelServices_vertexImportCredential": "從檔案匯入",
+  "modelServices_vertexCredentialImported": "憑據已匯入",
+  "modelServices_vertexCredentialReadFailed": "無法讀取所選檔案",
+  "modelServices_vertexCredentialCleared": "憑據已清除",
+  "modelServices_vertexProjectId": "專案 ID",
+  "modelServices_vertexProjectIdHint": "留空則使用憑據中的專案",
+  "modelServices_vertexLocation": "區域",
+  "modelServices_vertexLocationHint": "global、us-central1 等",
+  "modelServices_vertexLocationInvalid": "區域只能包含小寫字母、數字和連字號",
+  "modelServices_vertexBaseUrlHint": "留空則依區域自動選擇",
   "modelServices_baseUrl": "API 位址",
   "modelServices_checkConnection": "檢查連線",
   "modelServices_connectionOk": "連線正常，介面列出了 {count} 個模型",
@@ -3773,7 +3989,7 @@
       "error": {}
     }
   },
-  "settings_proxyRestartHint": "代理設定已更改，建議重啟應用",
+  "settings_proxyAppliedHint": "代理設定已套用，新請求立即生效",
   "tagLibrary_categoryNameExists": "該分類名稱已存在",
   "tagLibrary_addToLibrary": "收藏到詞庫",
   "tagLibrary_saveToLibrary": "儲存到詞庫",
@@ -3800,6 +4016,7 @@
   "queue_ready": "就緒",
   "queue_noTasksToStart": "佇列為空，無法開始",
   "queue_executionProgress": "執行進度",
+  "queue_stoppedStorageWriteFailed": "佇列寫入本機儲存失敗，已停止。請檢查磁碟空間或存取權限後重新開始。",
   "queue_totalTasks": "總數",
   "queue_completedTasks": "已完成",
   "queue_failedTasks": "失敗",
@@ -3867,6 +4084,47 @@
   "queue_size": "尺寸",
   "queue_addCurrentTask": "加入目前任務",
   "queue_taskAdded": "已加入佇列",
+  "queue_imagesUnavailable": "佇列圖片暫時無法讀取",
+  "queue_imagesUnavailableHint": "圖片檔案可能正被其他程式佔用（例如防毒軟體），請稍後重試",
+  "queue_enqueueStartedUnsaved": "佇列儲存失敗，但已有 {count} 個任務開始執行，請勿重複加入",
+  "@queue_enqueueStartedUnsaved": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueStartedAndWithdrawn": "佇列儲存失敗：{started} 個任務已開始執行，請勿重複加入；另有 {withdrawn} 個任務已撤回，未開始執行",
+  "@queue_enqueueStartedAndWithdrawn": {
+    "placeholders": {
+      "started": {},
+      "withdrawn": {}
+    }
+  },
+  "queue_enqueueQueued": "{count} 個任務已儲存至佇列",
+  "@queue_enqueueQueued": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueWithdrawn": "佇列儲存失敗，{count} 個任務已撤回，未開始執行",
+  "@queue_enqueueWithdrawn": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueRemoved": "{count} 個任務在儲存完成前已被移出，未計為成功加入",
+  "@queue_enqueueRemoved": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueFailedBeforeSaved": "{count} 個任務在儲存完成前已失敗，未計為成功加入，請檢查佇列或「失敗」列表",
+  "@queue_enqueueFailedBeforeSaved": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "queue_enqueueIndexUnsaved": "佇列索引仍未儲存成功，重新啟動後已撤回或已移出的任務可能仍在佇列裡，請檢查後再重新加入",
+  "queue_enqueueUnexpectedError": "入列時發生非預期錯誤，請檢查佇列狀態後再重試",
   "queue_negativePromptFromMain": "負向提示詞將使用主介面設定",
   "queue_pinToTop": "置頂",
   "queue_delete": "刪除",
@@ -4030,6 +4288,30 @@
     }
   },
   "metadataImport_negativePrompt": "負向提示詞",
+  "metadataImport_characterMode": "角色匯入方式",
+  "metadataImport_characterReplace": "覆蓋現有角色",
+  "metadataImport_characterAppend": "新增至末尾",
+  "metadataImport_characterAppendResult": "已新增 {added} 個角色，略過 {skipped} 個（上限 {limit}）",
+  "@metadataImport_characterAppendResult": {
+    "placeholders": {
+      "added": {"type": "int"},
+      "skipped": {"type": "int"},
+      "limit": {"type": "int"}
+    }
+  },
+  "metadataImport_characterModelConflict": "所選模型最多支援 {limit} 個角色。請更換模型或取消匯入角色。",
+  "@metadataImport_characterModelConflict": {
+    "placeholders": {
+      "limit": {"type": "int"}
+    }
+  },
+  "metadataImport_characterAppendModelConflict": "目前已有 {count} 個角色，超過所選模型的上限 {limit} 個。請取消勾選「模型」後新增，或改用「覆蓋現有角色」。",
+  "@metadataImport_characterAppendModelConflict": {
+    "placeholders": {
+      "count": {"type": "int"},
+      "limit": {"type": "int"}
+    }
+  },
   "metadataImport_characterPromptsCount": "角色提示詞 ({count}個)",
   "@metadataImport_characterPromptsCount": {
     "placeholders": {
@@ -4139,6 +4421,8 @@
   "shortcut_action_reuse_params": "複用引數",
   "shortcut_action_previous_image": "上一張",
   "shortcut_action_next_image": "下一張",
+  "shortcut_action_first_image": "第一張",
+  "shortcut_action_last_image": "最後一張",
   "shortcut_action_zoom_in": "放大",
   "shortcut_action_zoom_out": "縮小",
   "shortcut_action_reset_zoom": "重置縮放",
@@ -4400,148 +4684,6 @@
   "categoryError_reorderFailed": "重新排序分類失敗：{error}",
   "@categoryError_reorderFailed": {
     "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorEntryNotFoundOrDeleteFailed": "未找到 {item} 或刪除失敗",
-  "@vibeBulk_errorEntryNotFoundOrDeleteFailed": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorDeleteFailed": "刪除 {item} 失敗：{error}",
-  "@vibeBulk_errorDeleteFailed": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      },
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorEntryNotFound": "未找到條目：{item}",
-  "@vibeBulk_errorEntryNotFound": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorMoveFailed": "移動 {item} 失敗：{error}",
-  "@vibeBulk_errorMoveFailed": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      },
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorFavoriteFailed": "更新收藏狀態失敗：{item}",
-  "@vibeBulk_errorFavoriteFailed": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorFavoriteFailedWithDetails": "更新 {item} 的收藏狀態失敗：{error}",
-  "@vibeBulk_errorFavoriteFailedWithDetails": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      },
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorAddTagsFailed": "新增標籤失敗：{item}",
-  "@vibeBulk_errorAddTagsFailed": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorAddTagsFailedWithDetails": "為 {item} 新增標籤失敗：{error}",
-  "@vibeBulk_errorAddTagsFailedWithDetails": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      },
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorRemoveTagsFailed": "移除標籤失敗：{item}",
-  "@vibeBulk_errorRemoveTagsFailed": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorRemoveTagsFailedWithDetails": "從 {item} 移除標籤失敗：{error}",
-  "@vibeBulk_errorRemoveTagsFailedWithDetails": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      },
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorExportNoFile": "匯出失敗：未建立檔案",
-  "vibeBulk_errorExportFailed": "匯出失敗：{error}",
-  "@vibeBulk_errorExportFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorFileNotFound": "未找到檔案：{item}",
-  "@vibeBulk_errorFileNotFound": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorNoVibeData": "{item} 中沒有有效的 Vibe 資料",
-  "@vibeBulk_errorNoVibeData": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorImportFailed": "從 {item} 匯入 Vibe 失敗：{error}",
-  "@vibeBulk_errorImportFailed": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      },
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "vibeBulk_errorProcessFileFailed": "處理 {item} 失敗：{error}",
-  "@vibeBulk_errorProcessFileFailed": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      },
       "error": {
         "type": "String"
       }
@@ -4885,7 +5027,7 @@
   "settings_mcpServerRegenerateToken": "重新產生權杖",
   "settings_mcpServerRegenerateTokenTitle": "重新產生存取權杖",
   "settings_mcpServerRegenerateTokenMessage": "目前權杖會立即失效，已連線的用戶端將中斷。請在所有用戶端設定中更新新權杖。",
-  "settings_mcpServerAnlasNotice": "任何可能消耗 Anlas 的操作都會在啟動器內單獨確認，與權限模式無關。",
+  "settings_mcpServerAnlasNotice": "可能消耗 Anlas 的操作會在啟動器內單獨確認；全自動模式下，只有單次消耗達到保護模式的高消耗閾值時才確認。",
   "settings_mcpServerPendingApproval": "{client} 請求呼叫 {tool}",
   "@settings_mcpServerPendingApproval": {
     "placeholders": {
@@ -4926,6 +5068,7 @@
   "settings_mcpServerCursorHint": "把以下內容合併進 Cursor 的 mcp.json 設定檔。",
   "settings_mcpServerCherryStudioHint": "在 Cherry Studio 的 MCP 伺服器設定中用「從 JSON 匯入」貼上以下內容；timeout 單位為秒，已留足應用內審批時間。",
   "settings_mcpServerPiHint": "Pi 本體不帶 MCP，需先安裝 pi-mcp-adapter 套件，再把以下內容合併進 ~/.pi/agent/mcp.json。",
+  "settings_mcpServerAntigravityHint": "把以下內容合併進 Antigravity 的全域設定 ~/.gemini/config/mcp_config.json；timeoutSeconds 已留足應用內審批時間。",
   "settings_mcpServerClaudeDesktopHint": "把以下內容合併進 Claude Desktop 設定；它透過隨附 CLI 以 stdio 方式連線。",
   "settings_fontScale": "字型大小",
   "settings_fontScale_description": "調整應用全域性字型縮放比例",
@@ -5051,6 +5194,13 @@
   "settings_highAnlasCostTitle": "保護模式：Anlas 消耗較高",
   "settings_highAnlasCostContent": "本次預計消耗 {cost} Anlas，已達到或超過你設定的 {threshold} Anlas 警告閾值。請確認是否繼續生成。",
   "@settings_highAnlasCostContent": {
+    "placeholders": {
+      "cost": {},
+      "threshold": {}
+    }
+  },
+  "settings_highAnlasCostUnverifiedContent": "訂閱狀態尚未核實。如果 Opus 免費額度已用盡，本次最多消耗 {cost} Anlas，已達到或超過你設定的 {threshold} Anlas 警告閾值。請確認是否繼續生成。",
+  "@settings_highAnlasCostUnverifiedContent": {
     "placeholders": {
       "cost": {},
       "threshold": {}
@@ -5394,7 +5544,6 @@
   "toast_presetSaved": "預設儲存成功",
   "toast_imagePromptCopied": "已複製 Prompt",
   "toast_imageHasNoPrompt": "此圖片沒有 Prompt",
-  "toast_useDeleteButton": "請使用介面刪除按鈕",
   "toast_imageHasNoMetadata": "此圖片沒有後設資料",
   "toast_imageDataUnavailable": "影象資料不可用，無法複製",
   "toast_vibeDataCopied": "Vibe 資料已複製",
@@ -5533,6 +5682,8 @@
   "detail_sendToReversePrompt": "傳送到反推",
   "detail_loadingImage": "載入圖片中...",
   "detail_imageLoadFailed": "無法載入圖片",
+  "detail_lockZoom": "鎖定縮放",
+  "detail_unlockZoom": "解除縮放鎖定",
   "detail_noImage": "無圖片",
   "detail_parsingMetadata": "正在解析後設資料...",
   "detail_noMetadata": "此圖片無後設資料",
@@ -5565,6 +5716,8 @@
   "detail_copyCharacterPrompt": "複製角色提示詞",
   "detail_copyAllVibeData": "複製全部 Vibe 資料",
   "detail_saveToVibeLibrary": "儲存到 Vibe 庫",
+  "detail_collapseThumbnails": "收起縮圖",
+  "detail_expandThumbnails": "展開縮圖",
   "pagination_firstPage": "首頁",
   "pagination_previousPage": "上一頁",
   "pagination_nextPage": "下一頁",
@@ -5573,63 +5726,6 @@
   "pagination_jump": "跳轉",
   "pagination_itemsPerPage": "每頁",
   "pagination_itemUnit": "項",
-  "diyGuide_title": "DIY 功能指南",
-  "diyGuide_subtitle": "瞭解高階功能，建立專屬詞庫",
-  "diyGuide_intro": "本指南介紹了 DIY 系統的核心概念和高階功能，幫助您構建強大的動態提示詞庫。",
-  "diyGuide_exampleLabel": "示例",
-  "diyGuide_hierarchyTitle": "層級結構 (Hierarchy)",
-  "diyGuide_hierarchyDescription": "DIY 系統採用三級分類結構來組織提示詞，便於管理和檢索。",
-  "diyGuide_hierarchyExample": "Category (分類): 角色特徵\n  -> Group (分組): 髮型\n      -> Tag (標籤): 長髮, 短髮, 雙馬尾",
-  "diyGuide_selectionModeTitle": "選擇模式 (Selection Mode)",
-  "diyGuide_selectionModeDescription": "決定從一個分組(Group)中選取多少個標籤。",
-  "diyGuide_selectionModeExample": "• Random (隨機): 每次隨機選取一個 (如：隨機發色)\n• All (全選): 選取組內所有標籤 (如：固定特徵組合)",
-  "diyGuide_weightTitle": "權重控制 (Weight)",
-  "diyGuide_weightDescription": "調整特定提示詞在生成過程中的影響力。",
-  "diyGuide_weightExample": "• 增強: 用花括號包裹 masterpiece = 1.05 倍權重\n• 強力增強: 三層花括號包裹 masterpiece = 1.16 倍權重\n• 減弱: [bad hands] = 0.95 倍權重",
-  "diyGuide_genderTitle": "性別限制 (Gender)",
-  "diyGuide_genderDescription": "限制標籤僅對特定性別的角色生效，避免生成錯誤的特徵。",
-  "diyGuide_genderExample": "• Female: 僅女性角色可用 (如：裙子)\n• Male: 僅男性角色可用 (如：鬍鬚)\n• Any: 通用 (如：T恤)",
-  "diyGuide_scopeTitle": "作用域 (Scope)",
-  "diyGuide_scopeDescription": "定義標籤是作用於角色本身、背景環境還是全域性畫面。",
-  "diyGuide_scopeExample": "• Character: 角色特徵 (眼睛, 頭髮)\n• Background: 環境描述 (藍天, 室內)\n• Global: 畫風, 質量詞 (best quality)",
-  "diyGuide_conditionalTitle": "條件分支 (Conditional)",
-  "diyGuide_conditionalDescription": "基於已選標籤或其他條件來動態決定後續標籤。",
-  "diyGuide_conditionalExample": "IF (已選 \"下雨\")\n  THEN 新增 \"雨傘\", \"溼衣服\"\n  ELSE 新增 \"晴朗\"",
-  "diyGuide_dependenciesTitle": "依賴引用 (Dependencies)",
-  "diyGuide_dependenciesDescription": "建立標籤間的關聯，選中一個標籤時自動引入相關聯的其他標籤。",
-  "diyGuide_dependenciesExample": "選中 \"JK制服\" -> 自動引入 \"學校背景\", \"書包\"",
-  "diyGuide_visibilityTitle": "可見性規則 (Visibility)",
-  "diyGuide_visibilityDescription": "控制標籤在介面上的顯示條件，或在生成時的生效條件。",
-  "diyGuide_visibilityExample": "僅當選中 \"魔法少女\" 分類時，顯示 \"魔杖\" 選項組",
-  "diyGuide_timeTitle": "時間條件 (Time)",
-  "diyGuide_timeDescription": "根據現實時間或設定的模擬時間觸發特定標籤。",
-  "diyGuide_timeExample": "• 06:00-18:00 -> 新增 \"daylight\"\n• 18:00-06:00 -> 新增 \"night\"",
-  "diyGuide_postProcessingTitle": "後處理規則 (Post-processing)",
-  "diyGuide_postProcessingDescription": "在提示詞生成最後階段進行文字替換或清理。",
-  "diyGuide_postProcessingExample": "將所有 \"blue eyes\" 替換為 \"azure eyes\" 以獲得更獨特的描述",
-  "diyGuide_emphasisTitle": "強調機率 (Emphasis)",
-  "diyGuide_emphasisDescription": "為標籤隨機新增權重符號的機率，增加結果的多樣性。",
-  "diyGuide_emphasisExample": "設定 30% 機率: 約有 1/3 的機會輸出加權 tag，2/3 的機會輸出普通 tag",
-  "naiRules_title": "NAI 隨機規則說明",
-  "naiRules_characterCountProbability": "角色數量機率",
-  "naiRules_solo": "1人 (Solo)",
-  "naiRules_duo": "2人 (Duo)",
-  "naiRules_trio": "3人 (Trio)",
-  "naiRules_group": "4人 (Group)",
-  "naiRules_genderRules": "性別規則",
-  "naiRules_female": "女性 (Female)",
-  "naiRules_male": "男性 (Male)",
-  "naiRules_mixed": "混合/其他 (Mixed)",
-  "naiRules_categoryProbability": "類別機率",
-  "naiRules_dynamicTagWeightTitle": "標籤權重動態調整",
-  "naiRules_dynamicTagWeightSubtitle": "包含動作、服飾、表情、背景等多個維度的隨機組合，根據畫面主題動態調整各類別的抽取權重",
-  "naiRules_specialMechanisms": "特殊機制",
-  "naiRules_tagStrengthening": "強調機制 (Tag Strengthening)",
-  "naiRules_seasonalLibraryTitle": "季節詞庫",
-  "naiRules_seasonalLibrarySubtitle": "自動匹配季節特徵，包含季節性服飾、天氣、光照效果和環境氛圍",
-  "naiRules_v4CharacterPositioning": "V4 多角色位置",
-  "naiRules_smartPositionTitle": "智慧位置分配",
-  "naiRules_smartPositionSubtitle": "在 V4 模型下，使用 character positioning 語法精確控制多角色站位",
   "comfyImport_detectedTitle": "檢測到 ComfyUI 多角色提示詞",
   "comfyImport_characterList": "角色列表 ({count})",
   "@comfyImport_characterList": {
@@ -5680,6 +5776,29 @@
   "updateErrorServiceUnavailable": "更新伺服器暫時不可用，請稍後重試。",
   "updateErrorInvalidMetadata": "更新資訊校驗失敗，請稍後重試或前往 Release 頁面下載。",
   "updateErrorUnknown": "暫時無法檢查更新，請稍後重試。",
+  "updateInstallErrorPackageNotFound": "未找到可自動安裝的更新包，請前往 Release 頁面手動下載。",
+  "updateInstallErrorIncompleteMetadata": "更新包缺少校驗資訊，無法安全安裝，請前往 Release 頁面手動下載。",
+  "updateInstallErrorDiskFull": "磁碟空間不足，無法儲存更新包。請清理空間後重試。",
+  "updateInstallErrorFileSystem": "寫入更新包失敗，請檢查磁碟後重試。",
+  "updateInstallErrorVerificationFailed": "更新包校驗失敗，請重新下載。",
+  "updateInstallErrorResumeRejected": "伺服器拒絕了更新包續傳請求，請稍後重試。",
+  "updateInstallErrorEmptyResponse": "更新伺服器回傳了空回應，請稍後重試。",
+  "updateInstallErrorDownloadFailed": "下載更新包失敗，請稍後重試。",
+  "updateInstallErrorPackageMissing": "更新包已被清理，請重新下載。",
+  "updateInstallErrorPackageCorrupted": "更新包已損壞，請重新下載。",
+  "updateInstallErrorInvalidAndroidPackage": "Android 更新包格式不正確，請前往 Release 頁面手動下載。",
+  "updateInstallErrorAndroidInstaller": "開啟 Android 系統安裝介面失敗，請重試。",
+  "updateInstallErrorUpdaterLaunchFailed": "啟動更新程式失敗，當前版本保持不變；請重試或手動下載新版本。",
+  "updateInstallErrorUpdaterNotStarted": "更新程式未能啟動，當前版本保持不變；請手動下載新版本完成更新。",
+  "updateInstallErrorInstallFailed": "上次更新沒有安裝成功，可以重試或手動下載新版本安裝。",
+  "updateInstallErrorInterrupted": "上次更新安裝沒有執行完成，可以重試或手動下載新版本安裝。",
+  "updateInstallErrorUnknown": "更新操作失敗，請稍後重試。",
+  "updateInstallLogPath": "日誌：{path}",
+  "@updateInstallLogPath": {
+    "placeholders": {
+      "path": {}
+    }
+  },
   "currentVersion": "當前版本",
   "latestVersion": "最新版本",
   "releaseNotes": "更新日誌",
@@ -5952,14 +6071,19 @@
       }
     }
   },
-  "diy_editDependencyTitle": "編輯依賴配置",
-  "diy_dependencyTitle": "依賴配置",
   "diy_dependencySubtitle": "配置標籤選擇之間的依賴關係",
   "diy_dependencyType": "依賴型別",
   "diy_sourceCategory": "源類別",
   "diy_selectSourceCategory": "選擇源類別",
-  "diy_sourceCategoryId": "源類別 ID",
-  "diy_enterCategoryId": "輸入類別 ID",
+  "diy_sourceCharacterCount": "角色數量",
+  "diy_categoryUnavailable": "已失效：{reference}",
+  "@diy_categoryUnavailable": {
+    "placeholders": {
+      "reference": {
+        "type": "String"
+      }
+    }
+  },
   "diy_mappingRules": "對映規則",
   "diy_noMappingRules": "暫無對映規則",
   "diy_deleteRule": "刪除規則",
@@ -5980,7 +6104,12 @@
   "diy_dependencyExistsDescription": "僅在源類別中存在已選標籤時生效",
   "diy_dependencyValueDescription": "依賴源類別中選定的特定標籤值",
   "diy_dependencyExcludesDescription": "源類別中存在已選標籤時不生效",
-  "diy_editConditionalTitle": "編輯條件分支",
+  "diy_dependencyCountCharacterCountDescription": "根據本次生成的角色數量決定結果數量",
+  "diy_dependencyExistsCharacterCountDescription": "僅在畫面中有角色（角色數量大於 0）時生效",
+  "diy_dependencyValueCharacterCountDescription": "依賴本次生成的角色數量取值，如 1、2、3",
+  "diy_dependencyExcludesCharacterCountDescription": "僅在無人畫面（角色數量為 0）時生效",
+  "diy_dependencyOverridesSelectionCount": "本片語的選擇模式不是「多選數量」，依賴得出的數量會覆蓋選擇模式的數量：按權重不重複抽取這麼多個，可選項不足時全部選取；沒有符合的對應且未設預設值時不抽取",
+  "diy_dependencyOverridesSequentialCount": "本片語的選擇模式是順序輪替，依賴得出的數量會覆蓋選擇模式的數量：按輪替順序取這麼多個，可選項不足時全部選取；沒有符合的對應且未設預設值時不抽取",
   "diy_conditionalDefaultName": "條件分支配置",
   "diy_branchDefaultName": "分支 {index}",
   "@diy_branchDefaultName": {
@@ -5990,7 +6119,6 @@
       }
     }
   },
-  "diy_conditionalTitle": "條件分支配置",
   "diy_conditionalSubtitle": "根據機率選擇不同分支",
   "diy_branchCount": "{count} 個分支",
   "@diy_branchCount": {
@@ -6023,6 +6151,42 @@
   "diy_branchName": "分支名稱",
   "diy_probability": "機率",
   "diy_enableBranch": "啟用此分支",
+  "diy_branchTargets": "輸出的片語",
+  "diy_branchTargetsHint": "選中的片語只在該分支被選中時輸出，並按本片語的選擇模式從中抽取；不選時輸出本片語自己的標籤",
+  "diy_branchTargetsEmpty": "本類別沒有其他片語",
+  "diy_branchTargetChild": "子片語：{name}",
+  "@diy_branchTargetChild": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "diy_branchTargetCycle": "會形成循環參照",
+  "diy_branchTargetCycleHint": "灰色的片語已經直接或間接輸出本片語，選擇會形成循環參照",
+  "diy_branchTargetCount": "輸出 {count} 個片語",
+  "@diy_branchTargetCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "diy_branchConditions": "條件",
+  "diy_branchConditionsHint": "只能參照在本片語之前生成的類別和分支；條件值按標籤比較，忽略大小寫、底線與權重寫法。沒有條件時分支總是可選",
+  "diy_addCondition": "新增條件",
+  "diy_deleteCondition": "刪除條件",
+  "diy_conditionSource": "變數",
+  "diy_conditionValueRequired": "請填寫條件值",
+  "diy_conditionLogicAll": "全部滿足",
+  "diy_conditionLogicAny": "任一滿足",
+  "diy_conditionSourceGender": "角色性別",
+  "diy_conditionSourceBranch": "{name} 的分支",
+  "@diy_conditionSourceBranch": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "diy_conditionValueHintCategory": "如 blue eyes",
+  "diy_conditionValueHintGender": "如 girl、boy",
+  "diy_conditionValueHintCount": "如 1、2、3",
+  "diy_conditionValueHintBranch": "填寫分支名稱",
   "diy_ruleDefaultName": "規則 {index}",
   "@diy_ruleDefaultName": {
     "placeholders": {
@@ -6043,7 +6207,6 @@
   "diy_editRule": "編輯規則",
   "diy_ruleName": "規則名稱",
   "diy_enableRule": "啟用此規則",
-  "diy_postProcessTitle": "後處理規則",
   "diy_postProcessSubtitle": "自動處理標籤衝突",
   "diy_sleepingRule": "睡眠規則",
   "diy_sleepingRuleDescription": "角色睡眠時移除眼睛顏色描述",
@@ -6056,7 +6219,6 @@
   "diy_triggerTags": "觸發標籤",
   "diy_commaSeparatedTagsHint": "用逗號分隔標籤",
   "diy_targetCategories": "目標類別",
-  "diy_commaSeparatedCategoryIdsHint": "用逗號分隔類別 ID",
   "diy_targetTags": "目標標籤",
   "diy_actionRemoveTags": "移除標籤",
   "diy_actionReplaceTags": "替換標籤",
@@ -6074,29 +6236,6 @@
       }
     }
   },
-  "diy_emphasisTitle": "全域性強調配置",
-  "diy_emphasisSubtitle": "調整標籤強調效果",
-  "diy_emphasisProbability": "強調機率",
-  "diy_emphasisProbabilityHint": "每個選中的標籤有 {percent}% 的機率被新增強調括號",
-  "@diy_emphasisProbabilityHint": {
-    "placeholders": {
-      "percent": {
-        "type": "String"
-      }
-    }
-  },
-  "diy_bracketCount": "括號層數",
-  "diy_bracketLayers": "{count} 層",
-  "@diy_bracketLayers": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "diy_effectPreview": "效果預覽",
-  "diy_exampleTag": "示例標籤",
-  "diy_emphasisExplanation": "強調括號會增加標籤的權重，層數越多權重越高",
   "diy_presetExportFailed": "匯出預設失敗：{error}",
   "@diy_presetExportFailed": {
     "placeholders": {
@@ -6114,6 +6253,14 @@
       }
     }
   },
+  "diy_presetVersionTooNew": "此預設由較新版本的應用程式匯出（資料版本 {version}），請更新應用程式後再匯入",
+  "@diy_presetVersionTooNew": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
   "diy_presetExportTitle": "匯出預設",
   "diy_presetImportTitle": "匯入預設",
   "diy_unknown": "未知",
@@ -6124,12 +6271,12 @@
   "diy_description": "描述",
   "diy_categoryCount": "類別數",
   "diy_totalTagCount": "總標籤數",
-  "diy_visibilityTitle": "可見性規則",
   "diy_visibilitySubtitle": "根據條件控制類別可見性",
   "diy_noVisibilityRules": "暫無可見性規則",
   "diy_noVisibilityRulesHint": "新增規則以根據當前構圖控制類別可見性",
   "diy_notSet": "未設定",
   "diy_targetCategory": "目標類別",
+  "diy_targetCurrentGroup": "本片語",
   "diy_conditionType": "條件型別",
   "diy_conditionValue": "條件值",
   "diy_conditionValueHint": "標籤名或值",
@@ -6140,9 +6287,7 @@
   "diy_conditionValueNotEquals": "值不等於",
   "diy_conditionValueInList": "值在列表中",
   "diy_conditionValueNotInList": "值不在列表中",
-  "diy_editTimeConditionTitle": "編輯時間條件",
   "diy_timeDefaultName": "時間條件",
-  "diy_timeTitle": "時間條件",
   "diy_timeSubtitle": "在指定日期範圍內啟用",
   "diy_enableTimeCondition": "啟用時間條件",
   "diy_enableTimeConditionHint": "僅在設定的日期範圍內生效",
@@ -6163,6 +6308,9 @@
   "diy_conditionNameHint": "輸入條件名稱",
   "diy_repeatYearly": "每年重複",
   "diy_repeatYearlyHint": "每年在相同日期範圍內自動啟用",
+  "diy_repeatOnceHint": "只在所選年份的日期範圍內啟用",
+  "diy_year": "年份",
+  "diy_yearUnsetHint": "尚未選擇年份，目前每年都會啟用",
   "diy_currentlyActive": "當前啟用",
   "diy_inactive": "未啟用",
   "diy_daysRemaining": "剩餘 {count} 天",
@@ -6215,6 +6363,27 @@
     }
   },
   "@generation_opusUsageEstimate": {
+    "placeholders": {
+      "count": {}
+    }
+  },
+  "@generation_opusUsageRefillRate": {
+    "placeholders": {
+      "percent": {},
+      "count": {}
+    }
+  },
+  "@generation_opusUsageRegularPool": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "@generation_opusUsageExtraPool": {
+    "placeholders": {
+      "percent": {}
+    }
+  },
+  "@generation_opusUsageCombinedEstimate": {
     "placeholders": {
       "count": {}
     }
@@ -6687,6 +6856,8 @@
   "editor_toolGroupInpaint": "重繪",
   "editor_toolGroupEdit": "編輯",
   "editor_toolGroupCommon": "通用",
+  "editor_toolbarFlyoutExpand": "展開同組工具",
+  "editor_toolbarFlyoutHint": "懸停、按右鍵或長按可展開同組工具",
   "editor_toolMaskBrush": "蒙版畫筆",
   "editor_toolMaskEraser": "蒙版橡皮擦",
   "editor_toolMaskColorFill": "按顏色填充蒙版",
@@ -6698,6 +6869,30 @@
   "editor_moveNudgeHint": "方向鍵移動 1 像素，按住 Shift 移動 10 像素。",
   "editor_shortcutNudge": "移動 1 像素",
   "editor_shortcutNudgeFar": "移動 10 像素",
+  "editor_transformSection": "變換",
+  "editor_transformWidth": "寬度",
+  "editor_transformHeight": "高度",
+  "editor_transformAngle": "角度",
+  "editor_transformCenterX": "中心 X",
+  "editor_transformCenterY": "中心 Y",
+  "editor_transformKeepAspect": "鎖定比例",
+  "editor_transformFlipHorizontal": "水平翻轉",
+  "editor_transformFlipVertical": "垂直翻轉",
+  "editor_transformApply": "套用變換",
+  "editor_transformCancel": "取消變換",
+  "editor_transformSizeReadout": "{width} × {height} 像素",
+  "@editor_transformSizeReadout": {
+    "placeholders": {
+      "width": {"type": "int"},
+      "height": {"type": "int"}
+    }
+  },
+  "editor_transformHandlesHint": "拖曳四角或邊緣縮放，拖曳框上方的圓點旋轉。",
+  "editor_transformKeysHint": "Shift 吸附 15° 或暫時切換鎖定比例，Alt 以中心為基準；Ctrl+T 開始變換，Enter 套用，Esc 取消。",
+  "editor_transformTouchHint": "變換時可用雙指縮放、旋轉和移動，完成後點「套用變換」。",
+  "editor_shortcutFreeTransform": "自由變換",
+  "editor_shortcutApplyTransform": "套用變換",
+  "layer_importImage": "匯入圖片",
   "selection_clearPixels": "刪除選區內容",
   "selection_cutLayerName": "{name} 剪下",
   "@selection_cutLayerName": {
@@ -6839,7 +7034,7 @@
   "autocomplete_autoComma": "插入後自動新增逗號",
   "autocomplete_openOnTagClick": "點選標籤時顯示補全",
   "autocomplete_openOnTagClickSubtitle": "開啟後，點選已有標籤會開啟普通補全選單；Ctrl/Command + 點選仍顯示相關標籤",
-  "autocomplete_replaceUnderscores": "插入時將下劃線替換為空格",
+  "autocomplete_replaceUnderscores": "插入與自動格式化時將下劃線替換為空格",
   "autocomplete_dataSourcesTitle": "資料來源與快取",
   "autocomplete_relatedTagsTitle": "共現與相關標籤推薦",
   "autocomplete_relatedTagsSubtitle": "選中補全後自動推薦；也可在標籤上按 Ctrl+Shift+Space 或 Ctrl+單擊",
@@ -6942,6 +7137,7 @@
       }
     }
   },
+  "autocomplete_cacheClearFailed": "清除快取失敗；請稍後重試。",
   "autocomplete_baseCatalog": "基礎 Danbooru 詞庫",
   "autocomplete_catalogStatus": "{count} 個標籤 · 資料版本 {version}",
   "@autocomplete_catalogStatus": {
@@ -7092,6 +7288,8 @@
   "@settings_localOnnxManagedFiles": {"placeholders":{"count":{"type":"int"}}},
   "settings_clearLocalOnnxModelsTitle": "清除本地 ONNX 模型？",
   "settings_clearLocalOnnxModelsContent": "將刪除此裝置上已匯入的 ONNX 模型及標籤檔案。",
+  "settings_clearLocalOnnxModelsFailed": "清除本機 ONNX 模型失敗：{error}",
+  "@settings_clearLocalOnnxModelsFailed": {"placeholders":{"error":{}}},
   "updateAndroidDownloadedHint": "新版本 v{version} 已下載並透過校驗。可以開啟 Android 系統安裝介面繼續更新。",
   "@updateAndroidDownloadedHint": {"placeholders":{"version":{}}},
   "updateAndroidInstallingHint": "正在開啟 Android 系統安裝介面，請依系統提示確認更新。",
@@ -7335,6 +7533,17 @@
   "agentSettings_permissionAskDescription": "預設模式。寫入檔案、執行生成等敏感操作前先要求確認。",
   "agentSettings_permissionFull": "完全存取",
   "agentSettings_permissionFullDescription": "允許存取工作區外檔案並直接執行工具；刪除已儲存的資料或消耗 Anlas 前仍會確認。僅在信任目前任務時使用。",
+  "agentSettings_permissionAutopilot": "全自動",
+  "agentSettings_permissionAutopilotDescription": "包含完全存取的全部權限，生成等消耗 Anlas 的操作也直接執行；僅在單次消耗達到保護模式的高消耗閾值或刪除已儲存的資料時確認。適合無人值守的批次任務。",
+  "agentSettings_autopilotConfirmTitle": "開啟全自動？",
+  "agentSettings_autopilotConfirmThreshold": "生成、重繪、啟動佇列等消耗 Anlas 的操作將直接執行，不再逐次確認。單次預計消耗達到 {threshold} Anlas（保護模式的高消耗閾值）時仍會確認，刪除已儲存的資料也仍會確認。",
+  "@agentSettings_autopilotConfirmThreshold": {
+    "placeholders": {
+      "threshold": {}
+    }
+  },
+  "agentSettings_autopilotConfirmUnlimited": "生成、重繪、啟動佇列等消耗 Anlas 的操作將直接執行，不再逐次確認。保護模式的高消耗警告目前未開啟，任何金額都會直接扣除；刪除已儲存的資料仍會確認。",
+  "agentSettings_autopilotConfirmAction": "開啟",
   "agentSettings_webPreference": "連網偏好",
   "agentSettings_webEnabled": "允許智慧體使用 Web 工具",
   "agentSettings_webDescription": "開啟後模型可搜尋並讀取公開網頁；關閉後相關工具會從執行階段工具表移除。",
@@ -7484,7 +7693,6 @@
   "watermark_undo": "復原",
   "watermark_reset": "重設",
   "watermark_noLayer": "儲存前請啟用文字或 Logo。",
-  "watermark_cancelled": "已取消浮水印渲染",
   "watermark_failed": "無法建立浮水印副本：{error}",
   "@watermark_failed": {"placeholders":{"error":{}}},
   "watermark_failedGeneric": "無法建立浮水印副本，請檢查圖片後再試一次。",
@@ -7498,6 +7706,19 @@
   "watermark_moveUp": "向上移動圖層",
   "watermark_moveDown": "向下移動圖層",
   "watermark_sourceLoadFailed": "無法開啟此圖片。請確認檔案是有效的靜態 PNG、JPEG、WebP 或 BMP 圖片後再試一次。",
+  "watermark_autoPlacement": "自動選位",
+  "watermark_autoPlacementHint": "以設定的錨點為首選位置；其他角落明顯更乾淨時，整套浮水印會鏡像過去。",
+  "watermark_autoPlacementKept": "自動選位：保持首選位置",
+  "watermark_autoPlacementMirroredHorizontal": "自動選位：已左右鏡像",
+  "watermark_autoPlacementMirroredVertical": "自動選位：已上下鏡像",
+  "watermark_autoPlacementMirroredBoth": "自動選位：已鏡像到對角",
+  "watermark_autoAnalyzing": "正在分析畫面…",
+  "watermark_autoAnalysisFailed": "無法分析畫面，預覽未套用自動調整；儲存時會重新分析。",
+  "watermark_autoTone": "自動灰階",
+  "watermark_autoToneTextHint": "依文字下方的背景亮度取灰，描邊與陰影朝相反方向取灰。",
+  "watermark_autoToneLogoHint": "依 Logo 下方的背景亮度去色調灰，保留 Logo 本身的明暗層次。",
+  "watermark_toneContrast": "明暗差",
+  "watermark_colorFromAutoTone": "顏色由自動灰階決定",
   "promptAssistant_responseTimeoutTitle": "回應等待逾時",
   "promptAssistant_responseTimeoutDescription": "反推、最佳化、翻譯、角色替換和自訂改寫共用。預設 5 分鐘；模型思考較慢時可延長，仍可隨時取消。不影響連線逾時和智慧體聊天。",
   "tagMode_label": "標籤模式",
@@ -7583,7 +7804,6 @@
   "mosaic_saved": "打碼副本已儲存",
   "mosaic_open": "開啟",
   "mosaic_share": "分享",
-  "mosaic_cancelled": "已取消打碼算繪。",
   "mosaic_failedGeneric": "無法建立打碼副本。",
   "mosaic_galleryRefreshFailed": "檔案已儲存，但本機圖庫重新整理失敗。",
   "mosaic_systemGalleryExportFailed": "應用程式內副本已儲存，但匯出至系統相簿失敗。",
@@ -7598,6 +7818,12 @@
   "promptAssistant_concurrencyAutoDescription": "從 5 個並行請求開始，根據請求結果自動調整；此提供商的所有提示詞助手任務共用額度。",
   "promptAssistant_thinkingLevel": "思考等級",
   "promptAssistant_thinkingDefault": "模型預設",
+  "promptAssistant_configureReasoning": "設定推理",
+  "promptAssistant_reasoningFormat": "推理參數格式",
+  "promptAssistant_reasoningLevelFormat": "等級",
+  "promptAssistant_reasoningBudgetFormat": "Token 預算",
+  "promptAssistant_reasoningAdaptiveFormat": "自適應",
+  "promptAssistant_reasoningRejectedHint": "請切回「模型預設」後重試。",
   "promptAssistant_thinkingUnavailable": "未識別到可調思考等級，使用模型預設行為。",
   "promptAssistant_thinkingReset": "原思考等級不適用於目前模型，本次使用模型預設。",
   "promptAssistant_thinkingEnabled": "開啟",
@@ -7742,5 +7968,15 @@
         "format": "yMMMd"
       }
     }
-  }
+  },
+  "nav_switchToLightMode": "切換淺色模式",
+  "nav_switchToDarkMode": "切換深色模式",
+  "settings_themeMode": "主題模式",
+  "settings_themeModeLight": "淺色",
+  "settings_themeModeDark": "深色",
+  "settings_themeModeSystem": "跟隨系統",
+  "settings_lightTheme": "淺色主題",
+  "settings_darkTheme": "深色主題",
+  "settings_selectLightTheme": "選擇淺色主題",
+  "settings_selectDarkTheme": "選擇深色主題"
 }

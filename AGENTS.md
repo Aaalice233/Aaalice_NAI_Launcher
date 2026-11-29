@@ -69,13 +69,25 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .agents/skills/aaalice-runtime-ver
 
 Windows release 产物位于 `build/windows/x64/runner/Release/`。macOS 使用 `flutter build macos --release`，产物位于 `build/macos/Build/Products/Release/Aaalice NAI Launcher.app`；本地 Keychain 反复授权时使用 `scripts/create_macos_dev_cert.sh` 与 `scripts/dev_run_macos_signed.sh debug`。Android 通用 APK 位于 `build/app/outputs/flutter-apk/app-release.apk`；推送 `v*` Tag 时由 `.github/workflows/release.yml` 构建并发布正式签名 APK，`.github/workflows/android-build.yml` 仅用于按需手动构建可安装 APK 与 SHA-256 Actions artifact。
 
-项目热重载与按需运行验收由 `.agents/skills/` 中的三个项目 skill 管理：`aaalice-dev-sessions` 负责让 Codex 创建、复用和关闭唯一的 `PC热重载` / `安卓热重载` 独立 PowerShell 窗口；`aaalice-hot-reload` 负责判定并触发 `r`、`R` 或完整重建，并读取两端控制台验证结果；`aaalice-runtime-verify` 在用户要求自动化验收时自动启动或复用所需会话，完成真实 UI 操作、逐张截图检查与增量日志验证。不得依赖外部终端编排器，不得另开第二个 `flutter run`、`flutter attach` 或新的 Codex task。
+项目热重载与按需运行验收由 `.agents/skills/` 中的三个项目 skill 管理：`aaalice-dev-sessions` 负责让 Agent 创建、复用和关闭唯一的 `PC热重载` / `安卓热重载` 独立 PowerShell 窗口；`aaalice-hot-reload` 负责判定并触发 `r`、`R` 或完整重建，并读取两端控制台验证结果；`aaalice-runtime-verify` 在用户要求自动化验收时自动启动或复用所需会话，完成真实 UI 操作、逐张截图检查与增量日志验证。不得依赖外部终端编排器，不得另开第二个 `flutter run`、`flutter attach` 或额外的子代理重复启动应用。
 
 `build_runner` 不是常规测试或纯 Dart/UI 改动的默认验证步骤。只有改动了 Riverpod/Freezed/JSON/Drift 等生成输入，或开发 Runner 预检明确报告生成文件缺失/过期时才运行；针对性测试直接运行相关测试文件，不得为此先扫描全仓库生成代码。用户要求立即启动热重载时先执行会话状态检查和 Runner 预检，不得先跑测试或生成器；若预检阻塞且必须全量生成，应明确说明这是一次性环境准备及预计耗时，让命令完整结束后立即继续启动，不得称其为“最小验证”或反复中断重跑。生成命令中断后必须检查并恢复被删除但未重新生成的已有输出。
 
 已有热重载会话运行时，代码修改完成后必须按 `aaalice-hot-reload` 自动刷新受影响的已启动会话，无需用户再次提醒；先检查 `Status`，再根据改动选择 `Reload`、`Restart` 或完整重建，并验证完成结果与增量日志后交付。共享代码覆盖所有已启动平台，平台代码只刷新对应端；自动刷新不启动原本未运行的平台。仅修改文档或用户明确要求不刷新时不触发；刷新失败如实报告，不能以“已发送指令”代替成功。
 
 普通 Dart 方法、Widget 布局、样式和文案使用 `Reload`；状态字段、`initState`、Provider/依赖注入、路由/启动流程、静态缓存或生成 Dart 代码使用 `Restart`；依赖、Windows C++/插件注册、Android Kotlin/Manifest/Gradle/插件注册变化必须重建受影响会话。双端均运行时共享代码使用 `All`，只运行一端时明确指定该端。
+
+### Linux 社区构建
+
+使用项目固定的 Flutter SDK 和 PowerShell 7+。Linux x86_64 构建还需要 Clang、CMake、Ninja、pkgconf、Rust、patch，以及 [Arch 配方](packaging/arch/PKGBUILD.in) 中的运行依赖。Arch 打包需要 makepkg、Python、zstd 和 desktop-file-utils。
+
+```powershell
+pwsh -NoProfile -File scripts/build_linux.ps1 -Generate -PackageArch
+```
+
+首次构建使用 `-Generate` 生成源码。省略 `-PackageArch` 可单独生成 Flutter 和 MCP bundle，路径为 `build/linux/x64/release/bundle/`。Arch 安装包和校验文件位于 `tool/.tmp/linux-arch-dist/`。标签数据库按上游清单获取并校验，Git 中保留 LFS pointer。视频插件下载 mimalloc 失败时，可通过 `-MimallocArchive` 指定经过校验的 2.1.2 源码归档。
+
+Linux 退出走 Flutter 原生流程。桌面提供托盘时，关窗隐藏到托盘，托盘菜单可恢复窗口或退出。无托盘时，关闭窗口会保存状态并退出。测试应覆盖两种环境。
 
 ### Windows 窗口稳定性
 
@@ -85,21 +97,6 @@ Windows release 产物位于 `build/windows/x64/runner/Release/`。macOS 使用 
 - 调试“窗口可见但无法操作”时必须分别检查顶层 `FLUTTER_RUNNER_WIN32_WINDOW` 与其 `FLUTTERVIEW` 子窗口的 rect、enabled、capture 和 hit-test；不能只根据 Flutter 日志或外层 HWND 状态判断。
 - 修改插件版本或 Windows C++ 后必须完整重建。独立窗口存在或 session marker 留有 PID 不等于构建成功；应确认控制台出现原生构建成功/启动标记、真实 `nai_launcher` 进程存在，依赖变化时再核对插件 DLL 时间戳，然后才让用户复现。
 - Windows 最小化会让窗口 constraints 短暂归零，响应式布局可能因此销毁并重建面板子树；滚动位置、是否跟随最新内容等必须跨 Widget/Controller 生命周期的 viewport 状态应由更高层稳定 owner 按会话保存。重建 ScrollController 时必须用保存值设置 `initialScrollOffset`，在首帧直接呈现原位置；不得先渲染默认位置再通过 post-frame `jumpTo` 恢复，否则会出现跳到底部后拉回的闪烁。
-
-## Linux 社区构建
-
-Linux 分支以 `v4.3.0` 为基线，目前仅验收 Arch/CachyOS x86_64。使用 Flutter 3.47.5、PowerShell 7+、Git LFS、clang、cmake、ninja、pkgconf 和 Rust；原生依赖见 `packaging/arch/PKGBUILD.in`。Arch 打包另需 python、makepkg、zstd 和 desktop-file-utils。
-
-首次从干净 checkout 构建时生成上游代码；普通重建省略 `-Generate`。数据库由上游 manifest 锁定并验证，Git 中保留原有 LFS pointer。
-
-```powershell
-pwsh -NoProfile -File scripts/build_linux.ps1 -Generate -PackageArch
-pwsh -NoProfile -File scripts/run_flutter_tests.ps1 -TimeoutSeconds 120 -NoPub -NoTestAssets -Path "test/core/platform/platform_capabilities_test.dart,test/core/mcp/mcp_cli_path_test.dart,test/presentation/providers/startup_laziness_static_contract_test.dart"
-```
-
-Release bundle 位于 `build/linux/x64/release/bundle/`，同时包含主程序和 MCP CLI。Arch 安装包及 SHA256 位于 `dist/`；`packaging/arch/PKGBUILD.in` 是本地打包模板，尚未配置 AUR 公开下载来源。
-
-保留现有两项 Clang 插件兼容设置：tray_manager 的 `-Wno-error=deprecated-declarations` 和 flutter_secure_storage_linux 的 `-Wno-error=deprecated-literal-operator`。弃用警告仍显示，未禁用运行功能。
 
 ## 代码风格与命名约定
 

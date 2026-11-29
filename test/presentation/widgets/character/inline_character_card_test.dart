@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:nai_launcher/presentation/widgets/character/inline_character_editor.dart';
 import 'package:nai_launcher/presentation/widgets/prompt/tag_editor_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
@@ -158,11 +159,15 @@ void main() {
           );
           expect(
             tester.getRect(assistant).bottom,
-            lessThanOrEqualTo(tester.getRect(area).bottom),
+            lessThanOrEqualTo(tester.getRect(area).top),
           );
           expect(
             tester.getRect(assistant).right,
             lessThanOrEqualTo(tester.getRect(area).right),
+          );
+          expect(
+            tester.getCenter(assistant).dy,
+            closeTo(tester.getCenter(toggle).dy, 0.5),
           );
           await tester.tap(toggle);
           await tester.pumpAndSettle();

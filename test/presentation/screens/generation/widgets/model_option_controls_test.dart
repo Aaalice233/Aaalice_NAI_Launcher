@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/enums/image_model_mode.dart';
@@ -239,6 +239,41 @@ void main() {
     expect(effortToggle, findsNothing);
   });
 
+  testWidgets('advanced sampling options render nothing without controls', (
+    tester,
+  ) async {
+    final advancedContent = find.descendant(
+      of: find.byType(AdvancedSamplingOptions),
+      matching: find.byType(Column),
+    );
+    final container = await pumpSections(
+      tester,
+      model: ImageModels.furryDiffusion,
+    );
+    expect(advancedContent, findsNothing);
+
+    final notifier = container.read(generationParamsNotifierProvider.notifier)
+      ..updateModel(ImageModels.animeDiffusionV3);
+    await tester.pump();
+    expect(advancedContent, findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AdvancedSamplingOptions),
+        matching: find.text('SMEA'),
+      ),
+      findsWidgets,
+    );
+
+    notifier.updateSampler(Samplers.ddim);
+    await tester.pump();
+    expect(advancedContent, findsNothing);
+
+    notifier.updateModel(ImageModels.animeDiffusionV5FullMedium);
+    await tester.pump();
+    expect(advancedContent, findsOneWidget);
+    expect(cfgRescaleSlider(tester).onChanged, isNull);
+  });
+
   for (final width in [320.0, 600.0, 840.0]) {
     testWidgets('Medium stays fully reachable at ${width.toInt()}px, 3x text', (
       tester,
@@ -345,5 +380,5 @@ class _TestVibeLibraryStorageService extends VibeLibraryStorageService {
   }
 
   @override
-  Future<void> saveGenerationStateJson(String stateJson) async {}
+  Future<void> saveGenerationStateUtf8Json(Uint8List stateJson) async {}
 }

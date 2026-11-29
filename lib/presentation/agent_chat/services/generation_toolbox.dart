@@ -54,19 +54,13 @@ class GenerationToolbox {
     );
     final execution = GenerationExecutionService(
       ref,
-      pathResolver: pathResolver,
       imageReadContract: imageReadContract,
       exporter: GenerationSavePathExporter(
         writer: exportWriter,
         prepareExport: prepareImageExport,
       ),
-      maxGenerateCount: maxGenerateCount,
     );
-    final queue = GenerationQueueTaskService(
-      ref,
-      maxQueueSnapshotBytes: maxQueueSnapshotBytes,
-      maxPersistedQueueSnapshotBytes: maxPersistedQueueSnapshotBytes,
-    );
+    final queue = GenerationQueueTaskService(ref);
     final preparation = GenerationPreparationService(
       ref,
       runtime: preparationRuntime,
@@ -103,9 +97,6 @@ class GenerationToolbox {
 
   static const int maxGenerateCount = generationToolMaxGenerateCount;
   static const int maxRecentImageLimit = generationToolMaxRecentImageLimit;
-  static const int maxQueueSnapshotBytes = generationToolMaxQueueSnapshotBytes;
-  static const int maxPersistedQueueSnapshotBytes =
-      generationToolMaxPersistedQueueSnapshotBytes;
 
   static bool agentChatSupportsImage({
     required AgentSettings settings,

@@ -4,8 +4,16 @@
 /// 日志与结构化结果；便携版通过同卷目录切换和备份实现可回滚更新。
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 class WindowsUpdateScript {
   WindowsUpdateScript._();
+
+  // Windows PowerShell 5.1 按系统 ANSI 代码页读取无 BOM 的脚本，非 ASCII 路径和注释会被解错。
+  static Uint8List encode(String script) => utf8.encode('$_utf8Bom$script');
+
+  static const String _utf8Bom = '\uFEFF';
 
   static String buildInstallerScript({
     required int appPid,
@@ -31,6 +39,7 @@ class WindowsUpdateScript {
 
 ${_commonFunctions()}
 
+Set-SafeWorkingDirectory
 Write-UpdateStarted
 
 try {
@@ -46,13 +55,13 @@ try {
   Remove-Item -LiteralPath \$PendingMetadataPath -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath \$InstallerPath -Force -ErrorAction SilentlyContinue
   Write-UpdateLog 'Installer update completed successfully.'
-  Start-Process -FilePath \$ExePath
+  Start-Process -FilePath \$ExePath -WorkingDirectory ([System.IO.Path]::GetDirectoryName(\$ExePath))
 } catch {
   \$FailureMessage = \$_.Exception.Message
   Write-UpdateLog "Installer update failed: \$FailureMessage"
   Write-UpdateResult -Success \$false -Message \$FailureMessage
   if (Test-Path -LiteralPath \$ExePath) {
-    Start-Process -FilePath \$ExePath -ErrorAction SilentlyContinue
+    Start-Process -FilePath \$ExePath -WorkingDirectory ([System.IO.Path]::GetDirectoryName(\$ExePath)) -ErrorAction SilentlyContinue
   }
   exit 1
 } finally {
@@ -95,6 +104,7 @@ try {
 ${_commonFunctions()}
 ${_stopBundledProxiesFunction()}
 
+Set-SafeWorkingDirectory
 Write-UpdateStarted
 
 try {
@@ -121,7 +131,7 @@ try {
   \$CanPreserveUserFiles = \$false
   \$OldManifestPath = Join-Path \$AppDir 'app_files_manifest.json'
   if (Test-Path -LiteralPath \$OldManifestPath) {
-    \$OldManifest = Get-Content -LiteralPath \$OldManifestPath -Raw | ConvertFrom-Json
+    \$OldManifest = Get-Content -LiteralPath \$OldManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if (\$null -eq \$OldManifest.files) {
       throw 'The existing application file manifest is invalid.'
     }
@@ -142,10 +152,21 @@ try {
   \$Swapped = \$true
 
   if (\$CanPreserveUserFiles) {
-    Get-ChildItem -LiteralPath \$BackupDir -File -Recurse | ForEach-Object {
-      \$RelativePath = \$_.FullName.Substring(\$BackupDir.Length).TrimStart('\\')
-      if (!\$ManagedFiles.ContainsKey(\$RelativePath.ToLowerInvariant())) {
-        \$Destination = Join-Path \$AppDir \$RelativePath
+    # 相对路径按文件名逐级拼接。Get-ChildItem 会把 8.3 短路径展开成长路径，
+    # 按 \$BackupDir 的长度截取 FullName 会错位，把文件复制到错误位置。
+    function Get-BackupFiles([string]\$Directory, [string]\$RelativeDirectory) {
+      foreach (\$Item in @(Get-ChildItem -LiteralPath \$Directory)) {
+        \$RelativePath = if (\$RelativeDirectory) { Join-Path \$RelativeDirectory \$Item.Name } else { \$Item.Name }
+        if (\$Item.PSIsContainer) {
+          Get-BackupFiles \$Item.FullName \$RelativePath
+        } else {
+          [pscustomobject]@{ FullName = \$Item.FullName; RelativePath = \$RelativePath }
+        }
+      }
+    }
+    Get-BackupFiles \$BackupDir '' | ForEach-Object {
+      if (!\$ManagedFiles.ContainsKey(\$_.RelativePath.ToLowerInvariant())) {
+        \$Destination = Join-Path \$AppDir \$_.RelativePath
         \$DestinationDir = Split-Path -Parent \$Destination
         New-Item -ItemType Directory -Path \$DestinationDir -Force | Out-Null
         Copy-Item -LiteralPath \$_.FullName -Destination \$Destination -Force
@@ -156,7 +177,7 @@ try {
   \$NewExePath = Join-Path \$AppDir \$ExeName
   Write-UpdateResult -Success \$true -Message 'Update installed successfully.'
   Write-UpdateLog "Starting updated application: \$NewExePath"
-  \$NewProcess = Start-Process -FilePath \$NewExePath -PassThru
+  \$NewProcess = Start-Process -FilePath \$NewExePath -WorkingDirectory \$AppDir -PassThru
   Start-Sleep -Seconds 3
   if (\$NewProcess.HasExited) {
     throw "Updated application exited immediately with code \$(\$NewProcess.ExitCode)."
@@ -183,7 +204,7 @@ try {
   Write-UpdateResult -Success \$false -Message \$FailureMessage
   \$RestoredExePath = Join-Path \$AppDir \$ExeName
   if (Test-Path -LiteralPath \$RestoredExePath) {
-    Start-Process -FilePath \$RestoredExePath -ErrorAction SilentlyContinue
+    Start-Process -FilePath \$RestoredExePath -WorkingDirectory \$AppDir -ErrorAction SilentlyContinue
   }
   exit 1
 } finally {
@@ -198,13 +219,21 @@ try {
 
   static String _commonFunctions() {
     return '''
+# 主应用在 Windows 下通常以应用目录为工作目录启动；若更新脚本继承该目录，
+# PowerShell 5.1 的 Move-Item 会报目录正在使用中。必须同时切换 \$PWD 与 Win32 CWD。
+function Set-SafeWorkingDirectory {
+  \$SafeDir = [System.IO.Path]::GetTempPath()
+  Set-Location -LiteralPath \$SafeDir
+  [System.Environment]::CurrentDirectory = \$SafeDir
+}
+
 function Write-UpdateLog {
   param([string]\$Message)
   \$Timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'
   Add-Content -LiteralPath \$LogPath -Value "[\$Timestamp] \$Message" -Encoding UTF8
 }
 
-# 主应用据此确认脚本真的开始执行；标记迟迟不出现说明脚本被策略或安全软件拦下。
+# 主应用据此确认脚本真的开始执行；标记迟迟不出现说明脚本没能运行。
 function Write-UpdateStarted {
   \$Started = [ordered]@{
     version = \$Version
@@ -282,5 +311,9 @@ function Stop-BundledProxies {
 ''';
   }
 
-  static String _escape(String value) => value.replaceAll("'", "''");
+  // PowerShell 把 ‘ ’ ‚ ‛ 也当作单引号，单引号字符串里每一个都要重复一次。
+  static String _escape(String value) =>
+      value.replaceAllMapped(_singleQuotes, (match) => match[0]! * 2);
+
+  static final RegExp _singleQuotes = RegExp("['\u2018\u2019\u201A\u201B]");
 }

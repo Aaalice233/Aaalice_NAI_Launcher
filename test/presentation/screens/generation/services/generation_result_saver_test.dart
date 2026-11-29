@@ -2,9 +2,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive/hive.dart';
+import 'package:hive_ce/hive_ce.dart';
 import 'package:image/image.dart' as image_lib;
 import 'package:nai_launcher/core/platform/platform_capabilities.dart';
+import 'package:nai_launcher/core/save_naming/image_save_naming.dart';
+import 'package:nai_launcher/core/save_naming/save_name_context.dart';
 import 'package:nai_launcher/core/services/system_gallery_publisher.dart';
 import 'package:nai_launcher/core/utils/image_save_utils.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
@@ -25,7 +27,6 @@ void main() {
   late List<(String, String)> recordedPaths;
   late List<(Uint8List, String)> systemGalleryWrites;
   late List<List<String>> admittedPaths;
-  late int refreshCount;
   final plainPng = Uint8List.fromList(
     image_lib.encodePng(image_lib.Image(width: 2, height: 2)),
   );
@@ -55,7 +56,6 @@ void main() {
     recordedPaths = [];
     systemGalleryWrites = [];
     admittedPaths = [];
-    refreshCount = 0;
   });
 
   tearDown(() async {
@@ -69,9 +69,11 @@ void main() {
     bool rootConfigured = true,
     GalleryIndexAdmission admission = GalleryIndexAdmission.added,
     Set<String> failingRecordIds = const {},
+    ImageSaveNaming naming = ImageSaveNaming.standard,
   }) => GenerationResultSaver(
     resolveGalleryRootPath: () async =>
         rootConfigured ? rootPath ?? galleryRoot.path : null,
+    naming: naming,
     systemGallery: SystemGalleryPublisher(
       syncEnabled: true,
       capabilities: PlatformCapabilities.forPlatform(TargetPlatform.android),
@@ -86,7 +88,6 @@ void main() {
       admittedPaths.add(paths);
       return admission;
     },
-    refreshGallery: () async => refreshCount++,
   );
 
   GenerationResultSaveRequest request(
@@ -95,13 +96,17 @@ void main() {
     FixedTagUsageSnapshot? fixedTagUsageSnapshot,
     bool preserveOriginalBytes = false,
     String? savedPath,
+    DateTime? createdAt,
+    String fileNameSuffix = '',
   }) => GenerationResultSaveRequest(
     imageId: id,
     bytes: plainPng,
     preserveOriginalBytes: preserveOriginalBytes,
+    createdAt: createdAt ?? DateTime(2026, 10, 12, 9, 8, 7),
     metadata: metadata,
     fixedTagUsageSnapshot: fixedTagUsageSnapshot,
     savedPath: savedPath,
+    fileNameSuffix: fileNameSuffix,
   );
 
   List<String> pngFilesUnder(Directory root) => [
@@ -139,7 +144,6 @@ void main() {
     expect(admittedPaths, [
       [saved.path],
     ]);
-    expect(refreshCount, 0);
     expect(
       FixedTagUsageRecordStore()
           .lookup(saved.contentHash)
@@ -179,12 +183,17 @@ void main() {
     expect(FixedTagUsageRecordStore().lookup(saved.contentHash), isNull);
   });
 
-  test('图库索引与磁盘不一致时才全量重扫', () async {
-    await saver(
+  test('图库收录失败时照常落盘并回写路径', () async {
+    final file = await saver(
       admission: GalleryIndexAdmission.failed,
     ).save(request('image-4'));
 
-    expect(refreshCount, 1);
+    final saved = (file! as GenerationResultNewlySaved).saved;
+    expect(await File(saved.path).exists(), isTrue);
+    expect(recordedPaths, [('image-4', saved.path)]);
+    expect(admittedPaths, [
+      [saved.path],
+    ]);
   });
 
   for (final rootPath in [null, '']) {
@@ -204,9 +213,11 @@ void main() {
   }
 
   test('已在当前图库里的结果复用原文件，不重复落盘', () async {
-    final existing = await ImageSaveUtils.saveBytesToDatedPath(
+    final existing = await ImageSaveUtils.saveBytesToGallery(
       rootPath: galleryRoot.path,
       bytes: plainPng,
+      naming: ImageSaveNaming.standard,
+      context: SaveNameContext(createdAt: DateTime.now()),
     );
 
     final file = await saver().save(request('image-7', savedPath: existing));
@@ -218,6 +229,50 @@ void main() {
     expect(recordedPaths, isEmpty);
     expect(systemGalleryWrites, isEmpty);
     expect(admittedPaths, isEmpty);
+  });
+
+  test('按命名规则落盘，序号取本次保存中的位置', () async {
+    const naming = ImageSaveNaming(
+      folderTemplate: '',
+      fileNameTemplate: '{date}_{index}_{id}',
+    );
+
+    final report = await saver(
+      naming: naming,
+    ).saveAll([request('first'), request('second')]);
+
+    expect(
+      [
+        for (final file in report!.files)
+          p.relative(file.path, from: galleryRoot.path),
+      ],
+      ['2026-10-12_1_first.png', '2026-10-12_2_second.png'],
+    );
+  });
+
+  test('手动重存时每张结果保留自带的文件名后缀', () async {
+    const naming = ImageSaveNaming(
+      folderTemplate: '',
+      fileNameTemplate: '{date}_{time}',
+    );
+
+    final report = await saver(naming: naming).saveAll([
+      request('masked', fileNameSuffix: '_masked'),
+      request('generated', fileNameSuffix: '_generated'),
+      request('blend', fileNameSuffix: '_blend'),
+    ]);
+
+    expect(
+      [
+        for (final file in report!.files)
+          p.relative(file.path, from: galleryRoot.path),
+      ],
+      [
+        '2026-10-12_09-08-07_masked.png',
+        '2026-10-12_09-08-07_generated.png',
+        '2026-10-12_09-08-07_blend.png',
+      ],
+    );
   });
 
   test('记录的文件已被删掉时重新落盘并改记新路径', () async {
@@ -235,9 +290,11 @@ void main() {
       'generation_result_saver_previous_',
     );
     addTearDown(() => previousRoot.delete(recursive: true));
-    final previous = await ImageSaveUtils.saveBytesToDatedPath(
+    final previous = await ImageSaveUtils.saveBytesToGallery(
       rootPath: previousRoot.path,
       bytes: plainPng,
+      naming: ImageSaveNaming.standard,
+      context: SaveNameContext(createdAt: DateTime.now()),
     );
 
     final file = await saver().save(request('image-9', savedPath: previous));
@@ -249,9 +306,11 @@ void main() {
   });
 
   test('批量保存单张失败不阻断其余，新文件合并成一次收录', () async {
-    final existing = await ImageSaveUtils.saveBytesToDatedPath(
+    final existing = await ImageSaveUtils.saveBytesToGallery(
       rootPath: galleryRoot.path,
       bytes: plainPng,
+      naming: ImageSaveNaming.standard,
+      context: SaveNameContext(createdAt: DateTime.now()),
     );
 
     final report = await saver(failingRecordIds: {'bad'}).saveAll([
@@ -351,10 +410,12 @@ void main() {
         metadata: const NaiImageMetadata(prompt: 'own'),
         fixedTagUsageSnapshot: snapshot,
         preserveOriginalBytesOnSave: true,
+        fileNameSuffix: '_generated',
         filePath: 'root/saved.png',
       );
 
       final request = GenerationResultSaveRequest.fromImage(image);
+      expect(request.fileNameSuffix, '_generated');
 
       expect(request.imageId, 'image-10');
       expect(request.bytes, same(plainPng));
@@ -371,10 +432,12 @@ void main() {
           metadata: const NaiImageMetadata(prompt: 'own'),
           id: 'image-11',
           preserveOriginalBytesOnSave: true,
+          fileNameSuffix: '_blend',
           fixedTagUsageSnapshot: snapshot,
         ),
         savedPath: 'root/saved.png',
       );
+      expect(request.fileNameSuffix, '_blend');
 
       expect(request.imageId, 'image-11');
       expect(request.bytes, same(plainPng));
@@ -420,7 +483,7 @@ void main() {
       final source = File(entry).readAsStringSync();
       for (final bypass in const [
         'saveResultImage(',
-        'saveBytesToDatedPath(',
+        'saveBytesToGallery(',
         'rebuildImageBytesWithMetadata(',
       ]) {
         expect(source, isNot(contains(bypass)), reason: '$entry: $bypass');

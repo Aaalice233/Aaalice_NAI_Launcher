@@ -13,6 +13,7 @@ import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/agent_chat/providers/agent_chat_state.dart';
 import 'package:nai_launcher/presentation/mcp/providers/mcp_server_notifier.dart';
 import 'package:nai_launcher/presentation/mcp/services/mcp_approval_coordinator.dart';
+import 'package:nai_launcher/presentation/providers/share_image_settings_provider.dart';
 import 'package:nai_launcher/data/models/prompt_assistant/prompt_assistant_models.dart';
 import 'package:nai_launcher/presentation/screens/settings/sections/mcp_server_settings_section.dart';
 
@@ -36,6 +37,10 @@ const _claudeCodePanel = ValueKey<String>(
   'mcp-server-client-config-claude-code',
 );
 const _copyClaudeCode = ValueKey<String>('mcp-server-copy-config-claude-code');
+const _antigravityPanel = ValueKey<String>(
+  'mcp-server-client-config-antigravity',
+);
+const _copyAntigravity = ValueKey<String>('mcp-server-copy-config-antigravity');
 const _agentPromptPanel = ValueKey<String>(
   'mcp-server-client-config-agent-prompt',
 );
@@ -83,6 +88,7 @@ void main() {
     double width = 1180,
     double height = 2400,
     TextScaler textScaler = TextScaler.noScaling,
+    ShareImageSettings shareSettings = const ShareImageSettings(),
   }) async {
     late _FakeMcpServerNotifier notifier;
     tester.view.physicalSize = Size(width, height);
@@ -92,16 +98,17 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          mcpServerNotifierProvider.overrideWith((ref) {
-            notifier = _FakeMcpServerNotifier(
-              ref,
+          shareImageSettingsProvider.overrideWith(
+            () => _FixedShareImageSettingsNotifier(shareSettings),
+          ),
+          mcpServerNotifierProvider.overrideWith(() {
+            return notifier = _FakeMcpServerNotifier(
+              initialSeedState: initialState,
               discovery: McpDiscoveryFileStore(directory: root),
               settingsStore: _MemorySettingsStore(),
               tokenStore: _MemoryTokenStore(),
               supportDirectory: root,
             );
-            if (initialState != null) notifier.seed(initialState);
-            return notifier;
           }),
         ],
         child: MaterialApp(
@@ -314,6 +321,61 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('切入全自动先确认，取消不写回', (tester) async {
+    final notifier = await pumpSection(
+      tester,
+      initialState: listeningState(),
+      shareSettings: const ShareImageSettings(
+        protectionMode: true,
+        highAnlasCostThreshold: 40,
+      ),
+    );
+    final l10n = await AppLocalizations.delegate.load(const Locale('zh'));
+    final autopilot = find.byKey(
+      const ValueKey('mcp-server-permission-autopilot'),
+    );
+
+    await tester.ensureVisible(autopilot);
+    await tester.tap(autopilot);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.agentSettings_autopilotConfirmTitle), findsOneWidget);
+    expect(
+      find.text(l10n.agentSettings_autopilotConfirmThreshold(40)),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(l10n.common_cancel));
+    await tester.pumpAndSettle();
+    expect(notifier.permissionModes, isEmpty);
+
+    await tester.tap(autopilot);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.agentSettings_autopilotConfirmAction));
+    await tester.pumpAndSettle();
+    expect(notifier.permissionModes, [AgentPermissionMode.autopilot]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('保护模式关闭时提示任何金额都会直接扣除', (tester) async {
+    await pumpSection(tester, initialState: listeningState());
+    final l10n = await AppLocalizations.delegate.load(const Locale('zh'));
+    final autopilot = find.byKey(
+      const ValueKey('mcp-server-permission-autopilot'),
+    );
+
+    await tester.ensureVisible(autopilot);
+    await tester.tap(autopilot);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(l10n.agentSettings_autopilotConfirmUnlimited),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(l10n.common_cancel));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('重新生成令牌先确认再执行', (tester) async {
     final notifier = await pumpSection(tester, initialState: listeningState());
     final l10n = await AppLocalizations.delegate.load(const Locale('zh'));
@@ -466,6 +528,55 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Antigravity 配置预览打码、无 CLI 警告且复制时写入真实令牌', (tester) async {
+    final written = mockClipboard(tester);
+    final notifier = await pumpSection(tester, initialState: listeningState());
+    final cliPath = resolveBundledMcpCliPath();
+    final masked = renderMcpClientConfig(
+      McpClientKind.antigravity,
+      endpoint: _endpoint,
+      token: '••••',
+      cliPath: cliPath,
+    );
+
+    expect(find.byKey(_antigravityPanel), findsOneWidget);
+    await tester.tap(find.text('Antigravity'));
+    await tester.pumpAndSettle();
+    expect(find.text(masked), findsOneWidget);
+    final l10n = await AppLocalizations.delegate.load(const Locale('zh'));
+    expect(find.text(l10n.settings_mcpServerAntigravityHint), findsOneWidget);
+    expect(
+      l10n.settings_mcpServerAntigravityHint,
+      contains('~/.gemini/config/mcp_config.json'),
+    );
+    expect(
+      l10n.settings_mcpServerAntigravityHint,
+      isNot(contains('.agents/mcp_config.json')),
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(_antigravityPanel),
+        matching: find.byKey(const ValueKey('mcp-server-cli-missing')),
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(_copyAntigravity));
+    await tester.pumpAndSettle();
+    expect(notifier.readTokenCount, 1);
+    expect(written, [
+      renderMcpClientConfig(
+        McpClientKind.antigravity,
+        endpoint: _endpoint,
+        token: _fakeToken,
+        cliPath: cliPath,
+      ),
+    ]);
+    await settleToast(tester);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('推荐提示词面板置顶、默认展开且复制时不读取令牌', (tester) async {
     final written = mockClipboard(tester);
     final notifier = await pumpSection(tester, initialState: listeningState());
@@ -598,20 +709,36 @@ McpApprovalRequest _approval() {
   );
 }
 
+class _FixedShareImageSettingsNotifier extends ShareImageSettingsNotifier {
+  _FixedShareImageSettingsNotifier(this.settings);
+
+  final ShareImageSettings settings;
+
+  @override
+  ShareImageSettings build() => settings;
+}
+
 class _FakeMcpServerNotifier extends McpServerNotifier {
-  _FakeMcpServerNotifier(
-    super.ref, {
+  _FakeMcpServerNotifier({
+    this.initialSeedState,
     super.discovery,
     super.settingsStore,
     super.tokenStore,
     super.supportDirectory,
   });
 
+  final McpServerState? initialSeedState;
   final List<bool> enabledCalls = [];
   final List<int> ports = [];
   final List<AgentPermissionMode> permissionModes = [];
   int regenerateCount = 0;
   int readTokenCount = 0;
+
+  @override
+  McpServerState build() {
+    final base = super.build();
+    return initialSeedState ?? base;
+  }
 
   void seed(McpServerState next) => state = next;
 

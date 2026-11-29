@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -11,12 +12,20 @@ import '../../data/models/image/image_params.dart';
 import '../../data/services/fixed_tag/fixed_tag_usage_record_store.dart';
 import '../../data/services/image_metadata_service.dart';
 import '../../data/services/metadata/hash_calculator.dart';
+import '../../data/services/metadata/metadata_parse_executor.dart';
+import '../../data/services/metadata/nai_comment_composer.dart';
 import '../../data/services/metadata/unified_metadata_parser.dart';
 import '../constants/api_constants.dart';
+import '../constants/nai_model_source_fingerprints.dart';
 import '../enums/image_model_mode.dart';
 import '../enums/precise_ref_type.dart';
+import '../save_naming/image_save_naming.dart';
+import '../save_naming/save_name_context.dart';
 import 'app_logger.dart';
+import 'decoded_image_size.dart';
+import 'file_name_sanitizer.dart';
 import 'isolate_pool.dart';
+import 'nai_resolution_adapter.dart';
 import 'novelai_dataset_prefix.dart';
 import 'prompt_semantics_utils.dart';
 
@@ -69,10 +78,11 @@ class ImageSaveUtils {
       if (request.capabilities.supportsCfgRescale)
         'cfg_rescale': request.cfgRescale,
       'n_samples': 1,
-      'noise_schedule': request.noiseSchedule,
-      'sampler': request.sampler,
-      'sm': request.smea,
-      'sm_dyn': request.smeaDyn,
+      // 记录实际发送的取值，从兜底元数据复现时才与原请求一致。
+      'noise_schedule': request.effectiveNoiseSchedule,
+      'sampler': request.effectiveSampler,
+      'sm': request.effectiveSmea,
+      'sm_dyn': request.effectiveSmeaDyn,
       'model': request.model,
       'quality_toggle': request.qualityToggle,
       'uc_preset': request.ucPreset,
@@ -143,8 +153,11 @@ class ImageSaveUtils {
     if (request.hasPreciseReferences) {
       final preciseReferences = request.enabledPreciseReferences;
       commentJson['use_precise_ref'] = true;
-      commentJson['precise_ref_type'] = preciseReferences.first.type
-          .toApiString();
+      commentJson['precise_ref_type'] = preciseReferenceDescription(
+        preciseReferences.first.type,
+        preferSameOutfit: preciseReferences.first.preferSameOutfit,
+        outfitSupported: true,
+      );
       // 注意：Precise Reference 的图像数据不直接存入元数据，
       // 因为可能很大。这里只记录配置信息
     }
@@ -189,7 +202,7 @@ class ImageSaveUtils {
   }) async {
     final existingMetadata = _extractEmbeddedPngMetadata(imageBytes);
     if (preserveExistingNovelAiMetadata &&
-        _hasReadableNovelAiMetadata(imageBytes, existingMetadata)) {
+        await _hasReadableNovelAiMetadataOffUi(imageBytes, existingMetadata)) {
       AppLogger.i(
         'Preserving existing NovelAI metadata without rewriting image bytes',
         'ImageSaveUtils',
@@ -218,7 +231,7 @@ class ImageSaveUtils {
 
     return _embedNaiAlignedMetadata(
       imageBytes: imageBytes,
-      commentJson: commentJson,
+      comment: jsonEncode(commentJson),
       description:
           existingMetadata?.description ??
           buildPromptSemanticsSnapshot(
@@ -234,115 +247,6 @@ class ImageSaveUtils {
       source: existingMetadata?.source ?? getModelSourceName(params.model),
       software: existingMetadata?.software ?? 'NovelAI',
       useStealth: useStealth,
-    );
-  }
-
-  /// 保存图像并嵌入完整元数据
-  ///
-  /// [imageBytes] - 图像字节数据
-  /// [filePath] - 目标文件路径
-  /// [params] - 图像生成参数
-  /// [actualSeed] - 实际使用的种子
-  /// [charCaptions] - 角色提示词列表
-  /// [charNegCaptions] - 角色负面提示词列表
-  /// [useStealth] - 是否使用stealth编码（默认false）
-  /// [preserveExistingNovelAiMetadata] - 原图已有 NovelAI 元数据时不重写 PNG 字节。
-  ///
-  /// 返回保存后的文件
-  static Future<File> saveImageWithMetadata({
-    required Uint8List imageBytes,
-    required String filePath,
-    required ImageParams params,
-    required int actualSeed,
-    List<Map<String, dynamic>>? charCaptions,
-    List<Map<String, dynamic>>? charNegCaptions,
-    bool useCoords = false,
-    bool useStealth = false,
-    bool preserveExistingNovelAiMetadata = true,
-  }) async {
-    final embeddedBytes = await rebuildImageBytesWithMetadata(
-      imageBytes: imageBytes,
-      params: params,
-      actualSeed: actualSeed,
-      charCaptions: charCaptions,
-      charNegCaptions: charNegCaptions,
-      useCoords: useCoords,
-      useStealth: useStealth,
-      preserveExistingNovelAiMetadata: preserveExistingNovelAiMetadata,
-    );
-
-    // 确保目录存在
-    final file = File(filePath);
-    final dir = file.parent;
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-
-    // 写入文件
-    await file.writeAsBytes(embeddedBytes);
-
-    AppLogger.i('Image saved with metadata: $filePath', 'ImageSaveUtils');
-
-    return file;
-  }
-
-  /// 简化版保存（用于不需要完整参数的场景）
-  ///
-  /// [imageBytes] - 图像字节数据
-  /// [filePath] - 目标文件路径
-  /// [metadata] - 预构建的元数据Map
-  /// [useStealth] - 是否使用stealth编码
-  /// 仅构建嵌入预置元数据的字节（不写文件），供原子保存接口使用。
-  static Future<Uint8List> buildPrebuiltMetadataBytes({
-    required Uint8List imageBytes,
-    required Map<String, dynamic> metadata,
-    bool useStealth = false,
-  }) async {
-    final normalized = _normalizePrebuiltMetadata(metadata);
-    return _embedNaiAlignedMetadata(
-      imageBytes: imageBytes,
-      commentJson: normalized.commentJson,
-      description: normalized.description,
-      software: normalized.software,
-      source: normalized.source,
-      useStealth: useStealth,
-    );
-  }
-
-  static Future<File> saveWithPrebuiltMetadata({
-    required Uint8List imageBytes,
-    required String filePath,
-    required Map<String, dynamic> metadata,
-    bool useStealth = false,
-  }) async {
-    final embeddedBytes = await buildPrebuiltMetadataBytes(
-      imageBytes: imageBytes,
-      metadata: metadata,
-      useStealth: useStealth,
-    );
-
-    // 确保目录存在
-    final file = File(filePath);
-    final dir = file.parent;
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-
-    // 写入文件
-    await file.writeAsBytes(embeddedBytes);
-
-    AppLogger.i(
-      'Image saved with prebuilt metadata: $filePath',
-      'ImageSaveUtils',
-    );
-
-    return file;
-  }
-
-  static bool hasEmbeddedNovelAiMetadata(Uint8List imageBytes) {
-    return _hasReadableNovelAiMetadata(
-      imageBytes,
-      _extractEmbeddedPngMetadata(imageBytes),
     );
   }
 
@@ -408,42 +312,9 @@ class ImageSaveUtils {
     }
   }
 
-  /// 获取模型显示名称
-  static String getModelSourceName(String model) {
-    if (model.contains('diffusion-5') || model == ImageModels.v5StagingKey) {
-      // 与服务端实写一致：底模与重绘权重各有指纹，官方解析两者都认，
-      // 不带已知指纹的 V5 一律归 Curated。
-      final inpainting = ImageModels.isInpaintingModel(model);
-      if (model.contains('diffusion-5-full-medium')) {
-        return inpainting
-            ? 'NovelAI Diffusion V5 93F4BD30'
-            : 'NovelAI Diffusion V5 70AB5786';
-      }
-      if (model.contains('diffusion-5-full')) {
-        return inpainting
-            ? 'NovelAI Diffusion V5 657484A5'
-            : 'NovelAI Diffusion V5 0ADF9AB7';
-      }
-      return 'NovelAI Diffusion V5';
-    } else if (model.contains('diffusion-4-5')) {
-      return model.contains('curated')
-          ? 'NovelAI Diffusion V4.5 Curated'
-          : 'NovelAI Diffusion V4.5 Full';
-    } else if (model.contains('diffusion-4')) {
-      return model.contains('curated')
-          ? 'NovelAI Diffusion V4 Curated'
-          : 'NovelAI Diffusion V4 Full';
-    } else if (model.contains('furry') && model.contains('-3')) {
-      return 'NovelAI Furry Diffusion V3';
-    } else if (model.contains('diffusion-3')) {
-      return 'NovelAI Diffusion V3';
-    } else if (model.contains('diffusion-2')) {
-      return 'NovelAI Diffusion V2';
-    } else if (model.contains('furry')) {
-      return 'NovelAI Furry Diffusion';
-    }
-    return 'NovelAI';
-  }
+  /// 写入 PNG Source 的模型指纹，官网与启动器都能据此认回模型。
+  static String getModelSourceName(String model) =>
+      NaiModelSourceFingerprints.sourceOf(model) ?? 'NovelAI';
 
   static _EmbeddedPngMetadata? _extractEmbeddedPngMetadata(Uint8List bytes) {
     if (!UnifiedMetadataParser.isPngHeader(bytes)) {
@@ -474,15 +345,17 @@ class ImageSaveUtils {
     }
   }
 
-  static bool _hasReadableNovelAiMetadata(
+  static Future<bool> _hasReadableNovelAiMetadataOffUi(
     Uint8List imageBytes,
     _EmbeddedPngMetadata? embeddedMetadata,
-  ) {
-    if (embeddedMetadata != null) {
-      return true;
-    }
+  ) async {
+    if (embeddedMetadata != null) return true;
+    return _isNovelAiResult(
+      await const MetadataParseExecutor().parseBytes(imageBytes),
+    );
+  }
 
-    final result = UnifiedMetadataParser.parseFromPng(imageBytes);
+  static bool _isNovelAiResult(MetadataParseResult result) {
     if (!result.success) {
       return false;
     }
@@ -496,20 +369,20 @@ class ImageSaveUtils {
 
   /// 对齐 NAI 官网格式写入 PNG 文本块：
   /// - Comment: 纯参数 JSON（根级含 prompt/seed/...）
-  /// - Description/Software/Source: 独立 tEXt 字段
+  /// - Description/Software/Source: 独立 tEXt 字段，为 null 时不写
   static Future<Uint8List> _embedNaiAlignedMetadata({
     required Uint8List imageBytes,
-    required Map<String, dynamic> commentJson,
-    required String description,
+    required String comment,
+    required String? description,
     String software = 'NovelAI',
-    required String source,
+    required String? source,
     bool useStealth = false,
   }) async {
     final result = await ComputeGate().runCompute(
       _writeAlignedMetadata,
       _MetadataWriteRequest(
         bytes: TransferableTypedData.fromList([imageBytes]),
-        commentJson: commentJson,
+        comment: comment,
         description: description,
         software: software,
         source: source,
@@ -518,46 +391,6 @@ class ImageSaveUtils {
       debugLabel: 'save-image-metadata',
     );
     return result.materialize().asUint8List();
-  }
-
-  static _NormalizedPrebuiltMetadata _normalizePrebuiltMetadata(
-    Map<String, dynamic> metadata,
-  ) {
-    final description =
-        (metadata['Description'] as String?) ??
-        (metadata['prompt'] as String?) ??
-        '';
-    final software = (metadata['Software'] as String?) ?? 'NovelAI';
-    final source = (metadata['Source'] as String?) ?? 'NovelAI';
-
-    final commentJson = _extractCommentJson(metadata);
-    return _NormalizedPrebuiltMetadata(
-      description: description,
-      software: software,
-      source: source,
-      commentJson: commentJson,
-    );
-  }
-
-  static Map<String, dynamic> _extractCommentJson(
-    Map<String, dynamic> metadata,
-  ) {
-    final rawComment = metadata['Comment'];
-    if (rawComment is Map<String, dynamic>) {
-      return rawComment;
-    }
-    if (rawComment is String && rawComment.isNotEmpty) {
-      final decoded = _tryDecodeJsonMap(rawComment);
-      if (decoded != null) {
-        return _unwrapCommentIfWrapped(decoded);
-      }
-    }
-
-    if (metadata.containsKey('prompt')) {
-      return Map<String, dynamic>.from(metadata);
-    }
-
-    return <String, dynamic>{};
   }
 
   static Map<String, dynamic>? _tryDecodeJsonMap(String source) {
@@ -572,39 +405,46 @@ class ImageSaveUtils {
     return null;
   }
 
-  /// 原子保存图片到日期分类目录：<根目录>/yyyy-MM-dd/<文件名>.png
+  /// 原子保存图片到图库：子文件夹与文件名按 [naming] 解析，均相对 [rootPath]。
   ///
   /// 所有图库保存入口必须走这里：路径选择、独占防冲突、写入、
   /// 失败清理都在一个方法内完成，调用方无需感知占位文件。
-  /// - [preferredFileName] 存在时使用清理后的文件名；适用于水印等派生副本
-  /// - 否则 [seed] 为 null 或小于 0 时用毫秒时间戳代替，保证文件名唯一
+  /// - [context] 的元数据应取自最终字节；缺失且规则用到时从 [bytes] 解析
+  /// - [preferredFileName] 存在时沿用清理后的文件名，只套用子文件夹规则；适用于
+  ///   水印等派生副本
+  /// - [SaveNameContext.fileNameSuffix] 在路径过长需要截短时原样保留
   /// - 独占创建原子保留路径，并发保存不会拿到同一路径后相互覆盖
   /// - 写入失败时删除占位文件后重新抛出，不留空 PNG 进图库扫描
   /// - 仅名称冲突（候选已存在）才追加 -2、-3 序号；目录只读、磁盘满等
   ///   不可恢复错误直接抛出，避免无限循环
-  static Future<String> saveBytesToDatedPath({
+  static Future<String> saveBytesToGallery({
     required String rootPath,
     required Uint8List bytes,
-    int? seed,
+    required ImageSaveNaming naming,
+    required SaveNameContext context,
     String? preferredFileName,
-    DateTime? now,
+    int? maxPathLength,
   }) async {
-    final time = now ?? DateTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    final dateFolder = '${time.year}-${two(time.month)}-${two(time.day)}';
-    final dir = Directory(p.join(rootPath, dateFolder));
+    final resolved = await resolveNamingContext(
+      naming: naming,
+      context: context,
+      bytes: bytes,
+      includeFileName: preferredFileName == null,
+    );
+    final target = naming.resolve(
+      resolved,
+      preferredFileName: preferredFileName,
+    );
+    final dir = Directory(p.joinAll([rootPath, ...target.folders]));
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
-    final preferredStem = preferredFileName == null
-        ? ''
-        : p
-              .basenameWithoutExtension(p.basename(preferredFileName))
-              .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
-              .trim();
-    final baseName = preferredStem.isNotEmpty
-        ? preferredStem
-        : _galleryFileStem(seed: seed, time: time);
+    final baseName = _fitPathLength(
+      dir.path,
+      target.stem,
+      protectedSuffix: resolved.fileNameSuffix,
+      maxPathLength: maxPathLength ?? _platformMaxPathLength,
+    );
     var candidate = p.join(dir.path, '$baseName.png');
     var suffix = 2;
     File file;
@@ -635,16 +475,74 @@ class ImageSaveUtils {
     return candidate;
   }
 
-  /// 图库保存时的默认文件名 `时-分-秒-seed.png`，另存为的建议文件名与它一致。
-  static String galleryFileName({int? seed, DateTime? now}) =>
-      '${_galleryFileStem(seed: seed, time: now ?? DateTime.now())}.png';
+  /// 另存为的建议文件名，与按同一规则保存到图库时的文件名一致。
+  static Future<String> galleryFileName({
+    required Uint8List bytes,
+    required ImageSaveNaming naming,
+    required SaveNameContext context,
+  }) async {
+    final resolved = await resolveNamingContext(
+      naming: naming,
+      context: context,
+      bytes: bytes,
+    );
+    return '${naming.fileStem(resolved)}.png';
+  }
 
-  static String _galleryFileStem({int? seed, required DateTime time}) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    final seedPart = (seed != null && seed >= 0)
-        ? '$seed'
-        : '${time.millisecondsSinceEpoch}';
-    return '${two(time.hour)}-${two(time.minute)}-${two(time.second)}-$seedPart';
+  /// 补齐 [naming] 用到而 [context] 还没有的元数据与像素尺寸。
+  ///
+  /// 元数据解析失败不阻断保存，对应字段按空值渲染。
+  static Future<SaveNameContext> resolveNamingContext({
+    required ImageSaveNaming naming,
+    required SaveNameContext context,
+    required Uint8List bytes,
+    bool includeFileName = true,
+  }) async {
+    var resolved = context;
+    if (resolved.metadata == null &&
+        naming.readsMetadata(includeFileName: includeFileName)) {
+      try {
+        final parsed = await ImageMetadataService().getMetadataFromBytes(bytes);
+        if (parsed != null) resolved = resolved.copyWith(metadata: parsed);
+      } catch (error, stack) {
+        AppLogger.e(
+          'Failed to read metadata for save naming',
+          error,
+          stack,
+          'ImageSaveUtils',
+        );
+      }
+    }
+    if ((resolved.width == null || resolved.height == null) &&
+        naming.readsDimensions(includeFileName: includeFileName)) {
+      final size = NaiResolutionAdapter.readImageSize(bytes);
+      if (size != null) {
+        resolved = resolved.copyWith(width: size.$1, height: size.$2);
+      }
+    }
+    return resolved;
+  }
+
+  // Windows 资源管理器等不支持长路径的程序打不开超过 MAX_PATH 的文件。
+  static int? get _platformMaxPathLength => Platform.isWindows ? 259 : null;
+
+  static const int _minStemLength = 16;
+
+  static String _fitPathLength(
+    String directory,
+    String stem, {
+    required String protectedSuffix,
+    required int? maxPathLength,
+  }) {
+    if (maxPathLength == null) return stem;
+    const collisionReserve = '-999.png';
+    final budget =
+        maxPathLength - directory.length - 1 - collisionReserve.length;
+    return FileNameSanitizer.fitLength(
+      stem,
+      math.max(budget, _minStemLength),
+      protectedSuffix: protectedSuffix,
+    );
   }
 
   /// 生成结果最终落盘的字节，保存与另存为共用以得到同一份文件。
@@ -658,7 +556,10 @@ class ImageSaveUtils {
     final rebuilt =
         !preserveOriginalBytes &&
         metadata != null &&
-        !hasEmbeddedNovelAiMetadata(imageBytes);
+        !await _hasReadableNovelAiMetadataOffUi(
+          imageBytes,
+          _extractEmbeddedPngMetadata(imageBytes),
+        );
     if (!rebuilt) return PreparedResultImage._(imageBytes, null);
     return PreparedResultImage._(
       await _embedOwnMetadata(imageBytes: imageBytes, metadata: metadata),
@@ -668,16 +569,17 @@ class ImageSaveUtils {
 
   /// 生成结果的唯一落盘入口，只认图像自身数据，不读当前生成参数。
   ///
-  /// 最终字节见 [prepareResultBytes]。
+  /// 最终字节见 [prepareResultBytes]；文件名字段取自最终字节内的元数据，
+  /// [context] 只需提供生成时间、图片 ID 与本次保存中的位置。
   /// 固定词快照只进旁路记录库。
   static Future<SavedResultImage> saveResultImage({
     required String rootPath,
     required Uint8List imageBytes,
     required bool preserveOriginalBytes,
+    required ImageSaveNaming naming,
+    required SaveNameContext context,
     NaiImageMetadata? metadata,
     FixedTagUsageSnapshot? fixedTagUsageSnapshot,
-    String? preferredFileName,
-    DateTime? now,
   }) async {
     final prepared = await prepareResultBytes(
       imageBytes: imageBytes,
@@ -685,15 +587,16 @@ class ImageSaveUtils {
       metadata: metadata,
     );
     final bytes = prepared.bytes;
-    final path = await saveBytesToDatedPath(
+    final path = await saveBytesToGallery(
       rootPath: rootPath,
       bytes: bytes,
-      seed: await prepared.resolveSeed(),
-      preferredFileName: preferredFileName,
-      now: now,
+      naming: naming,
+      context: prepared.namingContext(context),
     );
-    final contentHash = FileHashCalculator().calculateFromBytes(bytes);
-    FileHashCalculator().registerPathHash(path, contentHash);
+    final contentHash = await FileHashCalculator().registerWrittenBytes(
+      path,
+      bytes,
+    );
     final snapshot = fixedTagUsageSnapshot ?? metadata?.fixedTagUsageSnapshot;
     if (!preserveOriginalBytes && snapshot != null) {
       try {
@@ -714,102 +617,22 @@ class ImageSaveUtils {
     return SavedResultImage(path: path, bytes: bytes, contentHash: contentHash);
   }
 
-  /// 解析图片的真实 seed：优先用已有元数据，否则从 PNG 字节解析。
-  ///
-  /// 用于保存入口的日期分类文件名，保证非自动保存路径（详情页保存、
-  /// 历史补存、批量保存、定位前补存等）也能拿到真实 seed。
-  /// 解析不到时返回 null，由调用方决定文件名兜底。
-  static Future<int?> resolveSeed({
-    NaiImageMetadata? metadata,
-    Uint8List? bytes,
-  }) async {
-    if (metadata?.seed != null && metadata!.seed! >= 0) {
-      return metadata.seed;
-    }
-    if (bytes != null) {
-      final extracted = await ImageMetadataService().getMetadataFromBytes(
-        bytes,
-      );
-      if (extracted?.seed != null && extracted!.seed! >= 0) {
-        return extracted.seed;
-      }
-    }
-    return null;
-  }
-
   static Future<Uint8List> _embedOwnMetadata({
     required Uint8List imageBytes,
     required NaiImageMetadata metadata,
-  }) => _embedNaiAlignedMetadata(
-    imageBytes: imageBytes,
-    commentJson: _commentJsonOf(metadata),
-    description: metadata.prompt,
-    software: metadata.software ?? 'NovelAI',
-    source: metadata.source ?? 'NovelAI Diffusion',
-  );
-
-  // rawJson 是完整 Comment；字段投影会丢掉 v4_prompt、预设与 tag_hint 等。
-  static Map<String, dynamic> _commentJsonOf(NaiImageMetadata metadata) {
-    final raw = metadata.rawJson;
-    final decoded = raw == null ? null : _tryDecodeJsonMap(raw);
-    if (decoded != null) {
-      final comment = _unwrapCommentIfWrapped(decoded);
-      if (comment.containsKey('prompt')) return comment;
-    }
-    return _commentJsonFromFields(metadata);
-  }
-
-  static Map<String, dynamic> _commentJsonFromFields(
-    NaiImageMetadata metadata,
-  ) {
-    final commentJson = <String, dynamic>{
-      'prompt': metadata.prompt,
-      'uc': metadata.negativePrompt,
-      'seed': metadata.seed ?? -1,
-      'steps': metadata.steps ?? 28,
-      'width': metadata.width ?? 832,
-      'height': metadata.height ?? 1216,
-      'scale': metadata.scale ?? 5.0,
-      'uncond_scale': 0.0,
-      'cfg_rescale': metadata.cfgRescale ?? 0.0,
-      'n_samples': 1,
-      'noise_schedule': metadata.noiseSchedule ?? 'native',
-      'sampler': metadata.sampler ?? 'k_euler_ancestral',
-      'sm': metadata.smea ?? false,
-      'sm_dyn': metadata.smeaDyn ?? false,
-    };
-    final vibes = metadata.vibeReferences
-        .where((v) => v.vibeEncoding.isNotEmpty)
-        .toList();
-    if (vibes.isNotEmpty) {
-      commentJson['reference_image_multiple'] = vibes
-          .map((v) => v.vibeEncoding)
-          .toList();
-      commentJson['reference_strength_multiple'] = vibes
-          .map((v) => v.strength)
-          .toList();
-      commentJson['reference_information_extracted_multiple'] = vibes
-          .map((v) => v.infoExtracted)
-          .toList();
-    }
-    return commentJson;
-  }
-
-  /// 兼容历史“外层包装”结构：{Description, Software, Source, Comment:"{...}"}
-  static Map<String, dynamic> _unwrapCommentIfWrapped(
-    Map<String, dynamic> map,
-  ) {
-    final nested = map['Comment'];
-    if (map.containsKey('prompt')) {
-      return map;
-    }
-    if (nested is Map<String, dynamic>) {
-      return nested;
-    }
-    if (nested is String && nested.isNotEmpty) {
-      return _tryDecodeJsonMap(nested) ?? map;
-    }
-    return map;
+  }) {
+    final size = DecodedImageSize.readHeader(imageBytes);
+    return _embedNaiAlignedMetadata(
+      imageBytes: imageBytes,
+      comment: NaiCommentComposer.comment(
+        metadata,
+        pixelWidth: size?.$1,
+        pixelHeight: size?.$2,
+      ),
+      description: NaiCommentComposer.description(metadata),
+      software: NaiCommentComposer.software(metadata),
+      source: NaiCommentComposer.source(metadata),
+    );
   }
 }
 
@@ -820,9 +643,16 @@ class PreparedResultImage {
   final Uint8List bytes;
   final NaiImageMetadata? _embeddedMetadata;
 
-  // 文件名里的 seed 必须与最终落盘字节内的元数据一致；只在按 seed 命名时才解析。
-  Future<int?> resolveSeed() =>
-      ImageSaveUtils.resolveSeed(metadata: _embeddedMetadata, bytes: bytes);
+  // 文件名字段必须与最终落盘字节内的元数据一致：补写过的直接用，否则交给保存时按需解析。
+  SaveNameContext namingContext(SaveNameContext base) => SaveNameContext(
+    createdAt: base.createdAt,
+    metadata: _embeddedMetadata,
+    imageId: base.imageId,
+    index: base.index,
+    width: base.width,
+    height: base.height,
+    fileNameSuffix: base.fileNameSuffix,
+  );
 }
 
 class SavedResultImage {
@@ -840,7 +670,7 @@ class SavedResultImage {
 class _MetadataWriteRequest {
   const _MetadataWriteRequest({
     required this.bytes,
-    required this.commentJson,
+    required this.comment,
     required this.description,
     required this.software,
     required this.source,
@@ -848,10 +678,10 @@ class _MetadataWriteRequest {
   });
 
   final TransferableTypedData bytes;
-  final Map<String, dynamic> commentJson;
-  final String description;
+  final String comment;
+  final String? description;
   final String software;
-  final String source;
+  final String? source;
   final bool useStealth;
 }
 
@@ -859,35 +689,21 @@ Future<TransferableTypedData> _writeAlignedMetadata(
   _MetadataWriteRequest request,
 ) async {
   var bytes = request.bytes.materialize().asUint8List();
-  final commentText = jsonEncode(request.commentJson);
   if (request.useStealth) {
     bytes = await UnifiedMetadataParser.embedMetadata(
       bytes,
-      commentText,
+      request.comment,
       useStealth: true,
     );
   }
+  // 缺省的字段也要清掉同名旧块，四个字段始终出自同一份元数据
   final output = UnifiedMetadataParser.embedTextChunks(bytes, {
-    'Comment': commentText,
+    'Comment': request.comment,
     'Description': request.description,
     'Software': request.software,
     'Source': request.source,
   });
   return TransferableTypedData.fromList([output]);
-}
-
-class _NormalizedPrebuiltMetadata {
-  final String description;
-  final String software;
-  final String source;
-  final Map<String, dynamic> commentJson;
-
-  const _NormalizedPrebuiltMetadata({
-    required this.description,
-    required this.software,
-    required this.source,
-    required this.commentJson,
-  });
 }
 
 class _EmbeddedPngMetadata {

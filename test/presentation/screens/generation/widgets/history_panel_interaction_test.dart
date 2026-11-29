@@ -20,6 +20,7 @@ import 'package:nai_launcher/presentation/providers/history_click_behavior_provi
 import 'package:nai_launcher/presentation/providers/image_generation_provider.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/history_panel.dart';
+import 'package:nai_launcher/presentation/widgets/common/image_detail/components/detail_image_page.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_detail/components/detail_top_bar.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_card_hover_motion.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_detail/image_detail_viewer.dart';
@@ -68,7 +69,13 @@ void main() {
   });
 
   testWidgets('classic single click opens one image detail', (tester) async {
-    final container = _createContainer([_image('classic')]);
+    final folder = Directory.systemTemp.createTempSync('history_viewer_');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final file = File('${folder.path}/classic.png')
+      ..writeAsBytesSync(_solidPng(20, 40, 60));
+    final container = _createContainer([
+      _image('classic', filePath: file.path),
+    ]);
     addTearDown(container.dispose);
 
     await tester.pumpWidget(_historyApp(container));
@@ -76,12 +83,21 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('classic')));
     await _pumpRoute(tester);
 
-    final viewer = tester.widget<ImageDetailViewer>(
-      find.byType(ImageDetailViewer),
-    );
+    final detail = find.byType(ImageDetailViewer);
+    final viewer = tester.widget<ImageDetailViewer>(detail);
     expect(viewer.images, hasLength(1));
     expect(viewer.initialIndex, 0);
     expect(viewer.showThumbnails, isFalse);
+    expect(viewer.callbacks?.onDelete, isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(ModalRoute.of(tester.element(detail))!.isCurrent, isTrue);
+    expect(
+      find.widgetWithIcon(ImageDetailViewer, Icons.delete_outline),
+      findsNothing,
+    );
+    expect(file.existsSync(), isTrue);
+    expect(_historyIds(container), ['classic']);
   });
 
   testWidgets('classic detail browses history with left and right arrows', (
@@ -206,6 +222,37 @@ void main() {
     await tester.pump();
 
     _expectLinkedViewer(tester, initialIndex: 1);
+  });
+
+  testWidgets('历史详情里在图片上点右键，弹出反推、图生图等菜单', (tester) async {
+    final container = _createContainer([
+      _image('first'),
+      _image('second'),
+    ], behavior: HistoryClickBehavior.selectPreview);
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(_historyApp(container));
+    await _pumpRoute(tester);
+    final second = find.byKey(const ValueKey('second'));
+    await tester.ensureVisible(second);
+    await _openContextMenu(tester, second);
+    await tester.tap(find.text('查看详情'));
+    await _pumpRoute(tester);
+    await tester.pump();
+    expect(find.byType(ImageDetailViewer), findsOneWidget);
+
+    // 图片解码完成后加载遮罩才会撤掉，遮罩在时点不到图片
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await _openContextMenu(tester, find.byType(DetailImagePage));
+
+    expect(find.text('反推'), findsOneWidget);
+    expect(find.text('图生图'), findsOneWidget);
+    expect(find.text('风格迁移'), findsOneWidget);
   });
 
   testWidgets('linked Ctrl rapid clicks toggle bulk selection on every click', (
@@ -595,6 +642,44 @@ void main() {
       expect(_historyIds(container), ['third']);
     });
 
+    testWidgets('生成历史提示已删文件的登记和图库索引清理原因', (tester) async {
+      final cause = StateError('registry write failed');
+      const path = 'gallery/history.png';
+      final container = _createContainer(
+        [_image('saved', filePath: path)],
+        deletionResult: SavedFileDeletionResult(
+          deletedPaths: [path],
+          cleanupFailures: {path: cause},
+          indexCleanupFailure: StateError('index write failed'),
+        ),
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(_cardActionApp(container));
+      await tester.pump();
+      final card = find.byKey(const ValueKey('saved'));
+      final gesture = await _hover(tester, card);
+      addTearDown(gesture.removePointer);
+      await tester.tap(_cardAction(card, '删除'), kind: PointerDeviceKind.mouse);
+      await _pumpRoute(tester);
+      await tester.tap(
+        find.widgetWithText(FilledButton, '删除'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _pumpRoute(tester);
+      final l10n = lookupAppLocalizations(const Locale('zh'));
+      expect(
+        find.text(
+          l10n.localGallery_deleteCleanupFailed(
+            'history.png: ${l10n.localGallery_deleteRegistryCleanupFailed}\n'
+            '${l10n.localGallery_deleteIndexCleanupFailed}',
+          ),
+        ),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('context menu lists delete for a single card', (tester) async {
       final container = _createContainer([_image('menu')]);
       addTearDown(container.dispose);
@@ -753,9 +838,14 @@ ProviderContainer _createContainer(
   List<GeneratedImage> currentImages = const [],
   GenerationStatus status = GenerationStatus.idle,
   ShareImageTransform? transform,
+  SavedFileDeletionResult? deletionResult,
 }) {
   final container = ProviderContainer(
     overrides: [
+      if (deletionResult != null)
+        imageGenerationNotifierProvider.overrideWith(
+          () => _HistoryDeletionResult(deletionResult),
+        ),
       if (transform != null)
         copyDragWatermarkProvider.overrideWithValue(transform),
       localStorageServiceProvider.overrideWith(
@@ -775,6 +865,16 @@ ProviderContainer _createContainer(
     batchHeight: 100,
   );
   return container;
+}
+
+class _HistoryDeletionResult extends ImageGenerationNotifier {
+  _HistoryDeletionResult(this.files);
+  final SavedFileDeletionResult files;
+  @override
+  Future<GeneratedImageRemovalResult> removeImages(
+    Iterable<String> imageIds,
+  ) async =>
+      GeneratedImageRemovalResult(removedCount: imageIds.length, files: files);
 }
 
 class _RecordingSharePreparation extends ShareImagePreparationService {
@@ -816,12 +916,14 @@ class _HistoryShortcutConfigNotifier extends ShortcutConfigNotifier {
 
 GeneratedImage _image(
   String id, {
+  String? filePath,
   int width = 32,
   int height = 32,
   GeneratedImageKind kind = GeneratedImageKind.completed,
 }) {
   return GeneratedImage(
     id: id,
+    filePath: filePath,
     bytes: Uint8List.fromList(
       img.encodePng(img.Image(width: 4, height: 4, numChannels: 4)),
     ),

@@ -11,14 +11,18 @@ import 'package:nai_launcher/core/agent/agent_types.dart';
 import 'package:nai_launcher/core/agent/resources/agent_chat_resource_reference.dart';
 import 'package:nai_launcher/core/agent/resources/agent_chat_resource_reference_codec.dart';
 import 'package:nai_launcher/core/utils/display_thumbnail_utils.dart';
+import 'package:nai_launcher/core/utils/inpaint_mask_utils.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart';
 import 'package:nai_launcher/data/models/inpaint/inpaint_draft.dart';
 import 'package:nai_launcher/data/models/inpaint/inpaint_draft_status.dart';
 import 'package:nai_launcher/data/services/inpaint_draft_file_repository.dart';
 import 'package:nai_launcher/presentation/agent_chat/services/agent_image_observation_ledger.dart';
 import 'package:nai_launcher/presentation/agent_chat/services/manual_inpaint_toolbox.dart';
-import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
+import 'package:nai_launcher/presentation/providers/image_generation_provider.dart';
+import 'package:nai_launcher/presentation/providers/generation/image_workflow_controller.dart';
 import 'package:nai_launcher/presentation/widgets/image_editor/image_editor_types.dart';
+
+import '../../../helpers/exif_orientation_fixture.dart';
 
 final _refProvider = Provider<Ref>((ref) => ref);
 
@@ -192,6 +196,118 @@ void main() {
     expect((await repository.get(id))!.status, InpaintDraftStatus.cancelled);
   });
 
+  test('provider submission requests random prompt bypass', () async {
+    final sourceFile = File('${root.path}/source.png');
+    await sourceFile.writeAsBytes(_png(value: 30));
+    final fake = _RecordingImageGenerationNotifier();
+    final providerContainer = ProviderContainer(
+      overrides: [
+        generationParamsNotifierProvider.overrideWith(
+          _TestGenerationParamsNotifier.new,
+        ),
+        imageGenerationNotifierProvider.overrideWith(() => fake),
+      ],
+    );
+    addTearDown(providerContainer.dispose);
+    final editorResult = Completer<ImageEditorResult?>();
+    final toolbox = ManualInpaintToolbox(
+      providerContainer.read(_refProvider),
+      supportDirectory: root,
+      anlasEstimator: (_, _) => 0,
+      workspaceDir: root.path,
+      repository: repository,
+      editorLauncher: (_, __, ___) =>
+          ManualInpaintEditorSession(result: editorResult.future, close: () {}),
+    );
+    final tools = {for (final tool in toolbox.tools()) tool.name: tool};
+    final created = _json(
+      await tools['create_manual_inpaint_draft']!.execute('create', {
+        'source_image': sourceFile.path,
+        'prompt': 'repair face',
+      }),
+    );
+    final id = (created['draft'] as Map)['draftId'] as String;
+    editorResult.complete(
+      ImageEditorResult(
+        maskImage: _png(value: 255),
+        inpaintSourceImage: _png(value: 30),
+        hasMaskChanges: true,
+      ),
+    );
+    await _waitForStatus(repository, id, InpaintDraftStatus.ready);
+
+    final submitted = await tools['submit_manual_inpaint_draft']!.execute(
+      'submit',
+      {'draft_id': id},
+    );
+
+    expect(submitted.isError, isFalse);
+    await _waitForStatus(repository, id, InpaintDraftStatus.submitted);
+    expect(fake.prompt, 'repair face');
+    expect(fake.bypassRandomPrompt, isTrue);
+  });
+
+  test('a provider call that never started restores the draft even when the '
+      'previous generation completed', () async {
+    final sourceFile = File('${root.path}/source.png');
+    await sourceFile.writeAsBytes(_png(value: 30));
+    final fake = _RecordingImageGenerationNotifier(
+      outcome: const GenerationCooldownActive(),
+      initial: const ImageGenerationState(status: GenerationStatus.completed),
+    );
+    final providerContainer = ProviderContainer(
+      overrides: [
+        generationParamsNotifierProvider.overrideWith(
+          _TestGenerationParamsNotifier.new,
+        ),
+        imageGenerationNotifierProvider.overrideWith(() => fake),
+      ],
+    );
+    addTearDown(providerContainer.dispose);
+    final editorResult = Completer<ImageEditorResult?>();
+    final toolbox = ManualInpaintToolbox(
+      providerContainer.read(_refProvider),
+      supportDirectory: root,
+      anlasEstimator: (_, _) => 0,
+      workspaceDir: root.path,
+      repository: repository,
+      editorLauncher: (_, __, ___) => ManualInpaintEditorSession(
+        result: editorResult.future,
+        close: () {},
+      ),
+    );
+    final tools = {for (final tool in toolbox.tools()) tool.name: tool};
+    final created = _json(
+      await tools['create_manual_inpaint_draft']!.execute('create', {
+        'source_image': sourceFile.path,
+        'prompt': 'repair face',
+      }),
+    );
+    final id = (created['draft'] as Map)['draftId'] as String;
+    editorResult.complete(
+      ImageEditorResult(
+        maskImage: _png(value: 255),
+        inpaintSourceImage: _png(value: 30),
+        hasMaskChanges: true,
+      ),
+    );
+    await _waitForStatus(repository, id, InpaintDraftStatus.ready);
+
+    await tools['submit_manual_inpaint_draft']!.execute('submit', {
+      'draft_id': id,
+    });
+
+    InpaintDraft? draft;
+    for (var attempt = 0; attempt < 50; attempt++) {
+      draft = await repository.get(id);
+      if (draft?.failureMessage != null) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(fake.prompt, 'repair face');
+    expect(draft?.status, InpaintDraftStatus.ready);
+    expect(draft?.failureMessage, contains('generation interval'));
+  });
+
   test(
     'session switch stops resource-backed draft before editor launch',
     () async {
@@ -284,6 +400,55 @@ void main() {
       persisted.id,
       InpaintDraftStatus.cancelled,
     );
+  });
+
+  test('submit reprices a draft that was free when it became ready', () async {
+    final sourceFile = File('${root.path}/source.png');
+    await sourceFile.writeAsBytes(_png(value: 30));
+    final editorResult = Completer<ImageEditorResult?>();
+    var cost = 0;
+    var submissions = 0;
+    final toolbox = ManualInpaintToolbox(
+      container.read(_refProvider),
+      supportDirectory: root,
+      anlasEstimator: (_, _) => cost,
+      workspaceDir: root.path,
+      repository: repository,
+      editorLauncher: (_, __, ___) =>
+          ManualInpaintEditorSession(result: editorResult.future, close: () {}),
+      submitter: (_) async {
+        submissions++;
+        return const ManualInpaintSubmissionResult(accepted: true);
+      },
+      activeSessionId: () => 'session-a',
+    );
+    final tools = {for (final tool in toolbox.tools()) tool.name: tool};
+    final created = await tools['create_manual_inpaint_draft']!.execute(
+      'create',
+      {'source_image': sourceFile.path, 'prompt': 'repair face'},
+    );
+    final id =
+        (_json(created)['draft'] as Map<String, dynamic>)['draftId'] as String;
+    editorResult.complete(
+      ImageEditorResult(
+        maskImage: _png(value: 255),
+        inpaintSourceImage: _png(value: 30),
+        hasMaskChanges: true,
+      ),
+    );
+    await _waitForStatus(repository, id, InpaintDraftStatus.ready);
+    expect((await repository.get(id))!.estimatedAnlas, 0);
+
+    // 订阅刷新后得知配额池已透支
+    cost = 7;
+    final unconfirmed = await tools['submit_manual_inpaint_draft']!.execute(
+      'submit',
+      {'draft_id': id},
+    );
+
+    expect(unconfirmed.details['code'], 'confirmation_required');
+    expect((await repository.get(id))!.status, InpaintDraftStatus.ready);
+    expect(submissions, 0);
   });
 
   group('authored masks', () {
@@ -504,6 +669,7 @@ void main() {
         required source,
         required sourceWidth,
         required sourceHeight,
+        required requestSize,
         required mask,
         required focusedInpaintEnabled,
         required focusedSelectionRect,
@@ -549,6 +715,101 @@ void main() {
       expect(handoff!.rect, isNotNull);
     });
 
+    test('drafts and loads an EXIF-rotated jpeg at its decoded size', () async {
+      final rotated = img.Image(width: 96, height: 64)
+        ..exif.imageIfd.orientation = 6;
+      img.fill(rotated, color: img.ColorRgb8(40, 40, 40));
+      final jpegFile = File('${workspace.path}/rotated.jpg');
+      await jpegFile.writeAsBytes(img.encodeJpg(rotated));
+      (int, int)? handoffSize;
+      final toolbox = await buildToolbox();
+      toolbox.configurePanelHandoff(({
+        required source,
+        required sourceWidth,
+        required sourceHeight,
+        required requestSize,
+        required mask,
+        required focusedInpaintEnabled,
+        required focusedSelectionRect,
+        required minimumContextMegaPixels,
+        required sourceIsOutpaint,
+      }) async {
+        handoffSize = (sourceWidth, sourceHeight);
+      });
+      final tools = {for (final tool in toolbox.tools()) tool.name: tool};
+      markObservedPath(jpegFile.path);
+
+      final created = await tools['create_inpaint_mask']!.execute('r1', {
+        'source_image': 'rotated.jpg',
+        'prompt': 'fix the hand',
+        'focused': false,
+        'preview': false,
+        'regions': const [
+          {'shape': 'rect', 'x': 0.4, 'y': 0.4, 'width': 0.2, 'height': 0.2},
+        ],
+      });
+
+      expect(created.details['ok'], isTrue, reason: '${created.details}');
+      final draftId = created.details['draft']['draftId'] as String;
+      final mask = img.decodeImage((await repository.readMask(draftId))!)!;
+      expect((mask.width, mask.height), (64, 96));
+
+      final loaded = await tools['load_inpaint_draft_into_panel']!.execute(
+        'r2',
+        {'draft_id': draftId},
+      );
+
+      expect(loaded.details['ok'], isTrue);
+      expect(handoffSize, (64, 96));
+    });
+
+    test('drafts an EXIF-rotated webp at its displayed size', () async {
+      final webpFile = File('${workspace.path}/rotated.webp');
+      await webpFile.writeAsBytes(
+        orientedMarkedWebp(width: 96, height: 64, orientation: 6),
+      );
+      (int, int)? handoffSize;
+      final toolbox = await buildToolbox();
+      toolbox.configurePanelHandoff(({
+        required source,
+        required sourceWidth,
+        required sourceHeight,
+        required requestSize,
+        required mask,
+        required focusedInpaintEnabled,
+        required focusedSelectionRect,
+        required minimumContextMegaPixels,
+        required sourceIsOutpaint,
+      }) async {
+        handoffSize = (sourceWidth, sourceHeight);
+      });
+      final tools = {for (final tool in toolbox.tools()) tool.name: tool};
+      markObservedPath(webpFile.path);
+
+      final created = await tools['create_inpaint_mask']!.execute('w1', {
+        'source_image': 'rotated.webp',
+        'prompt': 'fix the hand',
+        'focused': false,
+        'preview': false,
+        'regions': const [
+          {'shape': 'rect', 'x': 0.4, 'y': 0.4, 'width': 0.2, 'height': 0.2},
+        ],
+      });
+
+      expect(created.details['ok'], isTrue, reason: '${created.details}');
+      final draftId = created.details['draft']['draftId'] as String;
+      final mask = img.decodeImage((await repository.readMask(draftId))!)!;
+      expect((mask.width, mask.height), (64, 96));
+
+      final loaded = await tools['load_inpaint_draft_into_panel']!.execute(
+        'w2',
+        {'draft_id': draftId},
+      );
+
+      expect(loaded.details['ok'], isTrue);
+      expect(handoffSize, (64, 96));
+    });
+
     test('fails cleanly for malformed and missing draft ids', () async {
       final toolbox = await buildToolbox();
       toolbox.configurePanelHandoff(
@@ -556,6 +817,7 @@ void main() {
           required source,
           required sourceWidth,
           required sourceHeight,
+          required requestSize,
           required mask,
           required focusedInpaintEnabled,
           required focusedSelectionRect,
@@ -598,7 +860,43 @@ void main() {
         final drafts = await repository.list();
         expect(drafts, hasLength(1));
         expect(drafts.single.status, InpaintDraftStatus.ready);
-        expect(await repository.readMask(drafts.single.id), isNotNull);
+        final mask = InpaintMaskUtils.decodeBinaryMask(
+          (await repository.readMask(drafts.single.id))!,
+        )!;
+        final coverage =
+            InpaintMaskUtils.countMaskedPixels(mask.mask) /
+            (mask.width * mask.height);
+        expect(
+          result.details['maskCoverage'],
+          double.parse(coverage.toStringAsFixed(4)),
+        );
+      },
+    );
+
+    test(
+      'subtract-only regions report an empty mask without a draft',
+      () async {
+        final toolbox = await buildToolbox();
+        final tools = {for (final tool in toolbox.tools()) tool.name: tool};
+        markObservedPath(sourceFile.path);
+
+        final result = await tools['create_inpaint_mask']!.execute('c5', {
+          'source_image': 'source.png',
+          'prompt': 'remove nothing',
+          'regions': const [
+            {
+              'shape': 'rect',
+              'mode': 'subtract',
+              'x': 0.2,
+              'y': 0.2,
+              'width': 0.3,
+              'height': 0.3,
+            },
+          ],
+        });
+
+        expect(result.details['code'], 'empty_mask');
+        expect(await repository.list(), isEmpty);
       },
     );
   });
@@ -689,6 +987,57 @@ void main() {
 
     (Object?, Object?) requestSize(InpaintDraft draft) =>
         (draft.parameterSnapshot['width'], draft.parameterSnapshot['height']);
+
+    Future<ImageParams> loadIntoPanel(
+      ManualInpaintToolbox toolbox,
+      Map<String, AgentTool> tools,
+      String id,
+      (int, int) expectedSource,
+      ({int width, int height})? expectedRequest,
+    ) async {
+      container
+          .read(generationParamsNotifierProvider.notifier)
+          .updateSize(1024, 1024, persist: false);
+      ({int width, int height})? forwardedRequest;
+      toolbox.configurePanelHandoff(({
+        required source,
+        required sourceWidth,
+        required sourceHeight,
+        required requestSize,
+        required mask,
+        required focusedInpaintEnabled,
+        required focusedSelectionRect,
+        required minimumContextMegaPixels,
+        required sourceIsOutpaint,
+      }) async {
+        forwardedRequest = requestSize;
+        container
+            .read(imageWorkflowControllerProvider.notifier)
+            .applyInpaintEditorResult(
+              sourceImage: source,
+              sourceWidth: sourceWidth,
+              sourceHeight: sourceHeight,
+              requestSize: requestSize,
+              maskImage: mask,
+              focusedInpaintEnabled: focusedInpaintEnabled,
+              focusedSelectionRect: focusedSelectionRect,
+              minimumContextMegaPixels: minimumContextMegaPixels,
+              sourceIsOutpaint: sourceIsOutpaint,
+            );
+      });
+      final result = await tools['load_inpaint_draft_into_panel']!.execute(
+        'load',
+        {'draft_id': id},
+      );
+      expect(result.details['ok'], isTrue);
+      expect(forwardedRequest, expectedRequest);
+      final workflow = container.read(imageWorkflowControllerProvider);
+      expect((
+        workflow.sourceImageWidth,
+        workflow.sourceImageHeight,
+      ), expectedSource);
+      return container.read(generationParamsNotifierProvider);
+    }
 
     test('outpaint result resizes, flags and reprices the draft', () async {
       final toolbox = buildToolbox(paidAbovePixels: 512 * 512);
@@ -807,8 +1156,16 @@ void main() {
             'upscale the compressed source back',
       );
       expect(ready.estimatedAnlas, 0);
+      final panel = await loadIntoPanel(
+        toolbox,
+        tools,
+        id,
+        (384, 384),
+        (width: 384, height: 384),
+      );
       final submitted = await submit(tools, id);
       expect((submitted.width, submitted.height), (384, 384));
+      expect((panel.width, panel.height), (submitted.width, submitted.height));
       expect(submitted.isOutpaint, isFalse);
     });
 
@@ -828,10 +1185,49 @@ void main() {
       expect(requestSize(ready), (832, 1216));
       expect(ready.parameterSnapshot['_agentSourceIsOutpaint'], isFalse);
       expect(ready.estimatedAnlas, created.estimatedAnlas);
+      final panel = await loadIntoPanel(
+        toolbox,
+        tools,
+        id,
+        (416, 608),
+        (width: 832, height: 1216),
+      );
       final submitted = await submit(tools, id);
       expect((submitted.width, submitted.height), (832, 1216));
+      expect((panel.width, panel.height), (submitted.width, submitted.height));
       expect(submitted.isOutpaint, isFalse);
     });
+
+    test(
+      'loads a legacy oversized draft with derived request dimensions',
+      () async {
+        final toolbox = buildToolbox(paidAbovePixels: 1 << 30);
+        final tools = {for (final tool in toolbox.tools()) tool.name: tool};
+        final editor = _inpaintResult(832, 1216);
+        final source = editor.inpaintSourceImage!;
+        final snapshot = const ImageParams(width: 1664, height: 2432).toJson();
+        final draft = await repository.prepare(
+          sourceBytes: source,
+          parameterSnapshot: snapshot,
+          estimatedAnlas: 0,
+        );
+        await repository.beginEditing(draft.id);
+        await repository.complete(
+          draft.id,
+          sourceBytes: source,
+          maskBytes: editor.maskImage!,
+          parameterSnapshot: snapshot,
+          estimatedAnlas: 0,
+        );
+
+        final panel = await loadIntoPanel(toolbox, tools, draft.id, (
+          832,
+          1216,
+        ), null);
+
+        expect((panel.width, panel.height), (832, 1216));
+      },
+    );
 
     test('expand_inpaint_canvas drafts are submitted as outpaint', () async {
       final toolbox = buildToolbox(paidAbovePixels: 1 << 30);
@@ -902,11 +1298,10 @@ void main() {
         'contextPadding': 120,
       });
       expect(outpainted.parameterSnapshot['_agentSourceIsOutpaint'], isTrue);
-      expect(
-        pricedSizes.last,
-        (768, 512),
-        reason: 'without focus the whole outpainted canvas is priced',
-      );
+      expect(pricedSizes.last, (
+        768,
+        512,
+      ), reason: 'without focus the whole outpainted canvas is priced');
     });
   });
 }
@@ -963,4 +1358,35 @@ ImageEditorResult _inpaintResult(
 class _TestGenerationParamsNotifier extends GenerationParamsNotifier {
   @override
   ImageParams build() => const ImageParams(negativePrompt: 'bad anatomy');
+}
+
+class _RecordingImageGenerationNotifier extends ImageGenerationNotifier {
+  _RecordingImageGenerationNotifier({
+    this.outcome = const GenerationRunCompleted(),
+    this.initial = const ImageGenerationState(),
+  });
+
+  final GenerationOutcome outcome;
+  final ImageGenerationState initial;
+  String? prompt;
+  bool? bypassRandomPrompt;
+
+  @override
+  ImageGenerationState build() => initial;
+
+  @override
+  Future<GenerationOutcome> generate(
+    ImageParams params, {
+    int? batchSizeOverride,
+    bool preserveCharacterSnapshot = false,
+    GenerationFocusedSnapshot? focusedOverride,
+    bool bypassRandomPrompt = false,
+  }) async {
+    prompt = params.prompt;
+    this.bypassRandomPrompt = bypassRandomPrompt;
+    if (outcome is GenerationRunCompleted) {
+      state = const ImageGenerationState(status: GenerationStatus.completed);
+    }
+    return outcome;
+  }
 }

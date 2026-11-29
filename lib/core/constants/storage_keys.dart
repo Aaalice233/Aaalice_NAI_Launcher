@@ -40,6 +40,9 @@ class StorageKeys {
 
   // Settings Keys
   static const String themeType = 'theme_type';
+  static const String themeMode = 'theme_mode';
+  static const String lightThemeType = 'light_theme_type';
+  static const String darkThemeType = 'dark_theme_type';
   static const String fontFamily = 'font_family';
   static const String fontScale = 'font_scale';
   static const String locale = 'locale';
@@ -88,6 +91,9 @@ class StorageKeys {
   static const String generationLayoutMode = 'generation_layout_mode';
   static const String mobileGenerationGestureHintCompleted =
       'mobile_generation_gesture_hint_completed';
+  // Last confirmed metadata import categories stay on this device.
+  static const String metadataImportLastSelection =
+      'metadata_import_last_selection';
   static const String historyClickBehavior = 'history_click_behavior';
   static const String previewTransparencyBackground =
       'preview_transparency_background';
@@ -140,6 +146,9 @@ class StorageKeys {
   static const String autoSaveImages = 'auto_save_images';
   static const String syncImagesToSystemGallery =
       'sync_images_to_system_gallery';
+  static const String imageSaveFolderTemplate = 'image_save_folder_template';
+  static const String imageSaveFileNameTemplate =
+      'image_save_file_name_template';
   static const String imageStraightAlpha = 'image_straight_alpha';
   static const String shareStripMetadata = 'share_strip_metadata';
   static const String shareWatermark = 'share_watermark';
@@ -182,7 +191,14 @@ class StorageKeys {
   static const String autoFormatPrompt = 'auto_format_prompt';
   static const String highlightEmphasis = 'highlight_emphasis';
   static const String sdSyntaxAutoConvert = 'sd_syntax_auto_convert';
+  static const String separateNumericWeightClosing =
+      'separate_numeric_weight_closing';
   static const String resolveAliasOnCopy = 'resolve_alias_on_copy';
+  static const String detectMultiCharacterOnPaste =
+      'detect_multi_character_on_paste';
+  // Last confirmed character import mode of the paste dialog stays on this
+  // device, like the metadata import selection.
+  static const String pasteCharacterImportMode = 'paste_character_import_mode';
   static const String enablePromptWeightScroll = 'enable_prompt_weight_scroll';
   static const String promptRegexRules = 'prompt_regex_rules'; // 规则JSON字符串列表
 
@@ -201,6 +217,9 @@ class StorageKeys {
   static const String lastTransparentBackground = 'last_transparent_background';
   static const String lastE2eUpscale = 'last_e2e_upscale';
   static const String imageModelMode = 'image_model_mode';
+
+  /// 按模型记住的采样参数（JSON 字符串，键为下拉框模型 ID），仅本机。
+  static const String modelSamplingParams = 'model_sampling_params';
 
   // Gallery Keys (画廊相关)
   static const String generationHistory = 'generation_history';

@@ -3,6 +3,7 @@ set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 bundle="$root/build/linux/x64/release/bundle"
+output="$root/tool/.tmp/linux-arch-dist"
 
 [[ $(uname -m) == x86_64 ]] || { echo '目前仅支持 x86_64。' >&2; exit 1; }
 for command in python makepkg zstd desktop-file-validate; do
@@ -13,7 +14,7 @@ done
   exit 1
 }
 
-mkdir -p "$root/tool/.tmp" "$root/dist"
+mkdir -p "$output"
 recipe="$(mktemp -d "$root/tool/.tmp/arch-package.XXXXXX")"
 cp -- "$root/packaging/arch/"* "$recipe/"
 cp -- "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$recipe/"
@@ -43,7 +44,8 @@ PY
 bash -n PKGBUILD
 desktop-file-validate nai-launcher.desktop
 makepkg --verifysource
-PKGDEST="$root/dist" makepkg --force
+PKGDEST="$output" makepkg --force
 makepkg --printsrcinfo > .SRCINFO
-package_file="$(PKGDEST="$root/dist" makepkg --packagelist)"
-(cd -- "$root/dist" && sha256sum -- "$(basename -- "$package_file")" > SHA256SUMS)
+package_file="$(PKGDEST="$output" makepkg --packagelist)"
+(cd -- "$output" && sha256sum -- "$(basename -- "$package_file")" > SHA256SUMS)
+printf 'Arch package: %s\n' "$package_file"
