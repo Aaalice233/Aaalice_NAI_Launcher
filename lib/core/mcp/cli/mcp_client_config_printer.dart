@@ -102,15 +102,14 @@ String renderMcpClientConfig(
         },
       });
     case McpClientKind.pi:
-      // Without an explicit auth type the adapter treats the 401 challenge as
-      // an OAuth hint and starts discovery instead of sending the token.
+      // Built-in MCP (Pi 0.99+) skips OAuth discovery when Authorization is set
+      // and expects per-request timeout in seconds.
       return _prettyJson.convert({
         'mcpServers': {
           name: {
             'url': endpoint.toString(),
-            'auth': 'bearer',
-            'bearerToken': token,
-            'requestTimeoutMs': _clientCallTimeout.inMilliseconds,
+            'headers': {'Authorization': 'Bearer $token'},
+            'timeout': _clientCallTimeout.inSeconds,
           },
         },
       });

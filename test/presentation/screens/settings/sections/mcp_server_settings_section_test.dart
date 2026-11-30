@@ -41,6 +41,8 @@ const _antigravityPanel = ValueKey<String>(
   'mcp-server-client-config-antigravity',
 );
 const _copyAntigravity = ValueKey<String>('mcp-server-copy-config-antigravity');
+const _piPanel = ValueKey<String>('mcp-server-client-config-pi');
+const _copyPi = ValueKey<String>('mcp-server-copy-config-pi');
 const _agentPromptPanel = ValueKey<String>(
   'mcp-server-client-config-agent-prompt',
 );
@@ -567,6 +569,49 @@ void main() {
     expect(written, [
       renderMcpClientConfig(
         McpClientKind.antigravity,
+        endpoint: _endpoint,
+        token: _fakeToken,
+        cliPath: cliPath,
+      ),
+    ]);
+    await settleToast(tester);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Pi 配置预览打码、显示内置 MCP 提示且复制时写入真实令牌', (tester) async {
+    final written = mockClipboard(tester);
+    final notifier = await pumpSection(tester, initialState: listeningState());
+    final cliPath = resolveBundledMcpCliPath();
+    final masked = renderMcpClientConfig(
+      McpClientKind.pi,
+      endpoint: _endpoint,
+      token: '••••',
+      cliPath: cliPath,
+    );
+
+    expect(find.byKey(_piPanel), findsOneWidget);
+    await tester.tap(find.text('Pi'));
+    await tester.pumpAndSettle();
+    expect(find.text(masked), findsOneWidget);
+    final l10n = await AppLocalizations.delegate.load(const Locale('zh'));
+    expect(find.text(l10n.settings_mcpServerPiHint), findsOneWidget);
+    expect(l10n.settings_mcpServerPiHint, contains('~/.pi/agent/mcp.json'));
+    expect(l10n.settings_mcpServerPiHint, isNot(contains('pi-mcp-adapter')));
+    expect(
+      find.descendant(
+        of: find.byKey(_piPanel),
+        matching: find.byKey(const ValueKey('mcp-server-cli-missing')),
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(_copyPi));
+    await tester.pumpAndSettle();
+    expect(notifier.readTokenCount, 1);
+    expect(written, [
+      renderMcpClientConfig(
+        McpClientKind.pi,
         endpoint: _endpoint,
         token: _fakeToken,
         cliPath: cliPath,

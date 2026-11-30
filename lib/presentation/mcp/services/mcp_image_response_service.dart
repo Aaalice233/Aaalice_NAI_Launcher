@@ -45,10 +45,14 @@ class McpImageResponseService {
        _writeDisplayFile = writeDisplayFile ?? McpImageDisplayCache().prepare,
        _publishDisplayImage = publishDisplayImage;
 
+  static final RegExp _piClientPattern = RegExp(
+    r'(?:^|[^a-z0-9])pi(?:$|[^a-z0-9])',
+  );
+
   /// Claude Desktop 渲染图片 Markdown 但用点击门拦住自动加载，于是图片之外再附
   /// 一条链接绕开那一下；终端里的 Claude Code（`claude-code`）画不出图片，只能
   /// 给链接。`local-agent-mode` 是 Claude Code 桌面版，只认工作目录内的文件；
-  /// `pi-mcp` 是 Pi 终端，同样只能给链接。
+  /// Pi 终端（`pi` / 旧版 `pi-mcp`）同样只能给链接。
   /// claude-code 与 local-agent-mode 必须先判，否则会被 claude 前缀吞掉。
   static McpImageDisplayStyle styleForClient(String clientLabel) {
     final label = clientLabel.toLowerCase();
@@ -58,7 +62,7 @@ class McpImageResponseService {
     }
     if (label.contains('claude')) return McpImageDisplayStyle.inlineWithLink;
     if (label.contains('codex')) return McpImageDisplayStyle.inlineFile;
-    if (label.contains('pi-mcp')) return McpImageDisplayStyle.link;
+    if (_piClientPattern.hasMatch(label)) return McpImageDisplayStyle.link;
     return McpImageDisplayStyle.inlineUrl;
   }
 

@@ -10425,7 +10425,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_mcpServerPiHint =>
-      'Pi 本体不带 MCP，需先安装 pi-mcp-adapter 包，再把以下内容合并进 ~/.pi/agent/mcp.json。';
+      '把以下内容合并进 Pi 的 ~/.pi/agent/mcp.json；timeout 单位为秒，已留足应用内审批时间。';
 
   @override
   String get settings_mcpServerAntigravityHint =>
@@ -26318,7 +26318,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settings_mcpServerPiHint =>
-      'Pi 本體不帶 MCP，需先安裝 pi-mcp-adapter 套件，再把以下內容合併進 ~/.pi/agent/mcp.json。';
+      '把以下內容合併進 Pi 的 ~/.pi/agent/mcp.json；timeout 單位為秒，已留足應用內審批時間。';
 
   @override
   String get settings_mcpServerAntigravityHint =>
