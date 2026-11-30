@@ -1,0 +1,63 @@
+# Maintainer: kozeki-uii (https://github.com/kozeki-uii)
+# SPDX-License-Identifier: MIT
+
+pkgname=nai-launcher
+pkgver=4.4.1
+pkgrel=3
+pkgdesc='NovelAI third-party creation client with community Linux support'
+arch=('x86_64')
+url='https://github.com/Aaalice233/Aaalice_NAI_Launcher'
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'gtk3' 'libsecret' 'libayatana-appindicator'
+         'gstreamer' 'gst-plugins-base-libs' 'libepoxy' 'libglvnd'
+         'mpv' 'libx11' 'libxrandr' 'xdg-user-dirs')
+makedepends=('clang' 'cmake' 'ninja' 'pkgconf' 'rust' 'patch' 'git' 'sqlite'
+             'flutter-bin>=3.47.5')
+optdepends=('gnome-keyring: Secret Service credential storage'
+            'gst-plugins-good: additional audio and video codecs'
+            'gst-libav: FFmpeg GStreamer codecs')
+options=('!strip' '!debug' '!ccache')
+_commit=80185e2db643e7a3b0c2d68591972234fa6a61b7
+_source_dir="Aaalice_NAI_Launcher-${_commit}"
+source=("${pkgname}-${pkgver}-${pkgrel}.tar.gz::https://codeload.github.com/kozeki-uii/Aaalice_NAI_Launcher/tar.gz/${_commit}"
+        'tag_catalog-125148ac.db::https://github.com/Aaalice233/Aaalice_NAI_Launcher/releases/download/autocomplete-data-tag-catalog-125148ac-v1/tag_catalog.db'
+        'mimalloc-2.1.2.tar.gz::https://codeload.github.com/microsoft/mimalloc/tar.gz/refs/tags/v2.1.2'
+        'LICENSE')
+sha256sums=('58cd2fb1f94b5b1f17867969e1cfb7b76fa1882ad4245d15efe76d7afe01b218'
+            '9b9693af5f6cfafda2ed8d85488b0a6c3741b0c589da935291b20dff439a2288'
+            '2b1bff6f717f9725c70bf8d79e4786da13de8a270059e4ba0bdd262ae7be46eb'
+            'bab19694a98d09c70d11f77a4c490a1aa9d53fb35e5af9952dd69fa9aca2d2e3')
+
+prepare() {
+  cd "$srcdir/$_source_dir"
+  install -m644 "$srcdir/tag_catalog-125148ac.db" assets/databases/tag_catalog.db
+  install -Dm644 "$srcdir/mimalloc-2.1.2.tar.gz" build/linux/x64/release/mimalloc-2.1.2.tar.gz
+}
+
+build() {
+  cd "$srcdir/$_source_dir"
+  if [[ -n ${PUB_HOSTED_URL:-} || -n ${FLUTTER_STORAGE_BASE_URL:-} ]]; then
+    printf 'Build with the default Flutter and Pub sources.\n' >&2
+    return 1
+  fi
+  flutter pub get --enforce-lockfile
+  dart run tool/tag_catalog/verify_bundled_databases.dart
+  dart run build_runner build
+  flutter build linux --release --no-pub
+  dart build cli --target bin/nai_launcher_mcp.dart --output tool/.tmp/mcp_cli_linux
+  install -m755 tool/.tmp/mcp_cli_linux/bundle/bin/nai_launcher_mcp build/linux/x64/release/bundle/
+}
+
+package() {
+  cd "$srcdir/$_source_dir"
+  install -d "$pkgdir/opt/$pkgname"
+  cp -a build/linux/x64/release/bundle/. "$pkgdir/opt/$pkgname/"
+  install -Dm755 packaging/arch/nai-launcher "$pkgdir/usr/bin/nai-launcher"
+  install -Dm755 packaging/arch/nai-launcher-mcp "$pkgdir/usr/bin/nai-launcher-mcp"
+  install -Dm644 packaging/arch/nai-launcher.desktop \
+    "$pkgdir/usr/share/applications/com.aaalice.nai_launcher.desktop"
+  install -Dm644 assets/icons/Icon.png "$pkgdir/usr/share/pixmaps/nai-launcher.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD_PARTY_NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
+  cp -a licenses/fonts "$pkgdir/usr/share/licenses/$pkgname/"
+}

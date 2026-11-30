@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitType;
 
+import 'package:flutter/services.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
@@ -16,7 +18,9 @@ class DesktopAppShutdownService {
   DesktopAppShutdownService._();
 
   static Future<void>? _shutdownFuture;
-  static bool get isShuttingDown => _shutdownFuture != null;
+  static Future<void>? _cleanupFuture;
+  static bool get isShuttingDown =>
+      _shutdownFuture != null || _cleanupFuture != null;
   static Future<void> Function()? _windowStateFlushHandler;
 
   static void setWindowStateFlushHandler(Future<void> Function() handler) {
@@ -25,7 +29,7 @@ class DesktopAppShutdownService {
 
   static final List<Future<void> Function()> _cleanupHandlers = [];
 
-  /// 托盘退出直接 `exit`，ProviderContainer 不会被释放，需要在这里注销外部资源。
+  /// 在应用退出前注销由 ProviderContainer 持有的外部资源。
   static void Function() addCleanupHandler(Future<void> Function() handler) {
     _cleanupHandlers.add(handler);
     return () => _cleanupHandlers.remove(handler);
@@ -35,7 +39,30 @@ class DesktopAppShutdownService {
     return _shutdownFuture ??= _performShutdown(code);
   }
 
+  static Future<void> prepareForExit() => _cleanupFuture ??= _cleanUp();
+
   static Future<void> _performShutdown(int code) async {
+    await prepareForExit();
+    if (Platform.isLinux) {
+      await ServicesBinding.instance.exitApplication(
+        AppExitType.required,
+        code,
+      );
+      return;
+    }
+
+    if (Platform.isWindows || Platform.isMacOS) {
+      try {
+        await windowManager.setPreventClose(false);
+        await windowManager.destroy();
+      } catch (error) {
+        AppLogger.w('Window shutdown failed: $error', 'AppShutdown');
+      }
+    }
+    exit(code);
+  }
+
+  static Future<void> _cleanUp() async {
     AppLogger.i('Application shutdown started', 'AppShutdown');
 
     if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
@@ -91,17 +118,7 @@ class DesktopAppShutdownService {
       AppLogger.w('Hive shutdown skipped or failed: $error', 'AppShutdown');
     }
 
-    if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-      try {
-        await windowManager.setPreventClose(false);
-        await windowManager.destroy();
-      } catch (error) {
-        AppLogger.w('Window shutdown failed: $error', 'AppShutdown');
-      }
-    }
-
     AppLogger.i('Application shutdown completed', 'AppShutdown');
     await AppLogger.flush();
-    exit(code);
   }
 }

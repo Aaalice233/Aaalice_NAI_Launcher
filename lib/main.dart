@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
+import 'package:dbus/dbus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_driver/driver_extension.dart';
@@ -150,7 +152,10 @@ class AppWindowListener extends WindowListener {
 
   @override
   Future<void> onWindowClose() async {
-    if (!hideOnClose) return;
+    if (hideOnClose) await hideToTray();
+  }
+
+  Future<bool> hideToTray() async {
     try {
       await controller.flush();
     } catch (error, stackTrace) {
@@ -165,8 +170,10 @@ class AppWindowListener extends WindowListener {
     try {
       await windowManager.hide();
       AppLogger.d('Window hidden to tray', 'WindowListener');
+      return true;
     } catch (error, stackTrace) {
       AppLogger.e('Failed to hide window', error, stackTrace, 'WindowListener');
+      return false;
     }
   }
 
@@ -320,10 +327,26 @@ class _DesktopWindowConfiguration {
       }
     });
     final trayReady = await _initializeSystemTray();
-    if (trayReady) await windowManager.setPreventClose(true);
-    windowManager.addListener(
-      AppWindowListener(stateController, hideOnClose: trayReady),
+    final listener = AppWindowListener(
+      stateController,
+      hideOnClose: trayReady && !Platform.isLinux,
     );
+    if (Platform.isLinux) {
+      AppLifecycleListener(
+        onExitRequested: () async {
+          if (!DesktopAppShutdownService.isShuttingDown &&
+              trayReady &&
+              await listener.hideToTray()) {
+            return AppExitResponse.cancel;
+          }
+          await DesktopAppShutdownService.prepareForExit();
+          return AppExitResponse.exit;
+        },
+      );
+    } else if (trayReady) {
+      await windowManager.setPreventClose(true);
+    }
+    windowManager.addListener(listener);
   }
 }
 
@@ -443,15 +466,43 @@ Future<_DesktopWindowConfiguration?> _prepareDesktopWindow() async {
   }
 }
 
+Future<bool> _linuxHasTrayHost() async {
+  final client = DBusClient.session();
+  try {
+    final watcher = DBusRemoteObject(
+      client,
+      name: 'org.kde.StatusNotifierWatcher',
+      path: DBusObjectPath('/StatusNotifierWatcher'),
+    );
+    final active = await watcher
+        .getProperty(
+          'org.kde.StatusNotifierWatcher',
+          'IsStatusNotifierHostRegistered',
+          signature: DBusSignature('b'),
+        )
+        .timeout(const Duration(seconds: 1));
+    return active.asBoolean();
+  } catch (error) {
+    AppLogger.w('Linux tray host check failed: $error', 'Main');
+    return false;
+  } finally {
+    await client.close();
+  }
+}
+
 Future<bool> _initializeSystemTray() async {
-  if (!(Platform.isWindows || Platform.isMacOS)) return false;
+  if (Platform.isLinux) {
+    if (!await _linuxHasTrayHost()) return false;
+  } else if (!(Platform.isWindows || Platform.isMacOS)) {
+    return false;
+  }
   try {
     await trayManager.setIcon(
       Platform.isWindows
           ? 'assets/icons/app_icon.ico'
           : 'assets/icons/tray_icon.png',
     );
-    await trayManager.setToolTip('NAI Launcher');
+    if (!Platform.isLinux) await trayManager.setToolTip('NAI Launcher');
     final l10n = _getLocalizedStrings();
     await trayManager.setContextMenu(
       Menu(

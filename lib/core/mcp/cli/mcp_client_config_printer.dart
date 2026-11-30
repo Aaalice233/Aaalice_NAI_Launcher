@@ -37,6 +37,23 @@ enum McpClientKind {
 
 const JsonEncoder _prettyJson = JsonEncoder.withIndent('  ');
 
+// The AppImage runtime reuses an extraction directory for the same file.
+// Give each proxy its own directory so cleanup cannot remove the GUI's files.
+const _appImageMcpCommand = '/bin/sh';
+const _appImageMcpScript =
+    r'''tmpdir=$(mktemp -d) || exit 1; trap 'rm -rf -- "$tmpdir"' EXIT; TMPDIR="$tmpdir" "$@"''';
+
+List<String> _appImageMcpArgs(String image) => [
+  '-c',
+  _appImageMcpScript,
+  'nai-launcher-mcp',
+  image,
+  '--appimage-extract-and-run',
+  '--mcp',
+];
+
+String _shellQuote(String value) => "'${value.replaceAll("'", "'\\''")}'";
+
 /// Clients must outwait the in-app approval window, or they give up before the
 /// user can confirm the call.
 final Duration _clientCallTimeout = McpServerDefaults.approvalTimeout * 2;
@@ -45,11 +62,20 @@ final Duration _clientCallTimeout = McpServerDefaults.approvalTimeout * 2;
 ///
 /// The bundled CLI resolves the endpoint and token from the discovery file, so
 /// the prompt carries no credentials into the agent's model context.
-String renderMcpAgentSetupPrompt({required String cliPath}) {
+String renderMcpAgentSetupPrompt({
+  required String cliPath,
+  bool viaAppImage = false,
+}) {
+  final command = viaAppImage
+      ? [
+          _appImageMcpCommand,
+          ..._appImageMcpArgs(cliPath).map(_shellQuote),
+        ].join(' ')
+      : '"$cliPath"';
   return '''
 Configure this agent to use the NAI Launcher MCP server.
 
-1. Run: "$cliPath" print-config <your client>
+1. Run: $command print-config <your client>
    Run it without a client argument to see the supported names.
    It resolves the running launcher's endpoint and token by itself, so no
    credentials are needed in this prompt.
@@ -70,6 +96,7 @@ String renderMcpClientConfig(
   required Uri endpoint,
   required String token,
   required String cliPath,
+  bool viaAppImage = false,
 }) {
   const name = McpServerDefaults.serverName;
   switch (kind) {
@@ -127,7 +154,10 @@ String renderMcpClientConfig(
     case McpClientKind.claudeDesktop:
       return _prettyJson.convert({
         'mcpServers': {
-          name: {'command': cliPath},
+          name: {
+            'command': viaAppImage ? _appImageMcpCommand : cliPath,
+            if (viaAppImage) 'args': _appImageMcpArgs(cliPath),
+          },
         },
       });
   }

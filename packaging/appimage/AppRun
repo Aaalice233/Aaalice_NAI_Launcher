@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+appdir=${APPDIR:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)}
+bundle="$appdir/usr/lib/nai-launcher"
+
+if [ "${1-}" = --mcp ]; then
+    shift
+    exec "$bundle/nai_launcher_mcp" "$@"
+fi
+
+exec "$bundle/nai_launcher" "$@"

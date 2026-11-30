@@ -211,5 +211,31 @@ void main() {
     test('claude-desktop does not leak the token', () {
       expect(render(McpClientKind.claudeDesktop), isNot(contains(token)));
     });
+
+    test('AppImage configuration routes to the stdio proxy', () {
+      const image = '/opt/Aaalice NAI Launcher.AppImage';
+      final config =
+          jsonDecode(
+                renderMcpClientConfig(
+                  McpClientKind.claudeDesktop,
+                  endpoint: endpoint,
+                  token: token,
+                  cliPath: image,
+                  viaAppImage: true,
+                ),
+              )
+              as Map<String, dynamic>;
+      final entry =
+          config['mcpServers']['nai-launcher'] as Map<String, dynamic>;
+      final args = entry['args'] as List<dynamic>;
+      expect(entry['command'], '/bin/sh');
+      expect(args.first, '-c');
+      expect(args[1], contains('mktemp -d'));
+      expect(args.sublist(3), [image, '--appimage-extract-and-run', '--mcp']);
+      expect(
+        renderMcpAgentSetupPrompt(cliPath: image, viaAppImage: true),
+        contains("'$image' '--appimage-extract-and-run' '--mcp' print-config"),
+      );
+    });
   });
 }
