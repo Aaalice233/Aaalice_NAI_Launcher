@@ -10,6 +10,7 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* window;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -22,6 +23,7 @@ static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  g_set_weak_pointer(&self->window, window);
 
   gboolean use_header_bar = TRUE;
 #ifdef GDK_WINDOWING_X11
@@ -90,12 +92,33 @@ static void my_application_startup(GApplication* application) {
 }
 
 static void my_application_shutdown(GApplication* application) {
-
+#ifdef GDK_WINDOWING_X11
+  const bool is_x11 = GDK_IS_X11_DISPLAY(gdk_display_get_default());
+  if (is_x11) {
+    MyApplication* self = MY_APPLICATION(application);
+    // Flutter detaches the window before quitting the application. Destroy it
+    // on X11 so the engine stops before Mesa begins process teardown.
+    if (self->window != nullptr) {
+      gtk_widget_destroy(GTK_WIDGET(self->window));
+    }
+  }
+#endif
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
+
+#ifdef GDK_WINDOWING_X11
+  // Pending GTK callbacks can still hold the renderer after window disposal.
+  // Keep this dispatch on X11: combining it with explicit window destruction
+  // can crash NVIDIA EGL at process exit on Wayland.
+  if (is_x11) {
+    while (g_main_context_iteration(nullptr, FALSE)) {
+    }
+  }
+#endif
 }
 
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_weak_pointer(&self->window);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }

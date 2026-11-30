@@ -1,10 +1,21 @@
 --- window_manager_plugin.cc
 +++ window_manager_plugin.cc
-@@ -1097,7 +1096,0 @@
+@@ -37 +37,2 @@
+-  return GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(view)));
++  GtkWidget* toplevel = gtk_widget_get_toplevel(GTK_WIDGET(view));
++  return GTK_IS_WINDOW(toplevel) ? GTK_WINDOW(toplevel) : nullptr;
+@@ -814 +815,5 @@
+-  if (g_strcmp0(method, "ensureInitialized") == 0) {
++  GtkWindow* window = get_window(self);
++  if (window == nullptr || gtk_widget_get_window(GTK_WIDGET(window)) == nullptr) {
++    response = FL_METHOD_RESPONSE(fl_method_error_response_new(
++        "window-unavailable", "The native window is unavailable.", nullptr));
++  } else if (g_strcmp0(method, "ensureInitialized") == 0) {
+@@ -1096,7 +1100,0 @@
+-
 -  // Disconnect all delete-event handlers first in flutter 3.10.1, which causes delete_event not working.
 -  // Issues from flutter/engine: https://github.com/flutter/engine/pull/40033
 -  guint handler_id = g_signal_handler_find(get_window(plugin), G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, fl_plugin_registrar_get_view(plugin->registrar));
 -  if (handler_id > 0) {
 -    g_signal_handler_disconnect(get_window(plugin), handler_id);
 -  }
--

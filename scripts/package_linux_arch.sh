@@ -2,8 +2,17 @@
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-bundle="$root/build/linux/x64/release/bundle"
-output="$root/tool/.tmp/linux-arch-dist"
+if [[ $# -ne 0 && $# -ne 3 ]]; then
+  printf 'Usage: %s [BUNDLE_DIR OUTPUT_DIR GLIBC_MIN]\n' "$0" >&2
+  exit 2
+fi
+bundle="${1:-$root/build/linux/x64/release/bundle}"
+output="${2:-$root/tool/.tmp/linux-arch-dist}"
+glibc_version="${3:-$(getconf GNU_LIBC_VERSION | cut -d ' ' -f2)}"
+[[ $glibc_version =~ ^[0-9]+\.[0-9]+$ ]] || {
+  printf 'Invalid glibc version: %s\n' "$glibc_version" >&2
+  exit 2
+}
 
 [[ $(uname -m) == x86_64 ]] || { echo '目前仅支持 x86_64。' >&2; exit 1; }
 for command in python makepkg zstd desktop-file-validate; do
@@ -15,12 +24,12 @@ done
 }
 
 mkdir -p "$output"
+output="$(realpath -- "$output")"
 recipe="$(mktemp -d "$root/tool/.tmp/arch-package.XXXXXX")"
 cp -- "$root/packaging/arch/"* "$recipe/"
 cp -- "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$recipe/"
 cp -- "$root/assets/icons/Icon.png" "$recipe/nai-launcher.png"
 version="$(python -c 'import pathlib,re,sys; print(re.search(r"^version:\s*(\d+\.\d+\.\d+)", pathlib.Path(sys.argv[1]).read_text(), re.M).group(1))' "$root/pubspec.yaml")"
-glibc_version="$(getconf GNU_LIBC_VERSION | cut -d ' ' -f2)"
 payload="nai-launcher-$version-linux-x86_64.tar.zst"
 tar --zstd -cf "$recipe/$payload" -C "$bundle" . -C "$root" licenses/fonts
 

@@ -1,12 +1,13 @@
 pkgname=nai-launcher
 pkgver=@VERSION@
-pkgrel=2
+pkgrel=3
 pkgdesc='NovelAI third-party creation client (community Linux build)'
 arch=('x86_64')
 url='https://github.com/Aaalice233/Aaalice_NAI_Launcher'
 license=('MIT')
 depends=('glibc>=@GLIBC@' 'gcc-libs' 'gtk3' 'libsecret' 'libayatana-appindicator'
-         'gstreamer' 'gst-plugins-base-libs' 'libepoxy' 'mpv' 'libx11' 'libxrandr')
+         'gstreamer' 'gst-plugins-base-libs' 'libepoxy' 'libglvnd'
+         'mpv' 'libx11' 'libxrandr' 'xdg-user-dirs')
 optdepends=('gst-plugins-good: additional audio codecs'
             'gst-plugins-bad: additional audio codecs'
             'gst-plugins-ugly: additional audio codecs'

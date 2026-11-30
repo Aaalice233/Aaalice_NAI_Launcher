@@ -79,7 +79,7 @@ Windows release 产物位于 `build/windows/x64/runner/Release/`。macOS 使用 
 
 ### Linux 社区构建
 
-使用项目固定的 Flutter SDK 和 PowerShell 7+。Linux x86_64 构建还需要 Clang、CMake、Ninja、pkgconf、Rust、patch，以及 [Arch 配方](packaging/arch/PKGBUILD.in) 中的运行依赖。Arch 打包需要 makepkg、Python、zstd 和 desktop-file-utils。
+使用项目固定的 Flutter SDK 和 PowerShell 7+。Linux x86_64 构建还需要 Clang、CMake、Ninja、pkgconf、Rust、patch、Git、SQLite 开发文件和各发行版对应的桌面开发依赖。Arch 打包需要 makepkg、Python、zstd 和 desktop-file-utils。
 
 ```powershell
 pwsh -NoProfile -File scripts/build_linux.ps1 -Generate -PackageArch
@@ -87,7 +87,38 @@ pwsh -NoProfile -File scripts/build_linux.ps1 -Generate -PackageArch
 
 首次构建使用 `-Generate` 生成源码。省略 `-PackageArch` 可单独生成 Flutter 和 MCP bundle，路径为 `build/linux/x64/release/bundle/`。Arch 安装包和校验文件位于 `tool/.tmp/linux-arch-dist/`。标签数据库按上游清单获取并校验，Git 中保留 LFS pointer。视频插件下载 mimalloc 失败时，可通过 `-MimallocArchive` 指定经过校验的 2.1.2 源码归档。
 
-Linux 退出走 Flutter 原生流程。桌面提供托盘时，关窗隐藏到托盘，托盘菜单可恢复窗口或退出。无托盘时，关闭窗口会保存状态并退出。测试应覆盖两种环境。
+#### 发行包
+
+| 目标 | 打包方式 | 运行环境 |
+| --- | --- | --- |
+| Arch / CachyOS | [二进制配方](packaging/arch/PKGBUILD.in)生成 `.pkg.tar.zst`，供 `pacman -U` 本地安装 | Arch 兼容系统 |
+| AUR | [源码配方](packaging/aur/PKGBUILD)由 `makepkg` 下载源码并构建，保留配套的 [`.SRCINFO`](packaging/aur/.SRCINFO) | Arch 兼容系统，构建需要 Flutter SDK |
+| Ubuntu | Debian 包依赖由 APT 解析，使用 Ubuntu 24.04 LTS 构建的 bundle | Ubuntu 24.04 及更新 LTS 的 x86_64，逐版本验收 |
+| Fedora | RPM 在 Fedora 构建和检查，使用同一份 Ubuntu 24.04 bundle | Fedora 45 x86_64 |
+| AppImage | 同一份 Ubuntu 24.04 bundle，提供可移动的 GUI 和 MCP 入口 | glibc ≥ 2.39，主机提供 GTK 3、Secret Service 客户端库、Ayatana AppIndicator、GStreamer、libmpv.so.2、OpenGL/EGL/GLES 和 `xdg-user-dirs` |
+
+更新 AUR 配方时，指向带 Linux 支持的不可变源码提交或发布标签，重新校验源码和数据库，并在 `packaging/aur/` 运行 `makepkg --printsrcinfo > .SRCINFO`。若新源码已包含插件路径修复，应移除对应的 AUR 补丁并更新校验值。在 Arch 环境运行 `makepkg --verifysource`。手动构建时先安装 AUR 构建依赖 `flutter-bin`，再运行 `makepkg -s`。用预装的固定 SDK 和 `--nodeps` 验证时，分别记录依赖求解是否验证。AUR 发布需要维护者账号和 SSH 公钥，发布时同步 `PKGBUILD`、`.SRCINFO`、配方的 `LICENSE` 和引用的补丁。发布后用户可用 `yay -S nai-launcher` 或 `paru -S nai-launcher` 构建并安装。
+
+在干净的 Ubuntu 24.04 x86_64 环境构建兼容 bundle，原生开发依赖包括 `libgtk-3-dev`、`libsecret-1-dev`、`libayatana-appindicator3-dev`、`libgstreamer1.0-dev`、`libgstreamer-plugins-base1.0-dev`、`libepoxy-dev`、`libmpv-dev`、`libx11-dev`、`libxrandr-dev` 和 `libsqlite3-dev`。从项目根目录打包，RPM 步骤在 Fedora 环境执行并传入 Ubuntu bundle 的路径。
+
+公开分发的 Arch 二进制包可复用这份通用 bundle。在 Arch 或 CachyOS 上运行 `bash scripts/package_linux_arch.sh <bundle路径> tool/.tmp/linux-arch-release 2.39`，再将安装包与对应的 `SHA256SUMS` 放入发布附件。打包机的 `-march=native` 适用于本机自用构建，公开包使用面向通用 x86_64 的构建产物。用户用 `pacman -U` 安装和升级下载的安装包。
+
+```bash
+bundle=build/linux/x64/release/bundle
+output=tool/.tmp/linux-dist
+bash scripts/package_linux_compatible.sh deb "$bundle" "$output"
+APPIMAGETOOL=/path/to/appimagetool APPIMAGE_RUNTIME=/path/to/runtime-x86_64 \
+  bash scripts/package_linux_compatible.sh appimage "$bundle" "$output"
+bash scripts/package_linux_compatible.sh rpm "$bundle" "$output"
+```
+
+`.deb` 使用 `dpkg-deb`。Fedora RPM 需要 `rpm-build`、`redhat-rpm-config`、`add-determinism` 和 `linkdupes`。AppImage 使用经过校验的官方 `appimagetool` 和 x86_64 type-2 runtime。三种格式都用 `desktop-file-validate` 检查菜单入口。缺少 FUSE 的主机可用 `--appimage-extract-and-run`。AppImage 的 MCP 配置使用持久的镜像路径，并为每个代理分配独立的解包目录，避免与主程序或其他代理争用。AppImage 移动后需要更新客户端路径。
+
+各格式验收至少检查包元数据、SHA-256、主程序和 CLI 的共享库、桌面入口及 MCP `--help`。发布前在目标发行版检查安装、卸载以及桌面启动；分别记录实际覆盖的桌面、Wayland/X11、托盘、密钥环和 MCP 验收范围。Fedora 配方的验证范围以 Fedora 为准，RHEL、Rocky 和 AlmaLinux 需另行验证。安装包和临时镜像放入 `tool/.tmp/`。
+
+Linux 退出走 Flutter 原生流程。桌面提供托盘时，关窗隐藏到托盘，托盘菜单可恢复窗口或退出。无托盘时，关闭窗口会保存状态并退出。X11 退出时由 Runner 销毁主窗口并处理已排队的 GTK 回调，使 Flutter 渲染线程在进程卸载图形库前停止。Wayland 保留 GTK 的常规清理顺序，额外清理会在 NVIDIA EGL 上触发退出崩溃。测试应覆盖有托盘和无托盘，以及 X11 和 Wayland。正常关窗验收需确认应用已完成预热并渲染主界面；初始化期间关窗单独测试。
+
+仅验证窗口和渲染时，使用独立的 HOME、XDG 目录和测试 D-Bus 会话。测试总线不加载宿主机的服务注册目录，避免自动启动真实桌面会话的 KDE Portal 和钱包。密钥环功能使用独立测试钱包验收。
 
 ### Windows 窗口稳定性
 

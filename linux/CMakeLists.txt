@@ -48,6 +48,9 @@ set_target_properties(${BINARY_NAME}
 
 include(flutter/generated_plugins.cmake)
 
+# AppIndicator's pkg-config entry can include libraries the plugin never uses.
+target_link_options(tray_manager_plugin PRIVATE "LINKER:--as-needed")
+
 # Keep Flutter's native exit request connected without changing the Pub cache.
 find_program(PATCH_EXECUTABLE patch REQUIRED)
 get_target_property(WINDOW_MANAGER_DIR window_manager_plugin SOURCE_DIR)
@@ -96,6 +99,15 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
+
+# The generated list copies plugin binaries verbatim. Install the CMake
+# targets so the bundled copies find Flutter beside them instead.
+foreach(plugin IN LISTS FLUTTER_PLUGIN_LIST)
+  set_target_properties(${plugin}_plugin PROPERTIES INSTALL_RPATH "$ORIGIN")
+  install(TARGETS ${plugin}_plugin LIBRARY DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+  list(REMOVE_ITEM PLUGIN_BUNDLED_LIBRARIES "$<TARGET_FILE:${plugin}_plugin>")
+endforeach()
 
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
   install(FILES "${bundled_library}"
