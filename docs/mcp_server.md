@@ -65,16 +65,17 @@ NAI_LAUNCHER_MCP_TOKEN=<token>
 ```
 
 ```json
-// Pi：~/.pi/agent/mcp.json，需先安装 pi-mcp-adapter 包，Pi 本体不含 MCP
-// auth 必须显式写 bearer：留空时 adapter 会把 401 的 WWW-Authenticate 当作 OAuth 提示转去走发现流程
-// 不要写 protocolVersion：默认 legacy 对应 2026 前修订，与启动器实现的 2025-11-25 一致
+// Pi（0.99+ 内置 MCP）：~/.pi/agent/mcp.json（或已信任项目的 .pi/mcp.json）
+// 提供 Authorization 请求头时 Pi 不会对 401 走 OAuth 发现流程；timeout 单位为秒
+// 默认 exposure 为 codemode（通过 codemode 脚本调用）；如需直接暴露工具可设 "exposure": "direct" 或在 /mcp 中切换
 {
   "mcpServers": {
     "nai-launcher": {
       "url": "http://127.0.0.1:20624/mcp",
-      "auth": "bearer",
-      "bearerToken": "<token>",
-      "requestTimeoutMs": 600000
+      "headers": {
+        "Authorization": "Bearer <token>"
+      },
+      "timeout": 600
     }
   }
 }
@@ -114,7 +115,7 @@ NAI_LAUNCHER_MCP_TOKEN=<token>
 - 地址统一写 `127.0.0.1`，不要写 `localhost`，避免客户端先解析到 IPv6 回环而连不上。
 - 审批在启动器窗口内完成，一次调用可能挂起几分钟。把客户端的工具超时调高（Codex 的 `tool_timeout_sec`、Claude Code 的 `MCP_TOOL_TIMEOUT`），否则客户端会在用户点确认之前先判超时。
 - 令牌长期有效，只有用户点“重新生成令牌”才更换；更换后所有客户端配置都要同步更新。
-- Pi 片段把令牌明文写进 `mcp.json`，与 Cursor、Cherry Studio、Antigravity 一致。要避免明文可改用 adapter 的 `bearerTokenEnv`（从环境变量读）或 `bearerTokenStore`（存进系统凭据库，需另跑一次 adapter 命令写入）。
+- Pi 片段把令牌明文写进 `mcp.json`，与 Cursor、Cherry Studio、Antigravity 一致。要避免明文可改用 `${NAI_LAUNCHER_MCP_TOKEN}` 环境变量展开（或运行 `pi mcp add nai-launcher --url http://127.0.0.1:20624/mcp --bearer-token-env-var NAI_LAUNCHER_MCP_TOKEN` 再补充 `"timeout": 600`），也可以在 `headers` 中使用 `"!command"` 动态读取。
 
 ## 端点与协议
 

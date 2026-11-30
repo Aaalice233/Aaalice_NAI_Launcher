@@ -18961,7 +18961,7 @@ abstract class AppLocalizations {
   /// No description provided for @settings_mcpServerPiHint.
   ///
   /// In en, this message translates to:
-  /// **'Pi has no built-in MCP: install the pi-mcp-adapter package first, then merge this into ~/.pi/agent/mcp.json.'**
+  /// **'Merge this into Pi\'s ~/.pi/agent/mcp.json; timeout is in seconds and already covers the in-app approval wait.'**
   String get settings_mcpServerPiHint;
 
   /// No description provided for @settings_mcpServerAntigravityHint.

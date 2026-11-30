@@ -10593,7 +10593,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settings_mcpServerPiHint =>
-      'Pi 本体に MCP はありません。先に pi-mcp-adapter パッケージをインストールし、次の内容を ~/.pi/agent/mcp.json に統合してください。';
+      '次の内容を Pi の ~/.pi/agent/mcp.json に統合してください。timeout は秒単位で、アプリ内の承認待ちに十分な余裕があります。';
 
   @override
   String get settings_mcpServerAntigravityHint =>
