@@ -340,6 +340,7 @@ class NAILauncherApp extends ConsumerWidget {
       },
       if (PlatformCapabilities.current.supportsDesktopWindowControls) ...{
         ShortcutIds.minimizeToTray: () {
+          FocusManager.instance.primaryFocus?.unfocus();
           windowManager.hide();
         },
         ShortcutIds.quitApp: () {
