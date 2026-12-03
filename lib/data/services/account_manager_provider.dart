@@ -119,6 +119,38 @@ class AccountManagerNotifier extends _$AccountManagerNotifier {
     await _box?.put(_accountApiEndpointsKey, json);
   }
 
+  /// 找出应当被更新而不是新建的已有账号下标；没有匹配返回 -1。
+  ///
+  /// 官方账号以标识符（邮箱）判定：同一邮箱即同一账号，重新登录时更新凭据。
+  /// 第三方站点的标识符就是站点地址，同一站点允许保存多份不同 Token 的账号，
+  /// 因此还要比对站点地址与已保存的 Token，只有都一致（即重复添加同一凭据）
+  /// 才复用原账号，其余情况新建，避免后添加的账号覆盖先前的凭据。
+  Future<int> _findReusableAccountIndex({
+    required String identifier,
+    required String token,
+    required NaiApiEndpointConfig apiEndpoint,
+  }) async {
+    if (!apiEndpoint.isThirdParty) {
+      return state.accounts.indexWhere((a) => a.email == identifier);
+    }
+
+    final normalizedToken = token.trim();
+    for (var i = 0; i < state.accounts.length; i++) {
+      final account = state.accounts[i];
+      if (account.email != identifier) continue;
+      final existingEndpoint =
+          state.accountApiEndpoints[account.id] ??
+          NaiApiEndpointConfig.official;
+      if (existingEndpoint.mainBaseUrl != apiEndpoint.mainBaseUrl) continue;
+      final existingToken = await getAccountToken(account.id);
+      if (existingToken == null || existingToken.trim() != normalizedToken) {
+        continue;
+      }
+      return i;
+    }
+    return -1;
+  }
+
   /// 获取账号 Token
   Future<String?> getAccountToken(String accountId) async {
     return _secureStorage.getAccountToken(accountId);
@@ -152,6 +184,7 @@ class AccountManagerNotifier extends _$AccountManagerNotifier {
   /// [nickname] 昵称（必填，用于显示和生成默认头像）
   /// [setAsDefault] 是否设为默认账号
   /// [accountType] 账号类型（Token 或 Credentials）
+  /// [apiEndpoint] 该账号使用的 API 端点；第三方站点账号以此区分同一站点的多份凭据
   Future<SavedAccount> addAccount({
     required String identifier,
     required String token,
@@ -160,9 +193,11 @@ class AccountManagerNotifier extends _$AccountManagerNotifier {
     AccountType accountType = AccountType.token,
     NaiApiEndpointConfig apiEndpoint = NaiApiEndpointConfig.official,
   }) async {
-    // 检查是否已存在相同标识符的账号
-    final existingIndex = state.accounts.indexWhere(
-      (a) => a.email == identifier,
+    // 找到应当被更新的已有账号；返回 -1 表示新建。
+    final existingIndex = await _findReusableAccountIndex(
+      identifier: identifier,
+      token: token,
+      apiEndpoint: apiEndpoint,
     );
     if (existingIndex >= 0) {
       // 更新已有账号
