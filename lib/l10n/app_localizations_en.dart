@@ -10858,7 +10858,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings_mcpServerAntigravityHint =>
-      'Merge this into Antigravity\'s global ~/.gemini/config/mcp_config.json; timeoutSeconds already covers the in-app approval wait.';
+      'Merge this into Antigravity\'s global ~/.gemini/config/mcp_config.json; it connects over stdio through the bundled CLI (no token needed), and timeoutSeconds already covers the in-app approval wait.';
 
   @override
   String get settings_mcpServerClaudeDesktopHint =>

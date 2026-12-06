@@ -82,15 +82,13 @@ NAI_LAUNCHER_MCP_TOKEN=<token>
 
 ```json
 // Antigravity（App / IDE / CLI）：全局 ~/.gemini/config/mcp_config.json（旧版 IDE 可能为 ~/.gemini/antigravity/mcp_config.json）
-// 含明文令牌，请勿写入会提交到仓库的工作区 .agents/mcp_config.json；修改配置、换令牌或重开启动器后需重载 MCP 或新建会话
-// 走 Streamable HTTP（不支持旧 HTTP+SSE 与 httpUrl）；默认单次工具调用超时为 180 秒，这里设为 600 秒以覆盖应用内审批窗口
+// 走随包 stdio 代理，不需要填明文令牌，启动时自动从发现文件读取最新端口和令牌，
+// 并在启动器重启或空闲 30 分钟回收导致 404 Session not found 时自动重新握手恢复会话；
+// 默认单次工具调用超时为 180 秒，这里设为 600 秒以覆盖应用内审批窗口
 {
   "mcpServers": {
     "nai-launcher": {
-      "serverUrl": "http://127.0.0.1:20624/mcp",
-      "headers": {
-        "Authorization": "Bearer <token>"
-      },
+      "command": "C:\\Users\\<user>\\AppData\\Local\\Programs\\Aaalice NAI Launcher\\nai_launcher_mcp.exe",
       "timeoutSeconds": 600
     }
   }
@@ -114,7 +112,7 @@ NAI_LAUNCHER_MCP_TOKEN=<token>
 - 地址统一写 `127.0.0.1`，不要写 `localhost`，避免客户端先解析到 IPv6 回环而连不上。
 - 审批在启动器窗口内完成，一次调用可能挂起几分钟。把客户端的工具超时调高（Codex 的 `tool_timeout_sec`、Claude Code 的 `MCP_TOOL_TIMEOUT`），否则客户端会在用户点确认之前先判超时。
 - 令牌长期有效，只有用户点“重新生成令牌”才更换；更换后所有客户端配置都要同步更新。
-- Pi 片段把令牌明文写进 `mcp.json`，与 Cursor、Cherry Studio、Antigravity 一致。要避免明文可改用 adapter 的 `bearerTokenEnv`（从环境变量读）或 `bearerTokenStore`（存进系统凭据库，需另跑一次 adapter 命令写入）。
+- Pi 片段把令牌明文写进 `mcp.json`，与 Cursor、Cherry Studio 一致。要避免明文可改用 adapter 的 `bearerTokenEnv`（从环境变量读）或 `bearerTokenStore`（存进系统凭据库，需另跑一次 adapter 命令写入）。
 
 ## 端点与协议
 
@@ -230,7 +228,7 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 
 ## CLI 参考
 
-`nai_launcher_mcp` 随桌面端一起分发，用于把只会 stdio 的客户端接到 Streamable HTTP 端点：
+`nai_launcher_mcp` 随桌面端一起分发，用于通过 stdio 桥接到启动器的 Streamable HTTP 端点（自动从发现文件读取端点与令牌，并在过期会话返回 `404 Session not found` 时自动重新握手）：
 
 | 平台 | 位置 |
 | --- | --- |

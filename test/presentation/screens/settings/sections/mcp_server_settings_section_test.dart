@@ -528,21 +528,21 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Antigravity 配置预览打码、无 CLI 警告且复制时写入真实令牌', (tester) async {
+  testWidgets('Antigravity 配置走随包 stdio 代理、缺少 CLI 时提示且复制不读取令牌', (tester) async {
     final written = mockClipboard(tester);
     final notifier = await pumpSection(tester, initialState: listeningState());
     final cliPath = resolveBundledMcpCliPath();
-    final masked = renderMcpClientConfig(
+    final expected = renderMcpClientConfig(
       McpClientKind.antigravity,
       endpoint: _endpoint,
-      token: '••••',
+      token: '',
       cliPath: cliPath,
     );
 
     expect(find.byKey(_antigravityPanel), findsOneWidget);
     await tester.tap(find.text('Antigravity'));
     await tester.pumpAndSettle();
-    expect(find.text(masked), findsOneWidget);
+    expect(find.text(expected), findsOneWidget);
     final l10n = await AppLocalizations.delegate.load(const Locale('zh'));
     expect(find.text(l10n.settings_mcpServerAntigravityHint), findsOneWidget);
     expect(
@@ -558,20 +558,14 @@ void main() {
         of: find.byKey(_antigravityPanel),
         matching: find.byKey(const ValueKey('mcp-server-cli-missing')),
       ),
-      findsNothing,
+      findsOneWidget,
     );
 
     await tester.tap(find.byKey(_copyAntigravity));
     await tester.pumpAndSettle();
-    expect(notifier.readTokenCount, 1);
-    expect(written, [
-      renderMcpClientConfig(
-        McpClientKind.antigravity,
-        endpoint: _endpoint,
-        token: _fakeToken,
-        cliPath: cliPath,
-      ),
-    ]);
+    expect(notifier.readTokenCount, 0);
+    expect(written, [expected]);
+    expect(written.single, isNot(contains(_fakeToken)));
     await settleToast(tester);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -612,11 +606,13 @@ void main() {
     // 测试进程旁边不会有随包代理；推荐面板默认展开，提示必须已经可见。
     expect(warning, findsOneWidget);
 
+    await tester.tap(find.text('Antigravity'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Claude Desktop'));
     await tester.pumpAndSettle();
 
-    // 推荐提示词与 Claude Desktop 都依赖随包 CLI，同时展开时各自给出提示。
-    expect(warning, findsNWidgets(2));
+    // 推荐提示词、Antigravity 与 Claude Desktop 都依赖随包 CLI，同时展开时各自给出提示。
+    expect(warning, findsNWidgets(3));
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

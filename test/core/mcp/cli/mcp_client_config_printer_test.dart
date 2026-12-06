@@ -39,6 +39,20 @@ void main() {
       expect(McpClientKind.fromCliName('claude'), isNull);
       expect(McpClientKind.fromCliName(''), isNull);
     });
+
+    test('identifies clients routed through the bundled stdio proxy', () {
+      expect(McpClientKind.antigravity.usesStdioProxy, isTrue);
+      expect(McpClientKind.claudeDesktop.usesStdioProxy, isTrue);
+      for (final kind in const [
+        McpClientKind.claudeCode,
+        McpClientKind.codex,
+        McpClientKind.cursor,
+        McpClientKind.cherryStudio,
+        McpClientKind.pi,
+      ]) {
+        expect(kind.usesStdioProxy, isFalse, reason: kind.cliName);
+      }
+    });
   });
 
   group('renderMcpAgentSetupPrompt', () {
@@ -132,19 +146,35 @@ void main() {
 }''');
     });
 
-    test('antigravity prints a Streamable HTTP mcp_config.json entry', () {
+    test('antigravity prints the bundled stdio proxy entry with timeout', () {
       expect(render(McpClientKind.antigravity), '''
 {
   "mcpServers": {
     "nai-launcher": {
-      "serverUrl": "http://127.0.0.1:20624/mcp",
-      "headers": {
-        "Authorization": "Bearer tok_abcdef0123456789"
-      },
+      "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Local\\\\Programs\\\\Aaalice NAI Launcher\\\\nai_launcher_mcp.exe",
       "timeoutSeconds": 600
     }
   }
 }''');
+    });
+
+    test('antigravity keeps POSIX paths unescaped and does not leak token', () {
+      final rendered = render(
+        McpClientKind.antigravity,
+        cliPath:
+            '/Applications/Aaalice NAI Launcher.app/Contents/MacOS/'
+            'nai_launcher_mcp',
+      );
+      expect(rendered, '''
+{
+  "mcpServers": {
+    "nai-launcher": {
+      "command": "/Applications/Aaalice NAI Launcher.app/Contents/MacOS/nai_launcher_mcp",
+      "timeoutSeconds": 600
+    }
+  }
+}''');
+      expect(rendered, isNot(contains(token)));
     });
 
     Map<String, dynamic> serverEntry(McpClientKind kind) {
