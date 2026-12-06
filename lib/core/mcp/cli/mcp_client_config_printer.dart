@@ -25,6 +25,11 @@ enum McpClientKind {
   /// Name accepted on the command line and shown in the settings UI.
   final String cliName;
 
+  /// Whether the rendered snippet launches the bundled stdio proxy instead of
+  /// embedding the HTTP endpoint and bearer token directly.
+  bool get usesStdioProxy =>
+      this == McpClientKind.antigravity || this == McpClientKind.claudeDesktop;
+
   static McpClientKind? fromCliName(String name) {
     for (final kind in values) {
       if (kind.cliName == name) {
@@ -63,8 +68,9 @@ Report that instead of inventing a configuration.''';
 
 /// Renders the snippet a user pastes into [kind] to reach this launcher.
 ///
-/// [cliPath] is the absolute path of the bundled stdio proxy and is only used
-/// by clients that cannot speak Streamable HTTP.
+/// [cliPath] is the absolute path of the bundled stdio proxy and is used by
+/// clients whose recommended setup runs through `nai_launcher_mcp` (for
+/// stdio-only hosts or automatic discovery-file lookup and session recovery).
 String renderMcpClientConfig(
   McpClientKind kind, {
   required Uri endpoint,
@@ -118,8 +124,7 @@ String renderMcpClientConfig(
       return _prettyJson.convert({
         'mcpServers': {
           name: {
-            'serverUrl': endpoint.toString(),
-            'headers': {'Authorization': 'Bearer $token'},
+            'command': cliPath,
             'timeoutSeconds': _clientCallTimeout.inSeconds,
           },
         },
