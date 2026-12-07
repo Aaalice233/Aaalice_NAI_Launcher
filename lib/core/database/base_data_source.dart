@@ -20,7 +20,8 @@ class DataSourceOperationException implements Exception {
   });
 
   @override
-  String toString() => 'DataSourceOperationException: $message (operation: $operationName)';
+  String toString() =>
+      'DataSourceOperationException: $message (operation: $operationName)';
 }
 
 class DatabaseOperation<T> {
@@ -37,11 +38,18 @@ abstract class EnhancedBaseDataSource extends ds.BaseDataSource {
   static const int _defaultMaxRetries = 3;
   static const int _defaultBatchSize = 50;
 
+  /// 在共享 WAL 句柄上执行数据库操作。
+  ///
+  /// 注意：Dart 的 `Future.timeout` **不会取消**已在 sqflite worker isolate 中派发的
+  /// SQLite 语句。超时后直接重试可能静默重复执行非幂等写操作（如 `INSERT`、计数累加、
+  /// 收藏切换），因此 [retryOnTimeout] 默认 `false`；仅当调用方确认操作严格幂等（例如
+  /// 纯只读查询或幂等 `INSERT OR REPLACE`）时才应显式传入 `retryOnTimeout: true`。
   Future<T> execute<T>(
     String operationName,
     Future<T> Function(Database db) operation, {
     Duration? timeout,
     int? maxRetries,
+    bool retryOnTimeout = false,
   }) async {
     final effectiveTimeout = timeout ?? _defaultOperationTimeout;
     final effectiveMaxRetries = maxRetries ?? _defaultMaxRetries;
@@ -55,9 +63,16 @@ abstract class EnhancedBaseDataSource extends ds.BaseDataSource {
       try {
         lease = await _acquireLease(operationId: operationId);
 
-        final result = await lease
-            .execute(operation, validateBefore: true, autoRetry: false)
-            .timeout(effectiveTimeout);
+        final operationFuture = lease.execute(
+          operation,
+          validateBefore: true,
+          autoRetry: false,
+        );
+        // 超时后底层 SQLite Future 仍会在后台收尾；挂接静默监听器避免其延迟报错变成
+        // 未捕获的 Zone 异常，同时不干扰下方 await 接收真实错误。
+        unawaited(operationFuture.then<void>((_) {}, onError: (_, __) {}));
+
+        final result = await operationFuture.timeout(effectiveTimeout);
 
         stopwatch.stop();
         _logOperationDuration(operationId, stopwatch.elapsedMilliseconds);
@@ -65,21 +80,49 @@ abstract class EnhancedBaseDataSource extends ds.BaseDataSource {
         return result;
       } on ConnectionVersionMismatchException catch (e) {
         attempt++;
-        _logRetry(operationId, attempt, effectiveMaxRetries, 'version mismatch', e);
+        _logRetry(
+          operationId,
+          attempt,
+          effectiveMaxRetries,
+          'version mismatch',
+          e,
+        );
         await Future.delayed(Duration(milliseconds: 200 * attempt));
       } on ConnectionInvalidException catch (e) {
         attempt++;
-        _logRetry(operationId, attempt, effectiveMaxRetries, 'connection invalid', e);
+        _logRetry(
+          operationId,
+          attempt,
+          effectiveMaxRetries,
+          'connection invalid',
+          e,
+        );
         await Future.delayed(Duration(milliseconds: 200 * attempt));
       } on TimeoutException catch (e) {
-        attempt++;
-        _logRetry(operationId, attempt, effectiveMaxRetries, 'timeout', e);
-        await Future.delayed(Duration(milliseconds: 500 * attempt));
+        if (retryOnTimeout && attempt < effectiveMaxRetries - 1) {
+          attempt++;
+          _logRetry(operationId, attempt, effectiveMaxRetries, 'timeout', e);
+          await Future.delayed(Duration(milliseconds: 500 * attempt));
+        } else {
+          throw DataSourceOperationException(
+            message: 'Operation timed out: ${databaseErrorSummary(e)}',
+            operationName: operationId,
+            originalError: e,
+          );
+        }
       } catch (e) {
         if (_isRetryableError(e) && attempt < effectiveMaxRetries - 1) {
           attempt++;
-          _logRetry(operationId, attempt, effectiveMaxRetries, 'database error', e);
-          final isDbClosed = e.toString().toLowerCase().contains('database has already been closed');
+          _logRetry(
+            operationId,
+            attempt,
+            effectiveMaxRetries,
+            'database error',
+            e,
+          );
+          final isDbClosed = e.toString().toLowerCase().contains(
+            'database has already been closed',
+          );
           final delayMs = isDbClosed ? 500 * attempt : 200 * attempt;
           await Future.delayed(Duration(milliseconds: delayMs));
         } else {
@@ -121,11 +164,19 @@ abstract class EnhancedBaseDataSource extends ds.BaseDataSource {
         }
 
         for (final op in batch) {
-          final result = await lease.execute(op.executor, validateBefore: false);
+          final result = await lease.execute(
+            op.executor,
+            validateBefore: false,
+          );
           yield result;
         }
       } catch (e, stack) {
-        AppLogger.e('Batch operation failed at batch $batchIndex', e, stack, name);
+        AppLogger.e(
+          'Batch operation failed at batch $batchIndex',
+          e,
+          stack,
+          name,
+        );
         rethrow;
       } finally {
         await lease?.dispose();
@@ -215,7 +266,13 @@ abstract class EnhancedBaseDataSource extends ds.BaseDataSource {
         errorStr.contains('bad state');
   }
 
-  void _logRetry(String operationId, int attempt, int maxRetries, String reason, dynamic error) {
+  void _logRetry(
+    String operationId,
+    int attempt,
+    int maxRetries,
+    String reason,
+    dynamic error,
+  ) {
     AppLogger.w(
       '[$operationId] $reason, retrying ($attempt/$maxRetries): '
       '${databaseErrorSummary(error)}',
@@ -224,11 +281,12 @@ abstract class EnhancedBaseDataSource extends ds.BaseDataSource {
   }
 
   void _logOperationDuration(String operationId, int durationMs) {
-    // 【优化】只在慢操作时记录，减少日志量
     if (durationMs > 1000) {
-      AppLogger.w('Slow operation: $operationId took ${durationMs}ms', 'DataSource');
+      AppLogger.w(
+        'Slow operation: $operationId took ${durationMs}ms',
+        'DataSource',
+      );
     }
-    // 正常操作不记录，避免日志刷屏
   }
 
   List<List<T>> chunk<T>(List<T> list, int chunkSize) {
