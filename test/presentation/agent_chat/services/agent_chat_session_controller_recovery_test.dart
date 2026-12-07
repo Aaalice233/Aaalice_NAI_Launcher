@@ -194,5 +194,138 @@ void main() {
         expect(gapFile.readAsBytesSync(), gapOriginalBytes);
       },
     );
+
+    test(
+      'activateSession opens a valid 31st session omitted by repository list limit without error',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('od2-over-limit-');
+        addTearDown(() => dir.delete(recursive: true));
+        final repo = JsonlSessionRepo(dir);
+        final baseline = DateTime(2026, 1, 1);
+
+        final oldest = await repo.create(
+          const SessionCreateOptions(id: 'session-oldest'),
+        );
+        await oldest.setName('oldest valid session');
+        AgentSessionRecoveryService.sessionFileForId(
+          repo,
+          'session-oldest',
+        ).setLastModifiedSync(baseline);
+
+        for (var i = 1; i <= 31; i++) {
+          final id = 'session-$i';
+          await repo.create(SessionCreateOptions(id: id));
+          AgentSessionRecoveryService.sessionFileForId(
+            repo,
+            id,
+          ).setLastModifiedSync(baseline.add(Duration(minutes: i)));
+        }
+
+        // Confirm repository.list() omits session-oldest due to _listLimit = 30.
+        expect(
+          (await repo.list()).any((item) => item.id == 'session-oldest'),
+          isFalse,
+        );
+
+        var state = const AgentChatState();
+        final localStorage = LocalStorageService();
+        final draftController = AgentChatDraftController(
+          resourceStore: AgentChatResourceDraftStore(
+            File('${dir.path}${Platform.pathSeparator}drafts.json'),
+          ),
+          localStorage: localStorage,
+          readState: () => state,
+          writeState: (next) => state = next,
+          createResourceResolver: () => throw UnimplementedError(),
+          isMounted: () => true,
+        );
+        final controller = AgentChatSessionController(
+          repository: repo,
+          localStorage: localStorage,
+          draftController: draftController,
+          workspaceDir: dir.path,
+          buildAgent: () async => Agent(
+            AgentOptions(
+              streamFn: (model, context, [options]) =>
+                  throw UnimplementedError(),
+            ),
+          ),
+          buildSystemPrompt: () async => '',
+          readState: () => state,
+          writeState: (next) => state = next,
+          isMounted: () => true,
+        );
+
+        await controller.activateSession('session-oldest');
+
+        expect(state.activeSessionId, 'session-oldest');
+        expect(state.error, isEmpty);
+        expect(controller.pendingRecoveryDiagnostic, isNull);
+        expect(await controller.session!.getName(), 'oldest valid session');
+      },
+    );
+
+    test(
+      'activateSession rejects an unlisted file with a damaged header and publishes diagnostic without touching source',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('od2-bad-header-');
+        addTearDown(() => dir.delete(recursive: true));
+        final repo = JsonlSessionRepo(dir);
+        final brokenFile = AgentSessionRecoveryService.sessionFileForId(
+          repo,
+          'broken-header',
+        );
+        brokenFile.parent.createSync(recursive: true);
+        brokenFile.writeAsStringSync('{not-a-header\n');
+        final originalBytes = brokenFile.readAsBytesSync();
+
+        var state = const AgentChatState();
+        final localStorage = LocalStorageService();
+        final draftController = AgentChatDraftController(
+          resourceStore: AgentChatResourceDraftStore(
+            File('${dir.path}${Platform.pathSeparator}drafts.json'),
+          ),
+          localStorage: localStorage,
+          readState: () => state,
+          writeState: (next) => state = next,
+          createResourceResolver: () => throw UnimplementedError(),
+          isMounted: () => true,
+        );
+        final controller = AgentChatSessionController(
+          repository: repo,
+          localStorage: localStorage,
+          draftController: draftController,
+          workspaceDir: dir.path,
+          buildAgent: () async => Agent(
+            AgentOptions(
+              streamFn: (model, context, [options]) =>
+                  throw UnimplementedError(),
+            ),
+          ),
+          buildSystemPrompt: () async => '',
+          readState: () => state,
+          writeState: (next) => state = next,
+          isMounted: () => true,
+        );
+
+        await expectLater(
+          controller.activateSession('broken-header'),
+          throwsA(
+            isA<SessionError>().having(
+              (error) => error.code,
+              'code',
+              SessionErrorCode.invalidEntry,
+            ),
+          ),
+        );
+        expect(controller.pendingRecoveryDiagnostic, isNotNull);
+        expect(
+          controller.pendingRecoveryDiagnostic!.status,
+          AgentSessionIntegrityStatus.unrecoverable,
+        );
+        expect(state.error, isNotEmpty);
+        expect(brokenFile.readAsBytesSync(), originalBytes);
+      },
+    );
   });
 }

@@ -126,77 +126,65 @@ abstract final class SessionJsonlCodec {
 
   static AgentMessage? decode(Object? value) {
     if (value is! Map<String, dynamic>) return null;
-    final timestamp =
-        (value['timestamp'] as num?)?.toInt() ??
-        DateTime.now().millisecondsSinceEpoch;
-    switch (value['role']) {
-      case 'user':
-        return UserMessage(
-          content: [
-            if (value['text'] case final String text when text.isNotEmpty)
-              UserTextContent(text),
-            for (final image in value['images'] as List? ?? const [])
-              if (image is Map<String, dynamic>)
-                if (image['url'] is String)
-                  UserImageContent(
-                    ImageContent(
-                      source: ImageSource.url(url: image['url'] as String),
-                    ),
-                  )
-                else if (image['mimeType'] is String &&
-                    image['base64'] is String)
-                  UserImageContent(
-                    ImageContent(
-                      source: ImageSource.base64(
-                        mimeType: image['mimeType'] as String,
-                        base64Data: image['base64'] as String,
-                      ),
-                    ),
-                  ),
-          ],
-          timestamp: timestamp,
-        );
-      case 'assistant':
-        return AssistantMessage(
-          content: _decodeAssistantContent(value),
-          stopReason: StopReason.values.firstWhere(
-            (reason) => reason.name == value['stopReason'],
-            orElse: () => StopReason.stop,
-          ),
-          errorMessage: value['errorMessage'] as String?,
-          usage: decodeUsage(value['usage']),
-          provider: value['provider'] as String?,
-          model: value['model'] as String?,
-          thinkingLevel: value['thinkingLevel'] as String?,
-          timestamp: timestamp,
-        );
-      case 'toolResult':
-        return ToolResultMessage(
-          toolCallId: value['toolCallId'] as String? ?? '',
-          toolName: value['toolName'] as String? ?? '',
-          content: _decodeToolResultContent(value),
-          details: value['details'],
-          usage: decodeUsage(value['usage']),
-          addedToolNames: (value['addedToolNames'] as List?)
-              ?.whereType<String>()
-              .toList(growable: false),
-          isError: value['isError'] as bool? ?? false,
-          durationMs: (value['durationMs'] as num?)?.toInt(),
-          timestamp: timestamp,
-        );
-      case 'custom':
-        final customType = value['customType'];
-        if (customType is! String || customType.isEmpty) return null;
-        return HarnessCustomMessage(
-          customType: customType,
-          display: value['display'] as bool? ?? false,
-          textContent: value['textContent'] as String?,
-          blockContent: _decodeUserContent(value['contentBlocks']),
-          details: value['details'],
-          timestamp: timestamp,
-        );
-      default:
-        return null;
+    try {
+      final timestamp =
+          _optionalInt(value['timestamp']) ??
+          DateTime.now().millisecondsSinceEpoch;
+      switch (value['role']) {
+        case 'user':
+          final text = _optionalString(value['text']);
+          final images = _optionalList(value['images']) ?? const [];
+          return UserMessage(
+            content: [
+              if (text != null && text.isNotEmpty) UserTextContent(text),
+              for (final image in images)
+                UserImageContent(_decodeImageContent(_requireJsonMap(image))),
+            ],
+            timestamp: timestamp,
+          );
+        case 'assistant':
+          final stopReasonName = _optionalString(value['stopReason']);
+          return AssistantMessage(
+            content: _decodeAssistantContent(value),
+            stopReason: StopReason.values.firstWhere(
+              (reason) => reason.name == stopReasonName,
+              orElse: () => StopReason.stop,
+            ),
+            errorMessage: _optionalString(value['errorMessage']),
+            usage: _decodeOptionalUsage(value['usage']),
+            provider: _optionalString(value['provider']),
+            model: _optionalString(value['model']),
+            thinkingLevel: _optionalString(value['thinkingLevel']),
+            timestamp: timestamp,
+          );
+        case 'toolResult':
+          return ToolResultMessage(
+            toolCallId: _optionalString(value['toolCallId']) ?? '',
+            toolName: _optionalString(value['toolName']) ?? '',
+            content: _decodeToolResultContent(value),
+            details: value['details'],
+            usage: _decodeOptionalUsage(value['usage']),
+            addedToolNames: _optionalStringList(value['addedToolNames']),
+            isError: _optionalBool(value['isError']) ?? false,
+            durationMs: _optionalInt(value['durationMs']),
+            timestamp: timestamp,
+          );
+        case 'custom':
+          final customType = value['customType'];
+          if (customType is! String || customType.isEmpty) return null;
+          return HarnessCustomMessage(
+            customType: customType,
+            display: _optionalBool(value['display']) ?? false,
+            textContent: _optionalString(value['textContent']),
+            blockContent: _decodeOptionalUserContent(value['contentBlocks']),
+            details: value['details'],
+            timestamp: timestamp,
+          );
+        default:
+          return null;
+      }
+    } on _CodecDecodeError {
+      return null;
     }
   }
 
@@ -213,135 +201,216 @@ abstract final class SessionJsonlCodec {
         },
       };
 
-  static List<UserContent>? _decodeUserContent(Object? value) {
-    if (value is! List) return null;
-    return [
-      for (final block in value)
-        if (block is Map<String, dynamic>)
-          switch (block['type']) {
-            'text' => UserTextContent(block['text'] as String? ?? ''),
-            'image' when block['url'] is String => UserImageContent(
-              ImageContent(
-                source: ImageSource.url(url: block['url'] as String),
-              ),
-            ),
-            'image'
-                when block['mimeType'] is String && block['base64'] is String =>
-              UserImageContent(
-                ImageContent(
-                  source: ImageSource.base64(
-                    mimeType: block['mimeType'] as String,
-                    base64Data: block['base64'] as String,
-                  ),
-                ),
-              ),
-            _ => null,
-          },
-    ].whereType<UserContent>().toList(growable: false);
+  static List<UserContent>? _decodeOptionalUserContent(Object? value) {
+    if (value == null) return null;
+    final list = _optionalList(value)!;
+    final blocks = <UserContent>[];
+    for (final rawBlock in list) {
+      final block = _requireJsonMap(rawBlock);
+      final type = _requireString(block['type']);
+      switch (type) {
+        case 'text':
+          blocks.add(UserTextContent(_optionalString(block['text']) ?? ''));
+        case 'image':
+          blocks.add(UserImageContent(_decodeImageContent(block)));
+      }
+    }
+    return List<UserContent>.unmodifiable(blocks);
   }
 
   static List<AssistantContent> _decodeAssistantContent(
     Map<String, dynamic> value,
   ) {
-    final content = value['content'];
-    if (content is List) {
-      return [
-        for (final item in content)
-          if (item is Map<String, dynamic>)
-            switch (item['type']) {
-              'text' => AssistantTextContent(
-                item['text'] as String? ?? '',
-                signature: item['signature'] as String?,
+    final content = _optionalList(value['content']);
+    if (content != null) {
+      final blocks = <AssistantContent>[];
+      for (final rawItem in content) {
+        final item = _requireJsonMap(rawItem);
+        final type = _requireString(item['type']);
+        switch (type) {
+          case 'text':
+            blocks.add(
+              AssistantTextContent(
+                _optionalString(item['text']) ?? '',
+                signature: _optionalString(item['signature']),
               ),
-              'thinking' => AssistantThinkingContent(
-                item['thinking'] as String? ?? '',
-                signature: item['signature'] as String?,
+            );
+          case 'thinking':
+            blocks.add(
+              AssistantThinkingContent(
+                _optionalString(item['thinking']) ?? '',
+                signature: _optionalString(item['signature']),
               ),
-              'toolCall' => ToolCallContent(
-                id: item['id'] as String? ?? '',
-                name: item['name'] as String? ?? '',
-                arguments:
-                    (item['arguments'] as Map?)?.cast<String, dynamic>() ??
-                    const {},
-                thoughtSignature: item['thoughtSignature'] as String?,
+            );
+          case 'toolCall':
+            blocks.add(
+              ToolCallContent(
+                id: _optionalString(item['id']) ?? '',
+                name: _optionalString(item['name']) ?? '',
+                arguments: _optionalStringKeyMap(item['arguments']) ?? const {},
+                thoughtSignature: _optionalString(item['thoughtSignature']),
               ),
-              _ => null,
-            },
-      ].whereType<AssistantContent>().toList();
+            );
+        }
+      }
+      return blocks;
     }
+    final text = _optionalString(value['text']);
+    final thinkingList = _optionalStringList(value['thinking']) ?? const [];
+    final toolCalls = _optionalList(value['toolCalls']) ?? const [];
     return [
-      if (value['text'] case final String text when text.isNotEmpty)
-        AssistantTextContent(text),
-      for (final thinking in value['thinking'] as List? ?? const [])
-        if (thinking is String) AssistantThinkingContent(thinking),
-      for (final call in value['toolCalls'] as List? ?? const [])
-        if (call is Map<String, dynamic>)
-          ToolCallContent(
-            id: call['id'] as String? ?? '',
-            name: call['name'] as String? ?? '',
-            arguments:
-                (call['arguments'] as Map?)?.cast<String, dynamic>() ??
-                const {},
-            thoughtSignature: call['thoughtSignature'] as String?,
-          ),
+      if (text != null && text.isNotEmpty) AssistantTextContent(text),
+      for (final thinking in thinkingList) AssistantThinkingContent(thinking),
+      for (final rawCall in toolCalls)
+        _decodeLegacyToolCall(_requireJsonMap(rawCall)),
     ];
   }
+
+  static ToolCallContent _decodeLegacyToolCall(Map<String, dynamic> call) =>
+      ToolCallContent(
+        id: _optionalString(call['id']) ?? '',
+        name: _optionalString(call['name']) ?? '',
+        arguments: _optionalStringKeyMap(call['arguments']) ?? const {},
+        thoughtSignature: _optionalString(call['thoughtSignature']),
+      );
 
   static List<ToolResultContent> _decodeToolResultContent(
     Map<String, dynamic> value,
   ) {
-    final blocks = value['contentBlocks'];
-    if (blocks is List) {
-      return [
-        for (final block in blocks)
-          if (block is Map<String, dynamic>)
-            switch (block['type']) {
-              'text' => ToolResultTextContent(block['text'] as String? ?? ''),
-              'image' when block['url'] is String => ToolResultImageContent(
-                ImageContent(
-                  source: ImageSource.url(url: block['url'] as String),
-                ),
-              ),
-              'image'
-                  when block['mimeType'] is String &&
-                      block['base64'] is String =>
-                ToolResultImageContent(
-                  ImageContent(
-                    source: ImageSource.base64(
-                      mimeType: block['mimeType'] as String,
-                      base64Data: block['base64'] as String,
-                    ),
-                  ),
-                ),
-              _ => null,
-            },
-      ].whereType<ToolResultContent>().toList(growable: false);
+    final blocks = _optionalList(value['contentBlocks']);
+    if (blocks != null) {
+      final result = <ToolResultContent>[];
+      for (final rawBlock in blocks) {
+        final block = _requireJsonMap(rawBlock);
+        final type = _requireString(block['type']);
+        switch (type) {
+          case 'text':
+            result.add(
+              ToolResultTextContent(_optionalString(block['text']) ?? ''),
+            );
+          case 'image':
+            result.add(ToolResultImageContent(_decodeImageContent(block)));
+        }
+      }
+      return List<ToolResultContent>.unmodifiable(result);
     }
+    final text = _optionalString(value['content']);
     return [
-      if (value['content'] case final String text when text.isNotEmpty)
-        ToolResultTextContent(text),
+      if (text != null && text.isNotEmpty) ToolResultTextContent(text),
     ];
   }
 
   static Usage? decodeUsage(Object? value) {
-    if (value is! Map<String, dynamic>) return null;
-    final cost = value['cost'];
+    if (value == null) return null;
+    try {
+      return _decodeUsageStrict(value);
+    } on _CodecDecodeError {
+      return null;
+    }
+  }
+
+  static Usage? _decodeOptionalUsage(Object? value) =>
+      value == null ? null : _decodeUsageStrict(value);
+
+  static Usage _decodeUsageStrict(Object? value) {
+    final map = _requireJsonMap(value);
+    final rawCost = map['cost'];
+    final Cost cost;
+    if (rawCost == null) {
+      cost = const Cost();
+    } else {
+      final costMap = _requireJsonMap(rawCost);
+      cost = Cost(
+        input: _optionalDouble(costMap['input']) ?? 0,
+        output: _optionalDouble(costMap['output']) ?? 0,
+        cacheRead: _optionalDouble(costMap['cacheRead']) ?? 0,
+        cacheWrite: _optionalDouble(costMap['cacheWrite']) ?? 0,
+        total: _optionalDouble(costMap['total']) ?? 0,
+      );
+    }
     return Usage(
-      input: (value['input'] as num?)?.toInt() ?? 0,
-      output: (value['output'] as num?)?.toInt() ?? 0,
-      cacheRead: (value['cacheRead'] as num?)?.toInt() ?? 0,
-      cacheWrite: (value['cacheWrite'] as num?)?.toInt() ?? 0,
-      totalTokens: (value['totalTokens'] as num?)?.toInt() ?? 0,
-      cost: cost is Map<String, dynamic>
-          ? Cost(
-              input: (cost['input'] as num?)?.toDouble() ?? 0,
-              output: (cost['output'] as num?)?.toDouble() ?? 0,
-              cacheRead: (cost['cacheRead'] as num?)?.toDouble() ?? 0,
-              cacheWrite: (cost['cacheWrite'] as num?)?.toDouble() ?? 0,
-              total: (cost['total'] as num?)?.toDouble() ?? 0,
-            )
-          : const Cost(),
+      input: _optionalInt(map['input']) ?? 0,
+      output: _optionalInt(map['output']) ?? 0,
+      cacheRead: _optionalInt(map['cacheRead']) ?? 0,
+      cacheWrite: _optionalInt(map['cacheWrite']) ?? 0,
+      totalTokens: _optionalInt(map['totalTokens']) ?? 0,
+      cost: cost,
     );
+  }
+
+  static ImageContent _decodeImageContent(Map<String, dynamic> map) {
+    final url = _optionalString(map['url']);
+    final mimeType = _optionalString(map['mimeType']);
+    final base64 = _optionalString(map['base64']);
+    if (url != null) {
+      return ImageContent(source: ImageSource.url(url: url));
+    }
+    if (mimeType != null && base64 != null) {
+      return ImageContent(
+        source: ImageSource.base64(mimeType: mimeType, base64Data: base64),
+      );
+    }
+    throw const _CodecDecodeError();
+  }
+
+  static Map<String, dynamic> _requireJsonMap(Object? value) {
+    if (value is Map<String, dynamic>) return value;
+    throw const _CodecDecodeError();
+  }
+
+  static String _requireString(Object? value) {
+    if (value is String) return value;
+    throw const _CodecDecodeError();
+  }
+
+  static String? _optionalString(Object? value) {
+    if (value == null) return null;
+    if (value is String) return value;
+    throw const _CodecDecodeError();
+  }
+
+  static bool? _optionalBool(Object? value) {
+    if (value == null) return null;
+    if (value is bool) return value;
+    throw const _CodecDecodeError();
+  }
+
+  static int? _optionalInt(Object? value) {
+    if (value == null) return null;
+    if (value is num && value.isFinite) return value.toInt();
+    throw const _CodecDecodeError();
+  }
+
+  static double? _optionalDouble(Object? value) {
+    if (value == null) return null;
+    if (value is num && value.isFinite) return value.toDouble();
+    throw const _CodecDecodeError();
+  }
+
+  static List<Object?>? _optionalList(Object? value) {
+    if (value == null) return null;
+    if (value is List) return value;
+    throw const _CodecDecodeError();
+  }
+
+  static List<String>? _optionalStringList(Object? value) {
+    if (value == null) return null;
+    if (value is! List) throw const _CodecDecodeError();
+    final result = <String>[];
+    for (final item in value) {
+      if (item is! String) throw const _CodecDecodeError();
+      result.add(item);
+    }
+    return List<String>.unmodifiable(result);
+  }
+
+  static Map<String, dynamic>? _optionalStringKeyMap(Object? value) {
+    if (value == null) return null;
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map && value.keys.every((key) => key is String)) {
+      return Map<String, dynamic>.from(value);
+    }
+    throw const _CodecDecodeError();
   }
 
   static Object? _jsonCompatibleValue(Object? value) {
@@ -352,4 +421,8 @@ abstract final class SessionJsonlCodec {
       return null;
     }
   }
+}
+
+class _CodecDecodeError implements Exception {
+  const _CodecDecodeError();
 }

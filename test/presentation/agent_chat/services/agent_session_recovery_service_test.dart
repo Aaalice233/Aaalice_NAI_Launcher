@@ -142,6 +142,38 @@ void main() {
               '${[
                 jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'one'}),
               ].join('\n')}\n',
+          'malformed_message_field_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's5', 'createdAt': 1}),
+                jsonEncode({
+                  'op': 'entry',
+                  'lane': 'main',
+                  'entry': {
+                    'type': 'message',
+                    'id': 'm1',
+                    'seq': 1,
+                    'parentId': null,
+                    'timestamp': 1,
+                    'message': {'role': 'user', 'images': 123},
+                  },
+                }),
+              ].join('\n')}\n',
+          'malformed_usage_field_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's6', 'createdAt': 1}),
+                jsonEncode({
+                  'op': 'record',
+                  'record': {
+                    'type': 'usage',
+                    'id': 'u1',
+                    'lane': 'main',
+                    'seq': 1,
+                    'timestamp': 1,
+                    'cause': 'assistant',
+                    'usage': {'input': 'bad'},
+                  },
+                }),
+              ].join('\n')}\n',
         };
 
         for (final entry in unrecoverableCases.entries) {

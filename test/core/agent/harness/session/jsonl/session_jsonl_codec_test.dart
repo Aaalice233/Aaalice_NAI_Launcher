@@ -302,4 +302,142 @@ void main() {
       }
     },
   );
+
+  test(
+    'returns null without throwing TypeError on malformed field types across all roles and usage',
+    () {
+      final malformedPayloads = <String, Map<String, dynamic>>{
+        'user_timestamp': {'role': 'user', 'text': 'hi', 'timestamp': 'bad'},
+        'user_text': {'role': 'user', 'text': 42},
+        'user_images_not_list': {'role': 'user', 'images': 123},
+        'user_images_item_not_map': {
+          'role': 'user',
+          'images': ['not-a-map'],
+        },
+        'user_images_url_type': {
+          'role': 'user',
+          'images': [
+            {'url': 123},
+          ],
+        },
+        'user_images_empty': {
+          'role': 'user',
+          'images': [<String, dynamic>{}],
+        },
+        'assistant_content_not_list': {
+          'role': 'assistant',
+          'content': 'not-a-list',
+        },
+        'assistant_content_item_type': {
+          'role': 'assistant',
+          'content': [
+            {'type': 123},
+          ],
+        },
+        'assistant_tool_call_args': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'toolCall', 'id': 'c1', 'name': 't', 'arguments': 123},
+          ],
+        },
+        'assistant_legacy_thinking': {
+          'role': 'assistant',
+          'thinking': 'not-a-list',
+        },
+        'assistant_legacy_tool_calls': {
+          'role': 'assistant',
+          'toolCalls': 99,
+        },
+        'assistant_stop_reason_type': {
+          'role': 'assistant',
+          'stopReason': 404,
+        },
+        'assistant_error_message_type': {
+          'role': 'assistant',
+          'errorMessage': 404,
+        },
+        'assistant_provider_type': {'role': 'assistant', 'provider': true},
+        'assistant_usage_not_map': {'role': 'assistant', 'usage': 'bad'},
+        'assistant_usage_input_type': {
+          'role': 'assistant',
+          'usage': {'input': 'bad'},
+        },
+        'assistant_usage_cost_type': {
+          'role': 'assistant',
+          'usage': {
+            'cost': {'total': 'free'},
+          },
+        },
+        'tool_result_id_type': {'role': 'toolResult', 'toolCallId': 1},
+        'tool_result_blocks_type': {
+          'role': 'toolResult',
+          'contentBlocks': 'not-a-list',
+        },
+        'tool_result_legacy_content_type': {
+          'role': 'toolResult',
+          'content': 123,
+        },
+        'tool_result_added_tools_type': {
+          'role': 'toolResult',
+          'addedToolNames': 'not-a-list',
+        },
+        'tool_result_added_tools_item': {
+          'role': 'toolResult',
+          'addedToolNames': [1],
+        },
+        'tool_result_is_error_type': {
+          'role': 'toolResult',
+          'isError': 'yes',
+        },
+        'tool_result_duration_type': {
+          'role': 'toolResult',
+          'durationMs': '10ms',
+        },
+        'tool_result_usage_type': {
+          'role': 'toolResult',
+          'usage': {'output': 'bad'},
+        },
+        'custom_display_type': {
+          'role': 'custom',
+          'customType': 'note',
+          'display': 'yes',
+        },
+        'custom_text_type': {
+          'role': 'custom',
+          'customType': 'note',
+          'textContent': 123,
+        },
+        'custom_blocks_type': {
+          'role': 'custom',
+          'customType': 'note',
+          'contentBlocks': 'not-a-list',
+        },
+      };
+
+      for (final entry in malformedPayloads.entries) {
+        expect(
+          SessionJsonlCodec.decode(entry.value),
+          isNull,
+          reason: 'Expected null for malformed payload ${entry.key}',
+        );
+      }
+
+      expect(SessionJsonlCodec.decodeUsage('bad'), isNull);
+      expect(SessionJsonlCodec.decodeUsage({'input': 'bad'}), isNull);
+      expect(
+        SessionJsonlCodec.decodeUsage({'input': double.nan}),
+        isNull,
+      );
+      expect(
+        SessionJsonlCodec.decodeUsage({'cost': 'bad'}),
+        isNull,
+      );
+      expect(
+        SessionJsonlCodec.decodeUsage({
+          'cost': {'total': 'bad'},
+        }),
+        isNull,
+      );
+    },
+  );
 }

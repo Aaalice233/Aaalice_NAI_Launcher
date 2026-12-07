@@ -191,6 +191,44 @@ class AgentChatSessionController {
     }
   }
 
+  Future<Session> _openSessionWithDiagnostic(
+    session_types.SessionMetadata metadata,
+    String sessionId,
+  ) async {
+    try {
+      return await _repository.open(metadata);
+    } on session_types.SessionError catch (error) {
+      if (error.code == session_types.SessionErrorCode.invalidEntry) {
+        _publishRecoveryDiagnostic(
+          AgentSessionRecoveryService.inspectSession(_repository, sessionId),
+        );
+      }
+      rethrow;
+    }
+  }
+
+  session_types.SessionMetadata? _tryReadExistingHeader(
+    File file,
+    String expectedSessionId,
+  ) {
+    final firstLines = SessionJsonlLineStorage(file).readCompleteLinesSync(
+      maxLines: 1,
+    );
+    if (firstLines.isEmpty) {
+      return null;
+    }
+    try {
+      final header = JsonlSessionStorage.validateHeaderLine(
+        firstLines.first,
+        path: file.path,
+        lineNumber: 1,
+      );
+      return header.id == expectedSessionId ? header : null;
+    } on session_types.SessionError {
+      return null;
+    }
+  }
+
   Future<void> activateSession(String sessionId) async {
     await agent?.waitForIdle();
     final metadata = (await _repository.list())
@@ -203,27 +241,42 @@ class AgentChatSessionController {
         sessionId,
       );
       if (existingFile.existsSync()) {
-        final diagnostic = AgentSessionRecoveryService.inspectFile(existingFile);
-        _publishRecoveryDiagnostic(diagnostic);
-        throw session_types.SessionError(
-          session_types.SessionErrorCode.invalidEntry,
-          diagnostic.summaryMessage,
-        );
-      }
-      nextSession = await _repository.create(
-        session_types.SessionCreateOptions(id: sessionId),
-      );
-    } else {
-      try {
-        nextSession = await _repository.open(metadata);
-      } on session_types.SessionError catch (error) {
-        if (error.code == session_types.SessionErrorCode.invalidEntry) {
-          _publishRecoveryDiagnostic(
-            AgentSessionRecoveryService.inspectSession(_repository, sessionId),
+        // Older valid sessions may be omitted by JsonlSessionRepo's list cap;
+        // validate line 1 first so healthy unlisted sessions open normally in
+        // a single pass while damaged files surface a read-only diagnostic.
+        final existingHeader = _tryReadExistingHeader(existingFile, sessionId);
+        if (existingHeader != null) {
+          nextSession = await _openSessionWithDiagnostic(
+            existingHeader,
+            sessionId,
+          );
+        } else {
+          final diagnostic = AgentSessionRecoveryService.inspectFile(
+            existingFile,
+          );
+          final header = diagnostic.header;
+          if (diagnostic.status == AgentSessionIntegrityStatus.valid &&
+              header != null &&
+              header.id != sessionId) {
+            throw session_types.SessionError(
+              session_types.SessionErrorCode.invalidEntry,
+              'Session file header id "${header.id}" does not match '
+              '"$sessionId".',
+            );
+          }
+          _publishRecoveryDiagnostic(diagnostic);
+          throw session_types.SessionError(
+            session_types.SessionErrorCode.invalidEntry,
+            diagnostic.summaryMessage,
           );
         }
-        rethrow;
+      } else {
+        nextSession = await _repository.create(
+          session_types.SessionCreateOptions(id: sessionId),
+        );
       }
+    } else {
+      nextSession = await _openSessionWithDiagnostic(metadata, sessionId);
     }
     _pendingRecoveryDiagnostic = null;
     final suspendedOperations = await nextSession.findOpenOperations(

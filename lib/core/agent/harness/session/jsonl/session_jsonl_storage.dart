@@ -682,10 +682,6 @@ class JsonlSessionStorage implements SessionStorage {
           timestamp: timestamp,
         );
       case 'tool_started':
-        final rawEffectiveArgs = json['effectiveArgs'];
-        if (rawEffectiveArgs is! Map) {
-          throw const _JsonlSchemaError('has invalid record.effectiveArgs');
-        }
         return ToolStartedRecord(
           id: id,
           lane: lane,
@@ -697,7 +693,10 @@ class JsonlSessionStorage implements SessionStorage {
           toolIndex: _requireInt(json['toolIndex'], 'record.toolIndex'),
           toolCallId: _requireString(json['toolCallId'], 'record.toolCallId'),
           toolName: _requireString(json['toolName'], 'record.toolName'),
-          effectiveArgs: rawEffectiveArgs.cast<String, dynamic>(),
+          effectiveArgs: _requireStringKeyMap(
+            json['effectiveArgs'],
+            'record.effectiveArgs',
+          ),
           resultEntryId: _requireString(
             json['resultEntryId'],
             'record.resultEntryId',
@@ -747,10 +746,6 @@ class JsonlSessionStorage implements SessionStorage {
         if (usage == null) {
           throw const _JsonlSchemaError('has missing record.usage');
         }
-        final rawAttempt = json['attempt'];
-        if (rawAttempt != null && rawAttempt is! int) {
-          throw const _JsonlSchemaError('has invalid record.attempt');
-        }
         return UsageRecord(
           id: id,
           lane: lane,
@@ -762,7 +757,7 @@ class JsonlSessionStorage implements SessionStorage {
           ),
           runId: _requireNullableString(json['runId'], 'record.runId'),
           entryId: _requireNullableString(json['entryId'], 'record.entryId'),
-          attempt: rawAttempt as int?,
+          attempt: _requireNullableInt(json['attempt'], 'record.attempt'),
           stopReason: _requireNullableString(
             json['stopReason'],
             'record.stopReason',
@@ -802,33 +797,25 @@ class JsonlSessionStorage implements SessionStorage {
     if (value is! Map<String, dynamic>) {
       throw const _JsonlSchemaError('has invalid intent');
     }
-    final rawOriginalPrompt = value['originalPrompt'];
-    if (rawOriginalPrompt != null && rawOriginalPrompt is! List) {
-      throw const _JsonlSchemaError('has invalid intent.originalPrompt');
-    }
+    final rawOriginalPrompt = _requireNullableList(
+      value['originalPrompt'],
+      'intent.originalPrompt',
+    );
     final originalPrompt = <AgentMessage>[
-      for (final item in rawOriginalPrompt as List? ?? const [])
+      for (final item in rawOriginalPrompt ?? const [])
         decodeMessage(item) ??
             (throw const _JsonlSchemaError(
               'has invalid message in intent.originalPrompt',
             )),
     ];
-    final rawInitialMessages = value['initialMessages'];
-    if (rawInitialMessages != null && rawInitialMessages is! List) {
-      throw const _JsonlSchemaError('has invalid intent.initialMessages');
-    }
+    final rawInitialMessages = _requireNullableList(
+      value['initialMessages'],
+      'intent.initialMessages',
+    );
     final initialMessages = <SessionEntry>[
-      for (final item in rawInitialMessages as List? ?? const [])
+      for (final item in rawInitialMessages ?? const [])
         _decodeEntryStrict(item, requirePositiveSeq: false),
     ];
-    final rawResumeData = value['resumeData'];
-    if (rawResumeData != null && rawResumeData is! Map) {
-      throw const _JsonlSchemaError('has invalid intent.resumeData');
-    }
-    final rawSummarize = value['summarize'];
-    if (rawSummarize != null && rawSummarize is! bool) {
-      throw const _JsonlSchemaError('has invalid intent.summarize');
-    }
     return RunIntent(
       kind: _requireEnumByName(RunIntentKind.values, value['kind'], 'intent.kind'),
       originalPrompt: originalPrompt,
@@ -837,7 +824,10 @@ class JsonlSessionStorage implements SessionStorage {
         value['systemPromptOverride'],
         'intent.systemPromptOverride',
       ),
-      resumeData: (rawResumeData as Map?)?.cast<String, dynamic>(),
+      resumeData: _requireNullableStringKeyMap(
+        value['resumeData'],
+        'intent.resumeData',
+      ),
       customInstructions: _requireNullableString(
         value['customInstructions'],
         'intent.customInstructions',
@@ -847,7 +837,7 @@ class JsonlSessionStorage implements SessionStorage {
         'intent.resultEntryId',
       ),
       targetId: _requireNullableString(value['targetId'], 'intent.targetId'),
-      summarize: rawSummarize as bool?,
+      summarize: _requireNullableBool(value['summarize'], 'intent.summarize'),
       label: _requireNullableString(value['label'], 'intent.label'),
       summaryEntryId: _requireNullableString(
         value['summaryEntryId'],
@@ -904,13 +894,48 @@ class JsonlSessionStorage implements SessionStorage {
           ? value
           : throw _JsonlSchemaError('has invalid $field');
 
-  static String? _requireNullableString(Object? value, String field) =>
-      value == null || value is String
-          ? value as String?
-          : throw _JsonlSchemaError('has invalid $field');
+  static String? _requireNullableString(Object? value, String field) {
+    if (value == null) return null;
+    if (value is String) return value;
+    throw _JsonlSchemaError('has invalid $field');
+  }
 
   static int _requireInt(Object? value, String field) =>
       value is int ? value : throw _JsonlSchemaError('has invalid $field');
+
+  static int? _requireNullableInt(Object? value, String field) {
+    if (value == null) return null;
+    if (value is int) return value;
+    throw _JsonlSchemaError('has invalid $field');
+  }
+
+  static bool? _requireNullableBool(Object? value, String field) {
+    if (value == null) return null;
+    if (value is bool) return value;
+    throw _JsonlSchemaError('has invalid $field');
+  }
+
+  static List<Object?>? _requireNullableList(Object? value, String field) {
+    if (value == null) return null;
+    if (value is List) return value;
+    throw _JsonlSchemaError('has invalid $field');
+  }
+
+  static Map<String, dynamic> _requireStringKeyMap(
+    Object? value,
+    String field,
+  ) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map && value.keys.every((key) => key is String)) {
+      return Map<String, dynamic>.from(value);
+    }
+    throw _JsonlSchemaError('has invalid $field');
+  }
+
+  static Map<String, dynamic>? _requireNullableStringKeyMap(
+    Object? value,
+    String field,
+  ) => value == null ? null : _requireStringKeyMap(value, field);
 
   static int _requireNonNegativeInt(Object? value, String field) =>
       value is int && value >= 0
@@ -956,29 +981,11 @@ class JsonlSessionStorage implements SessionStorage {
 
   static Usage? _decodeOptionalUsageStrict(Object? value) {
     if (value == null) return null;
-    if (value is! Map<String, dynamic>) {
+    final usage = SessionJsonlCodec.decodeUsage(value);
+    if (usage == null) {
       throw const _JsonlSchemaError('has invalid usage');
     }
-    final costJson = value['cost'];
-    if (costJson != null && costJson is! Map<String, dynamic>) {
-      throw const _JsonlSchemaError('has invalid usage.cost');
-    }
-    return Usage(
-      input: (value['input'] as num?)?.toInt() ?? 0,
-      output: (value['output'] as num?)?.toInt() ?? 0,
-      cacheRead: (value['cacheRead'] as num?)?.toInt() ?? 0,
-      cacheWrite: (value['cacheWrite'] as num?)?.toInt() ?? 0,
-      totalTokens: (value['totalTokens'] as num?)?.toInt() ?? 0,
-      cost: costJson is Map<String, dynamic>
-          ? Cost(
-              input: (costJson['input'] as num?)?.toDouble() ?? 0,
-              output: (costJson['output'] as num?)?.toDouble() ?? 0,
-              cacheRead: (costJson['cacheRead'] as num?)?.toDouble() ?? 0,
-              cacheWrite: (costJson['cacheWrite'] as num?)?.toDouble() ?? 0,
-              total: (costJson['total'] as num?)?.toDouble() ?? 0,
-            )
-          : const Cost(),
-    );
+    return usage;
   }
 }
 

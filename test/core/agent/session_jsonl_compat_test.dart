@@ -134,6 +134,59 @@ void main() {
             jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'one'}),
             '123',
           ].join('\n'),
+          'malformed_user_images_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({
+                  'op': 'entry',
+                  'lane': 'main',
+                  'entry': {
+                    'type': 'message',
+                    'id': 'm1',
+                    'seq': 1,
+                    'parentId': null,
+                    'timestamp': 1,
+                    'message': {'role': 'user', 'images': 123},
+                  },
+                }),
+              ].join('\n')}\n',
+          'malformed_usage_field_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({
+                  'op': 'record',
+                  'record': {
+                    'type': 'usage',
+                    'id': 'u1',
+                    'lane': 'main',
+                    'seq': 1,
+                    'timestamp': 1,
+                    'cause': 'assistant',
+                    'usage': {'input': 'bad'},
+                  },
+                }),
+              ].join('\n')}\n',
+          'malformed_assistant_usage_cost_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({
+                  'op': 'entry',
+                  'lane': 'main',
+                  'entry': {
+                    'type': 'message',
+                    'id': 'm1',
+                    'seq': 1,
+                    'parentId': null,
+                    'timestamp': 1,
+                    'message': {
+                      'role': 'assistant',
+                      'text': 'hi',
+                      'stopReason': 'stop',
+                      'usage': {'cost': {'total': 'bad'}},
+                    },
+                  },
+                }),
+              ].join('\n')}\n',
         };
 
         for (final entry in cases.entries) {
