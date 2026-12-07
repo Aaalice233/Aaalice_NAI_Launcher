@@ -43,8 +43,7 @@ dependencies:
   shared_preferences: ^2.5.6
 
   # SQLite数据库（画廊索引）
-  sqflite_common_ffi: ^2.3.4
-  sqlite3_flutter_libs: ^0.5.28
+  sqflite_common_ffi: ^2.4.7
 
   # 加密库 (Blake2b + Argon2id)
   cryptography: ^2.7.0
@@ -165,7 +164,7 @@ dev_dependencies:
     sdk: flutter
   path_provider_platform_interface: any
   plugin_platform_interface: any
-  sqlite3: ^2.9.4
+  sqlite3: ^3.9.3
   # 安全存储兼容测试以插件原实现为对照，确认新旧版本读写同一文件
   flutter_secure_storage_windows: ">=4.1.0 <4.2.0"
 dependency_overrides:

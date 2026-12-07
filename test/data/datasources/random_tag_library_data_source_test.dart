@@ -36,7 +36,7 @@ void main() {
       INSERT INTO tags VALUES (3, 'blue_eyeshadow', 0, 5000);
       INSERT INTO tags VALUES (4, 'artist_eyes', 1, 9000);
     ''');
-    database.dispose();
+    database.close();
   });
 
   tearDown(() async {

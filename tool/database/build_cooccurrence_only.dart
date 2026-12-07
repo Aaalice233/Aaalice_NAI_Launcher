@@ -452,7 +452,7 @@ Future<_BuildStatistics> _buildDatabase({
       database.execute('ROLLBACK');
       rethrow;
     } finally {
-      insertMetadata.dispose();
+      insertMetadata.close();
     }
     database.execute('VACUUM');
 
@@ -463,9 +463,9 @@ Future<_BuildStatistics> _buildDatabase({
       tagCount: tagIds.length,
     );
   } finally {
-    insertTag?.dispose();
-    insertPair?.dispose();
-    database.dispose();
+    insertTag?.close();
+    insertPair?.close();
+    database.close();
   }
 }
 
@@ -609,7 +609,7 @@ Future<_VerificationResult> _verifyDatabase(
     });
     return result;
   } finally {
-    database.dispose();
+    database.close();
   }
 }
 
