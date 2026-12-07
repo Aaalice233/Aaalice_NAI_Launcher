@@ -28,14 +28,20 @@ class SecureStorageService {
     : _storage =
           storage ??
           const FlutterSecureStorage(
-            aOptions: AndroidOptions(encryptedSharedPreferences: true),
+            // v10 迁移桥：自动将旧版 EncryptedSharedPreferences 数据迁至 RSA-OAEP + AES-GCM；
+            // 显式关闭 resetOnError 防止瞬时 KeyStore 错误静默清空用户 Token，并开启备份迁移。
+            aOptions: AndroidOptions(
+              resetOnError: false,
+              migrateOnAlgorithmChange: true,
+              migrateWithBackup: true,
+            ),
             lOptions: LinuxOptions(),
             // Windows: 使用默认配置
             wOptions: WindowsOptions(),
-            // macOS: 使用传统 login keychain（useDataProtectionKeyChain: false）。
+            // macOS: 使用传统 login keychain（usesDataProtectionKeychain: false）。
             // data protection keychain 需要 keychain-access-groups entitlement，
             // 而该 entitlement 要求开发者证书签名，ad-hoc 无证书时无法构建。
-            mOptions: MacOsOptions(useDataProtectionKeyChain: false),
+            mOptions: MacOsOptions(usesDataProtectionKeychain: false),
           );
 
   // ==================== Access Token ====================
