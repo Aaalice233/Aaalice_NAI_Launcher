@@ -187,6 +187,63 @@ void main() {
       );
     }
   });
+
+  test(
+    'embedTextChunkOnly and embedMetadata(useStealth: false) reject malformed '
+    'PNGs without IDAT, non-PNG bytes, bad CRC, and invalid keywords instead '
+    'of appending after IEND or swallowing failures',
+    () async {
+      final ihdr = _chunks(source).firstWhere((c) => c.type == 'IHDR').raw;
+      final iend = _chunks(source).firstWhere((c) => c.type == 'IEND').raw;
+      final missingIdatPng = Uint8List.fromList([
+        ...source.sublist(0, 8),
+        ...ihdr,
+        ...iend,
+      ]);
+      final missingIend = Uint8List.sublistView(source, 0, source.length - 12);
+      final trailingBytes = Uint8List.fromList([...source, 0]);
+      final damagedCrc = Uint8List.fromList(source);
+      damagedCrc[damagedCrc.length - 1] ^= 1;
+      final nonPng = Uint8List.fromList([1, 2, 3, 4]);
+
+      for (final invalid in [missingIdatPng, missingIend, trailingBytes, nonPng]) {
+        expect(
+          () => ImageMetadataContainerCodec.embedTextChunkOnly(
+            invalid,
+            'Comment',
+            '{"seed":42}',
+          ),
+          throwsFormatException,
+        );
+        await expectLater(
+          ImageMetadataContainerCodec.embedMetadata(
+            invalid,
+            '{"seed":42}',
+            useStealth: false,
+          ),
+          throwsFormatException,
+        );
+      }
+
+      await expectLater(
+        ImageMetadataContainerCodec.embedMetadata(
+          damagedCrc,
+          '{"seed":42}',
+          useStealth: false,
+        ),
+        throwsFormatException,
+      );
+
+      expect(
+        () => ImageMetadataContainerCodec.embedTextChunkOnly(
+          source,
+          '',
+          '{"seed":42}',
+        ),
+        throwsArgumentError,
+      );
+    },
+  );
 }
 
 List<({String type, Uint8List raw})> _chunks(Uint8List png) {

@@ -233,7 +233,23 @@ class GalleryStreamScanner {
         // are already in that snapshot. File-system changes after this point
         // are deliberately deferred to the next scan.
         final snapshot = suppliedSnapshot ?? await createFileSnapshot(rootDir);
+        if (_shouldCancel) {
+          if (_stateManager.status != ScanStatus.cancelled) {
+            _stateManager.cancelScan();
+          }
+          return;
+        }
         final filesToScan = _prioritizeSnapshot(snapshot, retryPriorityPaths);
+        await _detectAmbiguousMoveDestinations(
+          filesToScan,
+          checkConsistency: checkConsistency,
+        );
+        if (_shouldCancel) {
+          if (_stateManager.status != ScanStatus.cancelled) {
+            _stateManager.cancelScan();
+          }
+          return;
+        }
         final totalFiles = filesToScan.length;
         AppLogger.i(
           '[StreamScan] Total files in snapshot: $totalFiles',
@@ -265,7 +281,7 @@ class GalleryStreamScanner {
         var skippedCount = 0; // 【调试】统计跳过的文件数
 
         for (final file in filesToScan) {
-          if (_shouldCancel) break;
+          if (_isActiveScanCancelled) break;
 
           // 立即处理这个文件
           final result = await _processSingleFile(
@@ -313,6 +329,8 @@ class GalleryStreamScanner {
           // 回调
           onFileProcessed?.call(result, stats);
 
+          if (_isActiveScanCancelled) break;
+
           // 更新 ScanStateManager（使用固定的总数）
           _stateManager.updateProgress(
             processed: processedCount,
@@ -326,12 +344,26 @@ class GalleryStreamScanner {
           await Future<void>.delayed(Duration.zero);
         }
 
+        if (_isActiveScanCancelled) {
+          if (_stateManager.status != ScanStatus.cancelled) {
+            _stateManager.cancelScan();
+          }
+          AppLogger.i(
+            '[StreamScan] Scan cancelled: $processedCount/$totalFiles processed',
+            'GalleryStreamScanner',
+          );
+          return;
+        }
+
         // 扫描完成
         _stateManager.completeScan();
+        final skippedPct = stats.totalDiscovered > 0
+            ? (stats.skipped / stats.totalDiscovered * 100).toStringAsFixed(1)
+            : '0.0';
         AppLogger.i(
           '[StreamScan] Scan completed: ${stats.totalDiscovered} discovered, '
               '${stats.processed} processed, ${stats.withMetadata} with metadata, '
-              '${stats.skipped} skipped (${(stats.skipped / stats.totalDiscovered * 100).toStringAsFixed(1)}%)',
+              '${stats.skipped} skipped ($skippedPct%)',
           'GalleryStreamScanner',
         );
       } catch (e, stack) {
@@ -344,6 +376,8 @@ class GalleryStreamScanner {
         _stateManager.errorScan(e.toString());
       } finally {
         _isRunning = false;
+        _orphanedRecords.clear();
+        _ambiguousMoveSignatures.clear();
         // 取消或中途失败前已写入的记录同样改变统计
         if (_indexWrittenThisRound) {
           GalleryCacheManager().invalidateStatistics();
@@ -371,25 +405,44 @@ class GalleryStreamScanner {
     });
   }
 
+  bool get _isActiveScanCancelled =>
+      _shouldCancel || _stateManager.shouldCancel;
+
   /// 取消扫描
   void cancel() {
     _shouldCancel = true;
+    if (_stateManager.isScanning) {
+      _stateManager.cancelScan();
+    }
     AppLogger.i('[StreamScan] Scan cancelled by user', 'GalleryStreamScanner');
   }
 
-  /// 文件签名到路径的映射（用于检测移动/重命名）
-  /// 签名格式: "size:mtime"
-  final Map<String, String> _signatureToPath = {};
+  /// 文件签名到唯一路径的映射（用于检测移动/重命名）；
+  /// 签名格式: "size:mtime"，值为 null 表示该签名在已有记录中不唯一（存在歧义）。
+  final Map<String, String?> _uniqueSignatureToPath = {};
 
   /// 路径到文件ID的映射（用于移动检测）
   final Map<String, int> _pathToId = {};
+
+  /// 本轮一致性检查中确认缺失于磁盘的旧记录（用于真重命名后恢复缓存）
+  final Map<String, ExistingFileCacheEntry> _orphanedRecords = {};
+
+  /// 本轮扫描中多个未追踪新文件共享同一签名时记录为歧义，避免误认重命名
+  final Set<String> _ambiguousMoveSignatures = {};
+
+  String _normalizePathKey(String path) {
+    final normalized = p.normalize(p.absolute(path));
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  }
 
   /// 预加载现有记录
   Future<int> _preloadExistingRecords() async {
     final existingRecords = await _dataSource.getAllImages();
     _existingMap.clear();
-    _signatureToPath.clear();
+    _uniqueSignatureToPath.clear();
     _pathToId.clear();
+    _orphanedRecords.clear();
+    _ambiguousMoveSignatures.clear();
     var metadataCount = 0;
 
     for (final img in existingRecords) {
@@ -403,10 +456,14 @@ class GalleryStreamScanner {
         );
         _pathToId[img.filePath] = img.id!;
 
-        // 建立签名映射（用于检测移动/重命名）
+        // 建立唯一签名映射（用于检测移动/重命名）；重复签名标记为歧义 (null)
         final signature =
             '${img.fileSize}:${img.modifiedAt.millisecondsSinceEpoch}';
-        _signatureToPath[signature] = img.filePath;
+        if (_uniqueSignatureToPath.containsKey(signature)) {
+          _uniqueSignatureToPath[signature] = null;
+        } else {
+          _uniqueSignatureToPath[signature] = img.filePath;
+        }
 
         // 统计已有元数据的记录
         if (img.metadataStatus == MetadataStatus.success) {
@@ -448,9 +505,12 @@ class GalleryStreamScanner {
     if (orphanedPaths.isNotEmpty) {
       await _dataSource.batchMarkAsDeleted(orphanedPaths);
       _indexWrittenThisRound = true;
-      // 从本地缓存中移除
+      // 从本地缓存中移除并保留副本，供本轮真重命名恢复缓存状态
       for (final path in orphanedPaths) {
-        _existingMap.remove(path);
+        final removed = _existingMap.remove(path);
+        if (removed != null) {
+          _orphanedRecords[path] = removed;
+        }
       }
       AppLogger.i(
         '[StreamScan] Marked ${orphanedPaths.length} orphaned records as deleted',
@@ -459,6 +519,54 @@ class GalleryStreamScanner {
     }
 
     return orphanedPaths.length;
+  }
+
+  /// 检查是否有多个新文件共享同一个候选移动源的签名，避免歧义窃取旧身份。
+  Future<void> _detectAmbiguousMoveDestinations(
+    List<File> filesToScan, {
+    required bool checkConsistency,
+  }) async {
+    _ambiguousMoveSignatures.clear();
+    if (_uniqueSignatureToPath.isEmpty || filesToScan.isEmpty) return;
+
+    final candidateSignatures = <String>{};
+    if (checkConsistency) {
+      if (_orphanedRecords.isEmpty) return;
+      for (final entry in _uniqueSignatureToPath.entries) {
+        final sourcePath = entry.value;
+        if (sourcePath != null && _orphanedRecords.containsKey(sourcePath)) {
+          candidateSignatures.add(entry.key);
+        }
+      }
+    } else {
+      final snapshotKeys = <String>{
+        for (final file in filesToScan) _normalizePathKey(file.path),
+      };
+      for (final entry in _uniqueSignatureToPath.entries) {
+        final sourcePath = entry.value;
+        if (sourcePath != null &&
+            !snapshotKeys.contains(_normalizePathKey(sourcePath))) {
+          candidateSignatures.add(entry.key);
+        }
+      }
+    }
+    if (candidateSignatures.isEmpty) return;
+
+    final seenCandidateSignatures = <String>{};
+    for (final file in filesToScan) {
+      if (_shouldCancel) return;
+      if (_existingMap.containsKey(file.path)) continue;
+      try {
+        final stat = await file.stat();
+        final signature = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
+        if (candidateSignatures.contains(signature) &&
+            !seenCandidateSignatures.add(signature)) {
+          _ambiguousMoveSignatures.add(signature);
+        }
+      } catch (_) {
+        // 单个文件 stat 失败由后续主流程统一处理
+      }
+    }
   }
 
   /// 处理单个文件
@@ -495,10 +603,20 @@ class GalleryStreamScanner {
         );
       }
 
-      // 【新增】检测移动/重命名：检查是否有相同签名（size+mtime）的旧记录
+      // 仅当目标路径尚未入库、存在唯一匹配签名、没有歧义副本且源路径确实已从磁盘消失时才视为移动/重命名
       final signature = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
-      final movedFromPath = _signatureToPath[signature];
-      final bool isMoved = movedFromPath != null && movedFromPath != path;
+      final candidateMovedFromPath = existing == null
+          ? _uniqueSignatureToPath[signature]
+          : null;
+      String? movedFromPath;
+      if (candidateMovedFromPath != null &&
+          _normalizePathKey(candidateMovedFromPath) !=
+              _normalizePathKey(path) &&
+          !_ambiguousMoveSignatures.contains(signature) &&
+          !await File(candidateMovedFromPath).exists()) {
+        movedFromPath = candidateMovedFromPath;
+      }
+      final bool isMoved = movedFromPath != null;
 
       final bool needsUpdate;
       if (existing == null && !isMoved) {
@@ -575,7 +693,9 @@ class GalleryStreamScanner {
           _indexWrittenThisRound = true;
 
           // 更新本地缓存
-          final oldRecord = _existingMap.remove(movedFromPath);
+          final oldRecord =
+              _existingMap.remove(movedFromPath) ??
+              _orphanedRecords.remove(movedFromPath);
           if (oldRecord != null) {
             _existingMap[path] = (
               stat.size,
@@ -589,7 +709,7 @@ class GalleryStreamScanner {
           _pathToId[path] = oldImageId;
 
           // 清除该签名的映射（避免重复匹配）
-          _signatureToPath.remove(signature);
+          _uniqueSignatureToPath.remove(signature);
 
           return FileProcessingResult(
             path: path,
@@ -660,8 +780,13 @@ class GalleryStreamScanner {
         DateTime.now(), // 关键：确保 lastScannedAt 被设置
       );
 
-      // 更新路径映射
+      // 更新路径映射；同签名被新文件复用后标记为歧义，避免后续文件误认移动
       _pathToId[path] = imageId;
+      if (_uniqueSignatureToPath.containsKey(signature)) {
+        _uniqueSignatureToPath[signature] = null;
+      } else {
+        _uniqueSignatureToPath[signature] = path;
+      }
 
       // 阶段4: 完成
       return FileProcessingResult(

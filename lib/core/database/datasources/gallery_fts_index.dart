@@ -85,7 +85,7 @@ class GalleryFtsIndex {
     }, noResult: true);
   }
 
-  /// 按相关度返回匹配 [matchExpression] 的图片 id。
+  /// 按相关度返回匹配 [matchExpression] 的活跃图片 id（在 LIMIT 前过滤软删除行）。
   Future<List<int>> matchImageIds(
     DatabaseExecutor executor,
     String matchExpression, {
@@ -93,9 +93,13 @@ class GalleryFtsIndex {
   }) async {
     final rows = await executor.rawQuery(
       '''
-      SELECT rowid AS image_id FROM ${GalleryTables.ftsIndex}
+      SELECT ${GalleryTables.ftsIndex}.rowid AS image_id
+      FROM ${GalleryTables.ftsIndex}
+      INNER JOIN ${GalleryTables.images} i
+        ON i.id = ${GalleryTables.ftsIndex}.rowid
       WHERE ${GalleryTables.ftsIndex} MATCH ?
-      ORDER BY rank
+        AND i.is_deleted = 0
+      ORDER BY ${GalleryTables.ftsIndex}.rank
       LIMIT ?
       ''',
       [matchExpression, limit],

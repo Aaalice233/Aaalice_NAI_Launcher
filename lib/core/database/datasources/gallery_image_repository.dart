@@ -66,6 +66,48 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
 
   final GalleryDatabaseGateway gateway;
   final GalleryStoreContext context;
+
+  static const _imageSelectColumns = '''
+    i.id,
+    i.file_path,
+    i.file_name,
+    i.file_size,
+    i.width,
+    i.height,
+    i.aspect_ratio,
+    i.modified_at,
+    i.created_at,
+    i.indexed_at,
+    i.last_scanned_at,
+    i.date_ymd,
+    i.resolution_key,
+    i.metadata_status,
+    EXISTS (
+      SELECT 1 FROM ${GalleryTables.favorites} f
+      WHERE f.image_id = i.id
+    ) AS is_favorite,
+    i.is_deleted
+  ''';
+
+  static const _favoriteImageSelectColumns = '''
+    i.id,
+    i.file_path,
+    i.file_name,
+    i.file_size,
+    i.width,
+    i.height,
+    i.aspect_ratio,
+    i.modified_at,
+    i.created_at,
+    i.indexed_at,
+    i.last_scanned_at,
+    i.date_ymd,
+    i.resolution_key,
+    i.metadata_status,
+    1 AS is_favorite,
+    i.is_deleted
+  ''';
+
   @override
   Future<int> upsertImage({
     required String filePath,
@@ -88,16 +130,32 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
         final now = DateTime.now();
 
         final existingResult = await db.rawQuery(
-          'SELECT id FROM ${GalleryTables.images} WHERE file_path = ?',
+          '''
+          SELECT
+            i.id,
+            EXISTS (
+              SELECT 1 FROM ${GalleryTables.favorites} f
+              WHERE f.image_id = i.id
+            ) AS has_favorite
+          FROM ${GalleryTables.images} i
+          WHERE i.file_path = ?
+          ''',
           [filePath],
         );
         final existingId = existingResult.isNotEmpty
             ? (existingResult.first['id'] as num?)?.toInt()
             : null;
+        final existingHasFavorite =
+            existingResult.isNotEmpty &&
+            (existingResult.first['has_favorite'] as num?)?.toInt() == 1;
 
         if (existingId != null) {
           context.removeImage(existingId);
         }
+
+        final resolvedFavorite = existingId != null
+            ? (isFavorite ?? existingHasFavorite)
+            : (isFavorite ?? false);
 
         final map = {
           'file_path': filePath,
@@ -113,24 +171,78 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
           'date_ymd': dateYmd,
           'resolution_key': resolutionKey,
           'metadata_status': (metadataStatus ?? MetadataStatus.none).index,
-          'is_favorite': (isFavorite ?? false) ? 1 : 0,
+          'is_favorite': resolvedFavorite ? 1 : 0,
           'is_deleted': 0,
         };
 
-        final id =
-            existingId ??
-            await db.insert(
+        final int id;
+        if (existingId == null) {
+          if (resolvedFavorite) {
+            final results = await db.applyAtomically((batch) {
+              batch.insert(
+                GalleryTables.images,
+                map,
+                conflictAlgorithm: ConflictAlgorithm.abort,
+              );
+              batch.rawInsert(
+                'INSERT OR REPLACE INTO ${GalleryTables.favorites} '
+                '(image_id, favorited_at) VALUES (last_insert_rowid(), ?)',
+                [now.millisecondsSinceEpoch],
+              );
+            });
+            id = (results.first! as num).toInt();
+            if (context.favoritesLoaded) {
+              context.favoriteCache.add(id);
+            }
+          } else {
+            id = await db.insert(
               GalleryTables.images,
               map,
               conflictAlgorithm: ConflictAlgorithm.abort,
             );
-        if (existingId != null) {
-          await db.update(
-            GalleryTables.images,
-            map,
-            where: 'id = ?',
-            whereArgs: [existingId],
-          );
+          }
+        } else {
+          id = existingId;
+          if (isFavorite != null) {
+            await db.applyAtomically((batch) {
+              batch.update(
+                GalleryTables.images,
+                map,
+                where: 'id = ?',
+                whereArgs: [existingId],
+              );
+              if (isFavorite) {
+                batch.insert(
+                  GalleryTables.favorites,
+                  {
+                    'image_id': existingId,
+                    'favorited_at': now.millisecondsSinceEpoch,
+                  },
+                  conflictAlgorithm: ConflictAlgorithm.replace,
+                );
+              } else {
+                batch.delete(
+                  GalleryTables.favorites,
+                  where: 'image_id = ?',
+                  whereArgs: [existingId],
+                );
+              }
+            }, noResult: true);
+            if (context.favoritesLoaded) {
+              if (isFavorite) {
+                context.favoriteCache.add(existingId);
+              } else {
+                context.favoriteCache.remove(existingId);
+              }
+            }
+          } else {
+            await db.update(
+              GalleryTables.images,
+              map,
+              where: 'id = ?',
+              whereArgs: [existingId],
+            );
+          }
         }
 
         // 【优化】高频操作不记录，避免日志刷屏
@@ -186,17 +298,36 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
           final fileName =
               newFileName ?? newPath.split(Platform.pathSeparator).last;
 
-          await db.update(
-            GalleryTables.images,
-            {
-              'file_path': newPath,
-              'file_name': fileName,
-              'indexed_at': DateTime.now().millisecondsSinceEpoch,
-            },
-            where: 'id = ?',
-            whereArgs: [imageId],
-          );
+          final results = await db.applyAtomically((batch) {
+            batch.rawQuery(
+              'SELECT id FROM ${GalleryTables.images} '
+              'WHERE file_path = ? AND id != ? AND is_deleted = 1',
+              [newPath, imageId],
+            );
+            batch.delete(
+              GalleryTables.images,
+              where: 'file_path = ? AND id != ? AND is_deleted = 1',
+              whereArgs: [newPath, imageId],
+            );
+            batch.update(
+              GalleryTables.images,
+              {
+                'file_path': newPath,
+                'file_name': fileName,
+                'indexed_at': DateTime.now().millisecondsSinceEpoch,
+                'is_deleted': 0,
+              },
+              where: 'id = ?',
+              whereArgs: [imageId],
+            );
+          });
 
+          for (final row in batchQueryRows(results.first)) {
+            final staleId = (row['id'] as num?)?.toInt();
+            if (staleId != null) {
+              context.removeImage(staleId);
+            }
+          }
           context.removeImage(imageId);
         },
         timeout: const Duration(seconds: 10),
@@ -303,8 +434,9 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
         (db) async {
           final result = await db.rawQuery(
             '''
-            SELECT * FROM ${GalleryTables.images}
-            WHERE id = ? AND is_deleted = 0
+            SELECT $_imageSelectColumns
+            FROM ${GalleryTables.images} i
+            WHERE i.id = ? AND i.is_deleted = 0
             ''',
             [id],
           );
@@ -356,8 +488,9 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
                 final placeholders = List.filled(batch.length, '?').join(',');
 
                 final dbResults = await db.rawQuery('''
-                    SELECT * FROM ${GalleryTables.images}
-                    WHERE id IN ($placeholders) AND is_deleted = 0
+                    SELECT $_imageSelectColumns
+                    FROM ${GalleryTables.images} i
+                    WHERE i.id IN ($placeholders) AND i.is_deleted = 0
                     ''', batch);
 
                 for (final row in dbResults) {
@@ -434,9 +567,10 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
 
           final results = await db.rawQuery(
             '''
-              SELECT * FROM ${GalleryTables.images}
-              WHERE is_deleted = 0
-              ORDER BY $safeOrderBy $orderDirection
+              SELECT $_imageSelectColumns
+              FROM ${GalleryTables.images} i
+              WHERE i.is_deleted = 0
+              ORDER BY i.$safeOrderBy $orderDirection
               LIMIT ? OFFSET ?
               ''',
             [limit, offset],
@@ -498,7 +632,8 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
 
           final results = await db.rawQuery(
             '''
-              SELECT i.* FROM ${GalleryTables.images} i
+              SELECT $_favoriteImageSelectColumns
+              FROM ${GalleryTables.images} i
               INNER JOIN ${GalleryTables.favorites} f ON i.id = f.image_id
               WHERE i.is_deleted = 0
               ORDER BY $safeOrderBy $orderDirection
@@ -748,39 +883,84 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
     DateTime indexedAt,
   ) async {
     final existingIds = <String, int>{};
+    final existingFavorites = <String, bool>{};
     for (final pathChunk in _chunk([
       for (final record in records) record.filePath,
     ], 900)) {
       final rows = await db.rawQuery('''
-          SELECT id, file_path FROM ${GalleryTables.images}
-          WHERE file_path IN (${_placeholders(pathChunk.length)})
+          SELECT
+            i.id,
+            i.file_path,
+            EXISTS (
+              SELECT 1 FROM ${GalleryTables.favorites} f
+              WHERE f.image_id = i.id
+            ) AS has_favorite
+          FROM ${GalleryTables.images} i
+          WHERE i.file_path IN (${_placeholders(pathChunk.length)})
           ''', pathChunk);
       for (final row in rows) {
         final path = row['file_path'] as String?;
         final id = (row['id'] as num?)?.toInt();
         if (path != null && id != null) {
           existingIds[path] = id;
+          existingFavorites[path] =
+              (row['has_favorite'] as num?)?.toInt() == 1;
         }
       }
     }
 
+    final insertResultIndexByRecord = <int, int>{};
+    final newlyFavoritedRecordIndices = <int>[];
+    var batchOpIndex = 0;
+
     final writeResults = await db.applyAtomically((batch) {
-      for (final record in records) {
-        final row = _imageRecordRow(record, indexedAt);
+      for (final (recordIndex, record) in records.indexed) {
         final existingId = existingIds[record.filePath];
+        final existingFavorite = existingFavorites[record.filePath] ?? false;
+        final resolvedFavorite = existingId == null
+            ? record.isFavorite
+            : (record.isFavorite || existingFavorite);
+        final row = _imageRecordRow(
+          record,
+          indexedAt,
+          isFavorite: resolvedFavorite,
+        );
         if (existingId == null) {
+          insertResultIndexByRecord[recordIndex] = batchOpIndex++;
           batch.insert(
             GalleryTables.images,
             row,
             conflictAlgorithm: ConflictAlgorithm.abort,
           );
+          if (resolvedFavorite) {
+            batchOpIndex++;
+            batch.rawInsert(
+              'INSERT OR REPLACE INTO ${GalleryTables.favorites} '
+              '(image_id, favorited_at) VALUES (last_insert_rowid(), ?)',
+              [indexedAt.millisecondsSinceEpoch],
+            );
+            newlyFavoritedRecordIndices.add(recordIndex);
+          }
         } else {
+          batchOpIndex++;
           batch.update(
             GalleryTables.images,
             row,
             where: 'id = ?',
             whereArgs: [existingId],
           );
+          if (record.isFavorite && !existingFavorite) {
+            batchOpIndex++;
+            batch.insert(
+              GalleryTables.favorites,
+              {
+                'image_id': existingId,
+                'favorited_at': indexedAt.millisecondsSinceEpoch,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            newlyFavoritedRecordIndices.add(recordIndex);
+          }
         }
       }
     });
@@ -788,16 +968,24 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
     for (final id in existingIds.values) {
       context.removeImage(id);
     }
-    return [
+    final resolvedIds = [
       for (final (index, record) in records.indexed)
-        existingIds[record.filePath] ?? writeResults[index]! as int,
+        existingIds[record.filePath] ??
+            (writeResults[insertResultIndexByRecord[index]!]! as num).toInt(),
     ];
+    if (context.favoritesLoaded) {
+      for (final recordIndex in newlyFavoritedRecordIndices) {
+        context.favoriteCache.add(resolvedIds[recordIndex]);
+      }
+    }
+    return resolvedIds;
   }
 
   Map<String, Object?> _imageRecordRow(
     GalleryImageRecord record,
-    DateTime indexedAt,
-  ) {
+    DateTime indexedAt, {
+    required bool isFavorite,
+  }) {
     return {
       'file_path': record.filePath,
       'file_name': record.fileName,
@@ -812,7 +1000,7 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
       'date_ymd': _formatDateYmd(record.modifiedAt),
       'resolution_key': record.resolutionKey,
       'metadata_status': record.metadataStatus.index,
-      'is_favorite': record.isFavorite ? 1 : 0,
+      'is_favorite': isFavorite ? 1 : 0,
       'is_deleted': record.isDeleted ? 1 : 0,
     };
   }

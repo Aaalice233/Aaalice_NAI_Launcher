@@ -117,7 +117,7 @@ class ImageMetadataContainerCodec {
   }) async {
     if (!useStealth) {
       // 快速路径：仅添加/更新 tEXt chunk（不重新编码PNG）
-      return embedTextChunkOnly(imageBytes, 'Comment', metadataJson);
+      return embedTextChunks(imageBytes, {'Comment': metadataJson});
     }
 
     // Re-encoding can discard bad ancillary CRCs or trailing bytes, so validate
@@ -235,77 +235,18 @@ class ImageMetadataContainerCodec {
     }
   }
 
-  /// 仅嵌入 tEXt chunk（不重新编码 PNG，性能提升 50-100 倍）
+  /// 仅嵌入 tEXt/iTXt chunk（不重新编码 PNG，性能提升 50-100 倍）
   ///
-  /// 直接操作 PNG chunks，避免调用 img.decodePng/img.encodePng，
-  /// 保留所有原始 chunks，包括非标准 chunks。
-  ///
-  /// 时间对比（1024x1024 图片）：
-  /// - 重新编码: 500-800ms
-  /// - 此方法: 5-15ms
+  /// 校验 PNG 头、块边界、IDAT 与 IEND，避免对畸形输入追加到 IEND 之后或静默吞错。
   static Uint8List embedTextChunkOnly(
     Uint8List originalPng,
     String keyword,
     String text,
-  ) {
-    try {
-      final chunks = _parsePngChunks(originalPng);
-      final output = BytesBuilder();
-
-      // 写入 PNG 签名
-      output.add(originalPng.sublist(0, 8));
-
-      var textChunkAdded = false;
-      var idatIndex = -1;
-
-      // 找到第一个 IDAT 的位置（用于决定插入位置）
-      for (var i = 0; i < chunks.length; i++) {
-        if (chunks[i].type == 'IDAT') {
-          idatIndex = i;
-          break;
-        }
-      }
-
-      for (var i = 0; i < chunks.length; i++) {
-        final chunk = chunks[i];
-
-        // 替换同名 tEXt/iTXt/zTXt，并清除重复项。
-        final existingKeyword = _textChunkKeyword(chunk);
-        if (existingKeyword == keyword) {
-          if (!textChunkAdded) {
-            _writeTextMetadataChunk(output, keyword, text);
-            textChunkAdded = true;
-          }
-          continue;
-        }
-
-        // 在第一个 IDAT 之前插入新 chunk（PNG 规范建议）
-        if (i == idatIndex && !textChunkAdded) {
-          _writeTextMetadataChunk(output, keyword, text);
-          textChunkAdded = true;
-        }
-
-        // 写入原始 chunk
-        _writeChunk(output, chunk.type, chunk.data);
-      }
-
-      // 如果还没添加（没有 IDAT 的情况），追加到末尾
-      if (!textChunkAdded) {
-        _writeTextMetadataChunk(output, keyword, text);
-      }
-
-      return output.toBytes();
-    } catch (e, stack) {
-      PortableLogger.e(
-        '[UnifiedMetadataParser] Failed to embed text chunk',
-        e,
-        stack,
-        _tag,
-      );
-      // 失败时返回原始数据
-      return originalPng;
-    }
-  }
+  ) => _embedTextChunksInternal(
+    originalPng,
+    {keyword: text},
+    verifyCrc: false,
+  );
 
   /// Replaces multiple text fields in one container pass; a null value removes
   /// the field. Unchanged chunks, including their CRCs, are copied verbatim
@@ -313,7 +254,17 @@ class ImageMetadataContainerCodec {
   static Uint8List embedTextChunks(
     Uint8List originalPng,
     Map<String, String?> replacements,
-  ) {
+  ) => _embedTextChunksInternal(
+    originalPng,
+    replacements,
+    verifyCrc: true,
+  );
+
+  static Uint8List _embedTextChunksInternal(
+    Uint8List originalPng,
+    Map<String, String?> replacements, {
+    required bool verifyCrc,
+  }) {
     if (!isPngHeader(originalPng)) {
       throw const FormatException('Metadata target must be PNG');
     }
@@ -330,6 +281,7 @@ class ImageMetadataContainerCodec {
     var inserted = false;
     _scanValidatedPngChunks(
       originalPng,
+      verifyCrc: verifyCrc,
       onChunk: (type, offset, end) {
         if (type == 'IDAT' && !inserted) {
           for (final MapEntry(:key, :value) in replacements.entries) {
@@ -346,7 +298,15 @@ class ImageMetadataContainerCodec {
               )
             : null;
         if (keyword == null || !replacements.containsKey(keyword)) {
-          output.add(Uint8List.sublistView(originalPng, offset, end));
+          if (verifyCrc) {
+            output.add(Uint8List.sublistView(originalPng, offset, end));
+          } else {
+            _writeChunk(
+              output,
+              type,
+              Uint8List.sublistView(originalPng, offset + 8, end - 4),
+            );
+          }
         }
       },
     );
@@ -355,6 +315,7 @@ class ImageMetadataContainerCodec {
 
   static void _scanValidatedPngChunks(
     Uint8List originalPng, {
+    bool verifyCrc = true,
     void Function(String type, int offset, int end)? onChunk,
   }) {
     if (!isPngHeader(originalPng)) {
@@ -380,10 +341,12 @@ class ImageMetadataContainerCodec {
           offset != 8 && type == 'IHDR') {
         throw const FormatException('Invalid PNG header chunk');
       }
-      final expectedCrc = view.getUint32(end - 4);
-      if (_crc32(Uint8List.sublistView(originalPng, offset + 4, end - 4)) !=
-          expectedCrc) {
-        throw FormatException('Invalid PNG CRC: $type');
+      if (verifyCrc) {
+        final expectedCrc = view.getUint32(end - 4);
+        if (_crc32(Uint8List.sublistView(originalPng, offset + 4, end - 4)) !=
+            expectedCrc) {
+          throw FormatException('Invalid PNG CRC: $type');
+        }
       }
       if (type == 'IEND') {
         if (!hasImageData || length != 0 || end != originalPng.length) {
@@ -584,7 +547,7 @@ class ImageMetadataContainerCodec {
     Uint8List bytes,
     String metadataJson,
   ) async {
-    return embedTextChunkOnly(bytes, 'Comment', metadataJson);
+    return embedTextChunks(bytes, {'Comment': metadataJson});
   }
 
   /// CRC32 计算（PNG 标准）
