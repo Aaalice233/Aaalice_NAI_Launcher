@@ -109,4 +109,52 @@ void main() {
       reason: 'token counter runs on every keystroke',
     );
   });
+
+  test('bounds _pieceCountCache and supports lifecycle cache clearing', () async {
+    encoder.clearPieceCountCache();
+    expect(encoder.pieceCountCacheSize, 0);
+
+    String alphabeticWord(int index) {
+      var value = index;
+      final buffer = StringBuffer('word');
+      for (var d = 0; d < 4; d++) {
+        buffer.writeCharCode(0x61 + (value % 26));
+        value ~/= 26;
+      }
+      return buffer.toString();
+    }
+
+    final baseline = <String, int>{};
+    const distinctCount = QwenPromptTokenEncoder.maxPieceCountCacheEntries + 400;
+    for (var i = 0; i < distinctCount; i++) {
+      final token = alphabeticWord(i);
+      baseline[token] = encoder.countTokensSync(token);
+    }
+
+    expect(
+      encoder.pieceCountCacheSize,
+      QwenPromptTokenEncoder.maxPieceCountCacheEntries,
+    );
+
+    // Evicted entries still recount to the exact same token count.
+    final firstToken = alphabeticWord(0);
+    expect(encoder.countTokensSync(firstToken), baseline[firstToken]);
+    expect(
+      encoder.pieceCountCacheSize,
+      QwenPromptTokenEncoder.maxPieceCountCacheEntries,
+    );
+
+    encoder.clearPieceCountCache();
+    expect(encoder.pieceCountCacheSize, 0);
+
+    // Static active cache clear works on loaded asset encoders without eager reload.
+    final bundled = await QwenPromptTokenEncoder.load(
+      assetPath: 'assets/data/tokenizers/qwen35_bpe.txt.gz',
+    );
+    expect(bundled.countTokensSync('silver_hair'), greaterThan(0));
+    expect(bundled.pieceCountCacheSize, greaterThan(0));
+
+    QwenPromptTokenEncoder.clearActivePieceCaches();
+    expect(bundled.pieceCountCacheSize, 0);
+  });
 }

@@ -148,9 +148,10 @@ class _AppBootstrapState extends ConsumerState<AppBootstrap> {
             },
           ),
     );
-    // Keep the root and both child identities stable while hiding Splash.
-    // Removing the overlay would relayout the complete router tree; returning
-    // mountedMainApp directly would additionally remount it.
+    // Keep the root Stack and mountedMainApp slot stable so hiding Splash never
+    // remounts or rebuilds the router hierarchy, while unmounting the entire
+    // duplicate Splash MaterialApp / DesktopWindowFrame subtree once handoff
+    // completes.
     return Stack(
       alignment: Alignment.topLeft,
       fit: StackFit.expand,
@@ -159,16 +160,11 @@ class _AppBootstrapState extends ConsumerState<AppBootstrap> {
         Opacity(
           key: const ValueKey('splash_overlay'),
           opacity: _showSplashOverlay ? 1 : 0,
-          child: TickerMode(
-            enabled: _showSplashOverlay,
-            child: IgnorePointer(
-              ignoring: !_showSplashOverlay,
-              child: ExcludeSemantics(
-                excluding: !_showSplashOverlay,
-                child: _buildSplash(),
-              ),
-            ),
-          ),
+          child: _showSplashOverlay
+              ? _buildSplash()
+              : const IgnorePointer(
+                  child: ExcludeSemantics(child: SizedBox.shrink()),
+                ),
         ),
       ],
     );

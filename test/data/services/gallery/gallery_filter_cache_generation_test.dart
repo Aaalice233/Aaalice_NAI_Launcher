@@ -176,6 +176,111 @@ void main() {
       expect(second.fromCache, isTrue);
       expect(explicitZero.fromCache, isTrue);
     });
+
+    test('does not retain unfiltered allFiles snapshots in _filterCache', () async {
+      final files = [_tracked('a.png'), _tracked('b.png')];
+
+      final first = await filterService.applyFilters(
+        files,
+        const FilterCriteria(),
+      );
+      final second = await filterService.applyFilters(
+        files,
+        const FilterCriteria(),
+      );
+
+      expect(first.fromCache, isFalse);
+      expect(second.fromCache, isFalse);
+      expect(_pathsOf(second.files), _pathsOf(files));
+      expect(filterService.cacheStatistics['size'], 0);
+    });
+
+    test('caps cached entries at maxCacheEntries and evicts LRU entries', () async {
+      final files = [
+        for (var i = 0; i < 6; i++) File('$_root/cat_$i/img.png'),
+      ];
+
+      for (var i = 0; i < 6; i++) {
+        final result = await filterService.applyFilters(
+          files,
+          FilterCriteria(categoryFolderPath: 'cat_$i'),
+        );
+        expect(result.files, [files[i]]);
+      }
+
+      expect(
+        filterService.cacheStatistics['size'],
+        GalleryFilterService.maxCacheEntries,
+      );
+      expect(
+        filterService.cacheStatistics['maxSize'],
+        GalleryFilterService.maxCacheEntries,
+      );
+
+      // cat_0 was evicted; cat_5 remains cached.
+      final evicted = await filterService.applyFilters(
+        files,
+        const FilterCriteria(categoryFolderPath: 'cat_0'),
+      );
+      final retained = await filterService.applyFilters(
+        files,
+        const FilterCriteria(categoryFolderPath: 'cat_5'),
+      );
+      expect(evicted.fromCache, isFalse);
+      expect(retained.fromCache, isTrue);
+    });
+
+    test(
+      'bounds total retained File references and refuses to pin oversized lists',
+      () async {
+        final oversized = [
+          for (
+            var i = 0;
+            i < GalleryFilterService.maxCachedFileReferences + 1;
+            i++
+          )
+            File('$_root/$_category/img_$i.png'),
+        ];
+
+        final result = await filterService.applyFilters(oversized, _criteria);
+        expect(result.files, hasLength(oversized.length));
+        expect(filterService.cacheStatistics['size'], 0);
+        expect(filterService.cacheStatistics['totalWeight'], 0);
+
+        // Two 4,000-file results fit (8,000 <= 10,000); a third evicts the oldest.
+        final mediumA = [
+          for (var i = 0; i < 4000; i++) File('$_root/a/img_$i.png'),
+        ];
+        final mediumB = [
+          for (var i = 0; i < 4000; i++) File('$_root/b/img_$i.png'),
+        ];
+        final mediumC = [
+          for (var i = 0; i < 4000; i++) File('$_root/c/img_$i.png'),
+        ];
+        await filterService.applyFilters(
+          mediumA,
+          const FilterCriteria(categoryFolderPath: 'a'),
+        );
+        await filterService.applyFilters(
+          mediumB,
+          const FilterCriteria(categoryFolderPath: 'b'),
+        );
+        await filterService.applyFilters(
+          mediumC,
+          const FilterCriteria(categoryFolderPath: 'c'),
+        );
+
+        expect(
+          filterService.cacheStatistics['totalWeight'],
+          lessThanOrEqualTo(GalleryFilterService.maxCachedFileReferences),
+        );
+        expect(filterService.cacheStatistics['size'], 2);
+
+        GalleryFilterService.clearActiveCaches();
+        expect(filterService.cacheStatistics['size'], 0);
+        expect(filterService.cacheStatistics['totalWeight'], 0);
+      },
+    );
   });
 
   group('LocalGalleryQuery file list generation', () {
@@ -361,6 +466,8 @@ void main() {
       expect(first.fromCache, isFalse);
       expect(cached.fromCache, isTrue);
       expect(afterRevision.fromCache, isFalse);
+      // Stale revision entry was immediately evicted; only the new revision remains.
+      expect(filterService.cacheStatistics['size'], 1);
       expect(_pathsOf(afterRevision.files), _pathsOf(files));
     });
 

@@ -293,11 +293,20 @@ class FilterResult {
 class GalleryFilterService {
   final GalleryDataSource _dataSource;
 
-  // 过滤结果缓存
-  static const int _maxCacheSize = 50;
+  /// 有界过滤结果缓存：同时限制条目数与保留的文件引用总量，
+  /// 避免旧过滤结果与失效世代在内存中长期驻留多份完整 `List<File>`。
+  static const int maxCacheEntries = 4;
+  static const int maxCachedFileReferences = 10000;
+
+  static final List<WeakReference<GalleryFilterService>> _activeInstances =
+      <WeakReference<GalleryFilterService>>[];
+
   final LRUCache<String, FilterResult> _filterCache = LRUCache(
-    maxSize: _maxCacheSize,
+    maxSize: maxCacheEntries,
+    maxWeight: maxCachedFileReferences,
+    weigher: (result) => result.files.length,
   );
+  int? _lastDataRevision;
 
   // 取消令牌
   final Map<String, CancelToken> _activeFilters = {};
@@ -308,15 +317,42 @@ class GalleryFilterService {
     this._dataSource, {
     Future<String?> Function()? getRootPath,
   }) : _getRootPath =
-           getRootPath ?? GalleryFolderRepository.instance.getRootPath;
+           getRootPath ?? GalleryFolderRepository.instance.getRootPath {
+    _activeInstances.removeWhere((ref) => ref.target == null);
+    _activeInstances.add(WeakReference(this));
+  }
 
   /// 获取缓存统计
-  Map<String, dynamic> get cacheStatistics => _filterCache.statistics;
+  Map<String, dynamic> get cacheStatistics => {
+    ..._filterCache.statistics,
+    'totalWeight': _filterCache.totalWeight,
+    'maxWeight': maxCachedFileReferences,
+  };
 
   /// 清除缓存
   void clearCache() {
     _filterCache.clear();
+    _lastDataRevision = null;
     AppLogger.i('Filter cache cleared', 'GalleryFilterService');
+  }
+
+  /// 仅清理已创建实例的过滤结果缓存，用于系统内存压力响应。
+  static void clearActiveCaches() {
+    _activeInstances.removeWhere((weakRef) {
+      final instance = weakRef.target;
+      if (instance == null) return true;
+      instance.clearCache();
+      return false;
+    });
+  }
+
+  void _evictStaleRevisionIfNeeded(int currentRevision) {
+    final previous = _lastDataRevision;
+    _lastDataRevision = currentRevision;
+    if (previous != null && previous != currentRevision) {
+      // 保留统计计数（如 hitCount），仅立即释放已过期的 List<File> 引用。
+      _filterCache.removeWhere((_, _) => true);
+    }
   }
 
   String _buildCacheKey(
@@ -349,6 +385,23 @@ class GalleryFilterService {
     _activeFilters[id] = cancelToken;
 
     try {
+      // 无过滤条件：O(1) 直接返回，不把整份 allFiles 快照钉在缓存里。
+      if (!criteria.hasFilters) {
+        final result = FilterResult(
+          files: allFiles,
+          totalCount: allFiles.length,
+          executionTime: stopwatch.elapsed,
+          criteria: criteria,
+        );
+        AppLogger.d(
+          'applyFilters NO FILTERS: returning ${allFiles.length} files',
+          'GalleryFilterService',
+        );
+        return result;
+      }
+
+      _evictStaleRevisionIfNeeded(_dataSource.dataRevision);
+
       // 检查缓存
       final cacheKey = _buildCacheKey(allFiles, criteria, fileListGeneration);
       final cached = _filterCache.get(cacheKey);
@@ -362,22 +415,6 @@ class GalleryFilterService {
         'applyFilters START: allFiles=${allFiles.length}, hasFilters=${criteria.hasFilters}, cacheKey=$cacheKey',
         'GalleryFilterService',
       );
-
-      // 无过滤条件
-      if (!criteria.hasFilters) {
-        final result = FilterResult(
-          files: allFiles,
-          totalCount: allFiles.length,
-          executionTime: stopwatch.elapsed,
-          criteria: criteria,
-        );
-        _filterCache.put(cacheKey, result);
-        AppLogger.d(
-          'applyFilters NO FILTERS: returning ${allFiles.length} files',
-          'GalleryFilterService',
-        );
-        return result;
-      }
 
       // 检查是否取消
       if (cancelToken.isCancelled) {

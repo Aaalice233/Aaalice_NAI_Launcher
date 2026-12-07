@@ -480,4 +480,72 @@ void main() {
       expect(controller.text, '1.05::year_2025::, cat');
     });
   });
+
+  group('undo history retention bound', () {
+    test(
+      'enforces defaultMaxUndoHistory across apply edits and preserves full undo/redo depth',
+      () {
+        create('seed');
+        const totalEdits = TagEditorSession.defaultMaxUndoHistory + 25;
+        for (var i = 1; i <= totalEdits; i++) {
+          session.apply([PromptTextPatch(0, source.text.length, 'tag_$i')]);
+        }
+
+        expect(
+          session.undoHistoryLength,
+          TagEditorSession.defaultMaxUndoHistory,
+        );
+        expect(session.redoHistoryLength, 0);
+
+        for (var i = totalEdits - 1; i >= 25; i--) {
+          expect(session.canUndo, isTrue);
+          session.undo();
+          expect(source.text, 'tag_$i');
+        }
+        expect(session.canUndo, isFalse);
+        expect(
+          session.redoHistoryLength,
+          TagEditorSession.defaultMaxUndoHistory,
+        );
+
+        for (var i = 26; i <= totalEdits; i++) {
+          expect(session.canRedo, isTrue);
+          session.redo();
+          expect(source.text, 'tag_$i');
+        }
+        expect(session.canRedo, isFalse);
+        expect(
+          session.undoHistoryLength,
+          TagEditorSession.defaultMaxUndoHistory,
+        );
+      },
+    );
+
+    test(
+      'custom maxUndoHistory drops oldest snapshots FIFO and dispose releases retained stacks',
+      () {
+        final controller = TextEditingController(text: 'v0');
+        final bounded = TagEditorSession(controller, maxUndoHistory: 3);
+        addTearDown(controller.dispose);
+
+        for (var i = 1; i <= 5; i++) {
+          bounded.apply([PromptTextPatch(0, controller.text.length, 'v$i')]);
+        }
+        expect(bounded.undoHistoryLength, 3);
+
+        bounded.undo();
+        expect(controller.text, 'v4');
+        bounded.undo();
+        expect(controller.text, 'v3');
+        bounded.undo();
+        expect(controller.text, 'v2');
+        expect(bounded.canUndo, isFalse);
+        expect(bounded.redoHistoryLength, 3);
+
+        bounded.dispose();
+        expect(bounded.undoHistoryLength, 0);
+        expect(bounded.redoHistoryLength, 0);
+      },
+    );
+  });
 }

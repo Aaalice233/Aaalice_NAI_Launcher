@@ -77,19 +77,27 @@ class PoolCacheEntry {
 ///
 /// 使用 Hive 存储 Pool 的所有帖子数据
 class PoolCacheService {
-  static const String _boxName = 'pool_full_cache';
+  PoolCacheService() {
+    _activeInstances.removeWhere((ref) => ref.target == null);
+    _activeInstances.add(WeakReference(this));
+  }
 
-  Box? _box;
+  static const String _boxName = 'pool_full_cache';
+  static final List<WeakReference<PoolCacheService>> _activeInstances =
+      <WeakReference<PoolCacheService>>[];
+
+  LazyBox<dynamic>? _box;
   Future<void>? _initFuture;
   bool _isInitialized = false;
 
-  /// 内存缓存（避免频繁反序列化）
-  final Map<int, PoolCacheEntry> _memoryCache = {};
+  /// 单槽瞬态引用：仅衔接刚刚通过 [getPool]/[savePoolPosts] 读写的条目与随后的
+  /// 同步 [getRandomPost]/[getRandomPosts] 调用，绝不作为内存读缓存或多条目映射。
+  PoolCacheEntry? _lastAccessedPool;
 
-  /// 初始化服务
+  /// 初始化服务（使用 LazyBox 按需读盘，避免启动时全量常驻内存）
   Future<void> init() async {
-    if (_isInitialized) return;
-    _box = await Hive.openBox(_boxName);
+    if (_isInitialized && _box != null && _box!.isOpen) return;
+    _box = await Hive.openLazyBox<dynamic>(_boxName);
     _isInitialized = true;
     AppLogger.d('PoolCacheService initialized', 'PoolCache');
   }
@@ -98,12 +106,29 @@ class PoolCacheService {
   Future<void> _ensureInit() async {
     if (_isInitialized && _box != null && _box!.isOpen) return;
 
-    _initFuture ??= init();
-    await _initFuture;
+    final future = _initFuture ??= init().whenComplete(() {
+      _initFuture = null;
+    });
+    await future;
   }
 
   /// 检查服务是否已初始化
-  bool get isInitialized => _isInitialized;
+  bool get isInitialized => _isInitialized && _box != null && _box!.isOpen;
+
+  /// 释放单槽瞬态引用
+  void releaseTransientEntry() {
+    _lastAccessedPool = null;
+  }
+
+  /// 在系统内存压力下释放已创建实例的瞬态引用，不触发未创建实例的初始化。
+  static void clearActiveTransientEntries() {
+    _activeInstances.removeWhere((weakRef) {
+      final instance = weakRef.target;
+      if (instance == null) return true;
+      instance.releaseTransientEntry();
+      return false;
+    });
+  }
 
   /// 生成缓存 key
   String _cacheKey(int poolId) => 'pool_$poolId';
@@ -128,8 +153,7 @@ class PoolCacheService {
       final key = _cacheKey(poolId);
       await _box?.put(key, jsonEncode(entry.toJson()));
 
-      // 同时更新内存缓存
-      _memoryCache[poolId] = entry;
+      _lastAccessedPool = entry;
 
       AppLogger.d(
         'Saved Pool to cache: $poolName (${posts.length} posts)',
@@ -141,22 +165,16 @@ class PoolCacheService {
     }
   }
 
-  /// 从持久化缓存读取 Pool
+  /// 从持久化缓存按需读取 Pool（不保留多条目内存缓存）
   Future<PoolCacheEntry?> getPool(int poolId) async {
-    // 优先检查内存缓存
-    if (_memoryCache.containsKey(poolId)) {
-      return _memoryCache[poolId];
-    }
-
     await _ensureInit();
     try {
       final key = _cacheKey(poolId);
-      final json = _box?.get(key) as String?;
+      final json = await _box?.get(key) as String?;
       if (json != null) {
         final data = jsonDecode(json) as Map<String, dynamic>;
         final entry = PoolCacheEntry.fromJson(data);
-        // 加载到内存缓存
-        _memoryCache[poolId] = entry;
+        _lastAccessedPool = entry;
         return entry;
       }
     } catch (e) {
@@ -165,33 +183,64 @@ class PoolCacheService {
     return null;
   }
 
-  /// 获取随机帖子
+  /// 获取随机帖子（依赖刚刚由 [getPool]/[savePoolPosts] 加载的瞬态条目）
   PoolPost? getRandomPost(int poolId, Random random) {
-    final entry = _memoryCache[poolId];
+    final entry = _transientEntryFor(poolId);
     if (entry == null || entry.posts.isEmpty) return null;
     return entry.posts[random.nextInt(entry.posts.length)];
   }
 
-  /// 获取多个随机帖子（不重复）
-  List<PoolPost> getRandomPosts(int poolId, int count, Random random) {
-    if (count <= 0) return [];
+  /// 异步按需获取随机帖子
+  Future<PoolPost?> getRandomPostAsync(int poolId, Random random) async {
+    final entry = await getPool(poolId);
+    if (entry == null || entry.posts.isEmpty) return null;
+    return entry.posts[random.nextInt(entry.posts.length)];
+  }
 
-    final entry = _memoryCache[poolId];
-    if (entry == null || entry.posts.isEmpty) return [];
+  /// 获取多个随机帖子（不重复，依赖刚刚加载的瞬态条目）
+  List<PoolPost> getRandomPosts(int poolId, int count, Random random) {
+    final entry = _transientEntryFor(poolId);
+    if (entry == null) return [];
+    return _samplePosts(entry.posts, count, random);
+  }
+
+  /// 异步按需获取多个随机帖子（不重复）
+  Future<List<PoolPost>> getRandomPostsAsync(
+    int poolId,
+    int count,
+    Random random,
+  ) async {
+    if (count <= 0) return [];
+    final entry = await getPool(poolId);
+    if (entry == null) return [];
+    return _samplePosts(entry.posts, count, random);
+  }
+
+  PoolCacheEntry? _transientEntryFor(int poolId) {
+    final entry = _lastAccessedPool;
+    if (entry == null || entry.poolId != poolId) return null;
+    return entry;
+  }
+
+  List<PoolPost> _samplePosts(
+    List<PoolPost> source,
+    int count,
+    Random random,
+  ) {
+    if (count <= 0 || source.isEmpty) return [];
 
     // 如果请求数量大于可用数量，返回全部（打乱顺序）
-    if (count >= entry.posts.length) {
-      final shuffled = List<PoolPost>.from(entry.posts);
+    if (count >= source.length) {
+      final shuffled = List<PoolPost>.from(source);
       shuffled.shuffle(random);
       return shuffled;
     }
 
     // 使用 Fisher-Yates 部分洗牌选择不重复的元素
-    final posts = List<PoolPost>.from(entry.posts);
+    final posts = List<PoolPost>.from(source);
     final result = <PoolPost>[];
     for (var i = 0; i < count; i++) {
       final j = random.nextInt(posts.length - i) + i;
-      // 交换
       final temp = posts[i];
       posts[i] = posts[j];
       posts[j] = temp;
@@ -200,7 +249,7 @@ class PoolCacheService {
     return result;
   }
 
-  /// 获取所有已缓存的 Pool
+  /// 获取所有已缓存的 Pool（不写入常驻内存缓存）
   Future<Map<int, PoolCacheEntry>> getAllCachedPools() async {
     await _ensureInit();
     final result = <int, PoolCacheEntry>{};
@@ -209,12 +258,11 @@ class PoolCacheService {
       final keys =
           _box?.keys.where((k) => k.toString().startsWith('pool_')) ?? [];
       for (final key in keys) {
-        final json = _box?.get(key) as String?;
+        final json = await _box?.get(key) as String?;
         if (json != null) {
           final data = jsonDecode(json) as Map<String, dynamic>;
           final entry = PoolCacheEntry.fromJson(data);
           result[entry.poolId] = entry;
-          _memoryCache[entry.poolId] = entry;
         }
       }
     } catch (e) {
@@ -226,9 +274,6 @@ class PoolCacheService {
 
   /// 检查缓存是否存在（同步方法）
   bool hasCached(int poolId) {
-    if (_memoryCache.containsKey(poolId)) {
-      return true;
-    }
     if (!_isInitialized || _box == null || !_box!.isOpen) {
       return false;
     }
@@ -238,9 +283,6 @@ class PoolCacheService {
 
   /// 检查缓存是否存在（异步方法，确保已初始化）
   Future<bool> hasCachedAsync(int poolId) async {
-    if (_memoryCache.containsKey(poolId)) {
-      return true;
-    }
     await _ensureInit();
     final key = _cacheKey(poolId);
     return _box?.containsKey(key) ?? false;
@@ -259,30 +301,55 @@ class PoolCacheService {
     await _ensureInit();
     final key = _cacheKey(poolId);
     await _box?.delete(key);
-    _memoryCache.remove(poolId);
+    if (_lastAccessedPool?.poolId == poolId) {
+      _lastAccessedPool = null;
+    }
   }
 
   /// 清除所有缓存
   Future<void> clearCache() async {
     await _ensureInit();
     await _box?.clear();
-    _memoryCache.clear();
+    _lastAccessedPool = null;
     AppLogger.d('Pool cache cleared', 'PoolCache');
   }
 
-  /// 获取缓存统计信息
+  /// 关闭惰性 Box（测试或释放资源时使用）
+  Future<void> close() async {
+    if (_box != null && _box!.isOpen) {
+      await _box!.close();
+    }
+    _box = null;
+    _isInitialized = false;
+    _initFuture = null;
+    _lastAccessedPool = null;
+  }
+
+  /// 获取缓存统计信息（逐条惰性读取，不常驻整表到内存）
   Future<Map<String, dynamic>> getCacheStats() async {
     await _ensureInit();
-    final pools = await getAllCachedPools();
+    var poolCount = 0;
     var totalPosts = 0;
-    for (final entry in pools.values) {
-      totalPosts += entry.cachedPostCount;
+
+    try {
+      final keys =
+          _box?.keys.where((k) => k.toString().startsWith('pool_')) ?? [];
+      for (final key in keys) {
+        final json = await _box?.get(key) as String?;
+        if (json == null) continue;
+        final data = jsonDecode(json) as Map<String, dynamic>;
+        final entry = PoolCacheEntry.fromJson(data);
+        poolCount++;
+        totalPosts += entry.cachedPostCount;
+      }
+    } catch (e) {
+      AppLogger.e('Failed to compute pool cache stats', e, null, 'PoolCache');
     }
 
     return {
-      'poolCount': pools.length,
+      'poolCount': poolCount,
       'totalPosts': totalPosts,
-      'memoryCacheSize': _memoryCache.length,
+      'memoryCacheSize': _lastAccessedPool == null ? 0 : 1,
     };
   }
 }

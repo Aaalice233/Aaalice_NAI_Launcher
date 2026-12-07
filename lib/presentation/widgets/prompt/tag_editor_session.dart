@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 
@@ -32,12 +34,22 @@ class PromptTextPatch {
 /// UI identity, selection and undo belong to the editor, while the controller
 /// remains the only owner of prompt content. Both views use these transactions.
 class TagEditorSession extends ChangeNotifier {
-  TagEditorSession(this.controller) {
+  /// Default retention bound for undo/redo snapshots per editor session.
+  ///
+  /// Keeps generous interactive undo depth while preventing unbounded retention
+  /// of full prompt copies during long editing sessions.
+  static const int defaultMaxUndoHistory = 100;
+
+  TagEditorSession(
+    this.controller, {
+    this.maxUndoHistory = defaultMaxUndoHistory,
+  }) : assert(maxUndoHistory >= 0) {
     _previous = controller.value;
     _reparse(const {});
     controller.addListener(_changed);
   }
   final TextEditingController controller;
+  final int maxUndoHistory;
   late TextEditingValue _previous;
   List<PromptEditorTag> tags = [];
   List<PromptEditorTag> _leaves = [];
@@ -47,8 +59,8 @@ class TagEditorSession extends ChangeNotifier {
   // The structural path distinguishes nested groups with identical leaves,
   // including weight edits that replace a wrapper.
   List<int>? _selectedGroupPath;
-  final List<TextEditingValue> _past = [];
-  final List<TextEditingValue> _future = [];
+  final ListQueue<TextEditingValue> _past = ListQueue<TextEditingValue>();
+  final ListQueue<TextEditingValue> _future = ListQueue<TextEditingValue>();
   int _nextId = 0;
   bool _applying = false;
   bool _restoring = false;
@@ -64,6 +76,8 @@ class TagEditorSession extends ChangeNotifier {
 
   bool get canUndo => _past.isNotEmpty;
   bool get canRedo => _future.isNotEmpty;
+  int get undoHistoryLength => _past.length;
+  int get redoHistoryLength => _future.length;
   Iterable<PromptEditorTag> get leaves => _leaves;
   Iterable<PromptEditorTag> get nodes => _nodeIndex.values;
   PromptEditorTag? nodeById(int id) => _nodeIndex[id];
@@ -217,7 +231,7 @@ class TagEditorSession extends ChangeNotifier {
         final now = DateTime.now();
         if (_lastTyping == null ||
             now.difference(_lastTyping!) > const Duration(milliseconds: 400)) {
-          _past.add(_previous);
+          _pushPast(_previous);
         }
         _lastTyping = now;
         _future.clear();
@@ -353,7 +367,7 @@ class TagEditorSession extends ChangeNotifier {
     if (!typing ||
         _lastTyping == null ||
         now.difference(_lastTyping!) > const Duration(milliseconds: 400)) {
-      _past.add(controller.value);
+      _pushPast(controller.value);
     }
     _lastTyping = typing ? now : null;
     _future.clear();
@@ -629,14 +643,30 @@ class TagEditorSession extends ChangeNotifier {
 
   void undo() {
     if (!canUndo) return;
-    _future.add(controller.value);
+    _pushFuture(controller.value);
     _restore(_past.removeLast());
   }
 
   void redo() {
     if (!canRedo) return;
-    _past.add(controller.value);
+    _pushPast(controller.value);
     _restore(_future.removeLast());
+  }
+
+  void _pushPast(TextEditingValue value) {
+    if (maxUndoHistory <= 0) return;
+    while (_past.length >= maxUndoHistory) {
+      _past.removeFirst();
+    }
+    _past.addLast(value);
+  }
+
+  void _pushFuture(TextEditingValue value) {
+    if (maxUndoHistory <= 0) return;
+    while (_future.length >= maxUndoHistory) {
+      _future.removeFirst();
+    }
+    _future.addLast(value);
   }
 
   void _restore(TextEditingValue value) {
@@ -656,6 +686,16 @@ class TagEditorSession extends ChangeNotifier {
   @override
   void dispose() {
     controller.removeListener(_changed);
+    _past.clear();
+    _future.clear();
+    selected.clear();
+    tags = const [];
+    _leaves = const [];
+    _leafIndex = const {};
+    _nodeIndex = const {};
+    _selectedGroupPath = null;
+    _draftSpan = null;
+    _editingRange = null;
     super.dispose();
   }
 }
