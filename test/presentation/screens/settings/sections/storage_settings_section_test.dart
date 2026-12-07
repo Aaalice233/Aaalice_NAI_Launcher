@@ -20,7 +20,6 @@ import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/services/local_onnx_model_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/local_tagger_models_provider.dart';
-import 'package:nai_launcher/core/database/providers/data_source_cache_provider.dart';
 import 'package:nai_launcher/presentation/screens/settings/sections/storage_settings_section.dart';
 import 'package:nai_launcher/presentation/screens/settings/widgets/cache_statistics_tile.dart';
 import 'package:nai_launcher/presentation/screens/settings/widgets/data_source_cache_settings.dart';
@@ -732,9 +731,6 @@ Widget _buildSubject(
           lastUpdated: DateTime(2026),
         ),
       ),
-      danbooruTagsCacheNotifierProvider.overrideWith(
-        _TestDanbooruTagsCacheNotifier.new,
-      ),
       if (cooccurrenceService != null)
         cooccurrenceDataPackServiceProvider.overrideWith(
           () => cooccurrenceService,
@@ -933,13 +929,6 @@ class _CountingOnnxModelService extends LocalOnnxModelService {
   Future<int> managedFileCount() async {
     managedCounts++;
     return 0;
-  }
-}
-
-class _TestDanbooruTagsCacheNotifier extends DanbooruTagsCacheNotifier {
-  @override
-  Future<DanbooruTagsCacheState> build() async {
-    return const DanbooruTagsCacheState();
   }
 }
 

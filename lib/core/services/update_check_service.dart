@@ -2,8 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../../data/datasources/remote/github_api_service.dart';
-import '../../../data/models/version/version_info.dart';
+import '../../data/datasources/remote/github_api_service.dart';
+import '../../data/models/version/version_info.dart';
 import '../storage/local_storage_service.dart';
 import 'app_installation_service.dart';
 
