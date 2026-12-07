@@ -39,7 +39,7 @@ void main() {
     });
 
     test('rejects bytes that are not an image', () async {
-      final bytes = Uint8List.fromList(utf8.encode('not an image ' * 20));
+      final bytes = Uint8List.fromList(utf8.encode('not an image'));
       expect(img.decodeImage(bytes), isNull);
 
       await expectLater(
