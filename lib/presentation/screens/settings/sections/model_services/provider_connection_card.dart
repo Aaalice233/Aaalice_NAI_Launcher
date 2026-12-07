@@ -148,7 +148,7 @@ class _ProviderConnectionCardState
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final providerId = _providerId;
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['json'],
       withData: true,

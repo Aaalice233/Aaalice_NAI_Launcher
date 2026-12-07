@@ -203,7 +203,7 @@ class _MemoryGenerationParamsNotifier extends GenerationParamsNotifier {
 }
 
 /// 假写入器：把批量导出重定向到测试临时目录。
-class _DirectoryPicker extends FilePicker {
+class _DirectoryPicker extends FilePickerPlatform {
   _DirectoryPicker(this.directory);
 
   final String directory;

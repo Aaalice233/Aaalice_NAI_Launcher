@@ -185,7 +185,7 @@ class DerivativeEditorLauncher {
   }
 
   static Future<DerivativeEditorSource?> pickSource() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'bmp'],
       allowMultiple: false,

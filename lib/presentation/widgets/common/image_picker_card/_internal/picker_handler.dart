@@ -88,7 +88,7 @@ class PickerHandler {
     void Function(String)? onError,
   }) async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: extensions,
         allowMultiple: allowMultiple,

@@ -1,4 +1,6 @@
 import 'package:file_picker/file_picker.dart';
+// ignore: implementation_imports
+import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 
 import 'platform_capabilities.dart';
 import 'windows_directory_picker.dart';
@@ -17,11 +19,11 @@ Future<String?> pickDirectoryPath({String? dialogTitle}) async {
   _isPickingDirectory = true;
   try {
     if (PlatformCapabilities.operatingSystem.isWindows &&
-        FilePicker.platform is FilePickerWindows) {
+        FilePickerPlatform.instance is FilePickerWindows) {
       return await pickWindowsDirectoryPath(dialogTitle: dialogTitle);
     }
 
-    return await FilePicker.platform.getDirectoryPath(
+    return await FilePicker.getDirectoryPath(
       dialogTitle: dialogTitle,
       lockParentWindow: true,
     );

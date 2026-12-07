@@ -55,7 +55,7 @@ class VibeImportHandler {
       // 使用 withData: false 提高文件选择器打开速度
       // 通过路径异步读取文件内容，避免阻塞 UI
       // lockParentWindow: true 在 Windows 上可提高对话框打开性能
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: [
           'png',

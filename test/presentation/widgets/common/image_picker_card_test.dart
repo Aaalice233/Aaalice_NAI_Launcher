@@ -230,7 +230,7 @@ Future<void> _pumpCard(
   );
 }
 
-class _FakeFilePicker extends FilePicker {
+class _FakeFilePicker extends FilePickerPlatform {
   _FakeFilePicker(this.result);
 
   final Future<FilePickerResult?> result;
@@ -242,13 +242,13 @@ class _FakeFilePicker extends FilePicker {
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
+    int compressionQuality = 0,
     bool allowMultiple = false,
     bool withData = false,
     bool withReadStream = false,
     bool lockParentWindow = false,
     bool readSequential = false,
+    bool cancelUploadOnWindowBlur = true,
   }) => result;
 }
 
@@ -262,13 +262,13 @@ class _ThrowingFilePicker extends _FakeFilePicker {
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
+    int compressionQuality = 0,
     bool allowMultiple = false,
     bool withData = false,
     bool withReadStream = false,
     bool lockParentWindow = false,
     bool readSequential = false,
+    bool cancelUploadOnWindowBlur = true,
   }) async {
     throw StateError('denied');
   }

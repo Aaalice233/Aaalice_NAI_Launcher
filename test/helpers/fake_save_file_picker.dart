@@ -1,12 +1,18 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+// ignore: implementation_imports
+import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+// ignore: implementation_imports
+export 'package:file_picker/src/platform/file_picker_platform_interface.dart'
+    show FilePickerPlatform;
 
 typedef SaveFileRequest = ({String? fileName, List<String>? allowedExtensions});
 
 /// Answers save and folder dialogs with fixed paths and records the requests.
-class FakeSaveFilePicker extends FilePicker {
+class FakeSaveFilePicker extends FilePickerPlatform {
   FakeSaveFilePicker({this.savePath, this.directoryPath});
 
   String? savePath;
@@ -38,16 +44,16 @@ class FakeSaveFilePicker extends FilePicker {
   }) async => directoryPath;
 }
 
-/// Installs [picker] as [FilePicker.platform] until the current test ends.
-void useFakeFilePicker(FilePicker picker) {
-  FilePicker? original;
+/// Installs [picker] as [FilePickerPlatform.instance] until the current test ends.
+void useFakeFilePicker(FilePickerPlatform picker) {
+  FilePickerPlatform? original;
   try {
-    original = FilePicker.platform;
+    original = FilePickerPlatform.instance;
   } catch (_) {
     original = null;
   }
-  FilePicker.platform = picker;
+  FilePickerPlatform.instance = picker;
   addTearDown(() {
-    if (original != null) FilePicker.platform = original;
+    if (original != null) FilePickerPlatform.instance = original;
   });
 }

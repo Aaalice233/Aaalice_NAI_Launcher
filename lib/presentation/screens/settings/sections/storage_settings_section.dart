@@ -92,7 +92,7 @@ class _StorageSettingsSectionState
 
   Future<void> _importLocalOnnxTaggerFiles() async {
     try {
-      final selection = await FilePicker.platform.pickFiles(
+      final selection = await FilePicker.pickFiles(
         dialogTitle: context.l10n.settings_importLocalOnnxTaggerFiles,
         // Android maps custom extensions to MIME types before opening its
         // document picker. ONNX and external-data extensions have no standard

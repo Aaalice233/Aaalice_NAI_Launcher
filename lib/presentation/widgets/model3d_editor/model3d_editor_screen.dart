@@ -252,7 +252,7 @@ class _Model3dEditorScreenState extends State<Model3dEditorScreen> {
   }
 
   Future<File?> _pickWithFilePicker() async {
-    final result = await FilePicker.platform.pickFiles(
+    final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['glb', 'gltf'],
     );

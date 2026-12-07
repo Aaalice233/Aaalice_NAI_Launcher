@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/services/file_export_service.dart';
 import 'package:path/path.dart' as p;
@@ -274,7 +273,7 @@ void main() {
   });
 }
 
-class _RecordingDirectoryPicker extends FilePicker {
+class _RecordingDirectoryPicker extends FilePickerPlatform {
   _RecordingDirectoryPicker({this.directoryPath});
 
   final String? directoryPath;

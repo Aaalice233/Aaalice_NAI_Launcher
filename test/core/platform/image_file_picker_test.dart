@@ -15,7 +15,6 @@ void main() {
     expect(picker.calls, hasLength(2));
     for (final call in picker.calls) {
       expect(call.type, FileType.image);
-      expect(call.allowCompression, isFalse);
       expect(call.compressionQuality, 0);
     }
   });
@@ -42,13 +41,12 @@ void main() {
 
 typedef _PickCall = ({
   FileType type,
-  bool allowCompression,
   int compressionQuality,
   bool allowMultiple,
   bool withData,
 });
 
-class _RecordingFilePicker extends FilePicker {
+class _RecordingFilePicker extends FilePickerPlatform {
   _RecordingFilePicker({this.result});
 
   final FilePickerResult? result;
@@ -61,17 +59,16 @@ class _RecordingFilePicker extends FilePicker {
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
+    int compressionQuality = 0,
     bool allowMultiple = false,
     bool withData = false,
     bool withReadStream = false,
     bool lockParentWindow = false,
     bool readSequential = false,
+    bool cancelUploadOnWindowBlur = true,
   }) async {
     calls.add((
       type: type,
-      allowCompression: allowCompression,
       compressionQuality: compressionQuality,
       allowMultiple: allowMultiple,
       withData: withData,

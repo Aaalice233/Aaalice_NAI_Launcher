@@ -49,7 +49,7 @@ class DlssMaintenanceCard extends StatelessWidget {
 
   Future<void> _pick(BuildContext context) async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'],
       );

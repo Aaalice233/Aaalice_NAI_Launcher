@@ -128,7 +128,7 @@ class VibeLibraryScreenController extends ChangeNotifier {
       if (useInjectedPicker && _injectedPicker != null) {
         return await _injectedPicker();
       }
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: allowedExtensions,
         allowMultiple: allowMultiple,

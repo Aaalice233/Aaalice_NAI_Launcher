@@ -80,7 +80,7 @@ class MobileImageMetadataImporter {
   }
 
   static Future<PickedImageData?> _pickImageBytes() async {
-    final result = await FilePicker.platform.pickFiles(
+    final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['png', 'webp'],
       allowMultiple: false,

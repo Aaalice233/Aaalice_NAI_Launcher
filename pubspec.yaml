@@ -105,7 +105,7 @@ dependencies:
   share_plus: ^10.0.0
 
   # 文件选择
-  file_picker: ^8.0.0
+  file_picker: ">=11.0.3 <12.0.0"
 
   # 日志
   logger: ^2.8.0

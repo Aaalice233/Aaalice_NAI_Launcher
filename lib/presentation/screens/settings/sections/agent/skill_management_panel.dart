@@ -270,7 +270,7 @@ class _SkillManagementPanelState extends ConsumerState<SkillManagementPanel> {
   }
 
   Future<void> _import() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['zip'],
       withData: true,
