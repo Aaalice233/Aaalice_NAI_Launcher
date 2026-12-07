@@ -13,8 +13,11 @@ abstract final class SessionJsonlCodec {
         'images': [
           for (final image in message.images)
             {
-              'mimeType': image.source.mimeType,
-              'base64': image.source.base64Data,
+              if (image.source.url case final url?) 'url': url,
+              if (image.source.mimeType case final mimeType?)
+                'mimeType': mimeType,
+              if (image.source.base64Data case final base64?)
+                'base64': base64,
             },
         ],
         'timestamp': message.timestamp,
@@ -133,17 +136,23 @@ abstract final class SessionJsonlCodec {
             if (value['text'] case final String text when text.isNotEmpty)
               UserTextContent(text),
             for (final image in value['images'] as List? ?? const [])
-              if (image is Map<String, dynamic> &&
-                  image['mimeType'] is String &&
-                  image['base64'] is String)
-                UserImageContent(
-                  ImageContent(
-                    source: ImageSource.base64(
-                      mimeType: image['mimeType'] as String,
-                      base64Data: image['base64'] as String,
+              if (image is Map<String, dynamic>)
+                if (image['url'] is String)
+                  UserImageContent(
+                    ImageContent(
+                      source: ImageSource.url(url: image['url'] as String),
+                    ),
+                  )
+                else if (image['mimeType'] is String &&
+                    image['base64'] is String)
+                  UserImageContent(
+                    ImageContent(
+                      source: ImageSource.base64(
+                        mimeType: image['mimeType'] as String,
+                        base64Data: image['base64'] as String,
+                      ),
                     ),
                   ),
-                ),
           ],
           timestamp: timestamp,
         );

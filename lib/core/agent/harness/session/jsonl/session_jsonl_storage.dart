@@ -53,66 +53,105 @@ class JsonlSessionStorage implements SessionStorage {
   }
 
   void _replay() {
-    for (final line in SessionJsonlLineStorage(file).readCompleteLinesSync()) {
-      final trimmed = line.trim();
-      if (trimmed.isEmpty) {
-        continue;
-      }
+    if (!file.existsSync()) {
+      return;
+    }
+    final scan = SessionJsonlLineStorage(file).scanCompleteLinesSync();
+    final lines = scan.lines;
+    if (lines.isEmpty) {
+      throw _invalidReplayLine(
+        'is missing a header',
+        path: file.path,
+        lineNumber: 1,
+      );
+    }
+    validateHeaderLine(lines.first, path: file.path, lineNumber: 1);
+    for (var index = 1; index < lines.length; index++) {
+      final lineNumber = index + 1;
+      final mutation = parseMutationLine(
+        lines[index],
+        path: file.path,
+        lineNumber: lineNumber,
+      );
       try {
-        final json = jsonDecode(trimmed);
-        if (json is! Map<String, dynamic>) {
-          continue;
+        _state.applyMutation(mutation);
+      } on SessionError catch (error) {
+        if (error.code == SessionErrorCode.invalidEntry) {
+          throw _invalidReplayLine(
+            error.message,
+            path: file.path,
+            lineNumber: lineNumber,
+          );
         }
-        _applyJson(json);
-      } catch (_) {
-        // 损坏行跳过。
+        rethrow;
       }
     }
   }
 
-  void _applyJson(Map<String, dynamic> json) {
-    switch (json['op']) {
-      case 'entry':
-        final entry = decodeEntry(json['entry']);
-        if (entry != null) {
-          _state.applyMutation(
-            EntryMutation(entry: entry, lane: json['lane'] as String?),
-          );
-        }
-      case 'record':
-        final record = _decodeRecord(json['record']);
-        if (record != null) {
-          _state.applyMutation(RecordMutation(record: record));
-        }
-      case 'lane':
-        _state.applyMutation(
-          LaneMutation(
-            seq: (json['seq'] as num).toInt(),
-            lane: json['lane'] as String,
-            leafId: json['leafId'] as String?,
-          ),
-        );
-      case 'fact':
-        if (json['fact'] == 'name') {
-          _state.applyMutation(
-            NameFactMutation(
-              seq: (json['seq'] as num).toInt(),
-              name: json['name'] as String?,
-            ),
-          );
-        } else if (json['fact'] == 'label') {
-          _state.applyMutation(
-            LabelFactMutation(
-              seq: (json['seq'] as num).toInt(),
-              targetId: json['targetId'] as String,
-              label: json['label'] as String?,
-            ),
-          );
-        }
-      default:
-        break;
+  /// Strictly decodes line 1 of a Launcher JSONL session file.
+  static SessionMetadata validateHeaderLine(
+    String line, {
+    String? path,
+    int lineNumber = 1,
+  }) => _guardLine(path: path, lineNumber: lineNumber, () {
+    final json = _parseJsonObject(line);
+    if (json['op'] != SessionJsonlProtocol.header) {
+      throw const _JsonlSchemaError('is not a session header');
     }
-  }
+    return SessionMetadata(
+      id: _requireNonEmptyString(json['id'], 'id'),
+      createdAt: _requireTimestamp(json['createdAt']),
+      parentSessionId: _requireNullableString(
+        json['parentSessionId'],
+        'parentSessionId',
+      ),
+    );
+  });
+
+  /// Strictly decodes a single mutation line in the shipped Launcher `op`
+  /// JSONL envelope. Throws [SessionError] (`invalidEntry`) on syntax errors,
+  /// unknown `op`/entry/record/fact types, or malformed fields.
+  static SessionMutation parseMutationLine(
+    String line, {
+    String? path,
+    int? lineNumber,
+  }) => _guardLine(path: path, lineNumber: lineNumber, () {
+    final json = _parseJsonObject(line);
+    switch (json['op']) {
+      case SessionJsonlProtocol.entry:
+        return EntryMutation(
+          entry: _decodeEntryStrict(json['entry'], requirePositiveSeq: true),
+          lane: _requireNullableString(json['lane'], 'lane'),
+        );
+      case SessionJsonlProtocol.record:
+        return RecordMutation(record: _decodeRecordStrict(json['record']));
+      case SessionJsonlProtocol.lane:
+        return LaneMutation(
+          seq: _requireSequence(json['seq']),
+          lane: _requireNonEmptyString(json['lane'], 'lane'),
+          leafId: _requireNullableString(json['leafId'], 'leafId'),
+        );
+      case SessionJsonlProtocol.fact:
+        final seq = _requireSequence(json['seq']);
+        final fact = json['fact'];
+        if (fact == 'name') {
+          return NameFactMutation(
+            seq: seq,
+            name: _requireNullableString(json['name'], 'name'),
+          );
+        }
+        if (fact == 'label') {
+          return LabelFactMutation(
+            seq: seq,
+            targetId: _requireNonEmptyString(json['targetId'], 'targetId'),
+            label: _requireNullableString(json['label'], 'label'),
+          );
+        }
+        throw _JsonlSchemaError('has unknown fact type $fact');
+      default:
+        throw _JsonlSchemaError('has unknown mutation op ${json['op']}');
+    }
+  });
 
   void _append(Map<String, dynamic> json) {
     SessionJsonlLineStorage(file).appendJsonSync(json);
@@ -200,19 +239,32 @@ class JsonlSessionStorage implements SessionStorage {
   };
 
   SessionEntry? decodeEntry(Object? json) {
-    if (json is! Map<String, dynamic>) {
+    try {
+      return _decodeEntryStrict(json, requirePositiveSeq: false);
+    } on _JsonlSchemaError {
       return null;
     }
-    final type = json['type'] as String?;
-    final id = json['id'] as String? ?? '';
-    final seq = (json['seq'] as num?)?.toInt() ?? 0;
-    final parentId = json['parentId'] as String?;
-    final timestamp = (json['timestamp'] as num?)?.toInt() ?? 0;
+  }
+
+  static SessionEntry _decodeEntryStrict(
+    Object? json, {
+    required bool requirePositiveSeq,
+  }) {
+    if (json is! Map<String, dynamic>) {
+      throw const _JsonlSchemaError('entry must be a JSON object');
+    }
+    final type = _requireNonEmptyString(json['type'], 'entry.type');
+    final id = _requireNonEmptyString(json['id'], 'entry.id');
+    final seq = requirePositiveSeq
+        ? _requireSequence(json['seq'])
+        : _requireNonNegativeInt(json['seq'], 'entry.seq');
+    final parentId = _requireNullableString(json['parentId'], 'entry.parentId');
+    final timestamp = _requireTimestamp(json['timestamp']);
     switch (type) {
       case 'message':
         final message = decodeMessage(json['message']);
         if (message == null) {
-          return null;
+          throw const _JsonlSchemaError('has invalid message payload');
         }
         return MessageEntry(
           id: id,
@@ -224,8 +276,8 @@ class JsonlSessionStorage implements SessionStorage {
       case 'model_change':
         return ModelChangeEntry(
           id: id,
-          provider: json['provider'] as String? ?? '',
-          modelId: json['modelId'] as String? ?? '',
+          provider: _requireString(json['provider'], 'entry.provider'),
+          modelId: _requireString(json['modelId'], 'entry.modelId'),
           seq: seq,
           parentId: parentId,
           timestamp: timestamp,
@@ -233,7 +285,10 @@ class JsonlSessionStorage implements SessionStorage {
       case 'thinking_level_change':
         return ThinkingLevelEntry(
           id: id,
-          thinkingLevel: json['thinkingLevel'] as String? ?? 'off',
+          thinkingLevel: _requireString(
+            json['thinkingLevel'],
+            'entry.thinkingLevel',
+          ),
           seq: seq,
           parentId: parentId,
           timestamp: timestamp,
@@ -241,31 +296,54 @@ class JsonlSessionStorage implements SessionStorage {
       case 'active_tools_change':
         return ActiveToolsEntry(
           id: id,
-          activeToolNames: [
-            for (final name in json['activeToolNames'] as List? ?? [])
-              name as String,
-          ],
+          activeToolNames: _requireStringList(
+            json['activeToolNames'],
+            'entry.activeToolNames',
+          ),
           seq: seq,
           parentId: parentId,
           timestamp: timestamp,
         );
       case 'compaction':
         final detailsJson = json['details'];
+        CompactionDetails? details;
+        if (detailsJson != null) {
+          if (detailsJson is! Map<String, dynamic>) {
+            throw const _JsonlSchemaError('has invalid compaction details');
+          }
+          details = CompactionDetails(
+            readFiles: detailsJson['readFiles'] == null
+                ? const []
+                : _requireStringList(
+                    detailsJson['readFiles'],
+                    'entry.details.readFiles',
+                  ),
+            modifiedFiles: detailsJson['modifiedFiles'] == null
+                ? const []
+                : _requireStringList(
+                    detailsJson['modifiedFiles'],
+                    'entry.details.modifiedFiles',
+                  ),
+          );
+        }
+        final rawTail = json['retainedTail'];
+        if (rawTail is! List) {
+          throw const _JsonlSchemaError('has invalid retainedTail');
+        }
+        final retainedTail = <AgentMessage>[
+          for (final item in rawTail)
+            decodeMessage(item) ??
+                (throw const _JsonlSchemaError(
+                  'has invalid retainedTail message',
+                )),
+        ];
         return CompactionEntry(
           id: id,
-          summary: json['summary'] as String? ?? '',
-          retainedTail: [
-            for (final m in json['retainedTail'] as List? ?? [])
-              if (decodeMessage(m) != null) decodeMessage(m)!,
-          ],
-          tokensBefore: (json['tokensBefore'] as num?)?.toInt() ?? 0,
-          details: detailsJson is Map<String, dynamic>
-              ? CompactionDetails(
-                  readFiles: _stringList(detailsJson['readFiles']),
-                  modifiedFiles: _stringList(detailsJson['modifiedFiles']),
-                )
-              : null,
-          usage: _decodeUsage(json['usage']),
+          summary: _requireString(json['summary'], 'entry.summary'),
+          retainedTail: retainedTail,
+          tokensBefore: _requireInt(json['tokensBefore'], 'entry.tokensBefore'),
+          details: details,
+          usage: _decodeOptionalUsageStrict(json['usage']),
           seq: seq,
           parentId: parentId,
           timestamp: timestamp,
@@ -273,10 +351,10 @@ class JsonlSessionStorage implements SessionStorage {
       case 'branch_summary':
         return BranchSummaryEntry(
           id: id,
-          fromId: json['fromId'] as String? ?? '',
-          summary: json['summary'] as String? ?? '',
+          fromId: _requireString(json['fromId'], 'entry.fromId'),
+          summary: _requireString(json['summary'], 'entry.summary'),
           details: json['details'],
-          usage: _decodeUsage(json['usage']),
+          usage: _decodeOptionalUsageStrict(json['usage']),
           seq: seq,
           parentId: parentId,
           timestamp: timestamp,
@@ -284,14 +362,14 @@ class JsonlSessionStorage implements SessionStorage {
       case 'custom':
         return CustomEntry(
           id: id,
-          customType: json['customType'] as String? ?? '',
+          customType: _requireString(json['customType'], 'entry.customType'),
           data: json['data'],
           seq: seq,
           parentId: parentId,
           timestamp: timestamp,
         );
       default:
-        return null;
+        throw _JsonlSchemaError('has unknown entry type $type');
     }
   }
 
@@ -523,22 +601,25 @@ class JsonlSessionStorage implements SessionStorage {
     );
   }
 
-  LaneRecord? _decodeRecord(Object? json) {
+  static LaneRecord _decodeRecordStrict(Object? json) {
     if (json is! Map<String, dynamic>) {
-      return null;
+      throw const _JsonlSchemaError('record must be a JSON object');
     }
-    final type = json['type'] as String?;
-    final id = json['id'] as String? ?? '';
-    final lane = json['lane'] as String? ?? 'main';
-    final seq = (json['seq'] as num?)?.toInt() ?? 0;
-    final timestamp = (json['timestamp'] as num?)?.toInt() ?? 0;
+    final type = _requireNonEmptyString(json['type'], 'record.type');
+    final id = _requireNonEmptyString(json['id'], 'record.id');
+    final lane = _requireNonEmptyString(json['lane'], 'record.lane');
+    final seq = _requireSequence(json['seq']);
+    final timestamp = _requireTimestamp(json['timestamp']);
     switch (type) {
       case 'operation_started':
         return OperationStartedRecord(
           id: id,
           lane: lane,
-          sourceLeafId: json['sourceLeafId'] as String?,
-          intent: _decodeRunIntent(json['intent']),
+          sourceLeafId: _requireNullableString(
+            json['sourceLeafId'],
+            'record.sourceLeafId',
+          ),
+          intent: _decodeRunIntentStrict(json['intent']),
           seq: seq,
           timestamp: timestamp,
         );
@@ -546,62 +627,85 @@ class JsonlSessionStorage implements SessionStorage {
         return AbortRequestedRecord(
           id: id,
           lane: lane,
-          runId: json['runId'] as String? ?? '',
+          runId: _requireNonEmptyString(json['runId'], 'record.runId'),
           seq: seq,
           timestamp: timestamp,
         );
       case 'operation_finished':
         final errorJson = json['error'];
+        ({String code, String message})? error;
+        if (errorJson != null) {
+          if (errorJson is! Map<String, dynamic>) {
+            throw const _JsonlSchemaError('has invalid record.error');
+          }
+          error = (
+            code: _requireString(errorJson['code'], 'record.error.code'),
+            message: _requireString(
+              errorJson['message'],
+              'record.error.message',
+            ),
+          );
+        }
         return OperationFinishedRecord(
           id: id,
           lane: lane,
-          runId: json['runId'] as String? ?? '',
-          outcome: _enumByName(
+          runId: _requireNonEmptyString(json['runId'], 'record.runId'),
+          outcome: _requireEnumByName(
             OperationOutcomeKind.values,
             json['outcome'],
-            OperationOutcomeKind.failed,
+            'record.outcome',
           ),
-          error: errorJson is Map<String, dynamic>
-              ? (
-                  code: errorJson['code'] as String? ?? '',
-                  message: errorJson['message'] as String? ?? '',
-                )
-              : null,
+          error: error,
           seq: seq,
           timestamp: timestamp,
         );
       case 'step_attempt':
+        final rawCompactionReason = json['compactionReason'];
         return StepAttemptRecord(
           id: id,
           lane: lane,
-          runId: json['runId'] as String? ?? '',
-          step: json['step'] as String? ?? '',
-          attempt: (json['attempt'] as num?)?.toInt() ?? 0,
-          resultEntryId: json['resultEntryId'] as String? ?? '',
-          compactionReason: _nullableEnumByName(
-            CompactionReason.values,
-            json['compactionReason'],
+          runId: _requireString(json['runId'], 'record.runId'),
+          step: _requireString(json['step'], 'record.step'),
+          attempt: _requireInt(json['attempt'], 'record.attempt'),
+          resultEntryId: _requireString(
+            json['resultEntryId'],
+            'record.resultEntryId',
           ),
+          compactionReason: rawCompactionReason == null
+              ? null
+              : _requireEnumByName(
+                  CompactionReason.values,
+                  rawCompactionReason,
+                  'record.compactionReason',
+                ),
           seq: seq,
           timestamp: timestamp,
         );
       case 'tool_started':
+        final rawEffectiveArgs = json['effectiveArgs'];
+        if (rawEffectiveArgs is! Map) {
+          throw const _JsonlSchemaError('has invalid record.effectiveArgs');
+        }
         return ToolStartedRecord(
           id: id,
           lane: lane,
-          runId: json['runId'] as String? ?? '',
-          assistantEntryId: json['assistantEntryId'] as String? ?? '',
-          toolIndex: (json['toolIndex'] as num?)?.toInt() ?? 0,
-          toolCallId: json['toolCallId'] as String? ?? '',
-          toolName: json['toolName'] as String? ?? '',
-          effectiveArgs:
-              (json['effectiveArgs'] as Map?)?.cast<String, dynamic>() ??
-              const {},
-          resultEntryId: json['resultEntryId'] as String? ?? '',
-          replay: _enumByName(
+          runId: _requireString(json['runId'], 'record.runId'),
+          assistantEntryId: _requireString(
+            json['assistantEntryId'],
+            'record.assistantEntryId',
+          ),
+          toolIndex: _requireInt(json['toolIndex'], 'record.toolIndex'),
+          toolCallId: _requireString(json['toolCallId'], 'record.toolCallId'),
+          toolName: _requireString(json['toolName'], 'record.toolName'),
+          effectiveArgs: rawEffectiveArgs.cast<String, dynamic>(),
+          resultEntryId: _requireString(
+            json['resultEntryId'],
+            'record.resultEntryId',
+          ),
+          replay: _requireEnumByName(
             ReplayMode.values,
             json['replay'],
-            ReplayMode.never,
+            'record.replay',
           ),
           seq: seq,
           timestamp: timestamp,
@@ -610,13 +714,13 @@ class JsonlSessionStorage implements SessionStorage {
         return QueueEnqueuedRecord(
           id: id,
           lane: lane,
-          queue: _enumByName(
+          queue: _requireEnumByName(
             QueueKind.values,
             json['queue'],
-            QueueKind.nextRun,
+            'record.queue',
           ),
-          target: _decodeRequiredEntry(json['target']),
-          runId: json['runId'] as String?,
+          target: _decodeEntryStrict(json['target'], requirePositiveSeq: false),
+          runId: _requireNullableString(json['runId'], 'record.runId'),
           seq: seq,
           timestamp: timestamp,
         );
@@ -624,8 +728,8 @@ class JsonlSessionStorage implements SessionStorage {
         return QueueCancelledRecord(
           id: id,
           lane: lane,
-          entryId: json['entryId'] as String? ?? '',
-          runId: json['runId'] as String?,
+          entryId: _requireString(json['entryId'], 'record.entryId'),
+          runId: _requireNullableString(json['runId'], 'record.runId'),
           seq: seq,
           timestamp: timestamp,
         );
@@ -633,32 +737,46 @@ class JsonlSessionStorage implements SessionStorage {
         return WriteDeferredRecord(
           id: id,
           lane: lane,
-          runId: json['runId'] as String? ?? '',
-          target: _decodeRequiredEntry(json['target']),
+          runId: _requireString(json['runId'], 'record.runId'),
+          target: _decodeEntryStrict(json['target'], requirePositiveSeq: false),
           seq: seq,
           timestamp: timestamp,
         );
       case 'usage':
+        final usage = _decodeOptionalUsageStrict(json['usage']);
+        if (usage == null) {
+          throw const _JsonlSchemaError('has missing record.usage');
+        }
+        final rawAttempt = json['attempt'];
+        if (rawAttempt != null && rawAttempt is! int) {
+          throw const _JsonlSchemaError('has invalid record.attempt');
+        }
         return UsageRecord(
           id: id,
           lane: lane,
-          usage: _decodeUsage(json['usage']) ?? const Usage(),
-          cause: _enumByName(
+          usage: usage,
+          cause: _requireEnumByName(
             UsageCause.values,
             json['cause'],
-            UsageCause.adjustment,
+            'record.cause',
           ),
-          runId: json['runId'] as String?,
-          entryId: json['entryId'] as String?,
-          attempt: (json['attempt'] as num?)?.toInt(),
-          stopReason: json['stopReason'] as String?,
-          toolCallId: json['toolCallId'] as String?,
+          runId: _requireNullableString(json['runId'], 'record.runId'),
+          entryId: _requireNullableString(json['entryId'], 'record.entryId'),
+          attempt: rawAttempt as int?,
+          stopReason: _requireNullableString(
+            json['stopReason'],
+            'record.stopReason',
+          ),
+          toolCallId: _requireNullableString(
+            json['toolCallId'],
+            'record.toolCallId',
+          ),
           details: json['details'],
           seq: seq,
           timestamp: timestamp,
         );
       default:
-        return null;
+        throw _JsonlSchemaError('has unknown record type $type');
     }
   }
 
@@ -680,61 +798,171 @@ class JsonlSessionStorage implements SessionStorage {
     'summaryEntryId': intent.summaryEntryId,
   };
 
-  RunIntent _decodeRunIntent(Object? value) {
-    final json = value is Map<String, dynamic>
-        ? value
-        : const <String, dynamic>{};
+  static RunIntent _decodeRunIntentStrict(Object? value) {
+    if (value is! Map<String, dynamic>) {
+      throw const _JsonlSchemaError('has invalid intent');
+    }
+    final rawOriginalPrompt = value['originalPrompt'];
+    if (rawOriginalPrompt != null && rawOriginalPrompt is! List) {
+      throw const _JsonlSchemaError('has invalid intent.originalPrompt');
+    }
+    final originalPrompt = <AgentMessage>[
+      for (final item in rawOriginalPrompt as List? ?? const [])
+        decodeMessage(item) ??
+            (throw const _JsonlSchemaError(
+              'has invalid message in intent.originalPrompt',
+            )),
+    ];
+    final rawInitialMessages = value['initialMessages'];
+    if (rawInitialMessages != null && rawInitialMessages is! List) {
+      throw const _JsonlSchemaError('has invalid intent.initialMessages');
+    }
+    final initialMessages = <SessionEntry>[
+      for (final item in rawInitialMessages as List? ?? const [])
+        _decodeEntryStrict(item, requirePositiveSeq: false),
+    ];
+    final rawResumeData = value['resumeData'];
+    if (rawResumeData != null && rawResumeData is! Map) {
+      throw const _JsonlSchemaError('has invalid intent.resumeData');
+    }
+    final rawSummarize = value['summarize'];
+    if (rawSummarize != null && rawSummarize is! bool) {
+      throw const _JsonlSchemaError('has invalid intent.summarize');
+    }
     return RunIntent(
-      kind: _enumByName(RunIntentKind.values, json['kind'], RunIntentKind.run),
-      originalPrompt: [
-        for (final item in json['originalPrompt'] as List? ?? const [])
-          if (decodeMessage(item) case final message?) message,
-      ],
-      initialMessages: [
-        for (final item in json['initialMessages'] as List? ?? const [])
-          _decodeRequiredEntry(item),
-      ],
-      systemPromptOverride: json['systemPromptOverride'] as String?,
-      resumeData: (json['resumeData'] as Map?)?.cast<String, dynamic>(),
-      customInstructions: json['customInstructions'] as String?,
-      resultEntryId: json['resultEntryId'] as String?,
-      targetId: json['targetId'] as String?,
-      summarize: json['summarize'] as bool?,
-      label: json['label'] as String?,
-      summaryEntryId: json['summaryEntryId'] as String?,
+      kind: _requireEnumByName(RunIntentKind.values, value['kind'], 'intent.kind'),
+      originalPrompt: originalPrompt,
+      initialMessages: initialMessages,
+      systemPromptOverride: _requireNullableString(
+        value['systemPromptOverride'],
+        'intent.systemPromptOverride',
+      ),
+      resumeData: (rawResumeData as Map?)?.cast<String, dynamic>(),
+      customInstructions: _requireNullableString(
+        value['customInstructions'],
+        'intent.customInstructions',
+      ),
+      resultEntryId: _requireNullableString(
+        value['resultEntryId'],
+        'intent.resultEntryId',
+      ),
+      targetId: _requireNullableString(value['targetId'], 'intent.targetId'),
+      summarize: rawSummarize as bool?,
+      label: _requireNullableString(value['label'], 'intent.label'),
+      summaryEntryId: _requireNullableString(
+        value['summaryEntryId'],
+        'intent.summaryEntryId',
+      ),
     );
   }
 
-  SessionEntry _decodeRequiredEntry(Object? value) {
-    final entry = decodeEntry(value);
-    if (entry == null) {
-      throw const FormatException('Invalid session entry in lane record');
+  static T _guardLine<T>(
+    T Function() parse, {
+    String? path,
+    int? lineNumber,
+  }) {
+    try {
+      return parse();
+    } on _JsonlSchemaError catch (error) {
+      throw _invalidReplayLine(error.message, path: path, lineNumber: lineNumber);
     }
-    return entry;
   }
 
-  static T _enumByName<T extends Enum>(
+  static SessionError _invalidReplayLine(
+    String message, {
+    String? path,
+    int? lineNumber,
+  }) {
+    final location = [
+      if (path != null) ' $path',
+      if (lineNumber != null) ': line $lineNumber',
+    ].join();
+    return SessionError(
+      SessionErrorCode.invalidEntry,
+      'Invalid JSONL session$location $message',
+    );
+  }
+
+  static Map<String, dynamic> _parseJsonObject(String line) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(line);
+    } on FormatException catch (error) {
+      throw _JsonlSchemaError('is not valid JSON: ${error.message}');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const _JsonlSchemaError('is not a JSON object');
+    }
+    return decoded;
+  }
+
+  static String _requireString(Object? value, String field) =>
+      value is String ? value : throw _JsonlSchemaError('has invalid $field');
+
+  static String _requireNonEmptyString(Object? value, String field) =>
+      value is String && value.isNotEmpty
+          ? value
+          : throw _JsonlSchemaError('has invalid $field');
+
+  static String? _requireNullableString(Object? value, String field) =>
+      value == null || value is String
+          ? value as String?
+          : throw _JsonlSchemaError('has invalid $field');
+
+  static int _requireInt(Object? value, String field) =>
+      value is int ? value : throw _JsonlSchemaError('has invalid $field');
+
+  static int _requireNonNegativeInt(Object? value, String field) =>
+      value is int && value >= 0
+          ? value
+          : throw _JsonlSchemaError('has invalid $field');
+
+  static int _requireSequence(Object? value) =>
+      value is int && value > 0
+          ? value
+          : throw const _JsonlSchemaError('has invalid seq');
+
+  static int _requireTimestamp(Object? value) =>
+      value is int && value >= 0
+          ? value
+          : throw const _JsonlSchemaError('has invalid timestamp');
+
+  static List<String> _requireStringList(Object? value, String field) {
+    if (value is! List) {
+      throw _JsonlSchemaError('has invalid $field');
+    }
+    return [
+      for (final item in value)
+        item is String
+            ? item
+            : throw _JsonlSchemaError('has invalid item in $field'),
+    ];
+  }
+
+  static T _requireEnumByName<T extends Enum>(
     List<T> values,
     Object? name,
-    T fallback,
-  ) => values.firstWhere((value) => value.name == name, orElse: () => fallback);
+    String field,
+  ) {
+    if (name is String) {
+      for (final value in values) {
+        if (value.name == name) {
+          return value;
+        }
+      }
+    }
+    throw _JsonlSchemaError('has unknown $field $name');
+  }
 
-  static T? _nullableEnumByName<T extends Enum>(List<T> values, Object? name) =>
-      values.cast<T?>().firstWhere(
-        (value) => value?.name == name,
-        orElse: () => null,
-      );
-
-  static List<String> _stringList(Object? value) => [
-    for (final item in value as List? ?? const [])
-      if (item is String) item,
-  ];
-
-  static Usage? _decodeUsage(Object? value) {
+  static Usage? _decodeOptionalUsageStrict(Object? value) {
+    if (value == null) return null;
     if (value is! Map<String, dynamic>) {
-      return null;
+      throw const _JsonlSchemaError('has invalid usage');
     }
     final costJson = value['cost'];
+    if (costJson != null && costJson is! Map<String, dynamic>) {
+      throw const _JsonlSchemaError('has invalid usage.cost');
+    }
     return Usage(
       input: (value['input'] as num?)?.toInt() ?? 0,
       output: (value['output'] as num?)?.toInt() ?? 0,
@@ -752,6 +980,12 @@ class JsonlSessionStorage implements SessionStorage {
           : const Cost(),
     );
   }
+}
+
+class _JsonlSchemaError implements Exception {
+  const _JsonlSchemaError(this.message);
+
+  final String message;
 }
 
 /// Message codec retained as part of the public JSONL API.

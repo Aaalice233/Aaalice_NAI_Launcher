@@ -9,10 +9,12 @@ class _MutationQueueState {
   Future<void> registration = Future.value();
 }
 
-final Map<ExecutionEnv, _MutationQueueState> _states = {};
+final Expando<_MutationQueueState> _states = Expando<_MutationQueueState>(
+  'fileMutationQueueStates',
+);
 
 _MutationQueueState _getState(ExecutionEnv env) {
-  return _states.putIfAbsent(env, () => _MutationQueueState());
+  return _states[env] ??= _MutationQueueState();
 }
 
 Future<String> _getMutationQueueKey(ExecutionEnv env, String path) async {
@@ -57,7 +59,7 @@ Future<T> withFileMutationQueue<T>(
     );
   }
 
-  final registration = register();
+  final registration = state.registration.then((_) => register());
   state.registration = registration.then(
     (_) {},
     onError: (_) {},

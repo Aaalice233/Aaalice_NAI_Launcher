@@ -26,6 +26,7 @@ import 'agent_chat_session_naming.dart';
 import 'agent_chat_session_recovery.dart';
 import 'agent_chat_session_summary_cache.dart';
 import 'agent_chat_thinking_selections.dart';
+import 'agent_session_recovery_service.dart';
 
 class AgentChatRewindCheckpoint {
   const AgentChatRewindCheckpoint({
@@ -99,8 +100,11 @@ class AgentChatSessionController {
   final Map<Message, String> _pendingAcceptedMessageEntryIds = Map.identity();
   final Map<String, String> _pendingToolResultEntryIds = {};
   Future<void> _operationMutation = Future.value();
+  AgentSessionRecoveryDiagnostic? _pendingRecoveryDiagnostic;
 
   String? get activeTurnId => _activeTurnId;
+  AgentSessionRecoveryDiagnostic? get pendingRecoveryDiagnostic =>
+      _pendingRecoveryDiagnostic;
   session_types.MessageEntry? get lastVisibleUserEntry => _visibleEntries
       .reversed
       .where((entry) => isVisualUserMessage(entry.message))
@@ -115,16 +119,65 @@ class AgentChatSessionController {
     final savedId = _localStorage.getSetting<String>(
       StorageKeys.agentChatActiveSession,
     );
-    final target = sessions.any((item) => item.metadata.id == savedId)
-        ? savedId!
-        : sessions.isNotEmpty
-        ? sessions.first.metadata.id
-        : '';
-    if (target.isEmpty) {
-      await _createAndActivateSession();
-      return;
+    final orderedTargets = <String>[
+      if (savedId != null &&
+          sessions.any((item) => item.metadata.id == savedId))
+        savedId,
+      for (final item in sessions)
+        if (item.metadata.id != savedId) item.metadata.id,
+    ];
+    AgentSessionRecoveryDiagnostic? firstRecoveryDiagnostic;
+    for (final target in orderedTargets) {
+      try {
+        await activateSession(target);
+        if (firstRecoveryDiagnostic != null) {
+          _publishRecoveryDiagnostic(firstRecoveryDiagnostic);
+        }
+        return;
+      } on session_types.SessionError catch (error) {
+        if (error.code != session_types.SessionErrorCode.invalidEntry) {
+          rethrow;
+        }
+        firstRecoveryDiagnostic ??= _pendingRecoveryDiagnostic;
+        AppLogger.w(
+          'Skipped damaged session $target during restore: $error',
+          'AgentChat',
+        );
+      }
     }
-    await activateSession(target);
+    await _createAndActivateSession();
+    if (firstRecoveryDiagnostic != null) {
+      _publishRecoveryDiagnostic(firstRecoveryDiagnostic);
+    }
+  }
+
+  void _publishRecoveryDiagnostic(AgentSessionRecoveryDiagnostic diagnostic) {
+    _pendingRecoveryDiagnostic = diagnostic;
+    if (_isMounted()) {
+      _writeState(_readState().copyWith(error: diagnostic.summaryMessage));
+    }
+  }
+
+  AgentSessionRecoveryDiagnostic inspectSession(String sessionId) =>
+      AgentSessionRecoveryService.inspectSession(_repository, sessionId);
+
+  Future<AgentSessionRecoveredCopy> recoverLegacySessionAsVerifiedCopy(
+    String sourceSessionId, {
+    String? recoveredSessionId,
+    bool activate = true,
+  }) async {
+    final recovered =
+        await AgentSessionRecoveryService.createVerifiedCopyInRepo(
+          _repository,
+          sourceSessionId,
+          recoveredSessionId: recoveredSessionId,
+        );
+    if (activate) {
+      await activateSession(recovered.metadata.id);
+    } else if (_isMounted()) {
+      _writeState(_readState().copyWith(sessions: await listSessions()));
+    }
+    return recovered;
   }
 
   Future<List<AgentChatSessionSummary>> listSessions() async {
@@ -143,11 +196,36 @@ class AgentChatSessionController {
     final metadata = (await _repository.list())
         .where((item) => item.id == sessionId)
         .firstOrNull;
-    final nextSession = metadata == null
-        ? await _repository.create(
-            session_types.SessionCreateOptions(id: sessionId),
-          )
-        : await _repository.open(metadata);
+    final Session nextSession;
+    if (metadata == null) {
+      final existingFile = AgentSessionRecoveryService.sessionFileForId(
+        _repository,
+        sessionId,
+      );
+      if (existingFile.existsSync()) {
+        final diagnostic = AgentSessionRecoveryService.inspectFile(existingFile);
+        _publishRecoveryDiagnostic(diagnostic);
+        throw session_types.SessionError(
+          session_types.SessionErrorCode.invalidEntry,
+          diagnostic.summaryMessage,
+        );
+      }
+      nextSession = await _repository.create(
+        session_types.SessionCreateOptions(id: sessionId),
+      );
+    } else {
+      try {
+        nextSession = await _repository.open(metadata);
+      } on session_types.SessionError catch (error) {
+        if (error.code == session_types.SessionErrorCode.invalidEntry) {
+          _publishRecoveryDiagnostic(
+            AgentSessionRecoveryService.inspectSession(_repository, sessionId),
+          );
+        }
+        rethrow;
+      }
+    }
+    _pendingRecoveryDiagnostic = null;
     final suspendedOperations = await nextSession.findOpenOperations(
       'main',
       limit: 2,
@@ -746,7 +824,20 @@ class AgentChatSessionController {
     if (sessionId.isEmpty || sessionId == current.activeSessionId) {
       return Future.value();
     }
-    return _runTransition(() => activateSession(sessionId), loadsContent: true);
+    return _runTransition(() async {
+      try {
+        await activateSession(sessionId);
+      } on session_types.SessionError catch (error) {
+        if (error.code == session_types.SessionErrorCode.invalidEntry) {
+          AppLogger.w(
+            'Refused to open damaged session $sessionId: $error',
+            'AgentChat',
+          );
+          return;
+        }
+        rethrow;
+      }
+    }, loadsContent: true);
   }
 
   Future<AgentChatRewindCheckpoint?> beginRewindLastUserMessage({

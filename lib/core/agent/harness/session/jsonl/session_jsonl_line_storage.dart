@@ -15,10 +15,22 @@ class SessionJsonlLineStorage {
 
   /// Reads at most [maxLines] lines; a null bound reads to the end of file.
   /// A non-positive bound yields nothing and touches no chunk.
-  Iterable<String> readCompleteLinesSync({int? maxLines}) {
-    if (maxLines != null && maxLines <= 0) return const [];
-    if (!file.existsSync()) return const [];
+  Iterable<String> readCompleteLinesSync({int? maxLines}) =>
+      scanCompleteLinesSync(maxLines: maxLines).lines;
+
+  /// Reads complete lines and reports whether an unterminated, syntactically
+  /// incomplete crash tail at EOF was ignored.
+  ({List<String> lines, bool droppedIncompleteTail}) scanCompleteLinesSync({
+    int? maxLines,
+  }) {
+    if (maxLines != null && maxLines <= 0) {
+      return (lines: const [], droppedIncompleteTail: false);
+    }
+    if (!file.existsSync()) {
+      return (lines: const [], droppedIncompleteTail: false);
+    }
     final lines = <String>[];
+    var droppedIncompleteTail = false;
     final handle = file.openSync();
     final pending = BytesBuilder(copy: false);
     try {
@@ -37,18 +49,25 @@ class SessionJsonlLineStorage {
             utf8.decode(bytes.sublist(0, length), allowMalformed: true),
           );
           start = index + 1;
-          if (maxLines != null && lines.length >= maxLines) return lines;
+          if (maxLines != null && lines.length >= maxLines) {
+            return (lines: lines, droppedIncompleteTail: false);
+          }
         }
         if (start < chunk.length) pending.add(chunk.sublist(start));
       }
       final tail = pending.takeBytes();
       if (_isCompleteJsonLine(tail)) {
-        lines.add(utf8.decode(tail));
+        final length = tail.isNotEmpty && tail.last == 0x0d
+            ? tail.length - 1
+            : tail.length;
+        lines.add(utf8.decode(tail.sublist(0, length)));
+      } else if (tail.isNotEmpty) {
+        droppedIncompleteTail = true;
       }
     } finally {
       handle.closeSync();
     }
-    return lines;
+    return (lines: lines, droppedIncompleteTail: droppedIncompleteTail);
   }
 
   void appendJsonSync(Map<String, dynamic> value) {
