@@ -131,6 +131,121 @@ void main() {
       throwsA(isA<CloudFormatException>()),
     );
   });
+  test(
+    'ThreeWayMerger 256-case truth table is total and satisfies algebraic laws',
+    () {
+      const merger = ThreeWayMerger<String>(isBinary: _notBinary);
+      const id = 'doc';
+      const states = <SyncRecord<String>?>[
+        null, // absent
+        SyncRecord<String>(id: id, value: null, deleted: true), // tombstone
+        SyncRecord<String>(id: id, value: 'v1'), // live v1
+        SyncRecord<String>(id: id, value: 'v2'), // live v2
+      ];
+      var cases = 0;
+
+      for (final base in states) {
+        for (final local in states) {
+          for (final remote in states) {
+            for (final choice in ConflictChoice.values) {
+              cases++;
+              final baseMap = base == null
+                  ? const <String, SyncRecord<String>>{}
+                  : {id: base};
+              final localMap = local == null
+                  ? const <String, SyncRecord<String>>{}
+                  : {id: local};
+              final remoteMap = remote == null
+                  ? const <String, SyncRecord<String>>{}
+                  : {id: remote};
+
+              final result = merger.merge(
+                base: baseMap,
+                local: localMap,
+                remote: remoteMap,
+                resolve: (_) => choice,
+              );
+
+              final leftChanged = local != base;
+              final rightChanged = remote != base;
+              final label =
+                  'base=$base local=$local remote=$remote choice=$choice';
+
+              if (!leftChanged && !rightChanged) {
+                expect(result.conflicts, isEmpty, reason: label);
+                expect(result.records[id], base, reason: label);
+              } else if (leftChanged && !rightChanged) {
+                expect(result.conflicts, isEmpty, reason: label);
+                expect(
+                  result.records[id],
+                  local ?? const SyncRecord<String>(id: id, value: null, deleted: true),
+                  reason: label,
+                );
+              } else if (!leftChanged && rightChanged) {
+                expect(result.conflicts, isEmpty, reason: label);
+                expect(
+                  result.records[id],
+                  remote ?? const SyncRecord<String>(id: id, value: null, deleted: true),
+                  reason: label,
+                );
+              } else if (local == remote) {
+                expect(result.conflicts, isEmpty, reason: label);
+                expect(result.records[id], local, reason: label);
+              } else {
+                final deletionConflict =
+                    (local?.deleted ?? true) || (remote?.deleted ?? true);
+                switch (choice) {
+                  case ConflictChoice.local:
+                    expect(result.conflicts, isEmpty, reason: label);
+                    expect(
+                      result.records[id],
+                      local ??
+                          const SyncRecord<String>(
+                            id: id,
+                            value: null,
+                            deleted: true,
+                          ),
+                      reason: label,
+                    );
+                  case ConflictChoice.remote:
+                    expect(result.conflicts, isEmpty, reason: label);
+                    expect(
+                      result.records[id],
+                      remote ??
+                          const SyncRecord<String>(
+                            id: id,
+                            value: null,
+                            deleted: true,
+                          ),
+                      reason: label,
+                    );
+                  case ConflictChoice.keepBoth:
+                    if (deletionConflict) {
+                      expect(result.records, isEmpty, reason: label);
+                      expect(result.conflicts, hasLength(1), reason: label);
+                    } else {
+                      expect(result.conflicts, isEmpty, reason: label);
+                      expect(result.records[id], local, reason: label);
+                      expect(result.records.length, 2, reason: label);
+                      final copied = result.records.entries
+                          .singleWhere((entry) => entry.key != id)
+                          .value;
+                      expect(copied.value, remote!.value, reason: label);
+                      expect(copied.deleted, isFalse, reason: label);
+                    }
+                  case ConflictChoice.defer:
+                    expect(result.records, isEmpty, reason: label);
+                    expect(result.conflicts, hasLength(1), reason: label);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      expect(cases, 256);
+    },
+  );
 }
 
 bool _notBinary(SyncRecord<String>? _) => false;

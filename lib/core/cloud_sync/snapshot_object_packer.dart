@@ -8,6 +8,7 @@ import 'operation.dart';
 class SnapshotObjectPacker {
   static const targetBytes = 1024 * 1024;
   static const smallObjectBytes = 64 * 1024;
+  static const maxMembersPerPack = 12000;
 
   static Future<Map<String, List<String>>> pack(
     List<SnapshotRecordRef> refs,
@@ -53,7 +54,9 @@ class SnapshotObjectPacker {
     for (final id in eligible) {
       await token.checkpoint();
       final size = payloads[id]!.length;
-      if (length + size > targetBytes) await flush();
+      if (length + size > targetBytes || group.length >= maxMembersPerPack) {
+        await flush();
+      }
       group.add(id);
       length += size;
     }

@@ -1,11 +1,16 @@
-import 'package:crypto/crypto.dart' as crypto;
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:nai_launcher/core/database/datasources/gallery_data_source.dart';
 import 'package:nai_launcher/core/utils/app_logger.dart';
 import 'package:nai_launcher/data/cloud_sync/app_cloud_sync_adapters.dart';
+import 'package:nai_launcher/data/cloud_sync/app_cloud_sync_data_source.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync_data_adapter.dart';
+import 'package:nai_launcher/data/cloud_sync/cloud_sync_data_adapter_registry.dart';
 import 'package:nai_launcher/data/cloud_sync/gallery_album_cloud_sync_adapter.dart';
 import 'package:nai_launcher/data/cloud_sync/portable_sync_record.dart';
 import 'package:nai_launcher/data/models/gallery/gallery_album.dart';
@@ -244,4 +249,254 @@ void main() {
       throwsA(isA<CloudSyncPreflightException>()),
     );
   });
+
+  test(
+    'preflight and apply reject non-string images, numeric coverPath, invalid metadata fields and binary resources',
+    () async {
+      final adapter = build();
+      final portableId =
+          'album-${crypto.sha256.convert(utf8.encode('bad')).toString()}';
+
+      PortableSyncRecord malformed(
+        Map<String, Object?> overrides, {
+        PortableSyncResource? resource,
+      }) => PortableSyncRecord(
+        adapterId: adapter.id,
+        id: portableId,
+        kind: 'album',
+        resource: resource,
+        data: {
+          'albumId': 'bad',
+          'name': 'bad',
+          'images': const <Object?>[],
+          ...overrides,
+        },
+      );
+
+      final invalidCases = <PortableSyncRecord>[
+        malformed({'images': [17]}),
+        malformed({'images': ['2025/ok.png', null]}),
+        malformed({'coverPath': 123}),
+        malformed({'description': 99}),
+        malformed({'parentId': ''}),
+        malformed({'parentId': 42}),
+        malformed({'sortOrder': '1'}),
+        malformed({'sortOrder': 1.5}),
+        malformed({'createdAt': '2025-01-01'}),
+        malformed({'createdAt': 99999999999999999}),
+        malformed({'updatedAt': true}),
+        malformed({'updatedAt': -99999999999999999}),
+        malformed(
+          const {},
+          resource: PortableSyncResource(
+            relativePath: 'bad.png',
+            length: 4,
+            openRead: () => Stream.value(const [1, 2, 3, 4]),
+          ),
+        ),
+      ];
+
+      for (final invalid in invalidCases) {
+        await expectLater(
+          adapter.preflight([invalid]),
+          throwsA(isA<CloudSyncPreflightException>()),
+          reason: 'preflight should reject ${invalid.data}',
+        );
+        await expectLater(
+          adapter.apply([invalid]),
+          throwsA(isA<CloudSyncPreflightException>()),
+          reason: 'apply should reject ${invalid.data}',
+        );
+      }
+    },
+  );
+
+  test(
+    'preflight validates projected target graph across unchanged parents, deletions and cross-delta cycles',
+    () async {
+      final adapter = build(
+        albums: [
+          _album(id: 'parent'),
+          _album(id: 'child', parentId: 'parent'),
+        ],
+      );
+
+      // Child-only delta edit succeeds because unchanged parent exists in local state.
+      await adapter.preflight([
+        _record(albumId: 'child', parentId: 'parent', images: const ['a.png']),
+      ]);
+
+      // Deleting parent while unchanged child still references it fails preflight.
+      await expectLater(
+        adapter.preflight([_record(albumId: 'parent', deleted: true)]),
+        throwsA(isA<CloudSyncPreflightException>()),
+      );
+
+      // Deleting both parent and child succeeds.
+      await adapter.preflight([
+        _record(albumId: 'parent', deleted: true),
+        _record(albumId: 'child', deleted: true),
+      ]);
+
+      // Reparenting parent under unchanged child forms a cross-delta cycle -> rejected.
+      await expectLater(
+        adapter.preflight([_record(albumId: 'parent', parentId: 'child')]),
+        throwsA(isA<CloudSyncPreflightException>()),
+      );
+    },
+  );
+
+  test(
+    'end-to-end AppCloudSyncDataSource delta apply succeeds for sub-album edit with unchanged parent',
+    () async {
+      final tempRoot = await Directory.systemTemp.createTemp(
+        'album-delta-sync-',
+      );
+      addTearDown(() => tempRoot.delete(recursive: true));
+
+      var albums = <GalleryAlbum>[
+        _album(id: 'p1'),
+        _album(id: 'c1', parentId: 'p1'),
+      ];
+      final memberPaths = <String, List<String>>{
+        'p1': const [],
+        'c1': const [],
+      };
+      final galleryRoot = p.join(tempRoot.path, 'gallery');
+
+      final adapter = GalleryAlbumCloudSyncAdapter(
+        readAlbums: () async => albums,
+        readMemberPaths: () async => memberPaths,
+        applyAlbums: (imports, deletedAlbumIds) async {
+          final byId = {for (final album in albums) album.id: album};
+          for (final deleted in deletedAlbumIds) {
+            byId.remove(deleted);
+            memberPaths.remove(deleted);
+          }
+          for (final entry in imports) {
+            byId[entry.album.id] = entry.album;
+            memberPaths[entry.album.id] = [
+              for (final rel in entry.imagePaths)
+                p.joinAll([galleryRoot, ...rel.split('/')]),
+            ];
+          }
+          albums = byId.values.toList();
+        },
+        getRootPath: () async => galleryRoot,
+      );
+
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: Directory(p.join(tempRoot.path, 'sync')),
+      );
+
+      // Initial snapshot has both p1 and c1.
+      final localBefore = await source.captureLocal();
+
+      // Remote edits ONLY child album c1 (p1 is byte-for-byte identical).
+      albums = [
+        _album(id: 'p1'),
+        _album(id: 'c1', parentId: 'p1').copyWith(name: 'c1-renamed'),
+      ];
+      final remoteTarget = await source.captureLocal();
+
+      // Restore device A back to pre-edit state before staging/applying delta.
+      albums = [
+        _album(id: 'p1'),
+        _album(id: 'c1', parentId: 'p1'),
+      ];
+
+      await source.stage(
+        'sub-album-delta',
+        remoteTarget,
+        recoveryPoint: localBefore,
+      );
+      await source.apply('sub-album-delta');
+
+      expect(albums.firstWhere((a) => a.id == 'c1').name, 'c1-renamed');
+      expect(albums.firstWhere((a) => a.id == 'c1').parentId, 'p1');
+    },
+  );
+
+  test(
+    'preflight ancestry check scales linearly O(A) on deep 5000-album chain without stack overflow',
+    () async {
+      final adapter = build();
+      const depth = 5000;
+      final chain = <PortableSyncRecord>[
+        for (var i = 0; i < depth; i++)
+          _record(
+            albumId: 'album-$i',
+            parentId: i == 0 ? null : 'album-${i - 1}',
+          ),
+      ];
+      final watch = Stopwatch()..start();
+      await adapter.preflight(chain);
+      watch.stop();
+      expect(watch.elapsedMilliseconds, lessThan(2000));
+    },
+  );
+
+  test(
+    'album export uploads zero local image bytes and rejects credential-like fields',
+    () async {
+      final tempRoot = await Directory.systemTemp.createTemp(
+        'album-zero-image-bytes-',
+      );
+      addTearDown(() => tempRoot.delete(recursive: true));
+
+      final galleryRoot = Directory(p.join(tempRoot.path, 'gallery'));
+      final imageFile = File(p.join(galleryRoot.path, '2026', 'secret-img.png'));
+      await imageFile.parent.create(recursive: true);
+      const imageSentinel = 'UNIQUE-LOCAL-GALLERY-IMAGE-BYTES-DO-NOT-UPLOAD';
+      await imageFile.writeAsString(imageSentinel, flush: true);
+
+      final adapter = build(
+        albums: [
+          _album(id: 'a1', coverPath: imageFile.path),
+        ],
+        memberPaths: {
+          'a1': [imageFile.path],
+        },
+        rootPath: galleryRoot.path,
+      );
+
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: Directory(p.join(tempRoot.path, 'sync')),
+      );
+      final snapshot = await source.captureLocal();
+
+      // Zero binary resources created, zero image sentinel bytes in any payload.
+      expect(
+        snapshot.records.values.where((r) => r.kind == 'resource'),
+        isEmpty,
+      );
+      for (final record in snapshot.records.values) {
+        expect(record.binary, isFalse);
+        final bytes = await record.readBytes();
+        if (bytes != null) {
+          expect(utf8.decode(bytes), isNot(contains(imageSentinel)));
+          expect(utf8.decode(bytes), isNot(contains(galleryRoot.path)));
+        }
+      }
+
+      // Credential-like fields are rejected by preflight.
+      final secretRecord = PortableSyncRecord(
+        adapterId: adapter.id,
+        id: 'album-${crypto.sha256.convert(utf8.encode('cred')).toString()}',
+        kind: 'album',
+        data: const {
+          'albumId': 'cred',
+          'name': 'cred',
+          'images': <String>[],
+          'accessToken': 'should-never-sync',
+        },
+      );
+      await expectLater(
+        adapter.preflight([secretRecord]),
+        throwsA(isA<CloudSyncPreflightException>()),
+      );
+    },
+  );
 }

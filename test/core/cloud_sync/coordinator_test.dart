@@ -836,20 +836,51 @@ void main() {
       final watch = Stopwatch()..start();
       await fixture.coordinator.uploadLocal();
       final firstUpload = watch.elapsed;
-      int payloadIds() => fixture.backend.putAttempts.keys
-          .where((id) => !id.startsWith('snapshot.'))
-          .length;
-      int payloadAttempts() => fixture.backend.putAttempts.entries
+      Set<String> manifestPageIds() {
+        final ids = <String>{};
+        for (final entry in fixture.backend.objects.entries) {
+          if (!entry.key.startsWith('snapshot.')) continue;
+          final manifest = SnapshotManifest.decode(entry.value.bytes);
+          for (final page in manifest.pages) {
+            ids.add(page.objectId);
+          }
+        }
+        return ids;
+      }
+
+      int payloadIds() {
+        final pageIds = manifestPageIds();
+        return fixture.backend.putAttempts.keys
+            .where((id) => !id.startsWith('snapshot.') && !pageIds.contains(id))
+            .length;
+      }
+
+      int payloadAttempts() {
+        final pageIds = manifestPageIds();
+        return fixture.backend.putAttempts.entries
+            .where(
+              (entry) =>
+                  !entry.key.startsWith('snapshot.') &&
+                  !pageIds.contains(entry.key),
+            )
+            .fold(0, (total, entry) => total + entry.value.length);
+      }
+
+      int totalObjectAttempts() => fixture.backend.putAttempts.entries
           .where((entry) => !entry.key.startsWith('snapshot.'))
           .fold(0, (total, entry) => total + entry.value.length);
+
       expect(payloadIds(), 1);
       expect(payloadAttempts(), 1);
+      final attemptsAfterFirst = totalObjectAttempts();
 
       watch.reset();
       await fixture.coordinator.uploadLocal();
       final unchangedUpload = watch.elapsed;
       expect(payloadIds(), 1);
       expect(payloadAttempts(), 1);
+      // Both data pack and paged manifest objects are reused with 0 new puts.
+      expect(totalObjectAttempts(), attemptsAfterFirst);
 
       fixture.source.local = snapshot(changedIndex: 5000);
       watch.reset();
@@ -857,6 +888,12 @@ void main() {
       final oneChangedUpload = watch.elapsed;
       expect(payloadIds(), 2);
       expect(payloadAttempts(), 2);
+      // Verify the 10k paged snapshot is readable end-to-end.
+      final head = SnapshotHead.decode(fixture.backend.head!.bytes);
+      expect(head.version, cloudSyncPagedSchemaVersion);
+      final manifestBytes =
+          fixture.backend.objects['snapshot.${head.snapshotId}']!.bytes;
+      expect(manifestBytes.length, lessThanOrEqualTo(maxCloudManifestBytes));
       // A changed setting replaces its pack; unchanged snapshots reuse it.
       // ignore: avoid_print
       print(

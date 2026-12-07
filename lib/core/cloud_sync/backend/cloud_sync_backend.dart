@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import '../operation.dart';
 
 const maxCloudHeadResponseBytes = 64 * 1024;
-const maxCloudManifestResponseBytes = 1024 * 1024 + 64;
+const maxCloudManifestResponseBytes = 1024 * 1024;
 const maxCloudObjectResponseBytes = 4 * 1024 * 1024;
 const maxCloudListingResponseBytes = 4 * 1024 * 1024;
 const maxCloudJsonApiResponseBytes = 6 * 1024 * 1024;

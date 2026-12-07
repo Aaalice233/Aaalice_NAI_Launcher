@@ -264,9 +264,7 @@ class SyncCoordinator {
         SnapshotHistoryEntry(
           id: id,
           createdAt: manifest.createdAt,
-          objectCount: manifest.records
-              .where((record) => !record.deleted)
-              .length,
+          objectCount: manifest.liveRecordCount,
         ),
       );
     }
