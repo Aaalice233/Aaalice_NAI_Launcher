@@ -143,7 +143,7 @@ void main() {
         ..addFile(ArchiveFile('notes.txt', 2, [9, 9]))
         ..addFile(ArchiveFile('image_0.JPG', 4, [4, 5, 6, 7]))
         ..addFile(ArchiveFile('image_2.jpeg', 2, [8, 8]));
-      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive)!);
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
 
       final images = await expectQueuedBehindSharedComputeGate(
         () => ZipUtils.extractAllImagesAsync(zipBytes),
@@ -164,6 +164,157 @@ void main() {
       );
     });
   });
+
+  group('archive 4.x interoperability (archive#421)', () {
+    test(
+      'ZipEncoder writes consistent general-purpose bit 3 in local and central headers',
+      () {
+        final payloadA = Uint8List.fromList(List.generate(512, (i) => i & 0xff));
+        final payloadB = Uint8List.fromList('hello-archive-4'.codeUnits);
+
+        for (final streamed in [false, true]) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('dir/a.bin', payloadA.length, payloadA))
+            ..addFile(ArchiveFile('b.txt', payloadB.length, payloadB));
+          final zipBytes = Uint8List.fromList(
+            ZipEncoder(streamed: streamed).encode(archive),
+          );
+
+          final headers = _readZipFlagPairs(zipBytes);
+          expect(headers, hasLength(2));
+          for (final entry in headers) {
+            const bit3 = 0x0008;
+            expect(
+              entry.localFlags & bit3,
+              equals(entry.centralFlags & bit3),
+              reason:
+                  'streamed=$streamed entry=${entry.name} localFlags=${entry.localFlags} centralFlags=${entry.centralFlags}',
+            );
+            if (streamed) {
+              expect(
+                entry.centralFlags & bit3,
+                equals(bit3),
+                reason: 'streamed entry=${entry.name} should set bit 3',
+              );
+            }
+          }
+        }
+      },
+    );
+
+    test(
+      'ZipEncoder output extracts cleanly via Windows Expand-Archive and ZipFile',
+      () async {
+        if (!Platform.isWindows) return;
+
+        final payloadA = Uint8List.fromList(List.generate(512, (i) => i & 0xff));
+        final payloadB = Uint8List.fromList('windows-interop-check'.codeUnits);
+
+        for (final (label, streamed) in [
+          ('buffered', false),
+          ('streamed', true),
+        ]) {
+          final archive = Archive()
+            ..addFile(ArchiveFile('nested/a.bin', payloadA.length, payloadA))
+            ..addFile(ArchiveFile('b.txt', payloadB.length, payloadB));
+          final zipBytes = Uint8List.fromList(
+            ZipEncoder(streamed: streamed).encode(archive),
+          );
+          final zipFile = File('${tempDirectory.path}/interop_$label.zip');
+          await zipFile.writeAsBytes(zipBytes);
+
+          final expandDest = Directory(
+            '${tempDirectory.path}/expand_$label',
+          );
+          final expandResult = await Process.run('pwsh', [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            'Expand-Archive -LiteralPath "${zipFile.path}" -DestinationPath "${expandDest.path}" -Force',
+          ]);
+          expect(
+            expandResult.exitCode,
+            0,
+            reason:
+                'Expand-Archive ($label) failed: ${expandResult.stdout} ${expandResult.stderr}',
+          );
+          expect(
+            await File('${expandDest.path}/nested/a.bin').readAsBytes(),
+            orderedEquals(payloadA),
+          );
+          expect(
+            await File('${expandDest.path}/b.txt').readAsBytes(),
+            orderedEquals(payloadB),
+          );
+
+          final dotnetDest = Directory(
+            '${tempDirectory.path}/dotnet_$label',
+          );
+          final dotnetResult = await Process.run('pwsh', [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            'Add-Type -AssemblyName System.IO.Compression.FileSystem; '
+                '[System.IO.Compression.ZipFile]::ExtractToDirectory("${zipFile.path}", "${dotnetDest.path}")',
+          ]);
+          expect(
+            dotnetResult.exitCode,
+            0,
+            reason:
+                'System.IO.Compression.ZipFile ($label) failed: ${dotnetResult.stdout} ${dotnetResult.stderr}',
+          );
+          expect(
+            await File('${dotnetDest.path}/nested/a.bin').readAsBytes(),
+            orderedEquals(payloadA),
+          );
+          expect(
+            await File('${dotnetDest.path}/b.txt').readAsBytes(),
+            orderedEquals(payloadB),
+          );
+        }
+      },
+    );
+  });
+}
+
+List<({String name, int localFlags, int centralFlags})> _readZipFlagPairs(
+  Uint8List zipBytes,
+) {
+  final data = ByteData.sublistView(zipBytes);
+  var eocdOffset = zipBytes.length - 22;
+  while (eocdOffset >= 0 &&
+      data.getUint32(eocdOffset, Endian.little) != 0x06054b50) {
+    eocdOffset--;
+  }
+  expect(eocdOffset, greaterThanOrEqualTo(0));
+
+  final entryCount = data.getUint16(eocdOffset + 10, Endian.little);
+  var cursor = data.getUint32(eocdOffset + 16, Endian.little);
+  final result = <({String name, int localFlags, int centralFlags})>[];
+
+  for (var i = 0; i < entryCount; i++) {
+    expect(data.getUint32(cursor, Endian.little), equals(0x02014b50));
+    final centralFlags = data.getUint16(cursor + 8, Endian.little);
+    final nameLen = data.getUint16(cursor + 28, Endian.little);
+    final extraLen = data.getUint16(cursor + 30, Endian.little);
+    final commentLen = data.getUint16(cursor + 32, Endian.little);
+    final localOffset = data.getUint32(cursor + 42, Endian.little);
+    final name = String.fromCharCodes(
+      zipBytes.sublist(cursor + 46, cursor + 46 + nameLen),
+    );
+
+    expect(data.getUint32(localOffset, Endian.little), equals(0x04034b50));
+    final localFlags = data.getUint16(localOffset + 6, Endian.little);
+
+    result.add((
+      name: name,
+      localFlags: localFlags,
+      centralFlags: centralFlags,
+    ));
+    cursor += 46 + nameLen + extraLen + commentLen;
+  }
+
+  return result;
 }
 
 Future<List<String>> _archiveNames(File zipFile) async {

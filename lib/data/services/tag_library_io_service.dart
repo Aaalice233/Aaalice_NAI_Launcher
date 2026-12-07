@@ -138,9 +138,6 @@ class TagLibraryIOService {
     // 压缩并保存
     final zipEncoder = ZipEncoder();
     final zipData = zipEncoder.encode(archive);
-    if (zipData == null) {
-      throw Exception('压缩失败');
-    }
 
     final outputFile = File(outputPath);
     await outputFile.writeAsBytes(zipData);

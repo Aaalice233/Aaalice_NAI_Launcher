@@ -140,7 +140,7 @@ class LocalOnnxModelService {
     final input = InputFileStream(source.path);
     late final Archive archive;
     try {
-      archive = ZipDecoder().decodeBuffer(input);
+      archive = ZipDecoder().decodeStream(input);
     } catch (error) {
       input.closeSync();
       throw FormatException('Invalid ONNX model ZIP: $error');
@@ -211,9 +211,9 @@ class LocalOnnxModelService {
     final outputPath = p.join(outputDirectory.path, fileName);
     final output = OutputFileStream(outputPath, bufferSize: 64 * 1024);
     try {
-      entry.clear();
       entry.decompress(output);
       await output.close();
+      entry.clear();
     } catch (error) {
       await output.close();
       throw FormatException(

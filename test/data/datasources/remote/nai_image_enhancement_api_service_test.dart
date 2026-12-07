@@ -703,7 +703,7 @@ void main() {
 
       await expectLater(
         service.augmentImage(Uint8List(0), reqType: 'bg-removal'),
-        throwsA(isA<RangeError>()),
+        throwsA(isA<Exception>()),
       );
       expect(activity.isActive, isFalse);
     });
@@ -829,7 +829,7 @@ Uint8List _buildZip(List<(String, Uint8List)> entries) {
   for (final (name, bytes) in entries) {
     archive.addFile(ArchiveFile(name, bytes.length, bytes));
   }
-  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
 
 NAIImageEnhancementApiService _serviceAnswering(Uint8List zipBytes) {
@@ -853,7 +853,7 @@ Uint8List _buildZipWithSingleImage(Uint8List imageBytes) {
   final archive = Archive()
     ..addFile(ArchiveFile('result.png', imageBytes.length, imageBytes));
   final encoded = ZipEncoder().encode(archive);
-  return Uint8List.fromList(encoded!);
+  return Uint8List.fromList(encoded);
 }
 
 /// 收集一次 `dio.post` 调用的 multipart 请求体与 Options。

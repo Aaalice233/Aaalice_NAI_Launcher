@@ -219,7 +219,7 @@ class ZipUtils {
       final zipEncoder = ZipEncoder();
       final zipData = zipEncoder.encode(archive);
 
-      return zipData != null ? Uint8List.fromList(zipData) : null;
+      return Uint8List.fromList(zipData);
     } catch (e) {
       return null;
     }
@@ -261,7 +261,7 @@ Future<void> _createZipWorker(_ZipWorkerRequest request) async {
       await temporaryFile.delete();
     }
 
-    encoder.create(temporaryFile.path, level: ZipFileEncoder.STORE);
+    encoder.create(temporaryFile.path, level: ZipFileEncoder.store);
     encoderIsOpen = true;
     final usedNames = <String>{};
 
@@ -293,13 +293,13 @@ Future<void> _createZipWorker(_ZipWorkerRequest request) async {
 
       archiveName = _allocateUniqueArchiveName(archiveName, usedNames);
       if (sanitized == null) {
-        await encoder.addFile(sourceFile, archiveName, ZipFileEncoder.STORE);
+        await encoder.addFile(sourceFile, archiveName, ZipFileEncoder.store);
       } else {
-        final archiveFile = ArchiveFile(
+        final archiveFile = ArchiveFile.noCompress(
           archiveName,
           sanitized.bytes.length,
           sanitized.bytes,
-        )..compress = false;
+        );
         encoder.addArchiveFile(archiveFile);
       }
       exportedCount++;
@@ -317,7 +317,7 @@ Future<void> _createZipWorker(_ZipWorkerRequest request) async {
 
     final input = InputFileStream(temporaryFile.path);
     try {
-      final archive = ZipDecoder().decodeBuffer(input);
+      final archive = ZipDecoder().decodeStream(input);
       if (archive.files.length != exportedCount) {
         throw const FormatException('ZIP entry count verification failed');
       }

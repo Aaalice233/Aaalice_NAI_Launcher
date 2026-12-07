@@ -452,7 +452,7 @@ void main() {
       ..addFile(ArchiveFile('tagger/README.md', 7, utf8.encode('ignored')));
     final zip = await File(
       p.join(tempDirectory.path, 'tagger.zip'),
-    ).writeAsBytes(ZipEncoder().encode(archive)!);
+    ).writeAsBytes(ZipEncoder().encode(archive));
 
     final count = await service.importTaggerSelections([
       LocalOnnxImportSource(name: 'tagger.zip', path: zip.path),
@@ -478,7 +478,7 @@ void main() {
     final archive = Archive()..addFile(ArchiveFile('model.onnx', 2, [7, 8]));
     final zip = await File(
       p.join(tempDirectory.path, 'ungated.zip'),
-    ).writeAsBytes(ZipEncoder().encode(archive)!);
+    ).writeAsBytes(ZipEncoder().encode(archive));
     final release = holdSharedComputeGate();
     try {
       final count = await service
@@ -498,7 +498,7 @@ void main() {
       ..addFile(ArchiveFile('second/model.onnx', 1, [2]));
     final zip = await File(
       p.join(tempDirectory.path, 'duplicate.zip'),
-    ).writeAsBytes(ZipEncoder().encode(archive)!);
+    ).writeAsBytes(ZipEncoder().encode(archive));
 
     await expectLater(
       service.importTaggerSelections([

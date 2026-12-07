@@ -59,13 +59,13 @@ dependencies:
   # SHA 哈希（用于生成唯一ID）
 
   # ZIP 处理
-  archive: ^3.6.1
+  archive: ^4.7.1
 
   # MessagePack 解码（流式 API 响应）
   msgpack_dart: ^1.0.1
 
   # 图片处理
-  image: ^4.1.7
+  image: ^4.13.1
   nai_png_codec:
     path: packages/nai_png_codec
 

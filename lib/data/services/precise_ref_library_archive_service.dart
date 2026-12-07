@@ -200,7 +200,7 @@ class PreciseRefLibraryArchiveService {
   ) async {
     final input = InputFileStream(request.archivePath);
     try {
-      final archive = ZipDecoder().decodeBuffer(input);
+      final archive = ZipDecoder().decodeStream(input);
       final fileCount = _countSafeFiles(archive);
       final records = _manifestRecords(archive);
       final resources = <String>{};
@@ -289,12 +289,7 @@ class PreciseRefLibraryArchiveService {
     return rawEntries.map(_ArchiveRecord.parse).toList();
   }
 
-  static Uint8List _bytes(ArchiveFile file) {
-    final content = file.content;
-    if (content is Uint8List) return content;
-    if (content is List<int>) return Uint8List.fromList(content);
-    throw FormatException('Invalid archive content: ${file.name}');
-  }
+  static Uint8List _bytes(ArchiveFile file) => file.content;
 
   static bool _isSafePath(String value) {
     if (value.isEmpty || value.contains('\u0000') || value.contains('\\')) {

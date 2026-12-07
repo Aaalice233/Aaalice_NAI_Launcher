@@ -39,7 +39,7 @@ Future<Map<String, String>> extractDlssRuntime(
   Archive? archive;
   final hashes = <String, String>{};
   try {
-    archive = ZipDecoder().decodeBuffer(input);
+    archive = ZipDecoder().decodeStream(input);
     for (final entry in archive.files) {
       final name = p.posix
           .basename(entry.name.replaceAll('\\', '/'))
@@ -54,7 +54,7 @@ Future<Map<String, String>> extractDlssRuntime(
         throw FormatException('Invalid runtime entry size: ${entry.name}');
       }
       final target = File(p.join(destination, name));
-      final raw = entry.rawContent!;
+      final raw = entry.rawContent!.getStream(decompress: false);
       Stream<List<int>> chunks() async* {
         while (!raw.isEOS) {
           final count = raw.length < 65536 ? raw.length : 65536;
@@ -66,9 +66,9 @@ Future<Map<String, String>> extractDlssRuntime(
       // especially in debug builds. Stream both input and output to bound memory.
       final compressed = chunks();
       final Stream<List<int>> decoded;
-      if (entry.compressionType == ArchiveFile.DEFLATE) {
+      if (entry.compression == CompressionType.deflate) {
         decoded = ZLibDecoder(raw: true).bind(compressed);
-      } else if (entry.compressionType == ArchiveFile.STORE) {
+      } else if (entry.compression == CompressionType.none) {
         decoded = compressed;
       } else {
         throw FormatException('Unsupported ZIP compression: ${entry.name}');

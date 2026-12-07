@@ -428,7 +428,7 @@ File _writePackage(
   for (final file in files) {
     archive.addFile(file);
   }
-  var bytes = Uint8List.fromList(ZipEncoder().encode(archive)!);
+  var bytes = Uint8List.fromList(ZipEncoder().encode(archive));
   if (symbolicLinkMember != null) {
     bytes = _markSymbolicLink(bytes, symbolicLinkMember);
   }
