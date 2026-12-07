@@ -669,17 +669,18 @@ class GalleryFilterService {
     if (segments.isEmpty || files.isEmpty) return files;
 
     try {
-      final imageIds = await _dataSource.searchByDelimitedTextSegments(
-        segments,
-        limit: max(1, files.length),
-        candidatePaths: files.map((file) => file.path).toList(),
-      );
+      final matchedPaths = await _dataSource
+          .searchFilePathsByDelimitedTextSegments(
+            segments,
+            candidatePaths: files
+                .map((file) => file.path)
+                .toList(growable: false),
+          );
 
       if (cancelToken.isCancelled) return [];
 
-      final images = await _dataSource.getImagesByIds(imageIds);
       final matchedKeys = {
-        for (final image in images) galleryFilePathKey(image.filePath),
+        for (final path in matchedPaths) galleryFilePathKey(path),
       };
 
       return files.where((file) {
@@ -696,7 +697,7 @@ class GalleryFilterService {
     }
   }
 
-  /// 按标签过滤
+  /// 按标签过滤（下推到 SQLite，保留精确规范化标签与全文词边界匹配语义）
   Future<List<File>> _filterByTags(
     List<File> files,
     List<String> tags,
@@ -707,37 +708,17 @@ class GalleryFilterService {
           .map(TagNormalizer.normalizeTagForMatch)
           .where((tag) => tag.isNotEmpty)
           .toSet();
-      if (requiredTags.isEmpty) return files;
+      if (requiredTags.isEmpty || files.isEmpty) return files;
 
-      // 获取文件路径到图片 ID 的映射
-      final pathToIdMap = await _dataSource.getImageIdsByPaths(
-        files.map((f) => f.path).toList(),
+      final matchedPaths = await _dataSource.filterFilePathsByTags(
+        requiredTags.toList(growable: false),
+        candidatePaths: files.map((f) => f.path).toList(growable: false),
       );
-
-      // 获取所有图片的标签
-      final imageIds = pathToIdMap.values.whereType<int>().toList();
-      final tagsMap = await _dataSource.getTagsByImageIds(imageIds);
-      final metadataMap = await _dataSource.getMetadataByImageIds(imageIds);
+      if (cancelToken.isCancelled) return [];
 
       return files.where((file) {
         if (cancelToken.isCancelled) return false;
-
-        final imageId = pathToIdMap[file.path];
-        if (imageId == null) return false;
-
-        final fileTags = (tagsMap[imageId] ?? [])
-            .map(TagNormalizer.normalizeTagForMatch)
-            .where((tag) => tag.isNotEmpty)
-            .toSet();
-        final metadataText = TagNormalizer.normalizeTagForMatch(
-          metadataMap[imageId]?.fullPromptText ?? '',
-        );
-
-        return requiredTags.every(
-          (tag) =>
-              fileTags.contains(tag) ||
-              _normalizedTextContainsTag(metadataText, tag),
-        );
+        return matchedPaths.contains(file.path);
       }).toList();
     } catch (e, stack) {
       throw _filterFailure(
@@ -751,12 +732,6 @@ class GalleryFilterService {
 
   List<String> _parseDelimitedSearchSegments(String value) {
     return TagNormalizer.parseDelimitedSearchSegments(value);
-  }
-
-  bool _normalizedTextContainsTag(String normalizedText, String normalizedTag) {
-    if (normalizedText.isEmpty || normalizedTag.isEmpty) return false;
-
-    return ' $normalizedText '.contains(' $normalizedTag ');
   }
 
   /// 按日期范围过滤
@@ -780,7 +755,10 @@ class GalleryFilterService {
 
     if (cancelToken.isCancelled) return [];
 
-    return matchingPaths.map((path) => File(path)).toList();
+    final matchingSet = matchingPaths.toSet();
+    return files
+        .where((file) => matchingSet.contains(file.path))
+        .toList();
   }
 
   /// 按相簿过滤（'favorites' 收藏相簿；其余为相簿 id，含子相簿成员）

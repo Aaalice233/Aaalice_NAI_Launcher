@@ -3,8 +3,8 @@ import 'dart:io';
 import 'dart:isolate';
 
 import '../../../core/utils/app_logger.dart';
+import 'image_metadata_parser_service.dart';
 import 'isolate_metadata_protocol.dart';
-import 'unified_metadata_parser.dart';
 
 class MetadataParseWorker {
   MetadataParseWorker({
@@ -258,11 +258,12 @@ class MetadataParseWorker {
 void metadataIsolateEntryPoint(Object? message) {
   final initMsg = message as MetadataWorkerInitMessage;
   final receivePort = ReceivePort();
+  final parser = ImageMetadataParserService();
   initMsg.sendPort.send(receivePort.sendPort);
 
   receivePort.listen((request) {
     if (request is MetadataParseRequest) {
-      _handleMetadataParseRequest(request, initMsg.sendPort);
+      _handleMetadataParseRequest(request, initMsg.sendPort, parser);
     }
   });
 }
@@ -271,17 +272,18 @@ void metadataIsolateEntryPoint(Object? message) {
 void _handleMetadataParseRequest(
   MetadataParseRequest request,
   SendPort sendPort,
+  ImageMetadataParserService parser,
 ) {
   final stopwatch = Stopwatch()..start();
 
   try {
-    // File IO and container decoding both remain in the worker isolate. The
-    // generic dispatcher is required so every supported container shares the
-    // same scanner path.
-    final bytes = File(request.filePath).readAsBytesSync();
-    final result = UnifiedMetadataParser.parseFromImage(
-      bytes,
-      filePathForLog: request.filePath,
+    // File IO and container decoding both remain in the worker isolate.
+    // Gradual chunk-seeking skips PNG IDAT payloads unless stealth alpha
+    // decoding is genuinely required (RGBA / grayscale+alpha / tRNS).
+    final result = parser.parseFromFile(
+      request.filePath,
+      useGradualRead: true,
+      rethrowFileSystemErrors: true,
     );
 
     stopwatch.stop();
@@ -292,7 +294,7 @@ void _handleMetadataParseRequest(
           requestId: request.requestId,
           metadata: result.metadata,
           parseTime: stopwatch.elapsed,
-          bytesRead: result.bytesRead ?? bytes.length,
+          bytesRead: result.bytesRead ?? 0,
           wasCancelled: false,
         ),
       );

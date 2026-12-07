@@ -19,7 +19,8 @@ import 'local_gallery_query.dart';
 import 'local_gallery_repository.dart';
 import 'local_gallery_service.dart';
 
-class LocalGalleryServiceImpl implements LocalGalleryService {
+class LocalGalleryServiceImpl
+    implements LocalGalleryService, GroupedGallerySummarySource {
   factory LocalGalleryServiceImpl({
     required GalleryDataSource dataSource,
     required GalleryFilterService filterService,
@@ -152,6 +153,12 @@ class LocalGalleryServiceImpl implements LocalGalleryService {
   Future<List<String>> getFilteredImagePaths() async {
     _ensureInitialized();
     return _query.getFilteredImagePaths();
+  }
+
+  @override
+  Future<List<LocalImageRecord>> getGroupedImageSummaries() {
+    _ensureInitialized();
+    return _query.getGroupedImageSummaries();
   }
 
   @override
@@ -314,9 +321,9 @@ class LocalGalleryServiceImpl implements LocalGalleryService {
   @override
   Future<int> removeDeletedImagesImmediately(List<String> filePaths) async {
     _ensureInitialized();
+    final trackedPaths = _query.resolveTrackedPaths(filePaths);
     final missing = <String>[];
-    for (final filePath in filePaths) {
-      final tracked = _query.resolveTrackedPath(filePath);
+    for (final tracked in trackedPaths) {
       // 调用方传错路径时不能把磁盘上还在的图从图库里藏起来。
       if (!await File(tracked).exists()) missing.add(tracked);
     }

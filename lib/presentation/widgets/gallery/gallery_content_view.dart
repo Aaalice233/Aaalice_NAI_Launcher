@@ -54,6 +54,7 @@ class GenericGalleryContentView<T> extends ConsumerStatefulWidget {
   final void Function(T item)? onSelectionToggle;
   final void Function(T item)? onEnterSelection;
   final VoidCallback? onClearFilters;
+  final void Function(LocalImageRecord record)? onGroupedRecordVisible;
   final GlobalKey<GroupedGridViewState>? groupedGridViewKey;
   final Gallery3DViewConfig<T>? view3DConfig;
   final Future<void> Function(
@@ -84,6 +85,7 @@ class GenericGalleryContentView<T> extends ConsumerStatefulWidget {
     this.onSelectionToggle,
     this.onEnterSelection,
     this.onClearFilters,
+    this.onGroupedRecordVisible,
     this.groupedGridViewKey,
     this.view3DConfig,
     this.onSendAction,
@@ -248,40 +250,43 @@ class _GenericGalleryContentViewState<T>
       images: state.groupedImages,
       columns: widget.columns,
       itemWidth: widget.itemWidth,
-      buildCard: (record) => GroupedGalleryCard(
-        key: ValueKey(record.path),
-        record: record,
-        aspectRatios: _aspectRatios,
-        builder: (context, aspectRatio) => LocalImageCard3D(
+      buildCard: (record) {
+        widget.onGroupedRecordVisible?.call(record);
+        return GroupedGalleryCard(
+          key: ValueKey(record.path),
           record: record,
-          width: widget.itemWidth,
-          height: widget.itemWidth / aspectRatio,
-          isSelected: selectionState.selectedIds.contains(record.path),
-          onTap: () {
-            if (selectionState.isActive) {
-              widget.onSelectionToggle?.call(record as T);
-            }
-          },
-          onLongPress: () {
-            if (!selectionState.isActive) {
-              widget.onEnterSelection?.call(record as T);
-            }
-          },
-          onSecondaryTapUp: widget.onContextMenu != null
-              ? (details) =>
-                    widget.onContextMenu!(record as T, details.globalPosition)
-              : null,
-          onFavoriteToggle: () {
-            widget.onFavoriteToggle?.call(record as T);
-          },
-          onSendAction: widget.onSendAction != null
-              ? (action) => widget.onSendAction!(record, action)
-              : null,
-          enableAddToAgent: !selectionState.isActive,
-          isKritaConnected: widget.isKritaConnected,
-          inAlbum: widget.inAlbum,
-        ),
-      ),
+          aspectRatios: _aspectRatios,
+          builder: (context, aspectRatio) => LocalImageCard3D(
+            record: record,
+            width: widget.itemWidth,
+            height: widget.itemWidth / aspectRatio,
+            isSelected: selectionState.selectedIds.contains(record.path),
+            onTap: () {
+              if (selectionState.isActive) {
+                widget.onSelectionToggle?.call(record as T);
+              }
+            },
+            onLongPress: () {
+              if (!selectionState.isActive) {
+                widget.onEnterSelection?.call(record as T);
+              }
+            },
+            onSecondaryTapUp: widget.onContextMenu != null
+                ? (details) =>
+                      widget.onContextMenu!(record as T, details.globalPosition)
+                : null,
+            onFavoriteToggle: () {
+              widget.onFavoriteToggle?.call(record as T);
+            },
+            onSendAction: widget.onSendAction != null
+                ? (action) => widget.onSendAction!(record, action)
+                : null,
+            enableAddToAgent: !selectionState.isActive,
+            isKritaConnected: widget.isKritaConnected,
+            inAlbum: widget.inAlbum,
+          ),
+        );
+      },
     );
   }
 
@@ -633,6 +638,9 @@ class LocalGalleryContentView extends ConsumerWidget {
       onClearFilters: () => ref
           .read(localGalleryNotifierProvider.notifier)
           .clearFiltersWithinScope(),
+      onGroupedRecordVisible: (record) => ref
+          .read(localGalleryNotifierProvider.notifier)
+          .ensureGroupedRecordHydrated(record.path),
       groupedGridViewKey: groupedGridViewKey,
       view3DConfig: Gallery3DViewConfig<LocalImageRecord>(
         images: state.currentImages,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
@@ -12,6 +13,7 @@ import '../../models/gallery/local_image_record.dart';
 import '../../models/gallery/nai_image_metadata.dart';
 import '../metadata/isolate_metadata_service.dart';
 import 'gallery_image_files.dart';
+import 'local_gallery_repository.dart' show GalleryListedFile;
 import 'scan_config.dart';
 import 'scan_state_manager.dart';
 
@@ -141,6 +143,14 @@ class GalleryStreamScanner {
   final GalleryDataSource _dataSource;
   final ScanStateManager _stateManager = ScanStateManager.instance;
   final IsolateMetadataService _isolateMetadataService;
+  final GalleryImageFiles _imageFiles;
+
+  static const int _maxConcurrentMetadataParses = 2;
+  static const int _maxInFlightParseBytes = 32 * 1024 * 1024;
+  static const int _scanChunkSize = 64;
+  static const int _statBatchSize = 32;
+  static const int _progressThrottleMs = 50;
+  static const int _progressThrottleFiles = 32;
 
   // 状态
   bool _isRunning = false;
@@ -163,13 +173,16 @@ class GalleryStreamScanner {
   /// 私有构造函数
   GalleryStreamScanner._internal({required GalleryDataSource dataSource})
     : _dataSource = dataSource,
-      _isolateMetadataService = IsolateMetadataService.instance;
+      _isolateMetadataService = IsolateMetadataService.instance,
+      _imageFiles = const GalleryImageFiles();
 
   GalleryStreamScanner.forTesting({
     required GalleryDataSource dataSource,
     required IsolateMetadataService metadataService,
+    GalleryImageFiles imageFiles = const GalleryImageFiles(),
   }) : _dataSource = dataSource,
-       _isolateMetadataService = metadataService;
+       _isolateMetadataService = metadataService,
+       _imageFiles = imageFiles;
 
   /// 开始流式扫描
   ///
@@ -218,9 +231,46 @@ class GalleryStreamScanner {
         // 1. 预加载数据库记录（只加载一次），获取已有元数据数量
         final existingMetadataCount = await _preloadExistingRecords();
 
-        // 2. 【新增】检查数据一致性：删除数据库中不存在于文件系统的记录
+        // 2. Enumerate once, freeze the result, and record any inaccessible
+        // subdirectories so orphan checks never tombstone files inside folders
+        // that could not be listed.
+        final incompleteDirs = <String>[];
+        final List<File> snapshot;
+        final bool rootEnumerationComplete;
+        if (suppliedSnapshot != null) {
+          snapshot = suppliedSnapshot;
+          rootEnumerationComplete = false;
+        } else {
+          snapshot = await _createFileSnapshotWithCompleteness(
+            rootDir,
+            incompleteDirs: incompleteDirs,
+          );
+          rootEnumerationComplete = !_shouldCancel && incompleteDirs.isEmpty;
+        }
+
+        if (_shouldCancel) {
+          if (_stateManager.status != ScanStatus.cancelled) {
+            _stateManager.cancelScan();
+          }
+          return;
+        }
+
+        // 3. 检查数据一致性：仅在完整无错、未取消的根目录枚举下通过快照差集判定孤儿，
+        // 绝不将无法访问的子目录或部分快照漏掉的文件误标为已删除。
         if (checkConsistency) {
-          await _fixDataConsistency();
+          await _fixDataConsistency(
+            rootDir: rootDir,
+            snapshot: snapshot,
+            rootEnumerationComplete: rootEnumerationComplete,
+            incompleteDirs: incompleteDirs,
+          );
+        }
+
+        if (_shouldCancel) {
+          if (_stateManager.status != ScanStatus.cancelled) {
+            _stateManager.cancelScan();
+          }
+          return;
         }
 
         final retryPriorityPaths = buildRetryPriorityPaths(
@@ -229,16 +279,6 @@ class GalleryStreamScanner {
           retryFailedMetadata: retryFailedMetadata,
         );
 
-        // 3. Enumerate once, freeze the result, and only reorder entries that
-        // are already in that snapshot. File-system changes after this point
-        // are deliberately deferred to the next scan.
-        final snapshot = suppliedSnapshot ?? await createFileSnapshot(rootDir);
-        if (_shouldCancel) {
-          if (_stateManager.status != ScanStatus.cancelled) {
-            _stateManager.cancelScan();
-          }
-          return;
-        }
         final filesToScan = _prioritizeSnapshot(snapshot, retryPriorityPaths);
         await _detectAmbiguousMoveDestinations(
           filesToScan,
@@ -274,73 +314,234 @@ class GalleryStreamScanner {
           return;
         }
 
-        // 5. 流式处理：发现文件 → 立即处理
-        // 【修复】使用预统计的总数，让进度显示更直观（如 0/8751 → 8751/8751）
+        // 5. 流式处理：按固定小批次并行 stat + 限字节预算饱和 2-worker 解析，
+        // 同时严格串行化移动/重命名、数据库提交和进度回调，确保 Wave 0B 语义不变。
         var stats = StreamScanStats(totalDiscovered: totalFiles);
         var processedCount = 0;
-        var skippedCount = 0; // 【调试】统计跳过的文件数
+        var skippedCount = 0;
+        var lastProgressEmitCount = 0;
+        final progressWatch = Stopwatch()..start();
 
-        for (final file in filesToScan) {
+        for (
+          var chunkStart = 0;
+          chunkStart < filesToScan.length;
+          chunkStart += _scanChunkSize
+        ) {
           if (_isActiveScanCancelled) break;
 
-          // 立即处理这个文件
-          final result = await _processSingleFile(
-            file,
-            stats,
-            retryMissingMetadata: retryMissingMetadata,
-            retryFailedMetadata: retryFailedMetadata,
-          );
+          final chunkEnd = min(chunkStart + _scanChunkSize, filesToScan.length);
+          final chunk = filesToScan.sublist(chunkStart, chunkEnd);
+          final chunkStats = await _statChunk(chunk);
 
-          // 更新统计
-          processedCount++;
-          final isProcessed =
-              result.stage == FileProcessingStage.completed ||
-              result.stage == FileProcessingStage.error;
-          final isSkipped = result.stage == FileProcessingStage.skipped;
-          final isError = result.stage == FileProcessingStage.error;
+          final inFlightParses = <int, _PendingMetadataParse>{};
+          var inFlightBytes = 0;
+          var prefetchCursor = 0;
 
-          if (isSkipped) skippedCount++;
+          void schedulePrefetch(int fromIndex) {
+            if (_isActiveScanCancelled) return;
+            if (prefetchCursor < fromIndex) prefetchCursor = fromIndex;
 
-          stats = stats.copyWith(
-            processed: isProcessed ? stats.processed + 1 : stats.processed,
-            skipped: isSkipped ? stats.skipped + 1 : stats.skipped,
-            withMetadata: result.metadata != null && result.metadata!.hasData
-                ? stats.withMetadata + 1
-                : stats.withMetadata,
-            failed: isError ? stats.failed + 1 : stats.failed,
-            currentFile: p.basename(file.path),
-            // 【修复】不覆盖 currentStage，保留 _processSingleFile 内部设置的阶段
-            progress: totalFiles > 0 ? processedCount / totalFiles : 0.0,
-          );
+            while (inFlightParses.length < _maxConcurrentMetadataParses &&
+                prefetchCursor < chunk.length) {
+              final nextIndex = prefetchCursor;
+              final nextFile = chunk[nextIndex];
+              final nextStat = chunkStats[nextIndex];
+              if (nextStat == null) {
+                prefetchCursor++;
+                continue;
+              }
+              if (_isPotentialMoveCandidate(nextFile.path, nextStat)) {
+                // Stop prefetching at a potential move/rename boundary so
+                // identity state stays strictly serialized.
+                break;
+              }
+              final existing = _existingMap[nextFile.path];
+              final needsParse = _needsUpdate(
+                existing: existing,
+                stat: nextStat,
+                isMoved: false,
+                retryMissingMetadata: retryMissingMetadata,
+                retryFailedMetadata: retryFailedMetadata,
+              );
+              if (!needsParse) {
+                prefetchCursor++;
+                continue;
+              }
 
-          // 【调试】每100个文件打印一次跳过统计
-          if (processedCount % 100 == 0) {
-            AppLogger.d(
-              '[StreamScan] Progress: $processedCount/$totalFiles, '
-                  'skipped: $skippedCount (${(skippedCount / processedCount * 100).toStringAsFixed(1)}%)',
-              'GalleryStreamScanner',
-            );
+              final fileSize = max(0, nextStat.size);
+              if (inFlightParses.isNotEmpty &&
+                  inFlightBytes + fileSize > _maxInFlightParseBytes) {
+                break;
+              }
+
+              prefetchCursor++;
+              inFlightBytes += fileSize;
+              inFlightParses[nextIndex] = _PendingMetadataParse(
+                fileSize: fileSize,
+                future: _isolateMetadataService.parseMetadata(
+                  nextFile.path,
+                  config: const IsolateParseConfig(
+                    timeout: Duration(seconds: 10),
+                  ),
+                ),
+              );
+            }
           }
 
-          // 发送结果
-          _resultController.add(result);
-          _statsController.add(stats);
+          try {
+            for (var i = 0; i < chunk.length; i++) {
+              if (_isActiveScanCancelled) break;
 
-          // 回调
-          onFileProcessed?.call(result, stats);
+              final file = chunk[i];
+              final stat = chunkStats[i];
+              final fileName = p.basename(file.path);
+
+              final FileProcessingResult result;
+              if (stat == null) {
+                result = _recordFileError(
+                  file.path,
+                  fileName,
+                  'Failed to stat file',
+                );
+              } else {
+                final existing = _existingMap[file.path];
+                final movedFromPath = await _resolveMovedFromPath(
+                  file.path,
+                  stat,
+                  existing: existing,
+                  rootEnumerationComplete: rootEnumerationComplete,
+                );
+                if (_isActiveScanCancelled) break;
+
+                final isMoved = movedFromPath != null;
+                final needsUpdate = _needsUpdate(
+                  existing: existing,
+                  stat: stat,
+                  isMoved: isMoved,
+                  retryMissingMetadata: retryMissingMetadata,
+                  retryFailedMetadata: retryFailedMetadata,
+                );
+
+                if (!needsUpdate) {
+                  _stateManager.incrementSkippedCount();
+                  result = FileProcessingResult(
+                    path: file.path,
+                    stage: FileProcessingStage.skipped,
+                  );
+                } else if (isMoved) {
+                  result = await _commitMovedFile(
+                    file.path,
+                    fileName,
+                    stat,
+                    movedFromPath: movedFromPath,
+                    existing: existing,
+                  );
+                } else {
+                  var pending = inFlightParses.remove(i);
+                  if (pending == null) {
+                    final fileSize = max(0, stat.size);
+                    inFlightBytes += fileSize;
+                    pending = _PendingMetadataParse(
+                      fileSize: fileSize,
+                      future: _isolateMetadataService.parseMetadata(
+                        file.path,
+                        config: const IsolateParseConfig(
+                          timeout: Duration(seconds: 10),
+                        ),
+                      ),
+                    );
+                  }
+                  // Saturate the 2nd worker while awaiting/committing this file.
+                  schedulePrefetch(i + 1);
+
+                  IsolateParseResult parseResult;
+                  try {
+                    parseResult = await pending.future;
+                  } finally {
+                    inFlightBytes = max(0, inFlightBytes - pending.fileSize);
+                  }
+
+                  if (_isActiveScanCancelled) break;
+
+                  result = await _commitParsedFile(
+                    file.path,
+                    fileName,
+                    stat,
+                    existing: existing,
+                    parseResult: parseResult,
+                  );
+                }
+              }
+
+              if (_isActiveScanCancelled) break;
+
+              processedCount++;
+              final isProcessed =
+                  result.stage == FileProcessingStage.completed ||
+                  result.stage == FileProcessingStage.error;
+              final isSkipped = result.stage == FileProcessingStage.skipped;
+              final isError = result.stage == FileProcessingStage.error;
+
+              if (isSkipped) skippedCount++;
+
+              stats = stats.copyWith(
+                processed: isProcessed ? stats.processed + 1 : stats.processed,
+                skipped: isSkipped ? stats.skipped + 1 : stats.skipped,
+                withMetadata:
+                    result.metadata != null && result.metadata!.hasData
+                    ? stats.withMetadata + 1
+                    : stats.withMetadata,
+                failed: isError ? stats.failed + 1 : stats.failed,
+                currentFile: fileName,
+                currentStage: result.stage,
+                progress: totalFiles > 0 ? processedCount / totalFiles : 0.0,
+              );
+
+              if (processedCount % 100 == 0) {
+                AppLogger.d(
+                  '[StreamScan] Progress: $processedCount/$totalFiles, '
+                      'skipped: $skippedCount (${(skippedCount / processedCount * 100).toStringAsFixed(1)}%)',
+                  'GalleryStreamScanner',
+                );
+              }
+
+              _resultController.add(result);
+              onFileProcessed?.call(result, stats);
+
+              if (_isActiveScanCancelled) break;
+
+              final shouldEmitProgress =
+                  processedCount == 1 ||
+                  processedCount == totalFiles ||
+                  isError ||
+                  (processedCount - lastProgressEmitCount) >=
+                      _progressThrottleFiles ||
+                  progressWatch.elapsedMilliseconds >= _progressThrottleMs;
+              if (shouldEmitProgress) {
+                lastProgressEmitCount = processedCount;
+                progressWatch.reset();
+                _statsController.add(stats);
+                _stateManager.updateProgress(
+                  processed: processedCount,
+                  total: totalFiles,
+                  currentFile: fileName,
+                  phase: _stageToPhase(result.stage),
+                );
+              }
+            }
+          } finally {
+            // Drain any prefetched futures silently if the scan was cancelled
+            // mid-chunk so no unhandled async errors escape.
+            for (final pending in inFlightParses.values) {
+              unawaited(pending.future.then((_) {}, onError: (_, _) {}));
+            }
+            inFlightParses.clear();
+          }
 
           if (_isActiveScanCancelled) break;
 
-          // 更新 ScanStateManager（使用固定的总数）
-          _stateManager.updateProgress(
-            processed: processedCount,
-            total: totalFiles,
-            currentFile: p.basename(file.path),
-            phase: _stageToPhase(result.stage),
-          );
-
-          // Yield after every file so database callbacks, input, and frames are
-          // never starved by a large sequence of fast scan operations.
+          // Yield once per chunk so database callbacks, input, and frames
+          // stay responsive without paying per-file timer overhead.
           await Future<void>.delayed(Duration.zero);
         }
 
@@ -481,28 +682,82 @@ class GalleryStreamScanner {
 
   /// 修复数据一致性
   ///
-  /// 检查数据库中所有未删除的记录，如果文件不存在则标记为已删除
-  /// 返回被标记为删除的记录数量
-  Future<int> _fixDataConsistency() async {
+  /// 仅当完整根目录枚举无错误且未取消时，直接用已有快照差集判定根目录内孤儿，
+  /// 避免 N 次逐文件 `exists()`；无法访问的子目录中的记录绝不被误删。
+  Future<int> _fixDataConsistency({
+    required Directory rootDir,
+    required List<File> snapshot,
+    required bool rootEnumerationComplete,
+    required List<String> incompleteDirs,
+  }) async {
     AppLogger.i(
       '[StreamScan] Checking data consistency...',
       'GalleryStreamScanner',
     );
 
-    final orphanedPaths = <String>[];
+    final snapshotKeys = <String>{
+      for (final file in snapshot) _normalizePathKey(file.path),
+    };
+    final normalizedRoot = p.normalize(p.absolute(rootDir.path));
+    final normalizedIncompleteDirs = [
+      for (final dir in incompleteDirs) p.normalize(p.absolute(dir)),
+    ];
 
-    for (final entry in _existingMap.entries) {
-      if (_shouldCancel) break;
-
-      final path = entry.key;
-      final file = File(path);
-
-      if (!await file.exists()) {
-        orphanedPaths.add(path);
+    bool isInsideIncompleteDir(String filePath) {
+      if (normalizedIncompleteDirs.isEmpty) return false;
+      final absPath = p.normalize(p.absolute(filePath));
+      for (final dir in normalizedIncompleteDirs) {
+        if (p.equals(dir, absPath) || p.isWithin(dir, absPath)) return true;
       }
+      return false;
     }
 
-    if (orphanedPaths.isNotEmpty) {
+    final orphanedPaths = <String>[];
+    final needsExistsCheck = <String>[];
+
+    for (final path in _existingMap.keys) {
+      if (_shouldCancel) return 0;
+
+      final pathKey = _normalizePathKey(path);
+      if (snapshotKeys.contains(pathKey)) {
+        // Present in the live snapshot -> definitely alive (0 syscalls).
+        continue;
+      }
+
+      if (isInsideIncompleteDir(path)) {
+        // Never tombstone records inside a directory that failed enumeration.
+        continue;
+      }
+
+      final absPath = p.normalize(p.absolute(path));
+      if (rootEnumerationComplete &&
+          GalleryImageFiles.accepts(normalizedRoot, absPath)) {
+        // Clean, non-cancelled full root enumeration proved absence (0 syscalls).
+        orphanedPaths.add(path);
+        continue;
+      }
+
+      needsExistsCheck.add(path);
+    }
+
+    // Verify paths outside the clean snapshot scope (partial snapshot,
+    // external roots, or fallback when another sibling dir was inaccessible).
+    for (
+      var start = 0;
+      start < needsExistsCheck.length;
+      start += _statBatchSize
+    ) {
+      if (_shouldCancel) return 0;
+      final end = min(start + _statBatchSize, needsExistsCheck.length);
+      final slice = needsExistsCheck.sublist(start, end);
+      final missing = await Future.wait(
+        slice.map((path) async => await File(path).exists() ? null : path),
+      );
+      if (_shouldCancel) return 0;
+      orphanedPaths.addAll(missing.whereType<String>());
+    }
+
+    if (orphanedPaths.isNotEmpty && !_shouldCancel) {
       await _dataSource.batchMarkAsDeleted(orphanedPaths);
       _indexWrittenThisRound = true;
       // 从本地缓存中移除并保留副本，供本轮真重命名恢复缓存状态
@@ -552,191 +807,203 @@ class GalleryStreamScanner {
     }
     if (candidateSignatures.isEmpty) return;
 
+    final untracked = [
+      for (final file in filesToScan)
+        if (!_existingMap.containsKey(file.path)) file,
+    ];
     final seenCandidateSignatures = <String>{};
-    for (final file in filesToScan) {
+    for (var start = 0; start < untracked.length; start += _statBatchSize) {
       if (_shouldCancel) return;
-      if (_existingMap.containsKey(file.path)) continue;
-      try {
-        final stat = await file.stat();
+      final end = min(start + _statBatchSize, untracked.length);
+      final slice = untracked.sublist(start, end);
+      final stats = await _statChunk(slice);
+      for (final stat in stats) {
+        if (stat == null) continue;
         final signature = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
         if (candidateSignatures.contains(signature) &&
             !seenCandidateSignatures.add(signature)) {
           _ambiguousMoveSignatures.add(signature);
         }
-      } catch (_) {
-        // 单个文件 stat 失败由后续主流程统一处理
       }
     }
   }
 
-  /// 处理单个文件
-  Future<FileProcessingResult> _processSingleFile(
-    File file,
-    StreamScanStats stats, {
-    bool retryMissingMetadata = false,
-    bool retryFailedMetadata = false,
+  Future<List<_ScannedFileStat?>> _statChunk(List<File> files) async {
+    if (files.isEmpty) return const [];
+    final results = List<_ScannedFileStat?>.filled(files.length, null);
+    for (var start = 0; start < files.length; start += _statBatchSize) {
+      final end = min(start + _statBatchSize, files.length);
+      final indices = List<int>.generate(end - start, (i) => start + i);
+      await Future.wait(
+        indices.map((index) async {
+          final file = files[index];
+          if (file is GalleryListedFile) {
+            results[index] = _ScannedFileStat(
+              size: file.size,
+              modified: file.modifiedAt,
+            );
+            return;
+          }
+          try {
+            final stat = await file.stat();
+            if (stat.type != FileSystemEntityType.notFound) {
+              results[index] = _ScannedFileStat(
+                size: stat.size,
+                modified: stat.modified,
+              );
+            }
+          } catch (_) {
+            // 单个文件 stat 失败由后续主流程统一处理
+          }
+        }),
+      );
+    }
+    return results;
+  }
+
+  bool _isPotentialMoveCandidate(String path, _ScannedFileStat stat) {
+    if (_existingMap.containsKey(path)) return false;
+    final signature = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
+    final candidateMovedFromPath = _uniqueSignatureToPath[signature];
+    return candidateMovedFromPath != null &&
+        _normalizePathKey(candidateMovedFromPath) != _normalizePathKey(path) &&
+        !_ambiguousMoveSignatures.contains(signature);
+  }
+
+  Future<String?> _resolveMovedFromPath(
+    String path,
+    _ScannedFileStat stat, {
+    required ExistingFileCacheEntry? existing,
+    required bool rootEnumerationComplete,
   }) async {
-    final path = file.path;
-    final fileName = p.basename(path);
+    if (existing != null) return null;
+    final signature = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
+    final candidateMovedFromPath = _uniqueSignatureToPath[signature];
+    if (candidateMovedFromPath == null ||
+        _normalizePathKey(candidateMovedFromPath) == _normalizePathKey(path) ||
+        _ambiguousMoveSignatures.contains(signature)) {
+      return null;
+    }
 
-    // 【修复】在 try 外获取 existing，确保 catch 块也能访问
-    final existing = _existingMap[path];
+    // If consistency check on a clean complete root enumeration already proved
+    // the source path absent, avoid a redundant File.exists() syscall.
+    if (rootEnumerationComplete &&
+        _orphanedRecords.containsKey(candidateMovedFromPath)) {
+      return candidateMovedFromPath;
+    }
 
+    if (!await File(candidateMovedFromPath).exists()) {
+      return candidateMovedFromPath;
+    }
+    return null;
+  }
+
+  bool _needsUpdate({
+    required ExistingFileCacheEntry? existing,
+    required _ScannedFileStat stat,
+    required bool isMoved,
+    required bool retryMissingMetadata,
+    required bool retryFailedMetadata,
+  }) {
+    if (existing == null && !isMoved) return true;
+    if (isMoved) return true;
+    if (existing == null) return false;
+
+    final (existingSize, existingMtime, _, metadataStatus, lastScannedAt) =
+        existing;
+    if (stat.size != existingSize ||
+        stat.modified.millisecondsSinceEpoch != existingMtime) {
+      return true;
+    }
+    if (lastScannedAt == null) return true;
+    return switch (metadataStatus) {
+      MetadataStatus.none => retryMissingMetadata,
+      MetadataStatus.failed => retryFailedMetadata,
+      MetadataStatus.transientFailure => true,
+      MetadataStatus.success => false,
+    };
+  }
+
+  Future<FileProcessingResult> _commitMovedFile(
+    String path,
+    String fileName,
+    _ScannedFileStat stat, {
+    required String movedFromPath,
+    required ExistingFileCacheEntry? existing,
+  }) async {
     try {
-      // 阶段1: 索引检查
-      _updateStage(stats, FileProcessingStage.indexing, fileName);
-
-      final stat = await file.stat();
-
-      // 【调试日志】打印缓存命中情况
-      if (existing != null) {
-        final (_, _, _, metadataStatus, lastScannedAt) = existing;
-        AppLogger.d(
-          '[StreamScan] Cache hit: $fileName, '
-              'status=${metadataStatus.name}, lastScannedAt=$lastScannedAt',
-          'GalleryStreamScanner',
-        );
-      } else {
-        AppLogger.d(
-          '[StreamScan] Cache miss: $fileName',
-          'GalleryStreamScanner',
-        );
-      }
-
-      // 仅当目标路径尚未入库、存在唯一匹配签名、没有歧义副本且源路径确实已从磁盘消失时才视为移动/重命名
       final signature = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
-      final candidateMovedFromPath = existing == null
-          ? _uniqueSignatureToPath[signature]
-          : null;
-      String? movedFromPath;
-      if (candidateMovedFromPath != null &&
-          _normalizePathKey(candidateMovedFromPath) !=
-              _normalizePathKey(path) &&
-          !_ambiguousMoveSignatures.contains(signature) &&
-          !await File(candidateMovedFromPath).exists()) {
-        movedFromPath = candidateMovedFromPath;
-      }
-      final bool isMoved = movedFromPath != null;
+      final oldImageId = _pathToId[movedFromPath];
+      final targetPathExists = _existingMap.containsKey(path);
+      if (oldImageId != null && !targetPathExists) {
+        AppLogger.d(
+          '[StreamScan] Detected move/rename: $movedFromPath -> $path',
+          'GalleryStreamScanner',
+        );
 
-      final bool needsUpdate;
-      if (existing == null && !isMoved) {
-        needsUpdate = true; // 真正的新文件
-      } else if (isMoved) {
-        needsUpdate = true; // 移动/重命名，需要更新路径
-      } else if (existing != null) {
-        final (existingSize, existingMtime, _, metadataStatus, lastScannedAt) =
-            existing;
-        if (stat.size != existingSize ||
-            stat.modified.millisecondsSinceEpoch != existingMtime) {
-          needsUpdate = true; // 文件已变化
-        } else if (lastScannedAt == null) {
-          needsUpdate = true; // 从未扫描（迁移后的旧数据）
-        } else if (metadataStatus == MetadataStatus.none) {
-          needsUpdate = retryMissingMetadata;
-          AppLogger.d(
-            retryMissingMetadata
-                ? '[StreamScan] Retry missing metadata: $fileName, '
-                      'last scanned at $lastScannedAt'
-                : '[StreamScan] Skip re-scan (no metadata): $fileName, '
-                      'last scanned at $lastScannedAt',
-            'GalleryStreamScanner',
+        await _dataSource.updateFilePath(
+          oldImageId,
+          path,
+          newFileName: fileName,
+        );
+        _indexWrittenThisRound = true;
+
+        final oldRecord =
+            _existingMap.remove(movedFromPath) ??
+            _orphanedRecords.remove(movedFromPath);
+        if (oldRecord != null) {
+          _existingMap[path] = (
+            stat.size,
+            stat.modified.millisecondsSinceEpoch,
+            oldImageId,
+            oldRecord.$4,
+            DateTime.now(),
           );
-        } else if (metadataStatus == MetadataStatus.failed) {
-          needsUpdate = retryFailedMetadata;
-          AppLogger.d(
-            retryFailedMetadata
-                ? '[StreamScan] Retry failed metadata: $fileName, '
-                      'last scanned at $lastScannedAt'
-                : '[StreamScan] Skip re-scan (failed metadata): $fileName, '
-                      'last scanned at $lastScannedAt',
-            'GalleryStreamScanner',
-          );
-        } else if (metadataStatus == MetadataStatus.transientFailure) {
-          needsUpdate = true;
-          AppLogger.d(
-            '[StreamScan] Retry transient metadata failure: $fileName',
-            'GalleryStreamScanner',
-          );
-        } else {
-          needsUpdate = false; // 无需处理
         }
-      } else {
-        needsUpdate = false;
-      }
+        _pathToId.remove(movedFromPath);
+        _pathToId[path] = oldImageId;
+        _uniqueSignatureToPath.remove(signature);
 
-      if (!needsUpdate) {
-        // 【新增】增加跳过计数
-        _stateManager.incrementSkippedCount();
         return FileProcessingResult(
           path: path,
-          stage: FileProcessingStage.skipped,
+          stage: FileProcessingStage.completed,
+          isNewFile: false,
+          metadataUpdated: false,
         );
       }
 
-      // 【新增】处理移动/重命名：直接更新路径，不重新提取元数据
-      if (isMoved) {
-        final oldImageId = _pathToId[movedFromPath];
-        // 【修复】检查目标路径是否已存在于数据库中，避免 UNIQUE 约束冲突
-        final targetPathExists = _existingMap.containsKey(path);
-        if (oldImageId != null && !targetPathExists) {
-          AppLogger.d(
-            '[StreamScan] Detected move/rename: $movedFromPath -> $path',
-            'GalleryStreamScanner',
-          );
-
-          // 更新文件路径
-          await _dataSource.updateFilePath(
-            oldImageId,
-            path,
-            newFileName: fileName,
-          );
-          _indexWrittenThisRound = true;
-
-          // 更新本地缓存
-          final oldRecord =
-              _existingMap.remove(movedFromPath) ??
-              _orphanedRecords.remove(movedFromPath);
-          if (oldRecord != null) {
-            _existingMap[path] = (
-              stat.size,
-              stat.modified.millisecondsSinceEpoch,
-              oldImageId,
-              oldRecord.$4,
-              DateTime.now(),
-            );
-          }
-          _pathToId.remove(movedFromPath);
-          _pathToId[path] = oldImageId;
-
-          // 清除该签名的映射（避免重复匹配）
-          _uniqueSignatureToPath.remove(signature);
-
-          return FileProcessingResult(
-            path: path,
-            stage: FileProcessingStage.completed,
-            isNewFile: false,
-            metadataUpdated: false,
-          );
-        }
-      }
-
-      // 阶段2: 提取元数据（仅对真正的新文件或变更文件）
-      _updateStage(stats, FileProcessingStage.extracting, fileName);
+      // Target unexpectedly collided; fall back to normal parse + upsert.
       final parseResult = await _isolateMetadataService.parseMetadata(
-        file.path,
+        path,
         config: const IsolateParseConfig(timeout: Duration(seconds: 10)),
       );
-      final metadata = parseResult.metadata;
+      return await _commitParsedFile(
+        path,
+        fileName,
+        stat,
+        existing: existing,
+        parseResult: parseResult,
+      );
+    } catch (e) {
+      return _recordFileError(path, fileName, e.toString(), existing: existing);
+    }
+  }
 
+  Future<FileProcessingResult> _commitParsedFile(
+    String path,
+    String fileName,
+    _ScannedFileStat stat, {
+    required ExistingFileCacheEntry? existing,
+    required IsolateParseResult parseResult,
+  }) async {
+    try {
+      final metadata = parseResult.metadata;
       if (parseResult.wasTimeout) {
         AppLogger.w(
           '[StreamScan] Metadata timeout, continuing scan: $fileName',
           'GalleryStreamScanner',
         );
       }
-
-      // 阶段3: 写入数据库
-      _updateStage(stats, FileProcessingStage.caching, fileName);
 
       final isNewFile = existing == null;
       final hasMetadata = metadata != null && metadata.hasData;
@@ -747,7 +1014,6 @@ class GalleryStreamScanner {
           ? MetadataStatus.success
           : statusWithoutMetadata;
 
-      // 图片行可能先于元数据落库，写入中途失败也要让统计失效
       _indexWrittenThisRound = true;
       final imageId = await _dataSource.upsertImageWithMetadata(
         filePath: path,
@@ -761,26 +1027,19 @@ class GalleryStreamScanner {
       );
 
       if (hasMetadata) {
-        // 更新 ScanStateManager 的元数据计数
         _stateManager.incrementMetadataCacheCount();
       } else {
-        // Keep progress classification aligned with the persisted failed
-        // metadata status. Otherwise each metadata-free image accumulates in
-        // the UI's transient "processing" segment after it has completed.
         _stateManager.incrementFailedCount();
       }
 
-      // 【修复】无论是否有元数据，都更新本地缓存，确保 lastScannedAt 被设置
-      // 这样下次扫描时可以正确跳过已处理的文件
+      final signature = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
       _existingMap[path] = (
         stat.size,
         stat.modified.millisecondsSinceEpoch,
         imageId,
         metadataStatus,
-        DateTime.now(), // 关键：确保 lastScannedAt 被设置
+        DateTime.now(),
       );
-
-      // 更新路径映射；同签名被新文件复用后标记为歧义，避免后续文件误认移动
       _pathToId[path] = imageId;
       if (_uniqueSignatureToPath.containsKey(signature)) {
         _uniqueSignatureToPath[signature] = null;
@@ -788,7 +1047,6 @@ class GalleryStreamScanner {
         _uniqueSignatureToPath[signature] = path;
       }
 
-      // 阶段4: 完成
       return FileProcessingResult(
         path: path,
         stage: parseResult.retryable
@@ -800,62 +1058,54 @@ class GalleryStreamScanner {
         error: parseResult.retryable ? parseResult.error : null,
       );
     } catch (e) {
-      AppLogger.w(
-        '[StreamScan] Error processing $fileName: $e',
-        'GalleryStreamScanner',
-      );
-
-      // 【修复】增加失败计数
-      _stateManager.incrementFailedCount();
-
-      // 【修复】即使处理失败，也更新缓存标记为已扫描
-      // 避免每次扫描都重复处理有问题的文件
-      if (existing != null) {
-        final (existingSize, existingMtime, existingId, _, _) = existing;
-        _existingMap[path] = (
-          existingSize,
-          existingMtime,
-          existingId,
-          MetadataStatus.failed,
-          DateTime.now(), // 标记为已扫描，即使失败
-        );
-      }
-
-      return FileProcessingResult(
-        path: path,
-        stage: FileProcessingStage.error,
-        error: e.toString(),
-      );
+      return _recordFileError(path, fileName, e.toString(), existing: existing);
     }
   }
 
-  /// 更新当前阶段
-  ///
-  /// 【重要】同时更新 _statsController 和 ScanStateManager，
-  /// 确保 UI 能实时看到阶段变化
-  void _updateStage(
-    StreamScanStats stats,
-    FileProcessingStage stage,
+  FileProcessingResult _recordFileError(
+    String path,
     String fileName,
-  ) {
-    // 更新本地 stats controller（供内部使用）
-    _statsController.add(
-      stats.copyWith(currentStage: stage, currentFile: fileName),
+    String error, {
+    ExistingFileCacheEntry? existing,
+  }) {
+    AppLogger.w(
+      '[StreamScan] Error processing $fileName: $error',
+      'GalleryStreamScanner',
     );
-
-    // 【修复】同步更新 ScanStateManager，让 UI 能看到阶段变化
-    _stateManager.updateProgress(
-      currentFile: fileName,
-      phase: _stageToPhase(stage),
+    _stateManager.incrementFailedCount();
+    final record = existing ?? _existingMap[path];
+    if (record != null) {
+      final (existingSize, existingMtime, existingId, _, _) = record;
+      _existingMap[path] = (
+        existingSize,
+        existingMtime,
+        existingId,
+        MetadataStatus.failed,
+        DateTime.now(),
+      );
+    }
+    return FileProcessingResult(
+      path: path,
+      stage: FileProcessingStage.error,
+      error: error,
     );
   }
 
-  @visibleForTesting
-  Future<List<File>> createFileSnapshot(Directory rootDir) async {
-    final files = await const GalleryImageFiles().list(rootDir.absolute);
+  Future<List<File>> _createFileSnapshotWithCompleteness(
+    Directory rootDir, {
+    required List<String> incompleteDirs,
+  }) async {
+    final files = await _imageFiles.list(
+      rootDir.absolute,
+      onIncompleteDirectory: (dir) => incompleteDirs.add(dir.path),
+    );
     if (_shouldCancel) return const [];
     return freezeFileSnapshot(rootDir, files);
   }
+
+  @visibleForTesting
+  Future<List<File>> createFileSnapshot(Directory rootDir) =>
+      _createFileSnapshotWithCompleteness(rootDir, incompleteDirs: <String>[]);
 
   @visibleForTesting
   List<File> freezeFileSnapshot(Directory rootDir, Iterable<File> files) {
@@ -872,7 +1122,17 @@ class GalleryStreamScanner {
           !seen.add(pathKey)) {
         continue;
       }
-      snapshot.add(File(absolutePath));
+      if (file is GalleryListedFile) {
+        snapshot.add(
+          GalleryListedFile(
+            File(absolutePath),
+            modifiedAt: file.modifiedAt,
+            size: file.size,
+          ),
+        );
+      } else {
+        snapshot.add(File(absolutePath));
+      }
     }
 
     return List<File>.unmodifiable(snapshot);
@@ -957,4 +1217,18 @@ List<String> buildRetryPriorityPaths(
       });
 
   return candidates.map((entry) => entry.key).toList(growable: false);
+}
+
+final class _ScannedFileStat {
+  const _ScannedFileStat({required this.size, required this.modified});
+
+  final int size;
+  final DateTime modified;
+}
+
+final class _PendingMetadataParse {
+  const _PendingMetadataParse({required this.fileSize, required this.future});
+
+  final int fileSize;
+  final Future<IsolateParseResult> future;
 }

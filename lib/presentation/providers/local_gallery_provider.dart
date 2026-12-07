@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' hide AsyncError;
@@ -14,6 +15,7 @@ import '../../core/database/datasources/gallery_data_source.dart';
 import '../../data/repositories/gallery_folder_repository.dart';
 import '../../data/services/gallery/gallery_filter_service.dart';
 import '../../data/services/gallery/gallery_stream_scanner.dart';
+import '../../data/services/gallery/local_gallery_query.dart';
 import '../../data/services/gallery/scan_state_manager.dart';
 import '../../data/services/gallery/unified_gallery_service.dart';
 import '../../l10n/app_localizations.dart';
@@ -164,6 +166,11 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   int _filterRequestSerial = 0;
   _GalleryPageRead? _pageRead;
   int _groupRequestSerial = 0;
+  final Set<String> _hydratedGroupedKeys = <String>{};
+  final Map<String, String> _pendingGroupedHydration = <String, String>{};
+  bool _groupedHydrationScheduled = false;
+  static const int _initialGroupedHydrationWindow = 60;
+  static const int _groupedHydrationBatchSize = 48;
   final Map<String, String> _deferredAdmissions = {};
   final Map<String, String> _deferredRemovals = {};
 
@@ -1084,12 +1091,123 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
   /// 设置分组视图
   Future<void> setGroupedView(bool value) async {
-    if (!value) ++_groupRequestSerial;
+    if (!value) {
+      ++_groupRequestSerial;
+      _clearGroupedHydrationState();
+    }
     _setState(state.copyWith(isGroupedView: value, isGroupedLoading: false));
     if (value) {
       await _loadGroupedImages();
     } else {
       await _applyFilters();
+    }
+  }
+
+  void _clearGroupedHydrationState() {
+    _hydratedGroupedKeys.clear();
+    _pendingGroupedHydration.clear();
+    _groupedHydrationScheduled = false;
+  }
+
+  /// Lazily schedules rich record hydration for a visible grouped-view item.
+  /// Repeated calls for already-hydrated or queued items are O(1) no-ops.
+  void ensureGroupedRecordHydrated(String filePath) {
+    if (!ref.mounted || !state.isGroupedView) return;
+    final key = galleryFilePathKey(filePath);
+    if (_hydratedGroupedKeys.contains(key) ||
+        _pendingGroupedHydration.containsKey(key)) {
+      return;
+    }
+    _pendingGroupedHydration[key] = filePath;
+    if (_groupedHydrationScheduled) return;
+    _groupedHydrationScheduled = true;
+    final request = _groupRequestSerial;
+    Future<void>.microtask(() => _flushGroupedHydration(request));
+  }
+
+  /// Hydrates a specific window of grouped-view paths on demand (e.g. after
+  /// scrolling or jumping to a date group).
+  Future<void> hydrateGroupedPaths(Iterable<String> filePaths) async {
+    if (!ref.mounted || !state.isGroupedView) return;
+    final request = _groupRequestSerial;
+    final toHydrate = <String>[];
+    final requestedKeys = <String>[];
+    for (final path in filePaths) {
+      final key = galleryFilePathKey(path);
+      if (_hydratedGroupedKeys.contains(key)) continue;
+      _pendingGroupedHydration.remove(key);
+      _hydratedGroupedKeys.add(key);
+      requestedKeys.add(key);
+      toHydrate.add(path);
+    }
+    if (toHydrate.isEmpty) return;
+
+    try {
+      final service = await getService();
+      if (!ref.mounted || request != _groupRequestSerial || !state.isGroupedView) {
+        return;
+      }
+      final hydrated = await service.getRecordsByPaths(toHydrate);
+      if (!ref.mounted || request != _groupRequestSerial || !state.isGroupedView) {
+        return;
+      }
+      _mergeHydratedGroupedRecords(hydrated);
+    } catch (e) {
+      for (final key in requestedKeys) {
+        _hydratedGroupedKeys.remove(key);
+      }
+      AppLogger.w(
+        'Failed to hydrate grouped image window: $e',
+        'LocalGalleryNotifier',
+      );
+    }
+  }
+
+  Future<void> _flushGroupedHydration(int request) async {
+    _groupedHydrationScheduled = false;
+    if (!ref.mounted || request != _groupRequestSerial || !state.isGroupedView) {
+      _pendingGroupedHydration.clear();
+      return;
+    }
+    if (_pendingGroupedHydration.isEmpty) return;
+
+    final batchEntries = _pendingGroupedHydration.entries
+        .take(_groupedHydrationBatchSize)
+        .toList(growable: false);
+    for (final entry in batchEntries) {
+      _pendingGroupedHydration.remove(entry.key);
+    }
+    final batchPaths = [for (final entry in batchEntries) entry.value];
+
+    await hydrateGroupedPaths(batchPaths);
+
+    if (ref.mounted &&
+        request == _groupRequestSerial &&
+        state.isGroupedView &&
+        _pendingGroupedHydration.isNotEmpty &&
+        !_groupedHydrationScheduled) {
+      _groupedHydrationScheduled = true;
+      Future<void>.microtask(() => _flushGroupedHydration(request));
+    }
+  }
+
+  void _mergeHydratedGroupedRecords(List<LocalImageRecord> hydrated) {
+    if (hydrated.isEmpty || state.groupedImages.isEmpty) return;
+    final byKey = <String, LocalImageRecord>{
+      for (final record in hydrated) galleryFilePathKey(record.path): record,
+    };
+    var changed = false;
+    final next = List<LocalImageRecord>.generate(state.groupedImages.length, (
+      index,
+    ) {
+      final current = state.groupedImages[index];
+      final updated = byKey[galleryFilePathKey(current.path)];
+      if (updated == null || updated == current) return current;
+      changed = true;
+      return updated;
+    }, growable: false);
+    if (changed) {
+      _setState(state.copyWith(groupedImages: next));
     }
   }
 
@@ -1104,16 +1222,70 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   Future<void> _loadGroupedImages() async {
     if (!ref.mounted) return;
     final request = ++_groupRequestSerial;
+    _clearGroupedHydrationState();
     _setState(state.copyWith(isGroupedLoading: true));
     try {
-      // 加载所有过滤后的图片用于分组
       final service = await getService();
       if (!ref.mounted || request != _groupRequestSerial) return;
-      final allRecords = <LocalImageRecord>[];
 
-      // 分批加载所有图片
+      if (service is GroupedGallerySummarySource) {
+        final summaries = await (service as GroupedGallerySummarySource)
+            .getGroupedImageSummaries();
+        if (!ref.mounted || request != _groupRequestSerial) return;
+        if (summaries.isEmpty) {
+          _setState(
+            state.copyWith(
+              groupedImages: const [],
+              isGroupedLoading: false,
+              error: null,
+            ),
+          );
+          return;
+        }
+
+        // Hydrate only the initial visible window eagerly; remaining groups
+        // keep their exact order/counts/modifiedAt from listing stats and
+        // hydrate rich records lazily as they become visible.
+        final initialCount = min(
+          _initialGroupedHydrationWindow,
+          summaries.length,
+        );
+        final initialPaths = [
+          for (var i = 0; i < initialCount; i++) summaries[i].path,
+        ];
+        final hydratedInitial = await service.getRecordsByPaths(initialPaths);
+        if (!ref.mounted || request != _groupRequestSerial) return;
+
+        final hydratedByKey = <String, LocalImageRecord>{
+          for (final record in hydratedInitial)
+            galleryFilePathKey(record.path): record,
+        };
+        for (final path in initialPaths) {
+          _hydratedGroupedKeys.add(galleryFilePathKey(path));
+        }
+
+        final merged = List<LocalImageRecord>.generate(summaries.length, (
+          index,
+        ) {
+          if (index >= initialCount) return summaries[index];
+          final summary = summaries[index];
+          return hydratedByKey[galleryFilePathKey(summary.path)] ?? summary;
+        }, growable: false);
+
+        _setState(
+          state.copyWith(
+            groupedImages: merged,
+            isGroupedLoading: false,
+            error: null,
+          ),
+        );
+        return;
+      }
+
+      // Fallback for test doubles implementing only LocalGalleryService.getPage.
+      final allRecords = <LocalImageRecord>[];
       const batchSize = 100;
-      int page = 0;
+      var page = 0;
       while (true) {
         final records = await service.getPage(page, pageSize: batchSize);
         if (!ref.mounted || request != _groupRequestSerial) return;
@@ -1233,15 +1405,28 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       if (!ref.mounted) return isFav;
       final targetKey = galleryFilePathKey(filePath);
 
-      // 更新当前页显示
+      // 更新当前页与分组视图显示
       final updatedImages = state.currentImages.map((record) {
         if (galleryFilePathKey(record.path) == targetKey) {
           return record.copyWith(isFavorite: isFav);
         }
         return record;
       }).toList();
+      final updatedGroupedImages = state.groupedImages.isEmpty
+          ? state.groupedImages
+          : state.groupedImages.map((record) {
+              if (galleryFilePathKey(record.path) == targetKey) {
+                return record.copyWith(isFavorite: isFav);
+              }
+              return record;
+            }).toList();
 
-      _setState(state.copyWith(currentImages: updatedImages));
+      _setState(
+        state.copyWith(
+          currentImages: updatedImages,
+          groupedImages: updatedGroupedImages,
+        ),
+      );
 
       // 如果启用了收藏过滤，收藏/取消收藏都要重新应用，保证收藏栏即时增删。
       if (state.filterCriteria.showFavoritesOnly) {

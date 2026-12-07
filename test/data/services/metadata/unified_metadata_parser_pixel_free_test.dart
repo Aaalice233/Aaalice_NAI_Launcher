@@ -22,6 +22,26 @@ Uint8List _textChunkPng() => UnifiedMetadataParser.embedTextChunkOnly(
 
 const _webpComment = {'prompt': 'webp exif', 'seed': 7, 'steps': 28};
 
+Uint8List _plainRgbaPng() => Uint8List.fromList(
+  img.encodePng(img.Image(width: 4, height: 4, numChannels: 4)),
+);
+
+Uint8List _insertTrnsChunk(Uint8List png, Uint8List trnsPayload) {
+  final iendOffset = png.length - 12;
+  final typeBytes = ascii.encode('tRNS');
+  final lenBytes = ByteData(4)..setUint32(0, trnsPayload.length);
+  // CRC value is not checked during chunk-header opacity scanning.
+  final crcBytes = Uint8List(4);
+  return Uint8List.fromList([
+    ...png.sublist(0, iendOffset),
+    ...lenBytes.buffer.asUint8List(),
+    ...typeBytes,
+    ...trnsPayload,
+    ...crcBytes,
+    ...png.sublist(iendOffset),
+  ]);
+}
+
 void main() {
   group('parseFromImageWithoutPixelDecode', () {
     test('answers png text chunks exactly like the full parser', () {
@@ -75,17 +95,34 @@ void main() {
     });
 
     test(
-      'defers stealth-only and metadata-free pngs to the pixel decode',
+      'settles opaque RGB PNGs directly while deferring RGBA and tRNS PNGs to pixel decode',
       () async {
         final stealth = await stealthOnlyNovelAiPng('stealth only');
+        final opaqueRgb = _plainPng();
+        final rgbaPlain = _plainRgbaPng();
+        final rgbWithTrns = _insertTrnsChunk(
+          opaqueRgb,
+          Uint8List.fromList([0, 0, 0, 0, 0, 0]),
+        );
 
         expect(
           UnifiedMetadataParser.parseFromImageWithoutPixelDecode(stealth),
           isNull,
         );
         expect(
-          UnifiedMetadataParser.parseFromImageWithoutPixelDecode(_plainPng()),
+          UnifiedMetadataParser.parseFromImageWithoutPixelDecode(rgbaPlain),
           isNull,
+        );
+        expect(
+          UnifiedMetadataParser.parseFromImageWithoutPixelDecode(rgbWithTrns),
+          isNull,
+        );
+        final opaqueResult =
+            UnifiedMetadataParser.parseFromImageWithoutPixelDecode(opaqueRgb);
+        expect(opaqueResult?.success, isFalse);
+        expectSameParseResult(
+          opaqueResult,
+          UnifiedMetadataParser.parseFromImage(opaqueRgb),
         );
         expect(
           UnifiedMetadataParser.parseFromImage(stealth).metadata?.prompt,

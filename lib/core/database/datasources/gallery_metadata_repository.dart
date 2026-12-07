@@ -3,6 +3,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../../data/models/gallery/nai_image_metadata.dart';
 import '../../../data/services/image_metadata_service.dart';
 import '../../utils/app_logger.dart';
+import '../../utils/local_file_identity.dart';
 import '../database_error_summary.dart';
 import '../single_message_transaction.dart';
 import 'gallery_database_gateway.dart';
@@ -183,36 +184,92 @@ class SqliteGalleryMetadataRepository implements GalleryMetadataRepository {
   @override
   Future<GalleryMetadataRecord?> getMetadataByImageId(int imageId) async {
     try {
-      // 1. 先从 ImageMetadataService 获取（统一缓存）
-      final imageRecord = await images.getImageById(imageId);
-      if (imageRecord != null) {
-        final metadata = await ImageMetadataService().getMetadata(
-          imageRecord.filePath,
-        );
-        if (metadata != null && metadata.hasData) {
-          return GalleryMetadataRecord.fromNaiMetadata(imageId, metadata);
-        }
-      }
-
-      // 2. 回退到数据库查询
-      return await gateway.execute(
+      // 1. 先按主键查询 SQLite 元数据与图片身份，避免冷缓存下对整文件做 SHA-256。
+      final lookup = await gateway.execute(
         'getMetadataByImageId',
         (db) async {
-          final result = await db.rawQuery(
+          final joined = await db.rawQuery(
             '''
-            SELECT * FROM ${GalleryTables.metadata}
-            WHERE image_id = ?
+            SELECT
+              m.*,
+              i.file_path AS _img_file_path,
+              i.file_size AS _img_file_size,
+              i.modified_at AS _img_modified_at
+            FROM ${GalleryTables.images} i
+            LEFT JOIN ${GalleryTables.metadata} m ON m.image_id = i.id
+            WHERE i.id = ?
+            LIMIT 1
             ''',
             [imageId],
           );
+          if (joined.isNotEmpty) {
+            final row = joined.first;
+            final hasMetadataRow = row['image_id'] != null;
+            return (
+              metadata: hasMetadataRow
+                  ? GalleryMetadataRecord.fromMap(row)
+                  : null,
+              hasMetadataData: (row['has_metadata'] as num?)?.toInt() == 1,
+              filePath: row['_img_file_path'] as String?,
+              fileSize: (row['_img_file_size'] as num?)?.toInt(),
+              modifiedMillis: (row['_img_modified_at'] as num?)?.toInt(),
+            );
+          }
 
-          if (result.isEmpty) return null;
-
-          return GalleryMetadataRecord.fromMap(result.first);
+          final fallback = await db.rawQuery(
+            '''
+            SELECT * FROM ${GalleryTables.metadata}
+            WHERE image_id = ?
+            LIMIT 1
+            ''',
+            [imageId],
+          );
+          if (fallback.isEmpty) return null;
+          final row = fallback.first;
+          return (
+            metadata: GalleryMetadataRecord.fromMap(row),
+            hasMetadataData: (row['has_metadata'] as num?)?.toInt() == 1,
+            filePath: null,
+            fileSize: null,
+            modifiedMillis: null,
+          );
         },
         timeout: const Duration(seconds: 10),
         maxRetries: 3,
       );
+
+      if (lookup == null) return null;
+
+      final filePath = lookup.filePath;
+      if (filePath == null) {
+        return lookup.metadata;
+      }
+
+      // 2. 用轻量 stat 核对磁盘文件身份；未改写且 SQLite 已有等价投影时直接命中。
+      final currentIdentity = await LocalFileIdentity.stat(filePath);
+      if (currentIdentity == null) {
+        return lookup.metadata;
+      }
+
+      final currentModifiedMillis = DateTime.fromMicrosecondsSinceEpoch(
+        currentIdentity.modifiedMicros,
+      ).millisecondsSinceEpoch;
+      final identityMatches =
+          lookup.fileSize != null &&
+          lookup.modifiedMillis != null &&
+          currentIdentity.size == lookup.fileSize &&
+          currentModifiedMillis == lookup.modifiedMillis;
+      if (lookup.metadata != null && lookup.hasMetadataData && identityMatches) {
+        return lookup.metadata;
+      }
+
+      // 3. 数据库尚无有效元数据或文件已被修改时回退到统一文件元数据解析。
+      final metadata = await ImageMetadataService().getMetadata(filePath);
+      if (metadata != null && metadata.hasData) {
+        return GalleryMetadataRecord.fromNaiMetadata(imageId, metadata);
+      }
+
+      return lookup.metadata;
     } catch (e, stack) {
       AppLogger.e(
         'Failed to get metadata by image ID: $imageId',
