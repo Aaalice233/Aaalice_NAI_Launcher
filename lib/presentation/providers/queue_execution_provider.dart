@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_ce/hive.dart' show HiveError;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -17,14 +18,17 @@ import '../../data/models/queue/replication_task.dart';
 import '../../data/models/queue/replication_task_generation_snapshot.dart';
 import '../../data/models/queue/replication_task_status.dart';
 import '../../data/models/queue/failure_handling_strategy.dart';
+import '../utils/paid_dispatch_authorization.dart';
 import 'character_prompt_provider.dart';
 import 'generation/generation_error_classifier.dart';
+import 'generation/image_workflow_controller.dart';
 import 'image_generation_provider.dart';
 import '../../data/services/auth_provider.dart';
 import 'krita/krita_bridge_notifier.dart';
 import 'notification_settings_provider.dart';
 import 'queued_generation_request.dart';
 import 'replication_queue_provider.dart';
+import 'subscription_provider.dart';
 import '../../core/services/notification_service.dart';
 
 part 'queue_execution_provider.g.dart';
@@ -200,11 +204,30 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
   bool _isDisposed = false;
   Future<void> _pendingStateWrite = Future.value();
   int _executionRevision = 0;
+  QueueBatchAuthorization? _activeBatchAuthorization;
+  bool _batchAuthorizationEnforced = false;
+  ProviderSubscription<String?>? _authAccountSub;
+
+  void _clearBatchAuthorization({bool clearEnforcement = false}) {
+    _authAccountSub?.close();
+    _authAccountSub = null;
+    _activeBatchAuthorization = null;
+    if (clearEnforcement) {
+      _batchAuthorizationEnforced = false;
+    }
+  }
+
+  @visibleForTesting
+  QueueBatchAuthorization? get activeBatchAuthorization =>
+      _activeBatchAuthorization;
 
   @override
   QueueExecutionState build() {
     _stateStorage = ref.read(queueStateStorageProvider);
-    ref.onDispose(() => _isDisposed = true);
+    ref.onDispose(() {
+      _isDisposed = true;
+      _clearBatchAuthorization(clearEnforcement: true);
+    });
 
     // 使用 ref.listen 监听生成状态变化（不会触发 provider 重建，避免竞态条件）
     ref.listen<ImageGenerationState>(imageGenerationNotifierProvider, (
@@ -319,6 +342,132 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
   Future<void> setFailureStrategy(FailureHandlingStrategy strategy) async {
     state = state.copyWith(failureStrategy: strategy);
     await _saveToStorage();
+  }
+
+  /// 当前处于暂停态且队首任务仍在飞行时，恢复只解除“完成后暂停”，无需再次索要确认。
+  bool get hasInFlightRunningTask {
+    if (!state.isPaused) return false;
+    final queueState = ref.read(replicationQueueNotifierProvider);
+    if (queueState.isEmpty) return false;
+    final firstTask = queueState.tasks.first;
+    return state.currentTaskId == firstTask.id &&
+        firstTask.status == ReplicationTaskStatus.running;
+  }
+
+  /// 绑定一次已确认的不可变队列批次扣费授权。
+  void attachBatchAuthorization(QueueBatchAuthorization authorization) {
+    _authAccountSub?.close();
+    _activeBatchAuthorization = authorization;
+    _batchAuthorizationEnforced = true;
+    // 仅在绑定批次授权后按需监听账号切换，避免空闲初始化阶段过早拉起 AuthNotifier。
+    _authAccountSub = ref.listen<String?>(
+      authNotifierProvider.select((auth) => auth.accountId),
+      (previous, next) {
+        if (previous != next) {
+          _activeBatchAuthorization = null;
+        }
+      },
+    );
+  }
+
+  /// 携带已确认的批次授权启动队列（不改变 [startQueue] 既有签名）。
+  Future<QueueStartResult> startAuthorizedQueue(
+    QueueBatchAuthorization authorization,
+  ) {
+    attachBatchAuthorization(authorization);
+    return startQueue();
+  }
+
+  /// 携带已确认的批次授权恢复队列（不改变 [resume] 既有签名）。
+  Future<void> resumeAuthorizedQueue(QueueBatchAuthorization authorization) {
+    attachBatchAuthorization(authorization);
+    return resume();
+  }
+
+  /// 判定 UI 恢复队列前是否需要重新取得扣费授权：
+  /// - 恢复已在途运行的任务（仅清除“完成后暂停”）无需再确认；
+  /// - 仍有有效且未发生账号/端点/计费/任务/上限漂移的批次授权时无需再确认；
+  /// - 其余情况（冷恢复、编辑任务、切换账号/订阅或超出上限）必须重新确认。
+  Future<bool> needsResumeAuthorization() async {
+    if (!state.isPaused) return false;
+    if (hasInFlightRunningTask) return false;
+    final auth = _activeBatchAuthorization;
+    if (auth == null) return true;
+
+    final queueState = ref.read(replicationQueueNotifierProvider);
+    final pendingTasks = queueState.tasks
+        .where((task) => task.status != ReplicationTaskStatus.running)
+        .toList();
+    if (pendingTasks.isEmpty) return false;
+
+    final currentIdentity = PaidDispatchIdentity.captureFromRef(ref);
+    if (!auth.matchesIdentity(currentIdentity)) return true;
+
+    final pageParams = ref.read(generationParamsNotifierProvider);
+    final pageBatchSize = ref.read(imagesPerRequestProvider).clamp(1, 4);
+    final pageFocused = ref.read(imageWorkflowControllerProvider).focusedSnapshot;
+    final currentFingerprints = <String, String>{
+      for (final task in pendingTasks)
+        task.id: QueueBatchAuthorization.fingerprintTaskContent(
+          task,
+          pageParams: pageParams,
+          pageBatchSize: pageBatchSize,
+          pageFocused: pageFocused,
+        ),
+    };
+    if (!auth.matchesRemainingTasks(pendingTasks, currentFingerprints)) {
+      return true;
+    }
+
+    // 检查剩余任务按当前计费是否仍在授权上限内，避免恢复后立即触顶
+    final pageBilling = ref
+        .read(subscriptionNotifierProvider.notifier)
+        .generationPageBilling;
+    final worstBilling = PaidDispatchIdentity.effectiveBillingOf(
+      ref.read(authNotifierProvider),
+      pageBilling.worstCase ?? pageBilling.known,
+    );
+    var remainingCost = 0;
+    for (final task in pendingTasks) {
+      final snapshot = task.generationSnapshot;
+      ImageParams? snapshotParams;
+      if (snapshot != null) {
+        try {
+          snapshotParams = await ReplicationTaskGenerationSnapshot.decode(
+            snapshot,
+            ref.read(replicationQueueBlobStoreProvider),
+            verify: QueueBlobVerification.lengthOnly,
+          );
+        } catch (_) {
+          return true;
+        }
+      }
+      final focused = snapshot == null
+          ? null
+          : queuedFocusedOverride(
+              ReplicationTaskGenerationSnapshot.decodeFocused(snapshot),
+            );
+      final batchSize = snapshot == null
+          ? pageBatchSize
+          : (ReplicationTaskGenerationSnapshot.decodeBatchSize(snapshot) ??
+                    pageBatchSize)
+                .clamp(1, 4);
+      final estimate = await QueueBatchAuthorization.estimateSingleSubmission(
+        params: resolveQueuedTaskParams(
+          task,
+          base: pageParams,
+          snapshotParams: snapshotParams,
+        ),
+        batchSize: batchSize,
+        focused: focused ?? pageFocused,
+        billing: currentIdentity.billing,
+        worstCaseBilling: worstBilling,
+      );
+      if (estimate is! KnownPaidCostEstimate) return true;
+      remainingCost += estimate.confirmationCost;
+      if (remainingCost > auth.remainingCeiling) return true;
+    }
+    return false;
   }
 
   /// 暂停执行
@@ -511,9 +660,88 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
       return;
     }
 
+    if (!await _verifyAndConsumeBatchAuthorization(submission)) {
+      if (!_isDisposed && (state.isReady || state.isRunning)) {
+        _runSettlement(pause);
+      }
+      return;
+    }
+    if (_isDisposed || !_canGenerateReadyTask()) return;
+    if (!identical(_currentQueueTask(), submission.task)) {
+      _triggerAutoGenerate();
+      return;
+    }
+
     if (await _submitToGeneration(generationNotifier, submission)) {
       _triggerAutoGenerate();
     }
+  }
+
+  /// 校验当前待提交任务仍在已授权的不可变批次与费用上限之内；
+  /// 账号/端点/订阅变化、任务被改、收费重试或超上限时立即撤销授权并阻断派发。
+  Future<bool> _verifyAndConsumeBatchAuthorization(
+    _QueuedSubmission submission,
+  ) async {
+    if (!_batchAuthorizationEnforced) return true;
+    final auth = _activeBatchAuthorization;
+    if (auth == null) return false;
+
+    final currentIdentity = PaidDispatchIdentity.captureFromRef(ref);
+    if (!auth.matchesIdentity(currentIdentity)) {
+      _clearBatchAuthorization();
+      return false;
+    }
+
+    final pageParams = ref.read(generationParamsNotifierProvider);
+    final pageBatchSize = ref.read(imagesPerRequestProvider).clamp(1, 4);
+    final pageFocused = ref.read(imageWorkflowControllerProvider).focusedSnapshot;
+    final remainingTasks = ref.read(replicationQueueNotifierProvider).tasks;
+    final currentFingerprints = <String, String>{
+      for (final task in remainingTasks)
+        task.id: QueueBatchAuthorization.fingerprintTaskContent(
+          task,
+          pageParams: pageParams,
+          pageBatchSize: pageBatchSize,
+          pageFocused: pageFocused,
+        ),
+    };
+    if (!auth.matchesRemainingTasks(remainingTasks, currentFingerprints)) {
+      _clearBatchAuthorization();
+      return false;
+    }
+
+    final pageBilling = ref
+        .read(subscriptionNotifierProvider.notifier)
+        .generationPageBilling;
+    final worstBilling = PaidDispatchIdentity.effectiveBillingOf(
+      ref.read(authNotifierProvider),
+      pageBilling.worstCase ?? pageBilling.known,
+    );
+    final estimate = await QueueBatchAuthorization.estimateSingleSubmission(
+      params: submission.params,
+      batchSize: submission.batchSizeOverride ?? pageBatchSize,
+      focused: submission.focusedOverride ?? pageFocused,
+      billing: currentIdentity.billing,
+      worstCaseBilling: worstBilling,
+    );
+    if (estimate is! KnownPaidCostEstimate) {
+      _clearBatchAuthorization();
+      return false;
+    }
+
+    final taskCost = estimate.confirmationCost;
+    // OD-1：收费重试（retryCount > 0 且存在扣费风险）必须重新取得用户确认。
+    if (state.retryCount > 0 && taskCost > 0) {
+      _clearBatchAuthorization();
+      return false;
+    }
+    if (taskCost > auth.remainingCeiling) {
+      _clearBatchAuthorization();
+      return false;
+    }
+
+    _activeBatchAuthorization = auth.recordSpend(taskCost);
+    return true;
   }
 
   Future<_QueuedSubmission?> _prepareSubmission(ReplicationTask current) async {
@@ -627,7 +855,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
         _runSettlement(pause);
         return false;
       case GenerationRejected(:final errorCode):
-        _settleTaskFailure(errorCode);
+        _settleTaskFailure(errorCode, forceDeterministic: true);
         return false;
       case GenerationCooldownActive():
         // 冷却由提交前的等待负责，这里只需重新提交
@@ -642,9 +870,20 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     }
   }
 
-  void _settleTaskFailure(String? errorMessage) {
+  bool _isDeterministicQueueError(String? errorMessage) {
+    if (errorMessage == null) return false;
+    return isDeterministicGenerationError(errorMessage) ||
+        errorMessage == ImageGenerationCoordinator.invalidSeedErrorCode ||
+        errorMessage == ImageGenerationCoordinator.invalidBatchCountErrorCode ||
+        errorMessage == ImageGenerationCoordinator.invalidBatchSizeErrorCode;
+  }
+
+  void _settleTaskFailure(
+    String? errorMessage, {
+    bool forceDeterministic = false,
+  }) {
     startExecution();
-    if (errorMessage != null && isDeterministicGenerationError(errorMessage)) {
+    if (forceDeterministic || _isDeterministicQueueError(errorMessage)) {
       _runSettlement(
         () => _handleFailedTask(
           revision: _executionRevision,
@@ -757,6 +996,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
   Future<void> _stopExecution({bool completeCurrentTask = false}) async {
     _executionRevision++;
     _generationTriggerPending = false;
+    _clearBatchAuthorization(clearEnforcement: true);
     final currentTaskId = state.currentTaskId;
     state = state.copyWith(
       status: QueueExecutionStatus.idle,
@@ -852,6 +1092,15 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
         _runSettlement(() => _onTaskCompleted(outcome));
       case GenerationStatus.error:
         _settleTaskFailure(next.errorMessage);
+      case GenerationStatus.cancelled:
+        if (next.currentImages.isNotEmpty) {
+          final outcome = ref
+              .read(imageGenerationNotifierProvider.notifier)
+              .waitUntilGenerationInvocationSettled();
+          _runSettlement(() => _onTaskCancelled(outcome));
+        } else {
+          _runSettlement(stopExecution);
+        }
       default:
         _runSettlement(stopExecution);
     }
@@ -912,6 +1161,15 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
         customSoundPath: settings.customSoundPath,
       );
     });
+  }
+
+  Future<void> _onTaskCancelled(Future<GenerationRunEnded?> outcome) async {
+    final revision = _executionRevision;
+    final ended = await outcome;
+    if (_isDisposed || revision != _executionRevision) return;
+    final completeCurrentTask =
+        ended is GenerationRunCancelled && ended.hasDeliveredImages;
+    await _stopExecution(completeCurrentTask: completeCurrentTask);
   }
 
   /// 任务完成处理
@@ -1093,6 +1351,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
       failedCount: state.failedCount + 1,
       failedTaskIds: [...state.failedTaskIds, currentTaskId],
       retryCount: 0,
+      clearCurrentTaskId: state.isPaused,
     );
 
     await _saveToStorage();
@@ -1108,6 +1367,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
 
     if (queueState.isEmpty) {
       // 队列清空，执行完成
+      _clearBatchAuthorization(clearEnforcement: true);
       state = state.copyWith(
         status: QueueExecutionStatus.completed,
         clearCurrentTaskId: true,
@@ -1174,8 +1434,19 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
 
   /// 重置执行状态
   void reset() {
+    _executionRevision++;
+    _generationTriggerPending = false;
+    _clearBatchAuthorization(clearEnforcement: true);
+    final currentTaskId = state.currentTaskId;
     state = const QueueExecutionState();
-    _saveToStorage();
+    if (currentTaskId != null) {
+      _runSettlement(
+        () => ref
+            .read(replicationQueueNotifierProvider.notifier)
+            .resetRunningTask(currentTaskId),
+      );
+    }
+    _runSettlement(_saveToStorage);
   }
 
   /// 开始新的执行会话

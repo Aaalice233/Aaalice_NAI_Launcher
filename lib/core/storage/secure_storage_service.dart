@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -21,8 +23,20 @@ class SecureStorageService {
   );
   static final RegExp _allWhitespaceRegex = RegExp(r'\s+');
 
-  /// 内存缓存 - 解决 Windows 上 secure storage 写入后立即读取为 null 的问题
+  /// 单一版本化活跃会话记录键，避免 token / expiry / email 三键半写失配。
+  @visibleForTesting
+  static const String activeAuthSessionKey = 'nai_active_auth_session_v1';
+  static const int _activeAuthSessionVersion = 1;
+
+  /// 内存缓存 - 解决 Windows 上 secure storage 写入后立即读取为 null 的问题；
+  /// 仅在持久化存储确认写入成功后更新，永不掩盖落盘失败。
   static final Map<String, String> _memoryCache = {};
+
+  /// 串行化活跃会话的保存、条件替换、迁移与清除，杜绝并发交错。
+  static Future<void> _authMutationChain = Future<void>.value();
+
+  @visibleForTesting
+  static void clearMemoryCacheForTesting() => _memoryCache.clear();
 
   SecureStorageService({FlutterSecureStorage? storage})
     : _storage =
@@ -40,58 +54,188 @@ class SecureStorageService {
 
   // ==================== Access Token ====================
 
-  /// 保存 Access Token
-  Future<void> saveAccessToken(String token) async {
-    final normalizedToken = _normalizeToken(token);
-
-    // 先保存到内存缓存
-    _memoryCache[StorageKeys.accessToken] = normalizedToken;
-
-    try {
-      await _storage.write(
-        key: StorageKeys.accessToken,
-        value: normalizedToken,
-      );
-    } catch (e) {
-      AppLogger.w('Failed to save token to disk: $e', 'SecureStorage');
-      // 内存缓存仍然有效，不影响本次会话
-    }
+  Future<T> _runSerializedAuth<T>(Future<T> Function() action) {
+    final previous = _authMutationChain;
+    final completer = Completer<void>();
+    _authMutationChain = completer.future;
+    return previous
+        .catchError((Object _) {})
+        .then((_) => action())
+        .whenComplete(() {
+          if (!completer.isCompleted) completer.complete();
+        });
   }
 
-  /// 获取 Access Token
-  Future<String?> getAccessToken() async {
-    // 优先从内存缓存读取
-    final cached = _memoryCache[StorageKeys.accessToken];
-    if (cached != null && cached.isNotEmpty) {
-      return _normalizeToken(cached);
-    }
-
-    // 从持久化存储读取
+  _ActiveAuthSession? _parseActiveSession(String raw) {
     try {
-      final token = await _storage.read(key: StorageKeys.accessToken);
-      if (token != null && token.isNotEmpty) {
-        final normalizedToken = _normalizeToken(token);
-        // 同步到内存缓存
-        _memoryCache[StorageKeys.accessToken] = normalizedToken;
-        return normalizedToken;
-      }
-      return token;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['version'] != _activeAuthSessionVersion) return null;
+      final token = decoded['accessToken'];
+      if (token is! String || token.isEmpty) return null;
+      final expiryRaw = decoded['tokenExpiry'];
+      final emailRaw = decoded['userEmail'];
+      return _ActiveAuthSession(
+        accessToken: _normalizeToken(token),
+        expiry: expiryRaw is String ? DateTime.tryParse(expiryRaw) : null,
+        email: emailRaw is String ? emailRaw : null,
+      );
     } catch (e) {
-      AppLogger.w('Failed to read token: $e', 'SecureStorage');
+      AppLogger.w('Failed to parse active auth session: $e', 'SecureStorage');
       return null;
     }
   }
 
-  /// 保存 Token 过期时间
-  Future<void> saveTokenExpiry(DateTime expiry) async {
-    await _storage.write(
-      key: StorageKeys.tokenExpiry,
-      value: expiry.toIso8601String(),
+  String _encodeActiveSession(_ActiveAuthSession session) => jsonEncode({
+    'version': _activeAuthSessionVersion,
+    'accessToken': session.accessToken,
+    if (session.expiry != null) 'tokenExpiry': session.expiry!.toIso8601String(),
+    if (session.email != null) 'userEmail': session.email,
+  });
+
+  Future<void> _writeActiveSessionLocked(_ActiveAuthSession session) async {
+    final encoded = _encodeActiveSession(session);
+    // 先落盘再发布到内存缓存；写入失败必须向上抛出。
+    await _storage.write(key: activeAuthSessionKey, value: encoded);
+    _memoryCache[activeAuthSessionKey] = encoded;
+    _memoryCache.remove(StorageKeys.accessToken);
+    // 清理旧版三键；原子记录已落盘，旧键清理失败不回滚已提交会话。
+    for (final legacyKey in const [
+      StorageKeys.accessToken,
+      StorageKeys.tokenExpiry,
+      StorageKeys.userEmail,
+    ]) {
+      try {
+        await _storage.delete(key: legacyKey);
+      } catch (e) {
+        AppLogger.w(
+          'Failed to clean up legacy auth key $legacyKey: $e',
+          'SecureStorage',
+        );
+      }
+    }
+  }
+
+  Future<_ActiveAuthSession?> _readActiveSessionLocked({
+    required bool migrateLegacy,
+  }) async {
+    final cachedRaw = _memoryCache[activeAuthSessionKey];
+    if (cachedRaw != null) {
+      final parsed = _parseActiveSession(cachedRaw);
+      if (parsed != null) return parsed;
+      _memoryCache.remove(activeAuthSessionKey);
+    }
+
+    String? raw;
+    try {
+      raw = await _storage.read(key: activeAuthSessionKey);
+    } on SecureStorageUnavailableException {
+      rethrow;
+    } catch (e) {
+      AppLogger.w('Failed to read active auth session: $e', 'SecureStorage');
+      return null;
+    }
+
+    if (raw != null && raw.isNotEmpty) {
+      final parsed = _parseActiveSession(raw);
+      if (parsed != null) {
+        _memoryCache[activeAuthSessionKey] = raw;
+        return parsed;
+      }
+      return null;
+    }
+
+    // 兼容旧版 3 键存储，读到有效 token 时原子迁移并清理旧键。
+    String? legacyToken;
+    String? legacyExpiry;
+    String? legacyEmail;
+    try {
+      legacyToken = await _storage.read(key: StorageKeys.accessToken);
+      if (legacyToken == null || legacyToken.isEmpty) return null;
+      legacyExpiry = await _storage.read(key: StorageKeys.tokenExpiry);
+      legacyEmail = await _storage.read(key: StorageKeys.userEmail);
+    } on SecureStorageUnavailableException {
+      rethrow;
+    } catch (e) {
+      AppLogger.w('Failed to read legacy auth session: $e', 'SecureStorage');
+      return null;
+    }
+
+    final migrated = _ActiveAuthSession(
+      accessToken: _normalizeToken(legacyToken),
+      expiry: legacyExpiry != null ? DateTime.tryParse(legacyExpiry) : null,
+      email: legacyEmail,
     );
+    if (migrateLegacy) {
+      try {
+        await _writeActiveSessionLocked(migrated);
+      } catch (e) {
+        AppLogger.w(
+          'Failed to migrate legacy auth session to atomic record: $e',
+          'SecureStorage',
+        );
+      }
+    }
+    return migrated;
+  }
+
+  Future<_ActiveAuthSession?> _readActiveSession() {
+    final cachedRaw = _memoryCache[activeAuthSessionKey];
+    if (cachedRaw != null) {
+      final parsed = _parseActiveSession(cachedRaw);
+      if (parsed != null) return Future.value(parsed);
+    }
+    return _runSerializedAuth(
+      () => _readActiveSessionLocked(migrateLegacy: true),
+    );
+  }
+
+  /// 保存 Access Token
+  Future<void> saveAccessToken(String token) {
+    final normalizedToken = _normalizeToken(token);
+    return _runSerializedAuth(() async {
+      final existing = await _readActiveSessionLocked(migrateLegacy: false);
+      await _writeActiveSessionLocked(
+        _ActiveAuthSession(
+          accessToken: normalizedToken,
+          expiry: existing?.expiry,
+          email: existing?.email,
+        ),
+      );
+    });
+  }
+
+  /// 获取 Access Token
+  Future<String?> getAccessToken() async {
+    final session = await _readActiveSession();
+    return session?.accessToken;
+  }
+
+  /// 保存 Token 过期时间
+  Future<void> saveTokenExpiry(DateTime expiry) {
+    return _runSerializedAuth(() async {
+      final existing = await _readActiveSessionLocked(migrateLegacy: false);
+      if (existing != null) {
+        await _writeActiveSessionLocked(
+          _ActiveAuthSession(
+            accessToken: existing.accessToken,
+            expiry: expiry,
+            email: existing.email,
+          ),
+        );
+        return;
+      }
+      await _storage.write(
+        key: StorageKeys.tokenExpiry,
+        value: expiry.toIso8601String(),
+      );
+    });
   }
 
   /// 获取 Token 过期时间
   Future<DateTime?> getTokenExpiry() async {
+    final session = await _readActiveSession();
+    if (session != null) return session.expiry;
     final value = await _storage.read(key: StorageKeys.tokenExpiry);
     if (value == null) return null;
     return DateTime.tryParse(value);
@@ -99,40 +243,57 @@ class SecureStorageService {
 
   /// 检查 Token 是否有效
   Future<bool> isTokenValid() async {
-    final token = await getAccessToken();
-    if (token == null) return false;
-
-    final expiry = await getTokenExpiry();
-    if (expiry == null) return false;
-
+    final session = await _readActiveSession();
+    final expiry = session?.expiry;
+    if (session == null || expiry == null) return false;
     return expiry.isAfter(DateTime.now());
   }
 
   // ==================== User Email ====================
 
   /// 保存用户邮箱
-  Future<void> saveUserEmail(String email) async {
-    await _storage.write(key: StorageKeys.userEmail, value: email);
+  Future<void> saveUserEmail(String email) {
+    return _runSerializedAuth(() async {
+      final existing = await _readActiveSessionLocked(migrateLegacy: false);
+      if (existing != null) {
+        await _writeActiveSessionLocked(
+          _ActiveAuthSession(
+            accessToken: existing.accessToken,
+            expiry: existing.expiry,
+            email: email,
+          ),
+        );
+        return;
+      }
+      await _storage.write(key: StorageKeys.userEmail, value: email);
+    });
   }
 
   /// 获取用户邮箱
   Future<String?> getUserEmail() async {
+    final session = await _readActiveSession();
+    if (session != null) return session.email;
     return _storage.read(key: StorageKeys.userEmail);
   }
 
   // ==================== Auth Management ====================
 
-  /// 保存完整认证信息
+  /// 保存完整认证信息（单一原子记录）
   Future<void> saveAuth({
     required String accessToken,
     required DateTime expiry,
     required String email,
-  }) async {
-    await Future.wait([
-      saveAccessToken(accessToken),
-      saveTokenExpiry(expiry),
-      saveUserEmail(email),
-    ]);
+  }) {
+    final normalizedToken = _normalizeToken(accessToken);
+    return _runSerializedAuth(
+      () => _writeActiveSessionLocked(
+        _ActiveAuthSession(
+          accessToken: normalizedToken,
+          expiry: expiry,
+          email: email,
+        ),
+      ),
+    );
   }
 
   /// 仅当会话仍停在 [expectedToken] 时写入新的认证信息，返回是否已写入
@@ -141,34 +302,45 @@ class SecureStorageService {
     required String accessToken,
     required DateTime expiry,
     required String email,
-  }) async {
-    // 比对与写入内存缓存之间不能有 await，否则退出登录或切换账号会插进来
-    final current = _memoryCache[StorageKeys.accessToken];
-    if (current == null || current != _normalizeToken(expectedToken)) {
-      return false;
-    }
-    await saveAuth(accessToken: accessToken, expiry: expiry, email: email);
-    return true;
+  }) {
+    final normalizedExpected = _normalizeToken(expectedToken);
+    final normalizedNext = _normalizeToken(accessToken);
+    return _runSerializedAuth(() async {
+      final current = await _readActiveSessionLocked(migrateLegacy: false);
+      if (current == null || current.accessToken != normalizedExpected) {
+        return false;
+      }
+      await _writeActiveSessionLocked(
+        _ActiveAuthSession(
+          accessToken: normalizedNext,
+          expiry: expiry,
+          email: email,
+        ),
+      );
+      return true;
+    });
   }
 
   /// 清除所有认证信息
-  Future<void> clearAuth() async {
-    // 清除内存缓存
-    _memoryCache.remove(StorageKeys.accessToken);
-
-    await Future.wait([
-      _storage.delete(key: StorageKeys.accessToken),
-      _storage.delete(key: StorageKeys.tokenExpiry),
-      _storage.delete(key: StorageKeys.userEmail),
-    ]);
+  Future<void> clearAuth() {
+    return _runSerializedAuth(() async {
+      await _storage.delete(key: activeAuthSessionKey);
+      _memoryCache.remove(activeAuthSessionKey);
+      _memoryCache.remove(StorageKeys.accessToken);
+      await Future.wait([
+        _storage.delete(key: StorageKeys.accessToken),
+        _storage.delete(key: StorageKeys.tokenExpiry),
+        _storage.delete(key: StorageKeys.userEmail),
+      ]);
+    });
   }
 
   /// 清除所有存储数据
-  Future<void> clearAll() async {
-    // 清除所有内存缓存
-    _memoryCache.clear();
-
-    await _storage.deleteAll();
+  Future<void> clearAll() {
+    return _runSerializedAuth(() async {
+      await _storage.deleteAll();
+      _memoryCache.clear();
+    });
   }
 
   // ==================== 账号 Token 存储 ====================
@@ -576,6 +748,18 @@ class SecureStorageService {
     }
     return value;
   }
+}
+
+class _ActiveAuthSession {
+  const _ActiveAuthSession({
+    required this.accessToken,
+    this.expiry,
+    this.email,
+  });
+
+  final String accessToken;
+  final DateTime? expiry;
+  final String? email;
 }
 
 /// SecureStorageService Provider

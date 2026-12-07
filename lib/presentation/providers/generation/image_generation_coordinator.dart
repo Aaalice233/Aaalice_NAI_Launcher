@@ -33,7 +33,21 @@ class ImageGenerationCoordinator {
        _delay = delay,
        _random = random ?? Random();
 
+  static const int automaticSeedSentinel = -1;
+  static const int minExplicitSeed = 0;
+  static const int maxUint32Seed = 4294967295;
   static const int randomSeedExclusiveUpperBound = 4294967295;
+  static const String invalidSeedErrorCode = 'GENERATION_ERROR_INVALID_SEED';
+  static const String invalidBatchCountErrorCode =
+      'GENERATION_ERROR_INVALID_BATCH_COUNT';
+  static const String invalidBatchSizeErrorCode =
+      'GENERATION_ERROR_INVALID_BATCH_SIZE';
+
+  static bool isValidSeed(int seed) =>
+      seed == automaticSeedSentinel ||
+      (seed >= minExplicitSeed && seed <= maxUint32Seed);
+
+  static int wrapUint32Seed(int seed) => seed & maxUint32Seed;
 
   final NAIImageGenerationApiService _apiService;
   final List<Duration> _retryDelays;
@@ -85,6 +99,17 @@ class ImageGenerationCoordinator {
     if (!identical(_activeRun, handle) || handle.runId != command.runId) return;
 
     try {
+      if (command.batchCount <= 0) {
+        yield GenerationFailed(command.runId, invalidBatchCountErrorCode);
+        if (identical(_activeRun, handle)) _activeRun = null;
+        return;
+      }
+      if (command.batchSize <= 0) {
+        yield GenerationFailed(command.runId, invalidBatchSizeErrorCode);
+        if (identical(_activeRun, handle)) _activeRun = null;
+        return;
+      }
+
       var currentParams = command.params;
       final allImages = <Uint8List>[];
       Object? lastError;
@@ -107,13 +132,19 @@ class ImageGenerationCoordinator {
         }
         if (_aborted(handle)) break;
 
+        if (!isValidSeed(currentParams.seed)) {
+          lastError = invalidSeedErrorCode;
+          break;
+        }
+
         final batchSeed = command.materializeRandomSeed
-            ? command.totalImages == 1 && currentParams.seed != -1
+            ? command.totalImages == 1 &&
+                    currentParams.seed != automaticSeedSentinel
                   ? currentParams.seed
                   : _random.nextInt(randomSeedExclusiveUpperBound)
-            : currentParams.seed == -1
-            ? -1
-            : currentParams.seed + batch;
+            : currentParams.seed == automaticSeedSentinel
+            ? automaticSeedSentinel
+            : wrapUint32Seed(currentParams.seed + batch);
         final startImage = consumedImages + 1;
         final eventParams = currentParams.copyWith(
           nSamples: 1,
@@ -167,7 +198,9 @@ class ImageGenerationCoordinator {
               final imageNumber = startImage + image;
               final requestParams = currentParams.copyWith(
                 nSamples: 1,
-                seed: batchSeed == -1 ? -1 : batchSeed + image,
+                seed: batchSeed == automaticSeedSentinel
+                    ? automaticSeedSentinel
+                    : wrapUint32Seed(batchSeed + image),
               );
               if (command.totalImages > 1) {
                 yield GenerationImageStarted(
@@ -299,13 +332,6 @@ class ImageGenerationCoordinator {
       }
 
       if (_aborted(handle)) {
-        if (allImages.isNotEmpty) {
-          yield GenerationCompleted(
-            runId: command.runId,
-            params: currentParams,
-            images: List<Uint8List>.unmodifiable(allImages),
-          );
-        }
         yield GenerationCancelled(command.runId);
       } else if (allImages.isEmpty) {
         yield GenerationFailed(
@@ -336,18 +362,29 @@ class ImageGenerationCoordinator {
     updates.add((bytes: null, phase: ImagePostprocessPhase.preparing));
     unawaited(
       Future.sync(
-            () => processor(
-              source,
-              cancelled,
-              (phase) => updates.add((bytes: null, phase: phase)),
-            ),
+            () => processor(source, cancelled, (phase) {
+              if (!updates.isClosed) {
+                updates.add((bytes: null, phase: phase));
+              }
+            }),
           )
           .then<void>(
-            (bytes) => updates.add((bytes: bytes, phase: null)),
-            onError: (Object error, StackTrace stack) =>
-                updates.addError(error, stack),
+            (bytes) {
+              if (!updates.isClosed) {
+                updates.add((bytes: bytes, phase: null));
+              }
+            },
+            onError: (Object error, StackTrace stack) {
+              if (!updates.isClosed) {
+                updates.addError(error, stack);
+              }
+            },
           )
-          .whenComplete(updates.close),
+          .whenComplete(() {
+            if (!updates.isClosed) {
+              return updates.close();
+            }
+          }),
     );
     return updates.stream;
   }
@@ -400,7 +437,9 @@ class ImageGenerationCoordinator {
             }
             throw _GenerationRemoteException(error);
           }
-          final sample = chunk.sampleIndex.clamp(0, params.nSamples - 1);
+          final sample = params.nSamples > 0
+              ? chunk.sampleIndex.clamp(0, params.nSamples - 1)
+              : 0;
           final imageNumber = startImage + sample;
           if (chunk.hasPreview) {
             yield _RequestSignal.event(

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -290,6 +291,10 @@ class AuthNotifier extends _$AuthNotifier {
       // 凭据读不到不等于已登出，保留为可重试的失败状态，避免清掉仍然有效的会话
       AppLogger.w('Auto-login paused: $error', 'Auth');
       state = autoLoginFailureState(error);
+    } on MissingPluginException catch (error) {
+      if (!ref.mounted) return;
+      AppLogger.w('Auto-login skipped without platform storage plugin: $error', 'Auth');
+      state = const AuthState(status: AuthStatus.unauthenticated);
     }
   }
 
@@ -617,10 +622,13 @@ class AuthNotifier extends _$AuthNotifier {
         expiry: DateTime.now().add(const Duration(days: 365 * 10)),
         email: displayName ?? 'Token User',
       );
-      // 验证 token 确实被保存了
+      // 验证 token 确实被持久化保存
       final savedToken = await storage.getAccessToken();
+      if (savedToken == null || savedToken.isEmpty) {
+        throw StateError('Active auth session was not persisted');
+      }
       AppLogger.auth(
-        'Token saved verification: ${savedToken != null ? "OK, length: ${savedToken.length}" : "FAILED - token is null"}',
+        'Token saved verification: OK, length: ${savedToken.length}',
       );
 
       // 4. 更新状态
@@ -824,7 +832,6 @@ class AuthNotifier extends _$AuthNotifier {
     try {
       final apiService = ref.read(naiAuthApiServiceProvider);
       final storage = ref.read(secureStorageServiceProvider);
-      endpointService.resetToOfficial();
 
       // 直接验证 token（credentials 类型不需要检查 pst- 格式）
       AppLogger.auth('Validating access token for credentials account...');
@@ -835,6 +842,7 @@ class AuthNotifier extends _$AuthNotifier {
       AppLogger.auth('Access token validation successful');
 
       // 保存到全局存储
+      endpointService.resetToOfficial();
       await storage.saveAuth(
         accessToken: accessToken,
         expiry: DateTime.now().add(const Duration(days: 30)),
@@ -924,25 +932,14 @@ class AuthNotifier extends _$AuthNotifier {
       // 4. 获取显示名称
       final effectiveDisplayName = displayName ?? email.split('@').first;
 
-      // 5. 保存账号到 AccountManager（使用 credentials 类型）
-      final account = await accountNotifier.addAccount(
-        identifier: email,
-        token: accessToken,
-        nickname: effectiveDisplayName,
-        setAsDefault: true,
-        accountType: AccountType.credentials,
-      );
-      final accountId = account.id;
-
-      // 6. 保存 accessKey 用于后续 token 刷新
-      AppLogger.auth('Saving accessKey for token refresh');
-      await storage.saveAccountAccessKey(accountId, accessKey);
-
-      // 7. 保存 Token 到安全存储
-      await storage.saveAuth(
-        accessToken: accessToken,
-        expiry: DateTime.now().add(const Duration(days: 30)),
+      // 5-7. 持久化账号、刷新密钥与活跃会话；中途失败时回滚新写出的凭据。
+      final accountId = await _persistCredentialsAccountAndSession(
+        accountNotifier: accountNotifier,
+        storage: storage,
         email: email,
+        accessToken: accessToken,
+        accessKey: accessKey,
+        displayName: effectiveDisplayName,
       );
       endpointService.resetToOfficial();
 
@@ -1032,24 +1029,14 @@ class AuthNotifier extends _$AuthNotifier {
       // 4. 获取显示名称
       final effectiveDisplayName = displayName ?? email.split('@').first;
 
-      // 5. 保存账号到 AccountManager
-      final account = await accountNotifier.addAccount(
-        identifier: email,
-        token: accessToken,
-        nickname: effectiveDisplayName,
-        setAsDefault: true,
-        accountType: AccountType.credentials,
-      );
-      final accountId = account.id;
-
-      // 6. 保存 accessKey 用于后续 token 刷新
-      await storage.saveAccountAccessKey(accountId, accessKey);
-
-      // 7. 保存 Token 到安全存储
-      await storage.saveAuth(
-        accessToken: accessToken,
-        expiry: DateTime.now().add(const Duration(days: 30)),
+      // 5-7. 持久化账号、刷新密钥与活跃会话；中途失败时回滚新写出的凭据。
+      final accountId = await _persistCredentialsAccountAndSession(
+        accountNotifier: accountNotifier,
+        storage: storage,
         email: email,
+        accessToken: accessToken,
+        accessKey: accessKey,
+        displayName: effectiveDisplayName,
       );
       endpointService.resetToOfficial();
 
@@ -1150,6 +1137,84 @@ class AuthNotifier extends _$AuthNotifier {
         '[AuthNotifier] error cleared, state now: status=${state.status}',
         'AUTH',
       );
+    }
+  }
+
+  Future<String> _persistCredentialsAccountAndSession({
+    required AccountManagerNotifier accountNotifier,
+    required SecureStorageService storage,
+    required String email,
+    required String accessToken,
+    required String accessKey,
+    required String displayName,
+  }) async {
+    final existingAccount = ref
+        .read(accountManagerNotifierProvider)
+        .accounts
+        .where((account) => account.email == email)
+        .firstOrNull;
+    String? previousToken;
+    String? previousAccessKey;
+    if (existingAccount != null) {
+      try {
+        previousToken = await storage.getAccountToken(existingAccount.id);
+        previousAccessKey = await storage.getAccountAccessKey(
+          existingAccount.id,
+        );
+      } catch (_) {
+        // 读取旧值失败不影响正常写入，仅无法回滚旧凭据。
+      }
+    }
+
+    final account = await accountNotifier.addAccount(
+      identifier: email,
+      token: accessToken,
+      nickname: displayName,
+      setAsDefault: true,
+      accountType: AccountType.credentials,
+    );
+    final accountId = account.id;
+    var savedAccessKey = false;
+    try {
+      AppLogger.auth('Saving accessKey for token refresh');
+      await storage.saveAccountAccessKey(accountId, accessKey);
+      savedAccessKey = true;
+
+      await storage.saveAuth(
+        accessToken: accessToken,
+        expiry: DateTime.now().add(const Duration(days: 30)),
+        email: email,
+      );
+      return accountId;
+    } catch (_) {
+      try {
+        if (existingAccount == null) {
+          if (savedAccessKey) {
+            await storage.deleteAccountAccessKey(accountId);
+          }
+          await accountNotifier.removeAccount(accountId);
+        } else {
+          if (previousToken != null && previousToken.isNotEmpty) {
+            await storage.saveAccountToken(existingAccount.id, previousToken);
+          }
+          if (savedAccessKey) {
+            if (previousAccessKey != null && previousAccessKey.isNotEmpty) {
+              await storage.saveAccountAccessKey(
+                existingAccount.id,
+                previousAccessKey,
+              );
+            } else {
+              await storage.deleteAccountAccessKey(existingAccount.id);
+            }
+          }
+        }
+      } catch (rollbackError) {
+        AppLogger.w(
+          'Best-effort credential rollback failed: $rollbackError',
+          'Auth',
+        );
+      }
+      rethrow;
     }
   }
 

@@ -16,6 +16,7 @@ import '../../../../data/models/vibe/vibe_reference.dart';
 import '../../../../data/services/vibe_file_storage_service.dart';
 import '../../../../data/services/vibe_library_storage_service.dart';
 import '../../../adaptive/adaptive_presenter.dart';
+import '../../../utils/asset_protection_guard.dart';
 import '../../../utils/card_drop_reader.dart';
 import '../../../providers/image_generation_provider.dart';
 import '../../../providers/vibe_library_provider.dart';
@@ -413,6 +414,24 @@ class VibeImportHandler {
         final paramsNotifier = ref.read(
           generationParamsNotifierProvider.notifier,
         );
+
+        final authorization = await AssetProtectionGuard.confirmPaidDispatch(
+          context: context,
+          ref: ref,
+          operation: PaidOperationKind.vibeEncoding,
+          fingerprint: () =>
+              'vibe-save|${ref.read(generationParamsNotifierProvider).model}|'
+              '$infoExtracted|${vibes.length}',
+          estimate: (_) async => estimateVibeEncodingPaidCost(
+            model: generationParams.model,
+            vibes: vibes,
+            hasCachedEncoding: paramsNotifier.hasCachedVibeEncoding,
+            overrideInfoExtracted: infoExtracted,
+          ),
+          title: l10n.vibe_encodeDialogTitle,
+          confirmText: l10n.vibe_encodeButton,
+        );
+        if (authorization == null || !context.mounted) return;
 
         for (final vibe in vibes) {
           final preparedVibe = await paramsNotifier

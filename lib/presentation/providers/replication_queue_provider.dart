@@ -139,6 +139,7 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
   late final ReplicationQueuePersistence _persistence;
   final List<_EnqueueWatch> _enqueueWatches = [];
   int _clearRevision = 0;
+  bool _isDisposed = false;
 
   @override
   ReplicationQueueState build() {
@@ -148,7 +149,10 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
       blobStore: ref.read(replicationQueueBlobStoreProvider),
       liveState: () => (tasks: state.tasks, failedTasks: state.failedTasks),
     );
-    ref.onDispose(_persistence.dispose);
+    ref.onDispose(() {
+      _isDisposed = true;
+      _persistence.dispose();
+    });
     // 同步加载持久化数据（Hive Box 已在启动 Splash 阶段打开并完成快照迁移）
     return _loadFromStorageSync();
   }
@@ -162,9 +166,22 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
           .loadExecutionState()
           .currentTaskId;
 
+      final reconciled = _reconcilePersistedPools(tasks, failedTasks);
+      if (reconciled.cleanupTasks || reconciled.cleanupFailedTasks) {
+        Future<void>.microtask(() async {
+          if (_isDisposed) return;
+          if (reconciled.cleanupTasks) {
+            await _saveToStorage().catchError((Object _) {});
+          }
+          if (!_isDisposed && reconciled.cleanupFailedTasks) {
+            await _saveFailedTasks().catchError((Object _) {});
+          }
+        });
+      }
+
       // 加载时将所有 running 状态的任务重置为 pending
       // （因为应用重启后实际上没有任务在运行）
-      final restoredTasks = tasks.map((task) {
+      final restoredTasks = reconciled.tasks.map((task) {
         if (task.status == ReplicationTaskStatus.running) {
           return task.copyWith(status: ReplicationTaskStatus.pending);
         }
@@ -173,7 +190,7 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
 
       return ReplicationQueueState(
         tasks: restoredTasks,
-        failedTasks: failedTasks,
+        failedTasks: reconciled.failedTasks,
         isLoading: false,
         // 与执行引擎恢复当前任务的条件一致：任务仍在队列里才算被持有
         executionLockedTaskId:
@@ -186,6 +203,75 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
     } catch (e) {
       return const ReplicationQueueState(isLoading: false);
     }
+  }
+
+  /// 协调双箱崩溃残留：跨箱重复 ID 按转移方向只保留一份，确保零丢任务、零重复。
+  static ({
+    List<ReplicationTask> tasks,
+    List<ReplicationTask> failedTasks,
+    bool cleanupTasks,
+    bool cleanupFailedTasks,
+  })
+  _reconcilePersistedPools(
+    List<ReplicationTask> rawTasks,
+    List<ReplicationTask> rawFailedTasks,
+  ) {
+    final seenTaskIds = <String>{};
+    final uniqueTasks = <ReplicationTask>[];
+    var cleanupTasks = false;
+    for (final task in rawTasks) {
+      if (seenTaskIds.add(task.id)) {
+        uniqueTasks.add(task);
+      } else {
+        cleanupTasks = true;
+      }
+    }
+
+    final seenFailedIds = <String>{};
+    final uniqueFailed = <ReplicationTask>[];
+    var cleanupFailedTasks = false;
+    for (final task in rawFailedTasks) {
+      if (seenFailedIds.add(task.id)) {
+        uniqueFailed.add(task);
+      } else {
+        cleanupFailedTasks = true;
+      }
+    }
+
+    final failedById = {for (final task in uniqueFailed) task.id: task};
+    final tasksToKeep = <ReplicationTask>[];
+    final dropFromFailedIds = <String>{};
+
+    for (final task in uniqueTasks) {
+      if (!failedById.containsKey(task.id)) {
+        tasksToKeep.add(task);
+        continue;
+      }
+      // 同一 ID 同时出现在活跃箱与失败箱：
+      // - 活跃箱仍是 running/failed 说明移入失败池时已完成目标写入，失败箱胜出；
+      // - 活跃箱是 pending 说明重试/重入队已完成目标写入（或未开始的迁移回滚），活跃箱胜出。
+      if (task.status == ReplicationTaskStatus.running ||
+          task.status == ReplicationTaskStatus.failed) {
+        cleanupTasks = true;
+      } else {
+        tasksToKeep.add(task);
+        dropFromFailedIds.add(task.id);
+        cleanupFailedTasks = true;
+      }
+    }
+
+    final failedToKeep = dropFromFailedIds.isEmpty
+        ? uniqueFailed
+        : uniqueFailed
+              .where((task) => !dropFromFailedIds.contains(task.id))
+              .toList();
+
+    return (
+      tasks: tasksToKeep,
+      failedTasks: failedToKeep,
+      cleanupTasks: cleanupTasks,
+      cleanupFailedTasks: cleanupFailedTasks,
+    );
   }
 
   /// 序列化持久化写入，避免运行状态变化与清空操作并发时旧快照回写。
@@ -603,13 +689,11 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
     await _saveToStorage();
   }
 
-  /// 移入失败任务池
+  /// 移入失败任务池（先写目标失败箱，成功后再删源队列箱；目标写失败则回滚内存状态）
   Future<void> moveToFailedPool(String taskId) async {
-    final task = state.tasks.firstWhere(
-      (t) => t.id == taskId,
-      orElse: () => ReplicationTask.create(prompt: ''),
-    );
-
+    final taskIndex = state.tasks.indexWhere((t) => t.id == taskId);
+    if (taskIndex < 0) return;
+    final task = state.tasks[taskIndex];
     if (!_hasGeneratableContent(task)) return;
 
     _noteLeftPending(taskId);
@@ -620,19 +704,41 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
 
     state = state.copyWith(
       tasks: state.tasks.where((t) => t.id != taskId).toList(),
-      failedTasks: [...state.failedTasks, failedTask],
+      failedTasks: [
+        ...state.failedTasks.where((t) => t.id != taskId),
+        failedTask,
+      ],
+      selectedTaskIds: state.selectedTaskIds.difference({taskId}),
     );
 
+    try {
+      await _saveFailedTasks();
+    } catch (_) {
+      if (!_isDisposed) {
+        final rolledBackTasks = List<ReplicationTask>.from(state.tasks);
+        if (!rolledBackTasks.any((t) => t.id == taskId)) {
+          rolledBackTasks.insert(
+            taskIndex.clamp(0, rolledBackTasks.length),
+            task,
+          );
+        }
+        state = state.copyWith(
+          tasks: rolledBackTasks,
+          failedTasks: state.failedTasks.where((t) => t.id != taskId).toList(),
+        );
+      }
+      rethrow;
+    }
     await _saveToStorage();
-    await _saveFailedTasks();
   }
 
-  /// 从失败池重试任务（移到当前运行任务之后）。
+  /// 从失败池重试任务（移到当前运行任务之后；先写目标活跃箱，成功后再删失败箱）。
   Future<bool> retryFailedTask(String taskId) async {
     final taskIndex = state.failedTasks.indexWhere((task) => task.id == taskId);
     if (taskIndex < 0 || state.isFull) return false;
 
-    final retriedTask = state.failedTasks[taskIndex].copyWith(
+    final previousFailedTask = state.failedTasks[taskIndex];
+    final retriedTask = previousFailedTask.copyWith(
       status: ReplicationTaskStatus.pending,
       retryCount: 0,
       errorMessage: null,
@@ -641,8 +747,11 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
     );
     if (!_hasGeneratableContent(retriedTask)) return false;
 
-    final tasks = List<ReplicationTask>.from(state.tasks);
-    tasks.insert(state.lockedPrefixLength, retriedTask);
+    final tasks = state.tasks.where((t) => t.id != taskId).toList();
+    tasks.insert(
+      state.lockedPrefixLength.clamp(0, tasks.length),
+      retriedTask,
+    );
     state = state.copyWith(
       tasks: tasks,
       failedTasks: state.failedTasks
@@ -650,17 +759,35 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
           .toList(),
     );
 
-    await _saveToStorage();
+    try {
+      await _saveToStorage();
+    } catch (_) {
+      if (!_isDisposed) {
+        final rolledBackFailed = List<ReplicationTask>.from(state.failedTasks);
+        if (!rolledBackFailed.any((t) => t.id == taskId)) {
+          rolledBackFailed.insert(
+            taskIndex.clamp(0, rolledBackFailed.length),
+            previousFailedTask,
+          );
+        }
+        state = state.copyWith(
+          tasks: state.tasks.where((t) => t.id != taskId).toList(),
+          failedTasks: rolledBackFailed,
+        );
+      }
+      rethrow;
+    }
     await _saveFailedTasks();
     return true;
   }
 
-  /// 从失败池重新入队（移到队尾）。
+  /// 从失败池重新入队（移到队尾；先写目标活跃箱，成功后再删失败箱）。
   Future<bool> requeueFailedTask(String taskId) async {
     final taskIndex = state.failedTasks.indexWhere((task) => task.id == taskId);
     if (taskIndex < 0 || state.isFull) return false;
 
-    final requeuedTask = state.failedTasks[taskIndex].copyWith(
+    final previousFailedTask = state.failedTasks[taskIndex];
+    final requeuedTask = previousFailedTask.copyWith(
       status: ReplicationTaskStatus.pending,
       retryCount: 0,
       errorMessage: null,
@@ -670,13 +797,30 @@ class ReplicationQueueNotifier extends _$ReplicationQueueNotifier {
     if (!_hasGeneratableContent(requeuedTask)) return false;
 
     state = state.copyWith(
-      tasks: [...state.tasks, requeuedTask],
+      tasks: [...state.tasks.where((t) => t.id != taskId), requeuedTask],
       failedTasks: state.failedTasks
           .where((task) => task.id != taskId)
           .toList(),
     );
 
-    await _saveToStorage();
+    try {
+      await _saveToStorage();
+    } catch (_) {
+      if (!_isDisposed) {
+        final rolledBackFailed = List<ReplicationTask>.from(state.failedTasks);
+        if (!rolledBackFailed.any((t) => t.id == taskId)) {
+          rolledBackFailed.insert(
+            taskIndex.clamp(0, rolledBackFailed.length),
+            previousFailedTask,
+          );
+        }
+        state = state.copyWith(
+          tasks: state.tasks.where((t) => t.id != taskId).toList(),
+          failedTasks: rolledBackFailed,
+        );
+      }
+      rethrow;
+    }
     await _saveFailedTasks();
     return true;
   }

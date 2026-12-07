@@ -75,14 +75,16 @@ void main() {
           result.images.single,
           same(scenario == 'success' ? enhanced : original),
         );
-        expect(
-          events.whereType<GenerationCompleted>().single.images.single,
-          same(result.images.single),
-        );
-        expect(
-          events.whereType<GenerationCancelled>().length,
-          scenario == 'cancel' ? 1 : 0,
-        );
+        if (scenario == 'cancel') {
+          expect(events.whereType<GenerationCompleted>(), isEmpty);
+          expect(events.whereType<GenerationCancelled>(), hasLength(1));
+        } else {
+          expect(
+            events.whereType<GenerationCompleted>().single.images.single,
+            same(result.images.single),
+          );
+          expect(events.whereType<GenerationCancelled>(), isEmpty);
+        }
         expect(processed, 1);
         expect(errors.length, scenario == 'success' ? 0 : 1);
         verify(

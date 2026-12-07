@@ -14,8 +14,8 @@ import '../../adaptive/adaptive_layout.dart';
 import '../../adaptive/interaction_policy.dart';
 import '../../providers/director_tools_notifier.dart';
 import '../../providers/subscription_provider.dart';
+import '../../utils/asset_protection_guard.dart';
 import '../../widgets/common/app_toast.dart';
-import '../../widgets/common/themed_confirm_dialog.dart';
 import '../../widgets/common/themed_slider.dart';
 import 'widgets/director_result_variant_selector.dart';
 import 'widgets/pixel_snap_panel.dart';
@@ -526,7 +526,8 @@ class _DirectorToolsScreenState extends ConsumerState<DirectorToolsScreen> {
             ),
             if (!runsLocally &&
                 state.imageWidth > 0 &&
-                state.imageHeight > 0) ...[
+                state.imageHeight > 0 &&
+                cost >= 0) ...[
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(
@@ -604,22 +605,28 @@ class _DirectorToolsScreenState extends ConsumerState<DirectorToolsScreen> {
     final requestState = ref.read(directorToolsNotifierProvider);
     // 本机工具不花 Anlas，弹消耗确认只会让用户以为要扣费。
     if (!requestState.selectedTool.runsLocally) {
-      final billing = await ref
-          .read(subscriptionNotifierProvider.notifier)
-          .freshBillingView();
-      if (!mounted) return;
       final label = requestState.selectedTool.labelKey(context.l10n);
-      final cost = requestState.estimatedAnlasCost(isOpus: billing.isOpus);
-      final confirmed = await ThemedConfirmDialog.show(
+      final authorization = await AssetProtectionGuard.confirmPaidDispatch(
         context: context,
+        ref: ref,
+        operation: PaidOperationKind.directorTool,
+        confirmEvenWhenFree: true,
+        allowUnknownConfirmation: false,
+        resolveBilling: () =>
+            ref.read(subscriptionNotifierProvider.notifier).freshBillingView(),
+        fingerprint: () => requestState.paidRequestFingerprint,
+        estimate: (identity) async =>
+            requestState.estimatePaidCost(isOpus: identity.billing.isOpus),
         title: context.l10n.img2img_directorConfirmTitle,
-        content: context.l10n.img2img_directorConfirmContent(label, cost),
         confirmText: context.l10n.common_confirm,
-        cancelText: context.l10n.common_cancel,
-        type: ThemedConfirmDialogType.warning,
-        icon: Icons.toll_outlined,
+        contentBuilder: (ctx, estimate) => switch (estimate) {
+          KnownPaidCostEstimate(:final confirmationCost) =>
+            ctx.l10n.img2img_directorConfirmContent(label, confirmationCost),
+          UnknownPaidCostEstimate() =>
+            '${ctx.l10n.img2img_directorConfirmTitle}: ${ctx.l10n.diy_unknown}',
+        },
       );
-      if (!confirmed || !mounted) return;
+      if (authorization == null || !mounted) return;
     }
 
     final notifier = ref.read(directorToolsNotifierProvider.notifier);

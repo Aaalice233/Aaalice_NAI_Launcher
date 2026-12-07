@@ -101,6 +101,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
   FixedTagUsageSnapshot? _activeFixedTagUsageSnapshot;
   bool _isDisposed = false;
   int _lifecycleEpoch = 0;
+  int _historyEpoch = 0;
 
   @override
   ImageGenerationState build() {
@@ -129,6 +130,16 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
 
   bool _isCurrentLifecycle(int epoch) =>
       !_isDisposed && epoch == _lifecycleEpoch;
+
+  bool _isCurrentHistory(int epoch, int historyEpoch) =>
+      _isCurrentLifecycle(epoch) && historyEpoch == _historyEpoch;
+
+  static double _safeProgress(num numerator, int totalImages) {
+    if (totalImages <= 0) return 0.0;
+    final ratio = numerator / totalImages;
+    if (!ratio.isFinite) return 0.0;
+    return ratio.clamp(0.0, 1.0).toDouble();
+  }
 
   /// copyWith 省略 errorMessage 等于清空，切换提交标志时必须原样带回。
   void _setSubmitting(bool value) {
@@ -203,14 +214,16 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
     final current = _historyRestoreInFlight;
     if (current != null) return current;
     final epoch = _lifecycleEpoch;
+    final historyEpoch = _historyEpoch;
     final lifecycle = _lifecycle();
     late final Future<void> restore;
-    restore = _restoreGenerationHistory(lifecycle, epoch).whenComplete(() {
-      if (_isCurrentLifecycle(epoch) &&
-          identical(_historyRestoreInFlight, restore)) {
-        _historyRestoreInFlight = null;
-      }
-    });
+    restore = _restoreGenerationHistory(lifecycle, epoch, historyEpoch)
+        .whenComplete(() {
+          if (_isCurrentHistory(epoch, historyEpoch) &&
+              identical(_historyRestoreInFlight, restore)) {
+            _historyRestoreInFlight = null;
+          }
+        });
     _historyRestoreInFlight = restore;
     return restore;
   }
@@ -218,10 +231,11 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
   Future<void> _restoreGenerationHistory(
     GenerationResultLifecycleService lifecycle,
     int epoch,
+    int historyEpoch,
   ) async {
     try {
       final restored = await lifecycle.loadHistory();
-      if (!_isCurrentLifecycle(epoch)) return;
+      if (!_isCurrentHistory(epoch, historyEpoch)) return;
       _hasRestoredHistory = true;
       if (restored.isEmpty) return;
       _pendingFailedSnapshots.placeBelowAll(restored.map((image) => image.id));
@@ -282,6 +296,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
         .toList();
     final historyIds = state.history.map((image) => image.id).toSet();
     final epoch = _lifecycleEpoch;
+    final historyEpoch = _historyEpoch;
     final lifecycle = _lifecycle();
     unawaited(
       lifecycle
@@ -290,7 +305,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
             order: state.history.map((image) => image.id).toList(),
           )
           .then((_) {
-            if (!_isCurrentLifecycle(epoch)) return;
+            if (!_isCurrentHistory(epoch, historyEpoch)) return;
             _persistedHistoryFilePaths
               ..removeWhere((id, _) => !historyIds.contains(id))
               ..addEntries(
@@ -340,6 +355,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
         params,
         focusedOverride,
         invocation,
+        batchSizeOverride: batchSizeOverride,
       );
       if (_interruption(invocation) case final interrupted?) return interrupted;
       final request = result!;
@@ -423,8 +439,9 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
   _validatedRequest(
     ImageParams params,
     GenerationFocusedSnapshot? focusedOverride,
-    _GenerationInvocation invocation,
-  ) async {
+    _GenerationInvocation invocation, {
+    int? batchSizeOverride,
+  }) async {
     final liveParams = ref.read(generationParamsNotifierProvider);
     final useRestoredLiveParams = identical(params, liveParams);
     if (ref.read(generationSessionPersistenceEnabledProvider)) {
@@ -442,8 +459,32 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
     final focused =
         focusedOverride ??
         ref.read(imageWorkflowControllerProvider).focusedSnapshot;
+    final boundsError = _requestBoundsError(
+      effectiveParams,
+      batchSizeOverride: batchSizeOverride,
+    );
+    if (boundsError != null) {
+      return (params: effectiveParams, focused: focused, error: boundsError);
+    }
     final error = await _requestResolutionError(effectiveParams, focused);
     return (params: effectiveParams, focused: focused, error: error);
+  }
+
+  String? _requestBoundsError(
+    ImageParams params, {
+    required int? batchSizeOverride,
+  }) {
+    if (!ImageGenerationCoordinator.isValidSeed(params.seed)) {
+      return ImageGenerationCoordinator.invalidSeedErrorCode;
+    }
+    if (params.nSamples < 1) {
+      return ImageGenerationCoordinator.invalidBatchCountErrorCode;
+    }
+    if (batchSizeOverride != null &&
+        (batchSizeOverride < 1 || batchSizeOverride > 4)) {
+      return ImageGenerationCoordinator.invalidBatchSizeErrorCode;
+    }
+    return null;
   }
 
   Future<String?> _requestResolutionError(
@@ -517,11 +558,14 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
       onPostprocessError: dlss.reportEnhancementError,
     );
     _coordinator = coordinator;
+    final int rawBatchSize =
+        batchSizeOverride ?? ref.read(imagesPerRequestProvider);
+    final effectiveBatchSize = rawBatchSize.clamp(1, 4);
     final command = GenerationCommand(
       runId: runId,
       params: prepared.params,
       batchCount: prepared.params.nSamples,
-      batchSize: batchSizeOverride ?? ref.read(imagesPerRequestProvider),
+      batchSize: effectiveBatchSize,
       prepareBatch: (batch, current) async {
         if (batch == 0) return current;
         final next = await preparation.prepareSubsequentBatch(current);
@@ -553,8 +597,12 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
       return const GenerationDisposed();
     }
     if (invocation.cancelled) {
+      final delivered = switch (invocation.ended) {
+        GenerationRunCancelled(:final hasDeliveredImages) => hasDeliveredImages,
+        _ => invocation.deliveredImages,
+      };
       return invocation.entered
-          ? const GenerationRunCancelled()
+          ? GenerationRunCancelled(hasDeliveredImages: delivered)
           : const GenerationCancelledBeforeStart();
     }
     if (!invocation.entered) {
@@ -670,7 +718,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
         state = state.copyWith(
           currentImage: startImage,
           totalImages: totalImages,
-          progress: (startImage - 1) / totalImages,
+          progress: _safeProgress(startImage - 1, totalImages),
           batchWidth: params.width,
           batchHeight: params.height,
           streamPreviewSlots: [
@@ -687,7 +735,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
         _previewPublication.markGlobalPublished();
         state = state.copyWith(
           currentImage: imageNumber,
-          progress: (imageNumber - 1) / totalImages,
+          progress: _safeProgress(imageNumber - 1, totalImages),
         );
       case GenerationPreviewReceived(
         :final params,
@@ -708,7 +756,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
         _previewPublication.closeSlot(imageNumber);
         state = state.copyWith(
           currentImage: imageNumber,
-          progress: imageNumber / totalImages,
+          progress: _safeProgress(imageNumber, totalImages),
           streamPreviewSlots: _replacePreviewSlot(
             state.streamPreviewSlots,
             _finalizedPreviewSlot(imageNumber, totalImages),
@@ -750,6 +798,9 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
               ),
             )
             .toList();
+        if (generated.isNotEmpty) {
+          invocation.deliveredImages = true;
+        }
         final current = [...state.currentImages, ...generated];
         final history = [
           ...generated,
@@ -758,7 +809,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
         state = state.copyWith(
           currentImages: current,
           history: history,
-          progress: (startImage - 1 + images.length) / totalImages,
+          progress: _safeProgress(startImage - 1 + images.length, totalImages),
           completionPreviews: _captureCompletionPreviews(
             generated: generated,
             startImage: startImage,
@@ -796,16 +847,29 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
         }
       case GenerationCompleted(:final params):
         _previewPublication.clear();
-        invocation.ended = const GenerationRunCompleted();
         final images = List<GeneratedImage>.from(state.currentImages);
+        final wasCancelled =
+            invocation.cancelled || (_activeRun?.isCancelled ?? false);
+        invocation.drainingCancelledOriginals = false;
+        invocation.ended ??= wasCancelled
+            ? GenerationRunCancelled(hasDeliveredImages: images.isNotEmpty)
+            : const GenerationRunCompleted();
         _activeComparisonSource = null;
         _streamPreviews.clear();
         state = state.copyWith(
-          status: GenerationStatus.completed,
-          displayImages: images,
-          displayWidth: images.isEmpty ? params.width : images.first.width,
-          displayHeight: images.isEmpty ? params.height : images.first.height,
-          progress: 1,
+          status: wasCancelled
+              ? GenerationStatus.cancelled
+              : GenerationStatus.completed,
+          displayImages: images.isNotEmpty || !wasCancelled
+              ? images
+              : state.displayImages,
+          displayWidth: images.isEmpty
+              ? (wasCancelled ? state.displayWidth : params.width)
+              : images.first.width,
+          displayHeight: images.isEmpty
+              ? (wasCancelled ? state.displayHeight : params.height)
+              : images.first.height,
+          progress: wasCancelled ? 0 : 1,
           currentImage: 0,
           totalImages: 0,
           clearStreamPreview: true,
@@ -818,17 +882,35 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
         }
       case GenerationCancelled():
         _previewPublication.clear();
-        invocation.ended = const GenerationRunCancelled();
+        final images = List<GeneratedImage>.from(state.currentImages);
+        final hasDeliveredImages = images.isNotEmpty;
+        invocation.drainingCancelledOriginals = false;
+        invocation.ended ??= GenerationRunCancelled(
+          hasDeliveredImages: hasDeliveredImages,
+        );
         _appendFailedSnapshots(event.runId);
         _streamPreviews.clear();
         _activeComparisonSource = null;
         state = state.copyWith(
           status: GenerationStatus.cancelled,
+          displayImages: hasDeliveredImages ? images : state.displayImages,
+          displayWidth: hasDeliveredImages
+              ? images.first.width
+              : state.displayWidth,
+          displayHeight: hasDeliveredImages
+              ? images.first.height
+              : state.displayHeight,
           progress: 0,
           currentImage: 0,
           totalImages: 0,
           clearStreamPreview: true,
         );
+        if (hasDeliveredImages) {
+          final settings = ref.read(imageSaveSettingsNotifierProvider);
+          if (settings.autoSave) {
+            await _saveImages(images, epoch: epoch);
+          }
+        }
       case GenerationFailed(:final error):
         _previewPublication.clear();
         invocation.ended = GenerationRunFailed(error.toString());
@@ -863,7 +945,10 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
       publish: (latest) => state = state.copyWith(
         currentImage: latest ? event.imageNumber : state.currentImage,
         progress: latest
-            ? ((event.imageNumber - 1) + event.progress) / event.totalImages
+            ? _safeProgress(
+                (event.imageNumber - 1) + event.progress,
+                event.totalImages,
+              )
             : state.progress,
         streamPreview: latest ? event.bytes : state.streamPreview,
         focusedPreviewPlacement: latest
@@ -944,6 +1029,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
           fixedTagUsage: fixedTagUsage,
           capturedAt: capturedAt,
           epoch: _lifecycleEpoch,
+          historyEpoch: _historyEpoch,
         ),
       );
     }
@@ -958,6 +1044,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
     required FixedTagUsageSnapshot? fixedTagUsage,
     required DateTime capturedAt,
     required int epoch,
+    required int historyEpoch,
   }) async {
     Uint8List bytes;
     try {
@@ -970,7 +1057,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
       );
       bytes = frame.bytes;
     }
-    if (!_isCurrentLifecycle(epoch)) return;
+    if (!_isCurrentHistory(epoch, historyEpoch)) return;
     final floor = _pendingFailedSnapshots.take(id);
     if (floor == null) return;
     final snapshot = _failedSnapshot(
@@ -1109,18 +1196,22 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
   void cancel() {
     if (_isDisposed) return;
     _previewPublication.clear();
+    final invocation = _activeInvocation;
     final processingCoordinator = _coordinator;
     final processingRun = _activeRun;
     if (processingCoordinator != null &&
         processingRun != null &&
-        processingCoordinator.isPostprocessing) {
-      // Keep this run's ownership until its already-arrived originals are reduced.
+        (processingCoordinator.isPostprocessing ||
+            (invocation?.drainingCancelledOriginals ?? false))) {
+      // Mark cancelled immediately and keep run ownership until already-arrived
+      // originals are reduced and the single terminal GenerationCancelled lands.
+      invocation?.cancelled = true;
+      invocation?.drainingCancelledOriginals = true;
       processingCoordinator.cancel(processingRun);
       return;
     }
     // 状态里的终态可能是上一次运行留下的；只有这次运行确实已经结束（只剩落盘收尾）
     // 或根本没有运行时才保留它，仍在提交、准备或生成中的一律改为已取消
-    final invocation = _activeInvocation;
     final settled = invocation == null
         ? !state.isGenerating
         : invocation.ended != null;
@@ -1327,11 +1418,22 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
   }
 
   void clearHistory() {
+    _historyEpoch++;
+    _hasRestoredHistory = true;
+    _historyRestoreInFlight = null;
+    _persistedHistoryFilePaths.clear();
     _pendingFailedSnapshots.discardAll();
     final epoch = _lifecycleEpoch;
-    ref.read(generationHistoryStorageServiceProvider).clear().then((_) {
-      if (_isCurrentLifecycle(epoch)) _persistedHistoryFilePaths.clear();
-    }).ignore();
+    final historyEpoch = _historyEpoch;
+    ref
+        .read(generationHistoryStorageServiceProvider)
+        .clear()
+        .then((_) {
+          if (_isCurrentHistory(epoch, historyEpoch)) {
+            _persistedHistoryFilePaths.clear();
+          }
+        })
+        .ignore();
     state = state.copyWith(
       currentImages: [],
       history: [],
@@ -1570,4 +1672,10 @@ class _GenerationInvocation {
 
   /// cancel() 在本次运行结束前到达。
   bool cancelled = false;
+
+  /// 后处理取消后正在收尾已到达原图的交付与终态事件。
+  bool drainingCancelledOriginals = false;
+
+  /// 本次运行已有至少一张成品图完成归约。
+  bool deliveredImages = false;
 }

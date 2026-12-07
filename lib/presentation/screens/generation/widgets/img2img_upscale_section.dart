@@ -5,12 +5,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../widgets/common/image_viewport_surface.dart';
 import '../../../../core/comfyui/comfyui_models.dart';
 import '../../../../core/comfyui/seedvr2_support.dart';
+import '../../../../core/services/anlas_calculator.dart';
+import '../../../../core/utils/byte_content.dart';
 import '../../../../core/utils/localization_extension.dart';
+import '../../../../core/utils/nai_resolution_adapter.dart';
 import '../../../providers/comfyui/comfyui_provider.dart';
 import '../../../providers/generation/image_upscale_coordinator.dart';
 import '../../../providers/generation/image_workflow_controller.dart';
 import '../../../providers/generation/novel_ai_upscale_task_provider.dart';
 import '../../../providers/image_generation_provider.dart';
+import '../../../providers/subscription_provider.dart';
+import '../../../utils/asset_protection_guard.dart';
 import '../../../widgets/common/anlas_cost_badge.dart';
 import '../../../widgets/common/app_toast.dart';
 import '../../../widgets/common/editable_double_field.dart';
@@ -389,6 +394,75 @@ class _Img2ImgUpscaleSectionState extends ConsumerState<Img2ImgUpscaleSection> {
   }
 
   Future<void> _run() async {
+    final workflow = ref.read(imageWorkflowControllerProvider);
+    if (workflow.upscale.backend == UpscaleBackend.novelai) {
+      final params = ref.read(generationParamsNotifierProvider);
+      final source = params.sourceImage;
+      if (source != null) {
+        final decodedSize = NaiResolutionAdapter.readImageSize(source);
+        final inputWidth =
+            decodedSize?.$1 ?? workflow.sourceImageWidth ?? workflow.sourceWidth ?? 0;
+        final inputHeight =
+            decodedSize?.$2 ??
+            workflow.sourceImageHeight ??
+            workflow.sourceHeight ??
+            0;
+        String liveUpscaleFingerprint() {
+          final liveWorkflow = ref.read(imageWorkflowControllerProvider);
+          final liveSource = ref
+              .read(generationParamsNotifierProvider)
+              .sourceImage;
+          if (liveSource == null) {
+            return 'upscale|${liveWorkflow.upscale.backend.name}|none';
+          }
+          final liveDecoded = NaiResolutionAdapter.readImageSize(liveSource);
+          final liveWidth =
+              liveDecoded?.$1 ??
+              liveWorkflow.sourceImageWidth ??
+              liveWorkflow.sourceWidth ??
+              0;
+          final liveHeight =
+              liveDecoded?.$2 ??
+              liveWorkflow.sourceImageHeight ??
+              liveWorkflow.sourceHeight ??
+              0;
+          return 'upscale|${liveWorkflow.upscale.backend.name}|'
+              '${liveSource.length}|${ByteContent.fingerprint(liveSource)}|'
+              '${liveWidth}x$liveHeight';
+        }
+
+        final authorization = await AssetProtectionGuard.confirmPaidDispatch(
+          context: context,
+          ref: ref,
+          operation: PaidOperationKind.cloudUpscale,
+          allowUnknownConfirmation: false,
+          resolveBilling: () => ref
+              .read(subscriptionNotifierProvider.notifier)
+              .freshBillingView(),
+          fingerprint: liveUpscaleFingerprint,
+          estimate: (identity) async {
+            if (inputWidth <= 0 || inputHeight <= 0) {
+              return const UnknownPaidCostEstimate(
+                reason: 'missing_image_dimensions',
+              );
+            }
+            return KnownPaidCostEstimate.fromRaw(
+              knownCost: AnlasCalculator.calculateNovelAiUpscaleCost(
+                inputWidth: inputWidth,
+                inputHeight: inputHeight,
+                scale: 2,
+                isOpus: identity.billing.isOpus,
+              ),
+              reason: 'upscale_out_of_bounds',
+            );
+          },
+          title: context.l10n.img2img_directorConfirmTitle,
+          confirmText: context.l10n.common_confirm,
+        );
+        if (authorization == null || !mounted) return;
+      }
+    }
+
     final result = await ref
         .read(imageUpscaleCoordinatorProvider)
         .runFromGenerationPage();

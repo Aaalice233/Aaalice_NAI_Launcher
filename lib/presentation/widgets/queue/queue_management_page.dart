@@ -11,6 +11,7 @@ import '../../adaptive/window_size_class.dart';
 import '../../providers/image_generation_provider.dart';
 import '../../providers/queue_execution_provider.dart';
 import '../../providers/replication_queue_provider.dart';
+import '../../utils/asset_protection_guard.dart';
 import '../common/app_toast.dart';
 import '../common/themed_confirm_dialog.dart';
 import 'enqueue_result_toast.dart';
@@ -76,7 +77,7 @@ class _QueueManagementPageState extends ConsumerState<QueueManagementPage>
                   : l10n.queue_pause,
               onPressed: () {
                 if (executionState.isPaused) {
-                  ref.read(queueExecutionNotifierProvider.notifier).resume();
+                  AssetProtectionGuard.confirmAndResumeQueue(context, ref);
                 } else {
                   ref.read(queueExecutionNotifierProvider.notifier).pause();
                 }

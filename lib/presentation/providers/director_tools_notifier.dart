@@ -15,6 +15,7 @@ import '../../data/models/director/director_prompt_params.dart';
 import '../../data/models/director/director_tool_output.dart';
 import '../../data/models/director/director_tool_type.dart';
 import '../../data/services/auth_provider.dart';
+import '../utils/paid_dispatch_authorization.dart';
 import 'image_generation_provider.dart';
 import 'subscription_provider.dart';
 
@@ -110,7 +111,9 @@ class DirectorToolsState {
 
   int estimatedAnlasCost({bool isOpus = false}) {
     if (selectedTool.runsLocally) return 0;
-    if (imageWidth == 0 || imageHeight == 0) return 0;
+    if (imageWidth <= 0 || imageHeight <= 0) {
+      return AnlasCalculator.invalidCost;
+    }
     return AnlasCalculator.calculateAugmentCost(
       width: imageWidth,
       height: imageHeight,
@@ -118,6 +121,25 @@ class DirectorToolsState {
       isOpus: isOpus,
     );
   }
+
+  PaidCostEstimate estimatePaidCost({required bool isOpus}) {
+    if (selectedTool.runsLocally) {
+      return const KnownPaidCostEstimate.free();
+    }
+    if (imageWidth <= 0 || imageHeight <= 0) {
+      return const UnknownPaidCostEstimate(reason: 'missing_image_dimensions');
+    }
+    return KnownPaidCostEstimate.fromRaw(
+      knownCost: estimatedAnlasCost(isOpus: isOpus),
+      reason: 'invalid_director_cost',
+    );
+  }
+
+  String get paidRequestFingerprint =>
+      'director|${selectedTool.name}|${imageWidth}x$imageHeight|'
+      '${sourceImage?.length ?? 0}|${selectedEmotion.mood}|'
+      '${colorizeParams.prompt}|${colorizeParams.defry}|'
+      '${emotionParams.prompt}|${emotionParams.defry}';
 
   DirectorToolsState copyWith({
     DirectorToolType? selectedTool,

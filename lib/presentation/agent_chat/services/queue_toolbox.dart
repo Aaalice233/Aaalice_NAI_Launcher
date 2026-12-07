@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/agent/agent_types.dart';
+import '../../../core/network/nai_api_endpoint.dart';
+import '../../../core/network/nai_api_endpoint_service.dart';
 import '../../../core/storage/replication_queue_blob_store.dart';
 import '../../../core/storage/replication_queue_blob_store_provider.dart';
 import '../../../core/services/anlas_calculator.dart';
@@ -10,12 +12,15 @@ import '../../../core/utils/json_utf8_stream.dart';
 import '../../../data/models/queue/replication_task.dart';
 import '../../../data/models/queue/replication_task_generation_snapshot.dart';
 import '../../../data/models/queue/replication_task_status.dart';
+import '../../../data/services/auth_provider.dart';
 import '../../providers/generation/image_workflow_controller.dart';
 import '../../providers/image_generation_provider.dart';
 import '../../providers/queue_execution_provider.dart';
 import '../../providers/queued_generation_request.dart';
 import '../../providers/replication_queue_provider.dart';
 import '../../providers/subscription_billing.dart';
+import '../../providers/subscription_provider.dart';
+import '../../utils/paid_dispatch_authorization.dart';
 import 'defined_agent_tool.dart';
 import 'generation_anlas_estimator.dart';
 import 'queue_toolbox_serialization.dart';
@@ -30,7 +35,18 @@ class QueueControlPreparation {
     required this.taskFingerprints,
     required this.estimatedAnlas,
     required this.billing,
-  }) : id = const Uuid().v4(),
+    this.contentFingerprintsById = const {},
+    SubscriptionBillingView? liveBillingSnapshot,
+    this.accountId,
+    String? endpointSignature,
+    this.subscriptionUnsupported = false,
+  }) : liveBillingSnapshot = liveBillingSnapshot ?? billing,
+       endpointSignature =
+           endpointSignature ??
+           PaidDispatchIdentity.endpointSignatureOf(
+             NaiApiEndpointConfig.official,
+           ),
+       id = const Uuid().v4(),
        createdAt = DateTime.now();
 
   final String id;
@@ -38,10 +54,23 @@ class QueueControlPreparation {
   final QueueControlPreparationKind kind;
   final List<String> taskIds;
   final List<String> taskFingerprints;
+  final Map<String, String> contentFingerprintsById;
   final int estimatedAnlas;
 
   /// 估出 [estimatedAnlas] 时依据的订阅视图；审批时与当前视图不同就不能沿用。
   final SubscriptionBillingView billing;
+  final SubscriptionBillingView liveBillingSnapshot;
+  final String? accountId;
+  final String endpointSignature;
+  final bool subscriptionUnsupported;
+
+  PaidDispatchIdentity get identity => PaidDispatchIdentity(
+    accountId: accountId,
+    endpointSignature: endpointSignature,
+    billing: subscriptionUnsupported
+        ? SubscriptionBillingView.unverified
+        : liveBillingSnapshot,
+  );
 }
 
 class QueueControlRuntime {
@@ -223,8 +252,48 @@ class QueueToolbox {
       if (tasks.isEmpty) {
         return agentToolError('queue_empty', 'Queue is empty.');
       }
+      final authBefore = _ref.read(authNotifierProvider);
+      final endpointBefore = PaidDispatchIdentity.endpointSignatureOf(
+        _ref.read(naiApiEndpointServiceProvider).current,
+      );
+      final subscriptionSub = _ref.listen(
+        subscriptionNotifierProvider,
+        (_, __) {},
+      );
+      final SubscriptionBillingView rawBilling;
+      final SubscriptionBillingView liveBillingSnapshot;
+      try {
+        final estimator = GenerationAnlasEstimator(_ref);
+        rawBilling = await estimator.freshBilling();
+        liveBillingSnapshot = _ref
+            .read(subscriptionNotifierProvider.notifier)
+            .billingView;
+      } finally {
+        subscriptionSub.close();
+      }
+      final authAfterBilling = _ref.read(authNotifierProvider);
+      final endpointAfterBilling = PaidDispatchIdentity.endpointSignatureOf(
+        _ref.read(naiApiEndpointServiceProvider).current,
+      );
+      if (authAfterBilling.accountId != authBefore.accountId ||
+          authAfterBilling.subscriptionUnsupported !=
+              authBefore.subscriptionUnsupported) {
+        return agentToolError(
+          'account_changed',
+          'Account changed during estimation; prepare it again.',
+        );
+      }
+      if (endpointAfterBilling != endpointBefore) {
+        return agentToolError(
+          'endpoint_changed',
+          'API endpoint changed during estimation; prepare it again.',
+        );
+      }
+      final billing = PaidDispatchIdentity.effectiveBillingOf(
+        authAfterBilling,
+        rawBilling,
+      );
       final estimator = GenerationAnlasEstimator(_ref);
-      final billing = await estimator.freshBilling();
       late final int estimate;
       try {
         estimate = await _estimate(tasks, estimator, billing);
@@ -254,7 +323,7 @@ class QueueToolbox {
           'A queued generation snapshot is invalid: ${error.message}',
         );
       }
-      if (estimate == AnlasCalculator.invalidCost) {
+      if (estimate == AnlasCalculator.invalidCost || estimate < 0) {
         return agentToolError('invalid_cost', 'Unable to estimate queue cost.');
       }
       final fingerprints = await _taskFingerprints(tasks);
@@ -264,13 +333,50 @@ class QueueToolbox {
           'Queue changed during estimation; prepare it again.',
         );
       }
+      final authFinal = _ref.read(authNotifierProvider);
+      final endpointFinal = PaidDispatchIdentity.endpointSignatureOf(
+        _ref.read(naiApiEndpointServiceProvider).current,
+      );
+      if (authFinal.accountId != authAfterBilling.accountId ||
+          authFinal.subscriptionUnsupported !=
+              authAfterBilling.subscriptionUnsupported) {
+        return agentToolError(
+          'account_changed',
+          'Account changed during estimation; prepare it again.',
+        );
+      }
+      if (endpointFinal != endpointAfterBilling) {
+        return agentToolError(
+          'endpoint_changed',
+          'API endpoint changed during estimation; prepare it again.',
+        );
+      }
+      final pageParams = _ref.read(generationParamsNotifierProvider);
+      final pageBatchSize = _ref.read(imagesPerRequestProvider).clamp(1, 4);
+      final pageFocused = _ref
+          .read(imageWorkflowControllerProvider)
+          .focusedSnapshot;
+      final contentFingerprintsById = <String, String>{
+        for (final task in tasks)
+          task.id: QueueBatchAuthorization.fingerprintTaskContent(
+            task,
+            pageParams: pageParams,
+            pageBatchSize: pageBatchSize,
+            pageFocused: pageFocused,
+          ),
+      };
       final preparation = _runtime.add(
         QueueControlPreparation(
           kind: kind,
           taskIds: tasks.map((task) => task.id).toList(),
           taskFingerprints: fingerprints,
+          contentFingerprintsById: contentFingerprintsById,
           estimatedAnlas: estimate,
           billing: billing,
+          liveBillingSnapshot: liveBillingSnapshot,
+          accountId: authFinal.accountId,
+          endpointSignature: endpointFinal,
+          subscriptionUnsupported: authFinal.subscriptionUnsupported,
         ),
       );
       return agentToolJsonResult({
@@ -288,10 +394,10 @@ class QueueToolbox {
     name: 'start_generation_queue',
     label: 'Start Generation Queue',
     kind: QueueControlPreparationKind.start,
-    action: () async {
+    action: (authorization) async {
       final result = await _ref
           .read(queueExecutionNotifierProvider.notifier)
-          .startQueue();
+          .startAuthorizedQueue(authorization);
       return switch (result) {
         QueueStartResult.started => null,
         QueueStartResult.empty => 'queue_empty',
@@ -320,11 +426,13 @@ class QueueToolbox {
     name: 'resume_generation_queue',
     label: 'Resume Generation Queue',
     kind: QueueControlPreparationKind.resume,
-    action: () async {
+    action: (authorization) async {
       if (!_ref.read(queueExecutionNotifierProvider).isPaused) {
         return 'not_paused';
       }
-      await _ref.read(queueExecutionNotifierProvider.notifier).resume();
+      await _ref
+          .read(queueExecutionNotifierProvider.notifier)
+          .resumeAuthorizedQueue(authorization);
       return null;
     },
   );
@@ -415,7 +523,8 @@ class QueueToolbox {
     required String name,
     required String label,
     required QueueControlPreparationKind kind,
-    required Future<String?> Function() action,
+    required Future<String?> Function(QueueBatchAuthorization authorization)
+    action,
   }) => DefinedAgentTool(
     name: name,
     label: label,
@@ -444,6 +553,33 @@ class QueueToolbox {
           'Prepare this queue action again.',
         );
       }
+      final currentAuth = _ref.read(authNotifierProvider);
+      final currentEndpoint = PaidDispatchIdentity.endpointSignatureOf(
+        _ref.read(naiApiEndpointServiceProvider).current,
+      );
+      final currentLiveBilling = _ref
+          .read(subscriptionNotifierProvider.notifier)
+          .billingView;
+      if (currentAuth.accountId != preparation.accountId ||
+          currentAuth.subscriptionUnsupported !=
+              preparation.subscriptionUnsupported) {
+        return agentToolError(
+          'account_changed',
+          'Account changed after estimation; prepare it again.',
+        );
+      }
+      if (currentEndpoint != preparation.endpointSignature) {
+        return agentToolError(
+          'endpoint_changed',
+          'API endpoint changed after estimation; prepare it again.',
+        );
+      }
+      if (currentLiveBilling != preparation.liveBillingSnapshot) {
+        return agentToolError(
+          'billing_changed',
+          'Subscription tier or billing status changed after estimation; prepare it again.',
+        );
+      }
       final currentTasks = _pendingTasks();
       if (!_sameList(
             currentTasks.map((task) => task.id).toList(),
@@ -459,7 +595,16 @@ class QueueToolbox {
           'Queue changed after estimation; prepare it again.',
         );
       }
-      final error = await action();
+      final authorization = QueueBatchAuthorization(
+        identity: preparation.identity,
+        orderedTaskIds: List<String>.unmodifiable(preparation.taskIds),
+        taskFingerprintsById: Map<String, String>.unmodifiable(
+          preparation.contentFingerprintsById,
+        ),
+        estimatedTotalAnlas: preparation.estimatedAnlas,
+        authorizedCostCeiling: preparation.estimatedAnlas,
+      );
+      final error = await action(authorization);
       return error == null
           ? agentToolJsonResult({
               'ok': true,

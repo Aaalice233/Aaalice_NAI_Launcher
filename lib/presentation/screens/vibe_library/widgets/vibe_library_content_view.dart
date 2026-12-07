@@ -24,6 +24,7 @@ import '../../../providers/vibe_library_category_provider.dart';
 import '../../../providers/vibe_library_provider.dart';
 import '../../../providers/vibe_library_selection_provider.dart';
 import '../../../router/app_routes.dart';
+import '../../../utils/asset_protection_guard.dart';
 import '../../../widgets/common/app_toast.dart';
 import '../../../widgets/common/frame_staggered_builder.dart';
 import '../../../widgets/common/themed_confirm_dialog.dart';
@@ -726,12 +727,34 @@ class _VibeLibraryContentViewState
       if (bundleChildIndex >= childVibes.length) {
         return null;
       }
+      if (!context.mounted) return null;
 
       final generationParams = ref.read(generationParamsNotifierProvider);
-      final preparedVibeData = await ref
-          .read(generationParamsNotifierProvider.notifier)
+      final paramsNotifier = ref.read(
+        generationParamsNotifierProvider.notifier,
+      );
+      final childVibe = childVibes[bundleChildIndex];
+      final childAuth = await AssetProtectionGuard.confirmPaidDispatch(
+        context: context,
+        ref: ref,
+        operation: PaidOperationKind.vibeEncoding,
+        fingerprint: () =>
+            'vibe-bundle-save|${entry.id}|$bundleChildIndex|'
+            '${ref.read(generationParamsNotifierProvider).model}|$infoExtracted',
+        estimate: (_) async => estimateVibeEncodingPaidCost(
+          model: generationParams.model,
+          vibes: [childVibe],
+          hasCachedEncoding: paramsNotifier.hasCachedVibeEncoding,
+          overrideInfoExtracted: infoExtracted,
+        ),
+        title: context.l10n.vibe_encodeDialogTitle,
+        confirmText: context.l10n.vibe_encodeButton,
+      );
+      if (childAuth == null || !context.mounted) return null;
+
+      final preparedVibeData = await paramsNotifier
           .prepareVibeForLibraryParamSave(
-            childVibes[bundleChildIndex],
+            childVibe,
             strength: strength,
             infoExtracted: infoExtracted,
             model: generationParams.model,
@@ -758,10 +781,29 @@ class _VibeLibraryContentViewState
     }
 
     final generationParams = ref.read(generationParamsNotifierProvider);
-    final preparedVibeData = await ref
-        .read(generationParamsNotifierProvider.notifier)
+    final paramsNotifier = ref.read(generationParamsNotifierProvider.notifier);
+    final entryVibe = entry.toVibeReference();
+    final entryAuth = await AssetProtectionGuard.confirmPaidDispatch(
+      context: context,
+      ref: ref,
+      operation: PaidOperationKind.vibeEncoding,
+      fingerprint: () =>
+          'vibe-entry-save|${entry.id}|'
+          '${ref.read(generationParamsNotifierProvider).model}|$infoExtracted',
+      estimate: (_) async => estimateVibeEncodingPaidCost(
+        model: generationParams.model,
+        vibes: [entryVibe],
+        hasCachedEncoding: paramsNotifier.hasCachedVibeEncoding,
+        overrideInfoExtracted: infoExtracted,
+      ),
+      title: context.l10n.vibe_encodeDialogTitle,
+      confirmText: context.l10n.vibe_encodeButton,
+    );
+    if (entryAuth == null || !context.mounted) return null;
+
+    final preparedVibeData = await paramsNotifier
         .prepareVibeForLibraryParamSave(
-          entry.toVibeReference(),
+          entryVibe,
           strength: strength,
           infoExtracted: infoExtracted,
           model: generationParams.model,

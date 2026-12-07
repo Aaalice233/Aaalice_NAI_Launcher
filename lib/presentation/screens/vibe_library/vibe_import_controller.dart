@@ -15,6 +15,7 @@ import '../../../core/utils/localization_extension.dart';
 import '../../../core/utils/vibe_file_parser.dart';
 import '../../../core/utils/vibe_export_utils.dart';
 import '../../../core/agent/resources/agent_chat_resource_drag_format.dart';
+import '../../utils/asset_protection_guard.dart';
 import '../../utils/card_drop_reader.dart';
 import '../../utils/gallery_drop_reader.dart';
 import '../../../core/utils/vibe_image_embedder.dart';
@@ -509,6 +510,29 @@ class VibeImportController {
 
     final l10n = context().l10n;
     while (mounted()) {
+      final isCached = generation.hasCachedVibeEncoding(
+        image.bytes,
+        model: model,
+        informationExtracted: config.infoExtracted,
+      );
+      if (!isCached) {
+        final authorization = await screenController.runDialogLocked(
+          () => AssetProtectionGuard.confirmPaidDispatch(
+            context: context(),
+            ref: ref,
+            operation: PaidOperationKind.vibeEncoding,
+            fingerprint: () =>
+                'vibe-import|$model|${config.infoExtracted}|${image.bytes.length}',
+            estimate: (_) async => const KnownPaidCostEstimate(
+              knownCost: kVibeEncodingAnlasCost,
+            ),
+            title: l10n.vibe_encodeDialogTitle,
+            confirmText: l10n.vibe_encodeButton,
+          ),
+        );
+        if (authorization == null || !mounted()) return null;
+      }
+
       final dialogCompleter = Completer<void>();
       BuildContext? dialogContext;
       unawaited(

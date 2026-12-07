@@ -64,5 +64,8 @@ final class GenerationRunFailed extends GenerationRunEnded {
 }
 
 final class GenerationRunCancelled extends GenerationRunEnded {
-  const GenerationRunCancelled();
+  const GenerationRunCancelled({this.hasDeliveredImages = false});
+
+  /// 取消发生前是否已有已付费原图完成交付（展示/保存）。
+  final bool hasDeliveredImages;
 }

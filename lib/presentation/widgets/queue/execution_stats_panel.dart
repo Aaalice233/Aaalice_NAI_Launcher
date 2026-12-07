@@ -7,6 +7,7 @@ import 'package:nai_launcher/core/utils/localization_extension.dart';
 import '../../providers/queue_execution_provider.dart';
 import '../../providers/replication_queue_provider.dart';
 import '../common/app_toast.dart';
+import '../../utils/asset_protection_guard.dart';
 import 'queue_stop_notice_banner.dart';
 
 /// 执行统计面板 - 紧凑精致的现代设计
@@ -413,7 +414,8 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
       return SizedBox(
         width: double.infinity,
         child: FilledButton.icon(
-          onPressed: notifier.resume,
+          onPressed: () =>
+              AssetProtectionGuard.confirmAndResumeQueue(context, ref),
           icon: const Icon(Icons.play_arrow_rounded),
           label: Text(l10n.queue_resumeExecution),
         ),
@@ -426,8 +428,11 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
         onPressed: queueState.isEmpty
             ? null
             : () async {
-                final result = await notifier.startQueue();
-                if (!context.mounted) return;
+                final result = await AssetProtectionGuard.confirmAndStartQueue(
+                  context,
+                  ref,
+                );
+                if (!context.mounted || result == null) return;
                 switch (result) {
                   case QueueStartResult.started:
                     widget.onQueueStarted?.call();
