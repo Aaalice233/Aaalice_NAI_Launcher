@@ -83,7 +83,7 @@ void main() {
                         onBeginRegionTransform: () => transforms++,
                         onRegionChanged: (value) =>
                             setState(() => region = value),
-                        onRegionCreated: (_, __, ___) => created++,
+                        onRegionCreated: (_, _, _) => created++,
                         onFocusRequested: () {},
                       ),
                     ),
@@ -332,7 +332,7 @@ void main() {
                 onSelected: (_) {},
                 onBeginRegionTransform: () {},
                 onRegionChanged: (region) => changed = region,
-                onRegionCreated: (_, __, ___) {},
+                onRegionCreated: (_, _, _) {},
                 onFocusRequested: () {},
               ),
             ),

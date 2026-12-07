@@ -219,7 +219,7 @@ void main() {
         version: '9.9.9',
         currentVersion: '1.0.0',
         primaryAsset: primaryAsset,
-        assets: [if (primaryAsset != null) primaryAsset],
+        assets: [?primaryAsset],
         isNewer: true,
       );
       Matcher failsWith(UpdateInstallFailure failure) => throwsA(

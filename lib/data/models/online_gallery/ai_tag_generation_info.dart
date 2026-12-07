@@ -229,7 +229,7 @@ class AiTagGenerationInfo {
       return [
         'NAI',
         if (version != null) 'V$version',
-        if (variant != null) variant,
+        ?variant,
       ].join(' ');
     }
 

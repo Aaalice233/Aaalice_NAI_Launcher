@@ -77,11 +77,10 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
       'messages': _buildMessages(request),
       if (request.responseFormat == PromptAssistantResponseFormat.jsonObject)
         'response_format': {'type': 'json_object'},
-      if (request.maxOutputTokens case final maxOutputTokens?)
-        _maxTokensField(
+      _maxTokensField(
           request.provider,
           reasoningApi: request.reasoningRequest?.api,
-        ): maxOutputTokens,
+        ): ?request.maxOutputTokens,
       ...chatReasoningPayload(request.reasoningRequest),
     };
 
@@ -365,11 +364,10 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
       if (stream) 'stream': true,
       if (stream) 'stream_options': {'include_usage': true},
       'messages': _buildAgentMessages(request),
-      if (request.effectiveMaxOutputTokens case final maxTokens?)
-        _maxTokensField(
+      _maxTokensField(
           request.provider,
           reasoningApi: request.reasoningRequest?.api,
-        ): maxTokens,
+        ): ?request.effectiveMaxOutputTokens,
       ..._reasoningPayload(request),
       if (request.tools.isNotEmpty) ...{
         'tools': [

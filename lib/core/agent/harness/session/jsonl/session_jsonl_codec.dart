@@ -84,17 +84,15 @@ abstract final class SessionJsonlCodec {
               ToolResultTextContent() => {'type': 'text', 'text': block.text},
               ToolResultImageContent() => {
                 'type': 'image',
-                if (block.image.source.url case final url?) 'url': url,
-                if (block.image.source.mimeType case final mimeType?)
-                  'mimeType': mimeType,
-                if (block.image.source.base64Data case final base64?)
-                  'base64': base64,
+                'url': ?block.image.source.url,
+                'mimeType': ?block.image.source.mimeType,
+                'base64': ?block.image.source.base64Data,
               },
             },
         ],
         // Legacy readers only understand the flattened textual result.
         'content': message.text,
-        if (details != null) 'details': details,
+        'details': ?details,
         if (message.usage != null) 'usage': message.usage!.toJson(),
         if (message.addedToolNames != null)
           'addedToolNames': message.addedToolNames,
@@ -109,12 +107,12 @@ abstract final class SessionJsonlCodec {
         'role': 'custom',
         'customType': message.customType,
         'display': message.display,
-        if (message.textContent case final text?) 'textContent': text,
+        'textContent': ?message.textContent,
         if (message.blockContent case final blocks?)
           'contentBlocks': [
             for (final block in blocks) _encodeUserContent(block),
           ],
-        if (details != null) 'details': details,
+        'details': ?details,
         'timestamp': message.timestamp,
       };
     }
@@ -196,11 +194,9 @@ abstract final class SessionJsonlCodec {
         UserTextContent() => {'type': 'text', 'text': block.text},
         UserImageContent() => {
           'type': 'image',
-          if (block.image.source.url case final url?) 'url': url,
-          if (block.image.source.mimeType case final mimeType?)
-            'mimeType': mimeType,
-          if (block.image.source.base64Data case final base64?)
-            'base64': base64,
+          'url': ?block.image.source.url,
+          'mimeType': ?block.image.source.mimeType,
+          'base64': ?block.image.source.base64Data,
         },
       };
 

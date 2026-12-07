@@ -10,11 +10,11 @@ Map<String, dynamic> chatReasoningPayload(AgentReasoningRequest? reasoning) {
       if (enabled || reasoning.sendWhenDisabled)
         'thinking': {'type': enabled ? 'enabled' : 'disabled'},
       if (enabled)
-        if (reasoning.effort case final effort?) 'reasoning_effort': effort,
+        'reasoning_effort': ?reasoning.effort,
     },
     AgentReasoningApi.qwen => {
       'enable_thinking': enabled,
-      if (reasoning.effort case final effort?) 'reasoning_effort': effort,
+      'reasoning_effort': ?reasoning.effort,
     },
     AgentReasoningApi.openRouter => {
       if (enabled || reasoning.sendWhenDisabled)
@@ -23,7 +23,7 @@ Map<String, dynamic> chatReasoningPayload(AgentReasoningRequest? reasoning) {
         },
     },
     AgentReasoningApi.openAiCompletions => {
-      if (reasoning.effort case final effort?) 'reasoning_effort': effort,
+      'reasoning_effort': ?reasoning.effort,
     },
     AgentReasoningApi.mistralPromptMode => {
       if (enabled) 'prompt_mode': 'reasoning',

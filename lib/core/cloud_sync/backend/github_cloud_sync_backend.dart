@@ -212,7 +212,7 @@ class GitHubCloudSyncBackend
   @override
   Map<String, String> verifiedObjectProofs(Iterable<String> objectIds) => {
     for (final objectId in objectIds)
-      if (_verifiedObjectProofs[objectId] case final proof?) objectId: proof,
+      objectId: ?_verifiedObjectProofs[objectId],
   };
 
   String _proof(String blobSha) => 'github:$owner/$repository:$blobSha';

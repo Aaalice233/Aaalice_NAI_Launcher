@@ -49,7 +49,7 @@ class PromptToolbox {
           'properties': <String, dynamic>{},
           'required': <String>[],
         },
-        executeFn: (_, __) async {
+        executeFn: (_, _) async {
           final params = _ref.read(generationParamsNotifierProvider);
           final config = _ref.read(characterPromptNotifierProvider);
           final capabilities = ModelCapabilityRegistry.of(params.model);
@@ -331,7 +331,7 @@ class PromptToolbox {
           'properties': <String, dynamic>{},
           'required': <String>[],
         },
-        executeFn: (_, __) async => agentToolJsonResult({
+        executeFn: (_, _) async => agentToolJsonResult({
           'count': _skillDiagnostics.length,
           'diagnostics': [
             for (final diagnostic in _skillDiagnostics)
@@ -358,7 +358,7 @@ class PromptToolbox {
             'properties': <String, dynamic>{},
             'required': <String>[],
           },
-          executeFn: (_, __) async {
+          executeFn: (_, _) async {
             final count = await _reloadSkills();
             final available = _skills.keys.toList()..sort();
             return agentToolJsonResult({

@@ -310,7 +310,7 @@ class LocalGalleryThumbnailProvider
         ),
       ],
     );
-    completer.addEphemeralErrorListener((_, __) {
+    completer.addEphemeralErrorListener((_, _) {
       scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));
     });
     return completer;

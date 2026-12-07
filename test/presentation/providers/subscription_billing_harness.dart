@@ -150,7 +150,7 @@ class SubscriptionBillingHarness {
       ],
     );
     addTearDown(container.dispose);
-    container.listen(subscriptionNotifierProvider, (_, __) {});
+    container.listen(subscriptionNotifierProvider, (_, _) {});
     if (!freeV5Request) return container;
     container
         .read(generationParamsNotifierProvider.notifier)

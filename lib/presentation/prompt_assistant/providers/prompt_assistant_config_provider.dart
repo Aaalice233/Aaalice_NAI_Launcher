@@ -187,8 +187,7 @@ class PromptAssistantConfigNotifier
         for (final model in formats.keys)
           if (changed.contains(model))
             model: const Uuid().v4()
-          else if (previous?.modelReasoningFormatIds[model] case final id?)
-            model: id,
+          else model: ?previous?.modelReasoningFormatIds[model],
       },
     );
     if (idx >= 0) {

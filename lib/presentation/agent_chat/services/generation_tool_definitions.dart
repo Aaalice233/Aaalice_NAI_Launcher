@@ -363,7 +363,7 @@ class GenerationToolDefinitions {
           'properties': <String, dynamic>{},
           'required': <String>[],
         },
-        executeFn: (_, __) async => agentToolJsonResult(_status.statusJson()),
+        executeFn: (_, _) async => agentToolJsonResult(_status.statusJson()),
       ),
       DefinedAgentTool(
         name: 'get_recent_images',
@@ -411,7 +411,7 @@ class GenerationToolDefinitions {
           'properties': <String, dynamic>{},
           'required': <String>[],
         },
-        executeFn: (_, __) async =>
+        executeFn: (_, _) async =>
             agentToolJsonResult(_settings.settingsJson()),
       ),
       DefinedAgentTool(

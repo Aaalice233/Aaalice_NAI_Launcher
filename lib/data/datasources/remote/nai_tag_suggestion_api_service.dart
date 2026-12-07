@@ -29,7 +29,7 @@ class NAITagSuggestionApiService {
 
     try {
       final queryParams = <String, dynamic>{
-        if (model != null) 'model': model,
+        'model': ?model,
         'prompt': input.trim(),
         // 官网给 V5 请求带 type 区分动漫/兽人词库，启动器只有动漫模式。
         if (model != null && ImageModels.isV5Model(model)) 'type': _v5AnimeType,

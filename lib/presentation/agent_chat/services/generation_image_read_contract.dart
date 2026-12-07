@@ -146,7 +146,7 @@ final class GenerationImageReadDescriptor {
     'seed': image.metadata?.seed,
     'size': '${image.width}x${image.height}',
     'saved': saved,
-    if (readPath case final path?) 'path': path,
+    'path': ?readPath,
     'resource_ref': AgentChatResourceReferenceCodec.encodeJsonMap(
       resourceReference,
     ),

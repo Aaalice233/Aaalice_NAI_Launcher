@@ -926,7 +926,7 @@ void main() {
       test('HTTP $status: $reason, agent=$agent', () async {
         server.status = status;
         server.error = {
-          'error': {'message': reason, if (field != null) 'param': field},
+          'error': {'message': reason, 'param': ?field},
         };
         final provider = ProviderPreset.openaiCompatibleChat
             .createConfig()

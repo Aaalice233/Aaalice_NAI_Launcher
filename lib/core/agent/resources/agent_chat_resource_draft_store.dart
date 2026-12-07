@@ -68,7 +68,7 @@ final class AgentChatResourceDraftStore {
 
   Future<T> _serialized<T>(Future<T> Function() operation) {
     final result = _operationTail.then((_) => operation());
-    _operationTail = result.then<void>((_) {}, onError: (_, __) {});
+    _operationTail = result.then<void>((_) {}, onError: (_, _) {});
     return result;
   }
 

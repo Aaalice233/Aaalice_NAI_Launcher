@@ -175,7 +175,7 @@ class _VibePreviewDropZoneState extends State<VibePreviewDropZone> {
                       bytes: widget.imageBytes!,
                       fit: BoxFit.contain,
                       gaplessPlayback: true,
-                      errorBuilder: (_, __, ___) => _buildPlaceholder(),
+                      errorBuilder: (_, _, _) => _buildPlaceholder(),
                     )
                   : _buildPlaceholder(),
             ),

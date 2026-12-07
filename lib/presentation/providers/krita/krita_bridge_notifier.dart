@@ -174,7 +174,7 @@ class KritaBridgeNotifier extends Notifier<KritaBridgeState> {
         final apiService = ref.read(naiImageGenerationApiServiceProvider);
         return apiService.generateImageArtifactsCancellable(
           request.params,
-          onProgress: (_, __) {},
+          onProgress: (_, _) {},
           focusedInpaintEnabled: request.focusedInpaintEnabled,
           minimumContextMegaPixels: request.minimumContextPixels,
           focusedSelectionRect: request.focusedSelectionRect,

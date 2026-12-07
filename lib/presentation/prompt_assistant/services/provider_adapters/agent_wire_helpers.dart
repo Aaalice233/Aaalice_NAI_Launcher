@@ -119,7 +119,7 @@ AgentWireError agentWireErrorFrom(Object error, AgentChatRequest request) {
           ? '$detail$networkLabel'
           : [
               'HTTP $status',
-              if (responseDetail != null) responseDetail,
+              ?responseDetail,
             ].join(': '),
       rejectedReasoningField: field,
     );

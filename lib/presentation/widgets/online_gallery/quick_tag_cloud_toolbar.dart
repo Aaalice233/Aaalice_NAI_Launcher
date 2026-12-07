@@ -214,7 +214,7 @@ class _QuickTagCloudToolbarState extends ConsumerState<QuickTagCloudToolbar> {
       spacing: 8,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [if (scopeControl != null) scopeControl, ...sourceControls],
+      children: [?scopeControl, ...sourceControls],
     );
 
     final contributorsButton = selectedMeta == null
@@ -252,7 +252,7 @@ class _QuickTagCloudToolbarState extends ConsumerState<QuickTagCloudToolbar> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (scopeControl != null) scopeControl,
+            ?scopeControl,
             if (scopeControl != null) const SizedBox(height: 8),
             for (var index = 0; index < sourceControls.length; index++) ...[
               sourceControls[index],

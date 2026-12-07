@@ -190,7 +190,7 @@ class WebAccessToolbox {
   static AgentToolResult _error(String message, {String? kind}) {
     final details = <String, dynamic>{
       'ok': false,
-      if (kind != null) 'error_kind': kind,
+      'error_kind': ?kind,
       'error': message,
     };
     return AgentToolResult(

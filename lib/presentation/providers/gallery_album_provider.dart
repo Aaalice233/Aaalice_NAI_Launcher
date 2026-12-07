@@ -299,9 +299,7 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
           // 已解析成员转为相对路径；不在图库根目录内的路径跳过并记录，
           // 绝不原样回写设备绝对路径
           for (final path in memberPaths[album.id] ?? const <String>[])
-            if (GalleryAlbumSidecarService.toRelativePath(rootPath, path)
-                case final relative?)
-              relative,
+            ?GalleryAlbumSidecarService.toRelativePath(rootPath, path),
           // 尚未绑定的成员路径原样保留，等待图库索引就绪后补绑
           ...album.pendingPaths,
         ];

@@ -37,7 +37,7 @@ void main() {
       _wrapWithHost(
         entry: entry,
         storage: storage,
-        onSaveParams: (_, __, ___) async {
+        onSaveParams: (_, _, _) async {
           saveCount++;
           return entry;
         },
@@ -112,7 +112,7 @@ void main() {
       _wrapWithHost(
         entry: entry,
         storage: _FakeVibeLibraryStorageService(entry),
-        onSaveParams: (_, __, ___) async => entry,
+        onSaveParams: (_, _, _) async => entry,
       ),
     );
 
@@ -170,7 +170,7 @@ void main() {
         entry: entry,
         storage: storage,
         bundleVibes: bundleChildren,
-        onSaveParams: (_, __, ___) async => entry,
+        onSaveParams: (_, _, _) async => entry,
       ),
     );
 
@@ -216,7 +216,7 @@ void main() {
           touchAvailable: true,
           precisePointerAvailable: false,
         ),
-        onSaveParams: (_, __, ___) async => entry,
+        onSaveParams: (_, _, _) async => entry,
       ),
     );
 
@@ -249,7 +249,7 @@ void main() {
           touchAvailable: false,
           precisePointerAvailable: true,
         ),
-        onSaveParams: (_, __, ___) async => entry,
+        onSaveParams: (_, _, _) async => entry,
       ),
     );
 
@@ -291,7 +291,7 @@ void main() {
               return null;
             },
           ),
-          onSaveParams: (_, __, ___) async => entry,
+          onSaveParams: (_, _, _) async => entry,
         ),
       );
 
@@ -352,18 +352,18 @@ void main() {
           callbacks: VibeDetailCallbacks(
             onExport: (_) => exportCount++,
             onDelete: (_) {},
-            onRename: (_, __) async => null,
+            onRename: (_, _) async => null,
             onSendToGeneration:
                 (
                   _,
-                  __,
-                  ___,
-                  ____, {
+                  _,
+                  _,
+                  _, {
                   required applyParamOverrides,
                   bundleChildParamOverrideIndex,
                 }) {},
           ),
-          onSaveParams: (_, __, ___) async => entry,
+          onSaveParams: (_, _, _) async => entry,
         ),
       );
 
@@ -409,7 +409,7 @@ void main() {
         entry: initialEntry,
         storage: storage,
         detailDataFuture: detailData.future,
-        onSaveParams: (_, __, ___) async => actualEntry,
+        onSaveParams: (_, _, _) async => actualEntry,
       ),
     );
 
@@ -446,7 +446,7 @@ void main() {
         _wrapWithHost(
           entry: entry,
           storage: _FakeVibeLibraryStorageService(entry),
-          onSaveParams: (_, __, ___) async => entry,
+          onSaveParams: (_, _, _) async => entry,
           callbacks: VibeDetailCallbacks(
             onDelete: (entry) => deleted.add(entry.id),
           ),

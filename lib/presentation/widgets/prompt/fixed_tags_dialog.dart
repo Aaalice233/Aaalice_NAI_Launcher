@@ -26,7 +26,7 @@ class FixedTagsDialog extends ConsumerStatefulWidget {
       context: context,
       showHeader: false,
       dialogWidth: 980,
-      builder: (_, __) => const FixedTagsDialog(presentationManaged: true),
+      builder: (_, _) => const FixedTagsDialog(presentationManaged: true),
     );
   }
 

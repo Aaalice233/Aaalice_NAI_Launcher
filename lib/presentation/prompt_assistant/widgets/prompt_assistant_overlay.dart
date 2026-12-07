@@ -737,7 +737,7 @@ class _PromptAssistantOverlayState
       final streamCancellation = subscription?.cancel();
       await Future.wait([
         requestCancellation,
-        if (streamCancellation != null) streamCancellation,
+        ?streamCancellation,
       ]);
       if (notifier.isMounted) notifier.finishProcessing(sessionId);
     } catch (error) {

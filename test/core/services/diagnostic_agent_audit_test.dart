@@ -16,7 +16,7 @@ void main() {
                 'timestamp': '2026-09-06T13:37:00Z',
                 'result': 'allow',
                 'summary': summary ?? 'interrogate_image generation/read',
-                if (error != null) 'error': error,
+                'error': ?error,
               }),
             ),
           )

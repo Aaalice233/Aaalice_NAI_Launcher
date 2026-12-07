@@ -156,8 +156,8 @@ class McpImageResponseService {
           if (entry['size'] is String) 'size': entry['size'],
           if (entry['saved'] is bool) 'saved': entry['saved'],
           if (!stripMetadata && entry['seed'] is num) 'seed': entry['seed'],
-          if (savedPath != null) 'saved_path': savedPath,
-          if (savedPathSource != null) 'saved_path_source': savedPathSource,
+          'saved_path': ?savedPath,
+          'saved_path_source': ?savedPathSource,
           if (entry['save_error'] is Map)
             'save_error': Map<String, dynamic>.from(entry['save_error'] as Map),
           'resource_ref': _referenceJson(reference, stripMetadata),
@@ -274,7 +274,7 @@ class McpImageResponseService {
         'size': '${size.$1}x${size.$2}',
         'mime_type': image.mimeType,
         'metadata_stripped': stripMetadata,
-        if (displayPath != null) 'display_path': displayPath,
+        'display_path': ?displayPath,
         if (displayLink != null) ...{
           'display_url': displayLink.url.toString(),
           'display_url_expires_at': displayLink.expiresAt.toIso8601String(),
@@ -345,12 +345,11 @@ class McpImageResponseService {
       McpImageDisplayStyle.inlineWithLink => urlMarkdown,
     };
     return {
-      if (fileMarkdown != null) 'display_file_markdown': fileMarkdown,
-      if (fileLinkMarkdown != null)
-        'display_file_link_markdown': fileLinkMarkdown,
-      if (urlMarkdown != null) 'display_url_markdown': urlMarkdown,
-      if (linkMarkdown != null) 'display_link_markdown': linkMarkdown,
-      if (markdown != null) 'display_markdown': markdown,
+      'display_file_markdown': ?fileMarkdown,
+      'display_file_link_markdown': ?fileLinkMarkdown,
+      'display_url_markdown': ?urlMarkdown,
+      'display_link_markdown': ?linkMarkdown,
+      'display_markdown': ?markdown,
     };
   }
 

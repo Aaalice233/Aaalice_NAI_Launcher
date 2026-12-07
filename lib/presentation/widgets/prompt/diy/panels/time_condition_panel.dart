@@ -430,7 +430,7 @@ class _TimeConditionPanelState extends State<TimeConditionPanel> {
     final currentYear = DateTime.now().year;
     final savedYear = _condition.specificYear;
     return {
-      if (savedYear != null) savedYear,
+      ?savedYear,
       for (var offset = 0; offset <= _selectableYearsAhead; offset++)
         currentYear + offset,
     }.toList()..sort();

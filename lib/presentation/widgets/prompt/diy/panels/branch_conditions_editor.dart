@@ -195,7 +195,7 @@ class BranchConditionsEditor extends StatelessWidget {
               Expanded(flex: 5, child: sourceField),
               const SizedBox(width: 8),
               Expanded(flex: 6, child: valueField),
-              if (deleteButton != null) deleteButton,
+              ?deleteButton,
             ],
           );
         }

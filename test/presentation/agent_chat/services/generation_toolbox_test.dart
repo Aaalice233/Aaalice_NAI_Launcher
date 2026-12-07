@@ -2097,7 +2097,7 @@ void main() {
         {
           'operation': operation,
           'prompt': '1girl',
-          if (savePath != null) 'save_path': savePath,
+          'save_path': ?savePath,
         },
       ),
     );

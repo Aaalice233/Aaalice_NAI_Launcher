@@ -49,7 +49,7 @@ class AndroidForegroundTaskService {
     final result = _pending.then((_) => operation());
     // A failed platform call must reach its caller without poisoning later
     // owners' cleanup or acquisition.
-    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
   }
 

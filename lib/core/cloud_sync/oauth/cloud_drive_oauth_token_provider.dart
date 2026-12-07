@@ -74,7 +74,7 @@ final class SecureCloudDriveOAuthTokenProvider
       unawaited(
         authentication.then<void>(
           (_) => _clearAuthentication(provider, authentication),
-          onError: (Object _, StackTrace __) =>
+          onError: (Object _, StackTrace _) =>
               _clearAuthentication(provider, authentication),
         ),
       );

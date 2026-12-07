@@ -49,7 +49,7 @@ class CharacterPromptNotifier extends _$CharacterPromptNotifier {
     final operation = _saveTail.then((_) => _repository.save(snapshot));
     _saveTail = operation.then<void>(
       (_) {},
-      onError: (Object _, StackTrace __) {},
+      onError: (Object _, StackTrace _) {},
     );
     return operation;
   }

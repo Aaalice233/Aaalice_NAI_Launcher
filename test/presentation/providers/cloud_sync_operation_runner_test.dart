@@ -15,7 +15,7 @@ void main() {
         writeState: (value) => state = value,
         recordError: (_, {bool resetActivity = false}) {},
         readPendingFfdkjIntent: () => false,
-        persistSyncState: (_, __) async {},
+        persistSyncState: (_, _) async {},
       );
 
       await expectLater(runner.previewInitial(), throwsStateError);

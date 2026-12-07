@@ -688,7 +688,7 @@ class JsonlSessionStorage implements SessionStorage {
       kind: _enumByName(RunIntentKind.values, json['kind'], RunIntentKind.run),
       originalPrompt: [
         for (final item in json['originalPrompt'] as List? ?? const [])
-          if (decodeMessage(item) case final message?) message,
+          ?decodeMessage(item),
       ],
       initialMessages: [
         for (final item in json['initialMessages'] as List? ?? const [])

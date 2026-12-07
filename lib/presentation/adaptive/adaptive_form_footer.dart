@@ -48,7 +48,7 @@ class AdaptiveFormFooter extends StatelessWidget {
                 : null,
             child: Text(cancelLabel ?? context.l10n.common_cancel),
           ),
-          if (primary != null) primary,
+          ?primary,
         ],
       ),
     );

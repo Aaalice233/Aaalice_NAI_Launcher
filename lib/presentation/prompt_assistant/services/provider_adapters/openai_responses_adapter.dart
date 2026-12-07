@@ -47,8 +47,7 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
         if (responsesReasoningEffort(request.reasoningRequest, null)
             case final effort?)
           'reasoning': {'effort': effort},
-        if (request.maxOutputTokens case final count?)
-          'max_output_tokens': count,
+        'max_output_tokens': ?request.maxOutputTokens,
         if (request.responseFormat == PromptAssistantResponseFormat.jsonObject)
           'text': {
             'format': {'type': 'json_object'},
@@ -179,7 +178,7 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
                   final itemId = rawItem['id'] as String;
                   final stored = reasoningItems[itemId];
                   final merged = <String, dynamic>{
-                    if (stored != null) ...stored,
+                    ...?stored,
                     ...rawItem,
                   };
                   if (!reasoningTextSeen.contains(itemId)) {

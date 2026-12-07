@@ -446,7 +446,7 @@ void main() {
         workflow.enterInpaintMode();
         workflow.setFocusedInpaintEnabled(true);
         workflow.setMinimumContextMegaPixels(1.0);
-        container.listen(estimatedCostProvider, (_, __) {});
+        container.listen(estimatedCostProvider, (_, _) {});
         workflow.onMaskChanged(mask);
         final settledCost = await readSettledEstimatedCost(
           container,
@@ -485,7 +485,7 @@ void main() {
 
     test('mask bounds wait for the shared compute gate', () async {
       _enterMaskOnlyFocusedInpaint(container);
-      container.listen(estimatedCostProvider, (_, __) {});
+      container.listen(estimatedCostProvider, (_, _) {});
       final mask = _buildMask(
         width: 1536,
         height: 1536,
@@ -512,7 +512,7 @@ void main() {
 
     test('a changed mask keeps the previous cost until decoded', () async {
       _enterMaskOnlyFocusedInpaint(container);
-      container.listen(estimatedCostProvider, (_, __) {});
+      container.listen(estimatedCostProvider, (_, _) {});
       final workflow = container.read(imageWorkflowControllerProvider.notifier);
       final first = _buildMask(
         width: 1536,
@@ -559,7 +559,7 @@ void main() {
 
     test('context size changes reuse the decoded mask bounds', () async {
       _enterMaskOnlyFocusedInpaint(container);
-      container.listen(estimatedCostProvider, (_, __) {});
+      container.listen(estimatedCostProvider, (_, _) {});
       final workflow = container.read(imageWorkflowControllerProvider.notifier);
       final mask = _buildMask(
         width: 1536,

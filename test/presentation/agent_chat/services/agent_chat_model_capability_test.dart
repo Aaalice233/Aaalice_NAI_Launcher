@@ -511,7 +511,7 @@ void main() {
       AssistantModelMetadata forFormat(ModelReasoningFormat? format) =>
           AssistantModelCatalog.resolveProvider(
             provider: native.copyWith(
-              modelReasoningFormats: {if (format != null) id: format},
+              modelReasoningFormats: {id: ?format},
             ),
             model: id,
           );

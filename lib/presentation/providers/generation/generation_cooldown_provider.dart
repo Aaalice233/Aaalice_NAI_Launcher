@@ -48,7 +48,7 @@ class GenerationCooldownNotifier extends Notifier<GenerationCooldownState> {
       _lastGenerationStartedAt = _now;
     }
 
-    ref.listen<ShareImageSettings>(shareImageSettingsProvider, (_, __) {
+    ref.listen<ShareImageSettings>(shareImageSettingsProvider, (_, _) {
       _refresh();
     });
     ref.onDispose(() => _ticker?.cancel());

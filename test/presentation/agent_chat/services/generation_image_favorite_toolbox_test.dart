@@ -59,7 +59,7 @@ void main() {
     final failedToolbox = GenerationImageFavoriteToolbox.forTesting(
       resolveImage: (_) => failed,
       readFavorite: (_) async => fail('must not read local gallery'),
-      writeFavorite: (_, __) async => fail('must not mutate local gallery'),
+      writeFavorite: (_, _) async => fail('must not mutate local gallery'),
     );
 
     final failedResult = await failedToolbox.tools().single.execute('failed', {
@@ -71,7 +71,7 @@ void main() {
     final unindexedToolbox = GenerationImageFavoriteToolbox.forTesting(
       resolveImage: (_) => _image('unindexed', imageFile.path),
       readFavorite: (_) async => null,
-      writeFavorite: (_, __) async => fail('must not mutate local gallery'),
+      writeFavorite: (_, _) async => fail('must not mutate local gallery'),
     );
     final unindexedResult = await unindexedToolbox.tools().single.execute(
       'unindexed',
@@ -89,7 +89,7 @@ void main() {
       final toolbox = GenerationImageFavoriteToolbox.forTesting(
         resolveImage: (_) => available ? image : null,
         readFavorite: (_) => read.future,
-        writeFavorite: (_, __) async => fail('must not mutate stale resource'),
+        writeFavorite: (_, _) async => fail('must not mutate stale resource'),
       );
 
       final pending = toolbox.tools().single.execute('race', {

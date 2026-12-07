@@ -19,7 +19,7 @@ class TagGroupPreviewContent extends ConsumerWidget {
     return previewAsync.when(
       data: (preview) => _buildContent(context, preview),
       loading: () => const PreviewCardSkeleton(),
-      error: (_, __) => const PreviewCardError(),
+      error: (_, _) => const PreviewCardError(),
     );
   }
 
@@ -96,7 +96,7 @@ class PoolPreviewContent extends ConsumerWidget {
     return previewAsync.when(
       data: (preview) => _buildContent(context, preview),
       loading: () => const PreviewCardSkeleton(),
-      error: (_, __) => const PreviewCardError(),
+      error: (_, _) => const PreviewCardError(),
     );
   }
 

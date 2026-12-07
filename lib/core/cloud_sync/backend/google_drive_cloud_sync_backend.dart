@@ -122,9 +122,7 @@ class GoogleDriveCloudSyncBackend
   @override
   Map<String, String> verifiedObjectProofs(Iterable<String> objectIds) => {
     for (final objectId in objectIds)
-      if (_verifiedObjectProofs[_fileName('object', objectId)]
-          case final proof?)
-        objectId: proof,
+      objectId: ?_verifiedObjectProofs[_fileName('object', objectId)],
   };
 
   @override
@@ -609,7 +607,7 @@ class GoogleDriveCloudSyncBackend
           'q': clauses.join(' and '),
           'fields': _listFields,
           'pageSize': '1000',
-          if (pageToken != null) 'pageToken': pageToken,
+          'pageToken': ?pageToken,
         }),
         action: '列出同步文件',
         maxResponseBytes: maxCloudListingResponseBytes,

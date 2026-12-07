@@ -85,7 +85,7 @@ void main() {
       ...GenerationImageFavoriteToolbox.forTesting(
         resolveImage: (_) => null,
         readFavorite: (_) async => null,
-        writeFavorite: (_, __) async => false,
+        writeFavorite: (_, _) async => false,
       ).tools(),
       ...ImageResourceActionToolbox(
         ImageResourceActionService(

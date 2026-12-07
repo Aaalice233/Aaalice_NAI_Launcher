@@ -966,7 +966,7 @@ Widget _historyApp(
                     )
                   : ValueListenableBuilder(
                       valueListenable: visible,
-                      builder: (_, isVisible, __) => isVisible
+                      builder: (_, isVisible, _) => isVisible
                           ? HistoryPanel(
                               sharePreparationService: preparationService,
                             )

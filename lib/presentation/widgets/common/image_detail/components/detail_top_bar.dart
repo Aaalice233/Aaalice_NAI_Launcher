@@ -527,7 +527,7 @@ class _DetailTopBarActions extends ConsumerWidget {
             onPressed: onAddToAlbum,
             tooltip: l10n.localGallery_addToAlbum,
           ),
-        if (favorite != null) favorite,
+        ?favorite,
         if (onDelete != null)
           IconButton(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),

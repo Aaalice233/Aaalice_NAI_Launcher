@@ -608,8 +608,8 @@ ProviderContainer _containerWithAdapters(
 ]) {
   final overrides = <GallerySourceId, GallerySourceAdapter>{
     GallerySourceId.danbooru: danbooru,
-    if (safebooru != null) GallerySourceId.safebooru: safebooru,
-    if (gelbooru != null) GallerySourceId.gelbooru: gelbooru,
+    GallerySourceId.safebooru: ?safebooru,
+    GallerySourceId.gelbooru: ?gelbooru,
   };
   return ProviderContainer(
     overrides: [

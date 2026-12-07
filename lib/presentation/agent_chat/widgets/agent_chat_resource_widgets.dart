@@ -99,7 +99,7 @@ class AgentChatPendingImageCard extends StatelessWidget {
               width: compactLayout ? 42 : 34,
               height: compactLayout ? 42 : 34,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => SizedBox.square(
+              errorBuilder: (_, _, _) => SizedBox.square(
                 dimension: compactLayout ? 42 : 34,
                 child: const Icon(Icons.broken_image_outlined, size: 18),
               ),
@@ -213,7 +213,7 @@ class _AgentChatPendingResourceCardState
                     width: widget.compactLayout ? 42 : 34,
                     height: widget.compactLayout ? 42 : 34,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => SizedBox.square(
+                    errorBuilder: (_, _, _) => SizedBox.square(
                       dimension: widget.compactLayout ? 42 : 34,
                       child: const Icon(Icons.broken_image_outlined, size: 18),
                     ),
@@ -340,7 +340,7 @@ class _AgentChatSentResourceCardState extends State<AgentChatSentResourceCard> {
                         width: dimension,
                         height: dimension,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => SizedBox.square(
+                        errorBuilder: (_, _, _) => SizedBox.square(
                           dimension: dimension,
                           child: const Icon(
                             Icons.broken_image_outlined,
@@ -400,7 +400,7 @@ abstract final class AgentChatResourcePicker {
       minChildSize: 0.5,
       maxChildSize: 0.96,
       dialogWidth: 720,
-      builder: (_, __) => _AgentChatResourcePickerBody(
+      builder: (_, _) => _AgentChatResourcePickerBody(
         mode: _PickerMode.gallery,
         onSelected: onSelected,
       ),
@@ -424,7 +424,7 @@ abstract final class AgentChatResourcePicker {
       minChildSize: 0.5,
       maxChildSize: 0.96,
       dialogWidth: 720,
-      builder: (_, __) => _AgentChatResourcePickerBody(
+      builder: (_, _) => _AgentChatResourcePickerBody(
         mode: _PickerMode.library,
         onSelected: onSelected,
       ),
@@ -787,7 +787,7 @@ class _AgentChatResourcePickerBodyState
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
       itemCount:
           _localRecords.length + (_localLoading || _localError != null ? 1 : 0),
-      separatorBuilder: (_, __) => const SizedBox(height: 4),
+      separatorBuilder: (_, _) => const SizedBox(height: 4),
       itemBuilder: (context, index) {
         if (index == _localRecords.length) {
           if (_localError != null) {
@@ -927,7 +927,7 @@ class _AgentChatResourcePickerBodyState
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
       itemCount: children.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 4),
+      separatorBuilder: (_, _) => const SizedBox(height: 4),
       itemBuilder: (_, index) => children[index],
     );
   }
@@ -978,7 +978,7 @@ class _PickerItem extends StatelessWidget {
         ? Image(
             image: LocalFileImage(imageFile!.path),
             fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => fallbackPreview,
+            errorBuilder: (_, _, _) => fallbackPreview,
           )
         : fallbackPreview;
     return Material(
