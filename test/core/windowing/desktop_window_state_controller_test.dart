@@ -156,6 +156,87 @@ void main() {
     expect(attempts, 2);
     expect(writes.single.maximized, isTrue);
   });
+
+  test(
+    'recordUnmaximized persists maximized=false even if window immediately minimizes',
+    () async {
+      await controller.recordMaximized();
+      expect(writes.last.maximized, isTrue);
+
+      platform.minimized = true;
+      platform.bounds = const Rect.fromLTWH(-32000, -32000, 0, 0);
+      await controller.recordUnmaximized();
+
+      expect(controller.state.maximized, isFalse);
+      expect(
+        controller.state.normalBounds,
+        const Rect.fromLTWH(10, 10, 1000, 700),
+      );
+      expect(writes.last.maximized, isFalse);
+      expect(writes.last.normalBounds, const Rect.fromLTWH(10, 10, 1000, 700));
+    },
+  );
+
+  test(
+    'bounds retries when readState continuously throws WindowStateChangedDuringRead',
+    () async {
+      var readAttempts = 0;
+      final unstable = DesktopWindowStateController(
+        initialState: controller.state,
+        platform: _FlakyReadWindowStatePlatform(
+          onRead: () {
+            readAttempts++;
+            throw const WindowStateChangedDuringRead();
+          },
+        ),
+        persist: (snapshot) async => writes.add(snapshot),
+      );
+
+      await unstable.captureCurrentState().timeout(const Duration(seconds: 2));
+
+      expect(readAttempts, greaterThan(1));
+      expect(readAttempts, lessThanOrEqualTo(10));
+      expect(writes, isEmpty);
+
+      // Flush still persists the current in-memory state after bounded retries.
+      await unstable.flush().timeout(const Duration(seconds: 2));
+      expect(writes.single, controller.state);
+    },
+  );
+
+  test('recovers when WindowStateChangedDuringRead resolves within retry bound', () async {
+    var readAttempts = 0;
+    final recovering = DesktopWindowStateController(
+      initialState: controller.state,
+      platform: _FlakyReadWindowStatePlatform(
+        onRead: () {
+          readAttempts++;
+          if (readAttempts <= 2) throw const WindowStateChangedDuringRead();
+          return DesktopWindowStateReading(
+            bounds: platform.bounds,
+            maximized: false,
+            minimized: false,
+            scaleFactor: 1.25,
+          );
+        },
+      ),
+      persist: (snapshot) async => writes.add(snapshot),
+    );
+
+    await recovering.captureCurrentState().timeout(const Duration(seconds: 2));
+
+    expect(readAttempts, 3);
+    expect(writes.single.normalBounds, platform.bounds);
+  });
+}
+
+class _FlakyReadWindowStatePlatform implements DesktopWindowStatePlatform {
+  _FlakyReadWindowStatePlatform({required this.onRead});
+
+  final DesktopWindowStateReading Function() onRead;
+
+  @override
+  Future<DesktopWindowStateReading> readState() async => onRead();
 }
 
 class _ControlledWindowStatePlatform implements DesktopWindowStatePlatform {

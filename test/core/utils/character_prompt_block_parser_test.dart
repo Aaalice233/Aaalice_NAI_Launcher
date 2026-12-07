@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/utils/character_prompt_block_parser.dart';
 
@@ -137,6 +139,103 @@ void main() {
         ),
         'negative(red hair)',
       );
+    });
+
+    test('compose and parse round-trip unbalanced parentheses and trailing escapes', () {
+      const cases = [
+        ('1girl', ':)'),
+        ('1girl', ':('),
+        ('1girl', 'bad, :), ugly'),
+        ('1girl', '(round face), :)'),
+        ('1girl', r'smile \(evil\), :)'),
+        ('1girl', ')('),
+        ('1girl', '((a)'),
+        ('1girl', '(a))'),
+        ('1girl', r'bad\'),
+        ('', ':)'),
+      ];
+
+      for (final (positive, negative) in cases) {
+        final composed = CharacterPromptBlockParser.compose(
+          positivePrompt: positive,
+          negativePrompt: negative,
+        );
+        final parsed = CharacterPromptBlockParser.parse(composed);
+
+        expect(parsed.hasNegativeBlock, isTrue, reason: 'composed=$composed');
+        expect(parsed.isValid, isTrue, reason: 'composed=$composed');
+        expect(parsed.positivePrompt, positive, reason: 'composed=$composed');
+        expect(parsed.negativePrompt, negative, reason: 'composed=$composed');
+      }
+    });
+
+    test('does not extract negative(...) from inside paired ||...|| choice blocks', () {
+      const insideRandom = '||1girl, negative(bad), 1boy||';
+      final parsedInside = CharacterPromptBlockParser.parse(insideRandom);
+      expect(parsedInside.hasNegativeBlock, isFalse);
+      expect(parsedInside.positivePrompt, insideRandom);
+      expect(parsedInside.negativePrompt, isEmpty);
+
+      const outsideRandom = '||1girl|1boy||, negative(bad)';
+      final parsedOutside = CharacterPromptBlockParser.parse(outsideRandom);
+      expect(parsedOutside.hasNegativeBlock, isTrue);
+      expect(parsedOutside.positivePrompt, '||1girl|1boy||');
+      expect(parsedOutside.negativePrompt, 'bad');
+    });
+
+    test('seeded property: compose/parse round-trips arbitrary negative fragments', () {
+      const seed = 20260403;
+      final random = Random(seed);
+      const positiveParts = [
+        '1girl',
+        'blue eyes',
+        '||red|blue||',
+        '{smile}',
+        r'alice \(wonderland\)',
+      ];
+      const negativeParts = [
+        'bad hands',
+        ':)',
+        ':(',
+        '(round face)',
+        r'smile \(evil\)',
+        '((a)',
+        '(a))',
+        ')(',
+        '||red|blue||',
+        r'slash\',
+      ];
+
+      for (var trial = 0; trial < 200; trial++) {
+        final pos = List.generate(
+          random.nextInt(3),
+          (_) => positiveParts[random.nextInt(positiveParts.length)],
+        ).join(', ');
+        final neg = List.generate(
+          1 + random.nextInt(3),
+          (_) => negativeParts[random.nextInt(negativeParts.length)],
+        ).join(', ');
+        final composed = CharacterPromptBlockParser.compose(
+          positivePrompt: pos,
+          negativePrompt: neg,
+        );
+        final parsed = CharacterPromptBlockParser.parse(composed);
+        expect(
+          parsed.isValid,
+          isTrue,
+          reason: 'seed=$seed trial=$trial pos=$pos neg=$neg composed=$composed',
+        );
+        expect(
+          parsed.positivePrompt,
+          pos,
+          reason: 'seed=$seed trial=$trial pos=$pos neg=$neg composed=$composed',
+        );
+        expect(
+          parsed.negativePrompt,
+          neg,
+          reason: 'seed=$seed trial=$trial pos=$pos neg=$neg composed=$composed',
+        );
+      }
     });
   });
 }

@@ -61,17 +61,23 @@ class TextSpaceConverter {
       }
     }
 
-    // 预计算：每个位置是否在尖括号内部
+    // 预计算：仅将成对闭合的尖括号 <...> 内部标记为保护区域，避免 <3 或 a < b 禁用后续转换
     final inAngleBracket = List<bool>.filled(length, false);
-    var angleBracketDepth = 0;
+    final angleDelta = List<int>.filled(length + 1, 0);
+    final openAngles = <int>[];
     for (var i = 0; i < length; i++) {
       if (chars[i] == '<') {
-        angleBracketDepth++;
+        openAngles.add(i);
+      } else if (chars[i] == '>' && openAngles.isNotEmpty) {
+        final start = openAngles.removeLast();
+        angleDelta[start]++;
+        angleDelta[i + 1]--;
       }
-      inAngleBracket[i] = angleBracketDepth > 0;
-      if (chars[i] == '>') {
-        angleBracketDepth = (angleBracketDepth - 1).clamp(0, 100);
-      }
+    }
+    var angleDepth = 0;
+    for (var i = 0; i < length; i++) {
+      angleDepth += angleDelta[i];
+      inAngleBracket[i] = angleDepth > 0;
     }
 
     // 构建结果

@@ -12,13 +12,12 @@ import '../../adaptive/interaction_policy.dart';
 import '../../providers/character_position_canvas_provider.dart';
 import '../../providers/character_prompt_provider.dart';
 import '../../providers/image_generation_provider.dart';
-import '../../providers/tag_library_page_provider.dart';
 import '../common/app_toast.dart';
 import '../common/ink_host.dart';
 import '../common/menu_action_label.dart';
-import '../tag_library/tag_library_picker_dialog.dart';
 import 'add_to_library_dialog.dart';
 import 'character_position_canvas.dart';
+import 'character_prompt_button.dart';
 import 'inline_character_card.dart';
 import 'inline_character_editor.dart';
 
@@ -708,37 +707,10 @@ class _AddCharacterChip extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     _CharacterAddAction action,
-  ) async {
-    final notifier = ref.read(characterPromptNotifierProvider.notifier);
-    final gender = action.gender;
-
-    if (gender != null) {
-      notifier.addCharacter(gender);
-      _selectLast(ref);
-      return;
-    }
-
-    // 词库导入
-    final entry = await TagLibraryPickerDialog.show(context);
-    if (entry != null) {
-      final parsed = CharacterPromptBlockParser.parse(entry.content);
-      ref.read(tagLibraryPageNotifierProvider.notifier).recordUsage(entry.id);
-      notifier.addCharacter(
-        CharacterGender.female,
-        name: entry.displayName,
-        prompt: parsed.positivePrompt,
-        negativePrompt: parsed.hasNegativeBlock ? parsed.negativePrompt : null,
-        thumbnailPath: entry.thumbnail,
-      );
-      _selectLast(ref);
-    }
-  }
-
-  /// 新增后直接选中进入编辑，省一次点击
-  void _selectLast(WidgetRef ref) {
-    final characters = ref.read(characterPromptNotifierProvider).characters;
-    if (characters.isNotEmpty) {
-      ref.read(selectedCharacterIdProvider.notifier).select(characters.last.id);
-    }
-  }
+  ) => addCharacterFromMenuAction(
+    context: context,
+    ref: ref,
+    gender: action.gender,
+    canApplySelection: () => !ref.read(characterLimitReachedProvider),
+  );
 }

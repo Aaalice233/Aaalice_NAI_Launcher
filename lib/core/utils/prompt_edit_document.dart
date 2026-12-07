@@ -180,7 +180,9 @@ class PromptEditDocument {
     var innerStart = start;
     var innerEnd = end;
     final numeric = _numericOpening.matchAsPrefix(source, start);
-    if (numeric != null && raw.endsWith('::')) {
+    if (numeric != null &&
+        raw.endsWith('::') &&
+        !_hasUnmatchedNumericClose(source, numeric.end, end - 2)) {
       innerStart = numeric.end;
       innerEnd -= 2;
     } else if ((raw.startsWith('{') && raw.endsWith('}')) ||
@@ -312,6 +314,35 @@ class PromptEditDocument {
       i++;
     }
     return closings;
+  }
+
+  static bool _hasUnmatchedNumericClose(String source, int lower, int upper) {
+    final skipper = _StructureSkipper(source, upper);
+    var numericDepth = 0;
+    for (var i = lower; i < upper; i++) {
+      final resume = skipper.skip(i);
+      if (resume == _StructureSkipper.unterminated) return false;
+      if (resume != null) {
+        i = resume - 1;
+        continue;
+      }
+      final opening =
+          _numericOpeningAt(source, i, lower) ??
+          (i >= lower + 2 && source.startsWith('::', i - 2)
+              ? _numericOpening.matchAsPrefix(source, i)
+              : null);
+      if (opening != null && opening.end <= upper) {
+        numericDepth++;
+        i = opening.end - 1;
+        continue;
+      }
+      if (i + 1 < upper && source.startsWith('::', i)) {
+        if (numericDepth == 0) return true;
+        numericDepth--;
+        i++;
+      }
+    }
+    return false;
   }
 
   static Match? _numericOpeningAt(String source, int index, int lower) {

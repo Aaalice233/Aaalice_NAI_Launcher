@@ -12,10 +12,54 @@ class NaiPromptParser {
 
     final tags = <PromptTag>[];
     final segments = _splitByDelimiters(prompt);
+    double? activeNumericWeight;
 
     for (final segment in segments) {
       final trimmed = segment.trim();
       if (trimmed.isEmpty) continue;
+
+      final openNumericMatch = _numericWeightPrefixPattern.firstMatch(trimmed);
+      if (openNumericMatch != null) {
+        final parsedWeight = double.tryParse(openNumericMatch.group(1)!);
+        if (parsedWeight != null && parsedWeight.isFinite) {
+          final closesHere = trimmed.endsWith('::');
+          final body = openNumericMatch.group(2)!.trim();
+          activeNumericWeight = closesHere ? null : parsedWeight;
+          if (body.isNotEmpty) {
+            tags.add(
+              PromptTag.create(
+                text: body,
+                weight: parsedWeight,
+                rawSyntax: trimmed,
+                syntaxType: WeightSyntaxType.numeric,
+              ),
+            );
+          }
+          continue;
+        }
+      }
+
+      if (activeNumericWeight != null) {
+        final closesHere = trimmed.endsWith('::');
+        final body = closesHere
+            ? trimmed.substring(0, trimmed.length - 2).trim()
+            : trimmed;
+        final inheritedWeight = activeNumericWeight;
+        if (closesHere) {
+          activeNumericWeight = null;
+        }
+        if (body.isNotEmpty) {
+          tags.add(
+            PromptTag.create(
+              text: body,
+              weight: inheritedWeight,
+              rawSyntax: trimmed,
+              syntaxType: WeightSyntaxType.numeric,
+            ),
+          );
+        }
+        continue;
+      }
 
       final tag = _parseSegment(trimmed);
       if (tag != null) {
@@ -25,6 +69,10 @@ class NaiPromptParser {
 
     return tags;
   }
+
+  static final RegExp _numericWeightPrefixPattern = RegExp(
+    r'^(-?\d+\.?\d*)::(.+?)(?:::)?$',
+  );
 
   /// 按 NAI 语法边界拆分提示词，并保留每个片段的原始权重语法。
   ///
@@ -193,64 +241,28 @@ class NaiPromptParser {
       }
     }
 
-    // 2. 处理括号权重语法
-    // 统计最外层连续的大括号和方括号
-    var braceCount = 0;
-    var bracketCount = 0;
-
-    // 从开头统计开括号
-    var i = 0;
-    while (i < processedText.length) {
-      if (processedText[i] == '{') {
-        braceCount++;
-        i++;
-      } else if (processedText[i] == '[') {
-        bracketCount++;
-        i++;
+    // 3. 处理括号权重语法：仅剥离真正包裹整段的最外层成对 {} / []
+    var netLayers = 0;
+    var hasBracketWrapper = false;
+    while (true) {
+      if (_isEnclosingPair(processedText, '{', '}')) {
+        netLayers++;
+        hasBracketWrapper = true;
+        processedText = processedText.substring(1, processedText.length - 1);
+      } else if (_isEnclosingPair(processedText, '[', ']')) {
+        netLayers--;
+        hasBracketWrapper = true;
+        processedText = processedText.substring(1, processedText.length - 1);
       } else {
         break;
       }
     }
 
-    // 从结尾统计闭括号
-    var j = processedText.length - 1;
-    var closeBraceCount = 0;
-    var closeBracketCount = 0;
-    while (j >= i) {
-      if (processedText[j] == '}') {
-        closeBraceCount++;
-        j--;
-      } else if (processedText[j] == ']') {
-        closeBracketCount++;
-        j--;
-      } else {
-        break;
-      }
-    }
-
-    // 计算有效的括号层数（取开闭括号的最小值）
-    final effectiveBraces = braceCount < closeBraceCount
-        ? braceCount
-        : closeBraceCount;
-    final effectiveBrackets = bracketCount < closeBracketCount
-        ? bracketCount
-        : closeBracketCount;
-
-    // 计算权重并移除括号
-    if (effectiveBraces > 0) {
-      weight = 1.0 + (effectiveBraces * weightStep);
-      syntaxType = WeightSyntaxType.bracket;
-      processedText = processedText.substring(
-        effectiveBraces,
-        processedText.length - effectiveBraces,
-      );
-    } else if (effectiveBrackets > 0) {
-      weight = 1.0 - (effectiveBrackets * weightStep);
-      syntaxType = WeightSyntaxType.bracket;
-      processedText = processedText.substring(
-        effectiveBrackets,
-        processedText.length - effectiveBrackets,
-      );
+    if (hasBracketWrapper) {
+      weight = 1.0 + (netLayers * weightStep);
+      syntaxType = netLayers == 0
+          ? WeightSyntaxType.none
+          : WeightSyntaxType.bracket;
     }
 
     return _WeightResult(
@@ -258,6 +270,29 @@ class NaiPromptParser {
       weight.clamp(PromptTag.minWeight, PromptTag.maxWeight),
       syntaxType,
     );
+  }
+
+  static bool _isEnclosingPair(String text, String open, String close) {
+    if (text.length < 2 || !text.startsWith(open) || !text.endsWith(close)) {
+      return false;
+    }
+    var depth = 0;
+    for (var i = 0; i < text.length; i++) {
+      final char = text[i];
+      if (char == r'\' && i + 1 < text.length) {
+        i++;
+        continue;
+      }
+      if (char == open) {
+        depth++;
+      } else if (char == close) {
+        depth--;
+        if (depth == 0) {
+          return i == text.length - 1;
+        }
+      }
+    }
+    return false;
   }
 
   /// 将标签列表转换回提示词文本

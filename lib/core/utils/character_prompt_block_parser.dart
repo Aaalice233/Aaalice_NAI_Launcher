@@ -84,8 +84,9 @@ abstract final class CharacterPromptBlockParser {
     final negative = parsedPositive.mergeNegativePrompt(negativePrompt);
 
     if (negative.isEmpty) return positive;
-    if (positive.isEmpty) return '$_keyword($negative)';
-    return '$positive, $_keyword($negative)';
+    final encodedNegative = _encodeBlockContent(negative);
+    if (positive.isEmpty) return '$_keyword($encodedNegative)';
+    return '$positive, $_keyword($encodedNegative)';
   }
 
   static CharacterPromptBlockParseResult parse(String source) {
@@ -110,6 +111,14 @@ abstract final class CharacterPromptBlockParser {
       if (_isEscaped(source, index)) {
         index++;
         continue;
+      }
+
+      if (source.startsWith('||', index)) {
+        final closingPipe = _findClosingDoublePipe(source, index + 2);
+        if (closingPipe != null) {
+          index = closingPipe + 2;
+          continue;
+        }
       }
 
       if (braceDepth == 0 &&
@@ -172,9 +181,11 @@ abstract final class CharacterPromptBlockParser {
 
     final negativeParts = blocks
         .map(
-          (block) => source
-              .substring(block.contentRange.start, block.contentRange.end)
-              .trim(),
+          (block) => _decodeBlockContent(
+            source
+                .substring(block.contentRange.start, block.contentRange.end)
+                .trim(),
+          ),
         )
         .where((part) => part.isNotEmpty)
         .toList(growable: false);
@@ -259,6 +270,84 @@ abstract final class CharacterPromptBlockParser {
       result = result.replaceRange(start, end, '');
     }
     return result.trim();
+  }
+
+  static int? _findClosingDoublePipe(String source, int start) {
+    for (var index = start; index + 1 < source.length; index++) {
+      if (_isEscaped(source, index)) continue;
+      if (source[index] == '|' && source[index + 1] == '|') {
+        return index;
+      }
+    }
+    return null;
+  }
+
+  /// Escapes unbalanced unescaped parentheses so `negative(...)` boundaries
+  /// round-trip cleanly without altering balanced groups or escaped pairs.
+  static String _encodeBlockContent(String content) {
+    final openIndices = <int>[];
+    final unbalanced = <int>{};
+    for (var i = 0; i < content.length; i++) {
+      if (_isEscaped(content, i)) continue;
+      if (content[i] == '(') {
+        openIndices.add(i);
+      } else if (content[i] == ')') {
+        if (openIndices.isNotEmpty) {
+          openIndices.removeLast();
+        } else {
+          unbalanced.add(i);
+        }
+      }
+    }
+    unbalanced.addAll(openIndices);
+
+    var encoded = content;
+    if (unbalanced.isNotEmpty) {
+      final buffer = StringBuffer();
+      for (var i = 0; i < content.length; i++) {
+        if (unbalanced.contains(i)) {
+          buffer.write(r'\');
+        }
+        buffer.write(content[i]);
+      }
+      encoded = buffer.toString();
+    }
+    // A trailing odd backslash would escape the block's closing `)`.
+    if (_isEscaped(encoded, encoded.length)) {
+      encoded = '$encoded ';
+    }
+    return encoded;
+  }
+
+  /// Unescapes only unbalanced escaped parentheses emitted by [compose], while
+  /// preserving balanced escaped pairs such as `\(evil\)` verbatim.
+  static String _decodeBlockContent(String content) {
+    final escapedOpens = <int>[];
+    final stripBackslashAt = <int>{};
+    for (var i = 0; i < content.length; i++) {
+      if (!_isEscaped(content, i)) continue;
+      if (content[i] == '(') {
+        escapedOpens.add(i);
+      } else if (content[i] == ')') {
+        if (escapedOpens.isNotEmpty) {
+          escapedOpens.removeLast();
+        } else {
+          stripBackslashAt.add(i - 1);
+        }
+      }
+    }
+    for (final open in escapedOpens) {
+      stripBackslashAt.add(open - 1);
+    }
+    if (stripBackslashAt.isEmpty) return content;
+
+    final buffer = StringBuffer();
+    for (var i = 0; i < content.length; i++) {
+      if (!stripBackslashAt.contains(i)) {
+        buffer.write(content[i]);
+      }
+    }
+    return buffer.toString();
   }
 
   static bool _isEscaped(String source, int index) {
