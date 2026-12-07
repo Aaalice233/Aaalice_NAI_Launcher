@@ -76,9 +76,9 @@ dependencies:
   go_router: ^18.1.5
 
   # UI 组件
-  google_fonts: ^6.3.3
+  google_fonts: ^9.0.0
   emoji_picker_flutter: ^4.5.4
-  fl_chart: ^0.68.0
+  fl_chart: ^1.3.2
   visibility_detector: ^0.4.0+2
 
   # 数据模型
