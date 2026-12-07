@@ -369,9 +369,7 @@ abstract final class OnnxTaggerLabelFiles {
   }
 
   static List<OnnxTaggerLabel> _parseCsvLabels(String raw) {
-    final rows = const CsvToListConverter(
-      shouldParseNumbers: false,
-    ).convert(raw).where((row) => row.isNotEmpty).toList();
+    final rows = csv.decode(raw).where((row) => row.isNotEmpty).toList();
     final parsed = _labelsFromCsvRows(rows);
     if (parsed.isNotEmpty) {
       return parsed;

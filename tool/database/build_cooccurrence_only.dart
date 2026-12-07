@@ -336,13 +336,7 @@ Future<_BuildStatistics> _buildDatabase({
       final rows = input
           .openRead()
           .transform(const Utf8Decoder())
-          .transform(
-            const CsvToListConverter(
-              eol: '\n',
-              shouldParseNumbers: false,
-              allowInvalid: false,
-            ),
-          );
+          .transform(const CsvDecoder(fieldDelimiter: ','));
       await for (final dynamic csvRow in rows) {
         rowNumber++;
         final row = List<dynamic>.from(csvRow as List);

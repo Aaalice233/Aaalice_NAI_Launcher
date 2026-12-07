@@ -91,9 +91,7 @@ Future<void> main(List<String> args) async {
           .transform(const LineSplitter());
       await for (final line in lines) {
         if (line.trim().isEmpty) continue;
-        final parsed = const CsvToListConverter(
-          shouldParseNumbers: false,
-        ).convert(line);
+        final parsed = const CsvDecoder(fieldDelimiter: ',').convert(line);
         if (parsed.isEmpty || parsed.first.length < 3) {
           skipped++;
           continue;
