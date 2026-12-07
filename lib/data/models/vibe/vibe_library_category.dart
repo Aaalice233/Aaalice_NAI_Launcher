@@ -102,21 +102,28 @@ extension VibeLibraryCategoryListExtension on List<VibeLibraryCategory> {
     return tree;
   }
 
-  /// 获取分类路径
+  /// 获取分类路径（按 ID 哈希表 O(C + depth) 解析，避免重复线性查找和头部插入）
   List<VibeLibraryCategory> getPath(String categoryId) {
-    final path = <VibeLibraryCategory>[];
+    final byId = <String, VibeLibraryCategory>{
+      for (final category in this) category.id: category,
+    };
+    final reversedPath = <VibeLibraryCategory>[];
+    final visited = <String>{};
     String? currentId = categoryId;
 
     while (currentId != null) {
-      final category = firstWhere(
-        (c) => c.id == currentId,
-        orElse: () => throw ArgumentError('分类不存在: $currentId'),
-      );
-      path.insert(0, category);
+      if (!visited.add(currentId)) {
+        throw StateError('检测到分类循环引用: $currentId');
+      }
+      final category = byId[currentId];
+      if (category == null) {
+        throw ArgumentError('分类不存在: $currentId');
+      }
+      reversedPath.add(category);
       currentId = category.parentId;
     }
 
-    return path;
+    return reversedPath.reversed.toList(growable: false);
   }
 
   /// 获取分类路径字符串
@@ -128,33 +135,82 @@ extension VibeLibraryCategoryListExtension on List<VibeLibraryCategory> {
     }
   }
 
+  /// 以 O(C) 单遍构建全部分类的路径标签映射（id -> "父级 / 子级"）。
+  ///
+  /// 与 [getPathString] 语义完全一致：祖先缺失或存在循环引用时返回 `''`。
+  Map<String, String> buildPathLabelMap({String separator = ' / '}) {
+    if (isEmpty) return const {};
+    final byId = <String, VibeLibraryCategory>{
+      for (final category in this) category.id: category,
+    };
+    final resolved = <String, String>{};
+    final visiting = <String>{};
+
+    String resolve(String id) {
+      final cached = resolved[id];
+      if (cached != null) return cached;
+      final category = byId[id];
+      if (category == null || !visiting.add(id)) {
+        return '';
+      }
+      final parentId = category.parentId;
+      final String label;
+      if (parentId == null) {
+        label = category.displayName;
+      } else {
+        final parentLabel = resolve(parentId);
+        label = parentLabel.isEmpty
+            ? ''
+            : '$parentLabel$separator${category.displayName}';
+      }
+      visiting.remove(id);
+      resolved[id] = label;
+      return label;
+    }
+
+    for (final category in this) {
+      resolve(category.id);
+    }
+    return resolved;
+  }
+
   /// 检查是否存在循环引用
   bool wouldCreateCycle(String categoryId, String? newParentId) {
     if (newParentId == null) return false;
     if (categoryId == newParentId) return true;
 
+    final byId = <String, VibeLibraryCategory>{
+      for (final category in this) category.id: category,
+    };
+    final visited = <String>{};
     String? currentId = newParentId;
     while (currentId != null) {
       if (currentId == categoryId) return true;
-      final category = cast<VibeLibraryCategory?>().firstWhere(
-        (c) => c?.id == currentId,
-        orElse: () => null,
-      );
-      currentId = category?.parentId;
+      if (!visited.add(currentId)) return true;
+      currentId = byId[currentId]?.parentId;
     }
 
     return false;
   }
 
-  /// 获取所有后代分类ID
+  /// 获取所有后代分类ID（单遍建邻接表 O(C)）
   Set<String> getDescendantIds(String categoryId) {
+    final childrenByParent = <String?, List<String>>{};
+    for (final category in this) {
+      childrenByParent
+          .putIfAbsent(category.parentId, () => <String>[])
+          .add(category.id);
+    }
     final descendants = <String>{};
-    final queue = getChildren(categoryId).map((c) => c.id).toList();
+    final stack = <String>[...?childrenByParent[categoryId]];
 
-    while (queue.isNotEmpty) {
-      final id = queue.removeAt(0);
+    while (stack.isNotEmpty) {
+      final id = stack.removeLast();
       if (descendants.add(id)) {
-        queue.addAll(getChildren(id).map((c) => c.id));
+        final children = childrenByParent[id];
+        if (children != null) {
+          stack.addAll(children);
+        }
       }
     }
 

@@ -242,6 +242,55 @@ void main() {
       isTrue,
     );
   });
+
+  test(
+    'warm launch with matching install state validates tag_catalog.db once without duplicate pass',
+    () async {
+      await AssetDatabaseManager.initialize();
+      expect(AssetDatabaseManager.debugValidationCallCount, 1);
+      expect(AssetDatabaseManager.debugFullIntegrityCheckCount, 1);
+
+      AssetDatabaseManager.resetForTesting();
+      await AssetDatabaseManager.initialize();
+
+      expect(AssetDatabaseManager.debugValidationCallCount, 1);
+      expect(AssetDatabaseManager.debugFullIntegrityCheckCount, 0);
+      expect(
+        assetLoadCounts['assets/databases/${AssetDatabaseManager.tagCatalogDb}'],
+        1,
+      );
+    },
+  );
+
+  test(
+    'mtime change on tag_catalog.db triggers full integrity validation once and refreshes install state',
+    () async {
+      await AssetDatabaseManager.initialize();
+      final target = File(
+        p.join(
+          appSupportDir.path,
+          'asset_databases',
+          AssetDatabaseManager.tagCatalogDb,
+        ),
+      );
+      final stat = await target.stat();
+      await target.setLastModified(
+        stat.modified.add(const Duration(seconds: 5)),
+      );
+
+      AssetDatabaseManager.resetForTesting();
+      await AssetDatabaseManager.initialize();
+
+      expect(AssetDatabaseManager.debugValidationCallCount, 1);
+      expect(AssetDatabaseManager.debugFullIntegrityCheckCount, 1);
+
+      // Subsequent warm launch with refreshed state uses lightweight single pass.
+      AssetDatabaseManager.resetForTesting();
+      await AssetDatabaseManager.initialize();
+      expect(AssetDatabaseManager.debugValidationCallCount, 1);
+      expect(AssetDatabaseManager.debugFullIntegrityCheckCount, 0);
+    },
+  );
 }
 
 Future<File> _createCatalogFixture(String directory) async {

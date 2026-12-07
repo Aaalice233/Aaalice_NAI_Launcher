@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'backend/cloud_sync_backend.dart';
+import 'bounded_transfer_scheduler.dart';
 import 'data_source.dart';
 import 'journal.dart';
 import 'merge.dart';
@@ -21,14 +22,17 @@ class SyncCoordinator {
     required this.journalStore,
     DateTime Function()? now,
     Random? random,
+    CloudTransferLimits? transferLimits,
   }) : _now = now ?? DateTime.now,
-       _random = random ?? Random.secure();
+       _random = random ?? Random.secure(),
+       _transferLimits = transferLimits;
 
   final CloudSyncBackend backend;
   final CloudSyncDataSource dataSource;
   final JournalStore journalStore;
   final DateTime Function() _now;
   final Random _random;
+  final CloudTransferLimits? _transferLimits;
   _PendingSyncPreview? _pendingSyncPreview;
   final Map<String, _PendingRestorePreview> _restorePreviews = {};
 
@@ -248,27 +252,54 @@ class SyncCoordinator {
         () => history(limit: limit, token: cancellation),
       );
     }
+    await cancellation.checkpoint();
     final ids = await backend.listSnapshotIds(limit: limit);
-    final entries = <SnapshotHistoryEntry>[];
-    for (final id in ids) {
-      await cancellation.checkpoint();
-      final read = await backend.readSnapshotManifest(id);
-      if (read == null) {
-        throw const CloudFormatException('history manifest is missing');
-      }
-      final manifest = SnapshotManifest.decode(read.bytes);
-      if (manifest.snapshotId != id) {
-        throw const CloudFormatException('history manifest identity mismatch');
-      }
-      entries.add(
-        SnapshotHistoryEntry(
+    if (ids.isEmpty) return const [];
+    final limits = _transferLimits ?? cloudTransferPlatformLimits;
+    final concurrency = _historyConcurrency(limits);
+    const perManifestBudget = maxCloudManifestResponseBytes;
+    final maxBytesInFlight = limits.maxBytesInFlight < perManifestBudget
+        ? perManifestBudget
+        : limits.maxBytesInFlight;
+    final scheduler = BoundedTransferScheduler(
+      maxConcurrentItems: concurrency,
+      maxBytesInFlight: maxBytesInFlight,
+      maxItemBytes: perManifestBudget,
+    );
+    return scheduler.run<String, SnapshotHistoryEntry>(
+      items: [
+        for (final id in ids)
+          BoundedTransferItem(value: id, bytes: perManifestBudget),
+      ],
+      token: cancellation,
+      transfer: (id) async {
+        await cancellation.checkpoint();
+        final read = await backend.readSnapshotManifest(id);
+        await cancellation.checkpoint();
+        if (read == null) {
+          throw const CloudFormatException('history manifest is missing');
+        }
+        final manifest = SnapshotManifest.decode(read.bytes);
+        if (manifest.snapshotId != id) {
+          throw const CloudFormatException(
+            'history manifest identity mismatch',
+          );
+        }
+        return SnapshotHistoryEntry(
           id: id,
           createdAt: manifest.createdAt,
           objectCount: manifest.liveRecordCount,
-        ),
-      );
-    }
-    return entries;
+        );
+      },
+    );
+  }
+
+  int _historyConcurrency(CloudTransferLimits limits) {
+    final requested = backend is ConcurrentCloudObjectUploadBackend
+        ? (backend as ConcurrentCloudObjectUploadBackend)
+              .maxConcurrentObjectUploads
+        : limits.maxConcurrentItems;
+    return requested.clamp(1, limits.maxConcurrentItems);
   }
 
   Future<RestorePreview> previewRestore(

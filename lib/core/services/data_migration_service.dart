@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -29,6 +30,16 @@ class DataMigrationService {
 
   /// 本次进程内最近一次迁移结果
   MigrationResult? _lastResult;
+
+  /// 图片目录迁移完成标记（仅本地状态，不参与云同步）
+  static const String _imageStorageMigrationMarkerKey =
+      'image_storage_migration_v1_completed';
+
+  @visibleForTesting
+  void resetForTesting() {
+    _migratedThisSession = false;
+    _lastResult = null;
+  }
 
   /// 执行所有数据迁移
   ///
@@ -122,25 +133,25 @@ class DataMigrationService {
     final newPath = p.join(appDir.path, 'NAI_Launcher', 'images');
     final oldPath = p.join(appDir.path, 'nai_launcher', 'images');
 
-    // 如果新路径已存在且有文件，不需要迁移
     final newDir = Directory(newPath);
+    if (_isImageStorageMigrationMarked(newPath) && await newDir.exists()) {
+      return newPath;
+    }
+
+    // 如果新路径已存在且有文件，不需要迁移（仅探查首条目录项，O(1) 短路）
     if (await newDir.exists()) {
-      final files = await newDir.list().toList();
-      if (files.isNotEmpty) {
+      if (!await newDir.list(followLinks: false).isEmpty) {
+        await _markImageStorageMigrated(newPath);
         return newPath;
       }
     }
 
-    // 检查旧位置是否存在且有文件
+    // 检查旧位置是否存在且有文件（O(1) 短路）
     final oldDir = Directory(oldPath);
-    if (!await oldDir.exists()) {
+    if (!await oldDir.exists() ||
+        await oldDir.list(followLinks: false).isEmpty) {
       await _ensureDirExists(newDir);
-      return newPath;
-    }
-
-    final oldFiles = await oldDir.list().toList();
-    if (oldFiles.isEmpty) {
-      await _ensureDirExists(newDir);
+      await _markImageStorageMigrated(newPath);
       return newPath;
     }
 
@@ -150,9 +161,10 @@ class DataMigrationService {
 
     await _ensureDirExists(newDir);
 
-    // 迁移文件
+    // 流式迁移文件，仅在全部项目持久复制成功后推进迁移标记
     var migratedCount = 0;
-    for (final entity in oldFiles) {
+    var failedCount = 0;
+    await for (final entity in oldDir.list(followLinks: false)) {
       try {
         final fileName = p.basename(entity.path);
         final newFilePath = p.join(newPath, fileName);
@@ -166,8 +178,13 @@ class DataMigrationService {
           migratedCount++;
         }
       } catch (e) {
+        failedCount++;
         AppLogger.e('迁移失败 ${entity.path}: $e', 'DataMigration');
       }
+    }
+
+    if (failedCount == 0) {
+      await _markImageStorageMigrated(newPath);
     }
 
     if (migratedCount > 0) {
@@ -175,6 +192,18 @@ class DataMigrationService {
     }
 
     return newPath;
+  }
+
+  bool _isImageStorageMigrationMarked(String targetPath) {
+    if (!Hive.isBoxOpen(StorageKeys.settingsBox)) return false;
+    final box = Hive.box(StorageKeys.settingsBox);
+    return box.get(_imageStorageMigrationMarkerKey) == targetPath;
+  }
+
+  Future<void> _markImageStorageMigrated(String targetPath) async {
+    if (!Hive.isBoxOpen(StorageKeys.settingsBox)) return;
+    final box = Hive.box(StorageKeys.settingsBox);
+    await box.put(_imageStorageMigrationMarkerKey, targetPath);
   }
 
   /// 递归复制目录

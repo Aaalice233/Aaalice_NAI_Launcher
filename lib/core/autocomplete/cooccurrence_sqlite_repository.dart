@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../database/database_error_summary.dart';
@@ -15,31 +17,100 @@ class CooccurrenceSqliteRepository {
 
   final DatabaseFactory _databaseFactory;
   Database? _database;
+  String? _currentFilePath;
   bool _switching = false;
   Completer<void>? _switchGate;
   int _activeQueries = 0;
   Completer<void>? _queriesDrained;
   bool _closed = false;
 
+  @visibleForTesting
+  int debugFullValidationCount = 0;
+
+  @visibleForTesting
+  int debugFastValidationCount = 0;
+
   bool get isReady => _database != null && !_closed;
 
   Future<Database> validateAndOpen(
     File file,
-    CooccurrenceDataPackManifest manifest,
-  ) async {
-    if (!await file.exists() || await file.length() != manifest.databaseSize) {
+    CooccurrenceDataPackManifest manifest, {
+    bool forceFullValidation = false,
+  }) async {
+    final stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file ||
+        stat.size != manifest.databaseSize) {
+      await _deleteFileQuietly(_validationStateFile(file));
       throw const FormatException('Installed database size mismatch');
     }
-    final hash = await VerifiedResumableDownloader.calculateSha256(file);
-    if (!VerifiedResumableDownloader.equalsSha256(
-      hash,
-      manifest.databaseSha256,
-    )) {
-      throw FormatException(
-        'Installed database SHA256 mismatch: '
-        'expected=${manifest.databaseSha256} actual=$hash',
-      );
+
+    final isCanonicalTarget = p.basename(file.path) == manifest.databaseName;
+    final stateFile = _validationStateFile(file);
+    final canTryFastPath =
+        !forceFullValidation &&
+        !_switching &&
+        isCanonicalTarget &&
+        !await File('${file.path}.backup').exists() &&
+        await File(p.join(file.parent.path, 'install.json')).exists();
+
+    if (canTryFastPath &&
+        await _validationFingerprintMatches(
+          stateFile,
+          stat: stat,
+          manifest: manifest,
+        )) {
+      try {
+        final database = await _openAndValidateDatabase(
+          file,
+          manifest,
+          runFullIntegrityChecks: false,
+        );
+        debugFastValidationCount++;
+        _currentFilePath = file.path;
+        return database;
+      } catch (_) {
+        await _deleteFileQuietly(stateFile);
+      }
     }
+
+    try {
+      final hash = await VerifiedResumableDownloader.calculateSha256(file);
+      if (!VerifiedResumableDownloader.equalsSha256(
+        hash,
+        manifest.databaseSha256,
+      )) {
+        throw FormatException(
+          'Installed database SHA256 mismatch: '
+          'expected=${manifest.databaseSha256} actual=$hash',
+        );
+      }
+      final database = await _openAndValidateDatabase(
+        file,
+        manifest,
+        runFullIntegrityChecks: true,
+      );
+      debugFullValidationCount++;
+      if (isCanonicalTarget) {
+        final verifiedStat = await file.stat();
+        await _writeValidationFingerprint(
+          stateFile,
+          stat: verifiedStat,
+          manifest: manifest,
+        );
+        _currentFilePath = file.path;
+      }
+      return database;
+    } catch (_) {
+      await _deleteFileQuietly(stateFile);
+      rethrow;
+    }
+  }
+
+  Future<Database> _openAndValidateDatabase(
+    File file,
+    CooccurrenceDataPackManifest manifest, {
+    required bool runFullIntegrityChecks,
+  }) async {
     final header = await file
         .openRead(0, 16)
         .fold<BytesBuilder>(
@@ -55,9 +126,11 @@ class CooccurrenceSqliteRepository {
       options: OpenDatabaseOptions(readOnly: true, singleInstance: false),
     );
     try {
-      final quickCheck = await database.rawQuery('PRAGMA quick_check');
-      if (quickCheck.isEmpty || quickCheck.first.values.first != 'ok') {
-        throw FormatException('SQLite quick_check failed: $quickCheck');
+      if (runFullIntegrityChecks) {
+        final quickCheck = await database.rawQuery('PRAGMA quick_check');
+        if (quickCheck.isEmpty || quickCheck.first.values.first != 'ok') {
+          throw FormatException('SQLite quick_check failed: $quickCheck');
+        }
       }
       await _requireColumns(database, 'metadata', {'key', 'value'});
       await _requireColumns(database, 'tags', {'id', 'name'});
@@ -89,17 +162,19 @@ class CooccurrenceSqliteRepository {
           );
         }
       }
-      final tagCount = (await database.rawQuery(
-        'SELECT COUNT(*) AS count FROM tags',
-      )).single['count'];
-      final edgeCount = (await database.rawQuery(
-        'SELECT COUNT(*) AS count FROM edges',
-      )).single['count'];
-      if (tagCount != manifest.tagCount ||
-          edgeCount != manifest.directedEdgeCount) {
-        throw FormatException(
-          'Database record count mismatch: tags=$tagCount edges=$edgeCount',
-        );
+      if (runFullIntegrityChecks) {
+        final tagCount = (await database.rawQuery(
+          'SELECT COUNT(*) AS count FROM tags',
+        )).single['count'];
+        final edgeCount = (await database.rawQuery(
+          'SELECT COUNT(*) AS count FROM edges',
+        )).single['count'];
+        if (tagCount != manifest.tagCount ||
+            edgeCount != manifest.directedEdgeCount) {
+          throw FormatException(
+            'Database record count mismatch: tags=$tagCount edges=$edgeCount',
+          );
+        }
       }
       return database;
     } catch (_) {
@@ -113,9 +188,16 @@ class CooccurrenceSqliteRepository {
 
   Future<void> switchDatabase(Future<Database?> Function() replacement) async {
     await _beginSwitch();
+    final previousPath = _currentFilePath;
     try {
       await _closeCurrent();
       _database = await replacement();
+      if (_database == null) {
+        _currentFilePath = null;
+        if (previousPath != null && !await File(previousPath).exists()) {
+          await _deleteFileQuietly(_validationStateFile(File(previousPath)));
+        }
+      }
     } finally {
       _endSwitch();
     }
@@ -205,6 +287,9 @@ class CooccurrenceSqliteRepository {
     try {
       return await operation(database);
     } catch (error, stack) {
+      if (_currentFilePath != null) {
+        unawaited(_deleteFileQuietly(_validationStateFile(File(_currentFilePath!))));
+      }
       AppLogger.e(
         'Co-occurrence query failed; using online-only results',
         databaseErrorSummary(error),
@@ -249,6 +334,89 @@ class CooccurrenceSqliteRepository {
     if (_closed) return;
     await switchDatabase(() async => null);
     _closed = true;
+  }
+
+  static File _validationStateFile(File databaseFile) =>
+      File('${databaseFile.path}.validated.json');
+
+  static Future<bool> _validationFingerprintMatches(
+    File stateFile, {
+    required FileStat stat,
+    required CooccurrenceDataPackManifest manifest,
+  }) async {
+    try {
+      if (!await stateFile.exists()) return false;
+      final decoded = jsonDecode(await stateFile.readAsString());
+      if (decoded is! Map<String, dynamic> || decoded['version'] != 1) {
+        return false;
+      }
+      return decoded['size'] == manifest.databaseSize &&
+          stat.size == manifest.databaseSize &&
+          decoded['modifiedMicros'] == stat.modified.microsecondsSinceEpoch &&
+          VerifiedResumableDownloader.equalsSha256(
+            '${decoded['sha256'] ?? ''}',
+            manifest.databaseSha256,
+          ) &&
+          decoded['schemaVersion'] == manifest.schemaVersion &&
+          decoded['dataVersion'] == manifest.dataVersion &&
+          decoded['sourceRevision'] == manifest.sourceRevision &&
+          VerifiedResumableDownloader.equalsSha256(
+            '${decoded['sourceSha256'] ?? ''}',
+            manifest.sourceSha256,
+          ) &&
+          decoded['sourcePairCount'] == manifest.sourcePairCount &&
+          decoded['selfRelationCount'] == manifest.selfRelationCount &&
+          decoded['tagCount'] == manifest.tagCount &&
+          decoded['directedEdgeCount'] == manifest.directedEdgeCount;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> _writeValidationFingerprint(
+    File stateFile, {
+    required FileStat stat,
+    required CooccurrenceDataPackManifest manifest,
+  }) async {
+    final temporary = File('${stateFile.path}.tmp');
+    try {
+      await temporary.writeAsString(
+        jsonEncode({
+          'version': 1,
+          'size': stat.size,
+          'modifiedMicros': stat.modified.microsecondsSinceEpoch,
+          'sha256': manifest.databaseSha256.toLowerCase(),
+          'schemaVersion': manifest.schemaVersion,
+          'dataVersion': manifest.dataVersion,
+          'sourceRevision': manifest.sourceRevision,
+          'sourceSha256': manifest.sourceSha256.toLowerCase(),
+          'sourcePairCount': manifest.sourcePairCount,
+          'selfRelationCount': manifest.selfRelationCount,
+          'tagCount': manifest.tagCount,
+          'directedEdgeCount': manifest.directedEdgeCount,
+        }),
+        encoding: utf8,
+        flush: true,
+      );
+      if (await stateFile.exists()) {
+        await stateFile.delete();
+      }
+      await temporary.rename(stateFile.path);
+    } catch (error) {
+      await _deleteFileQuietly(temporary);
+      AppLogger.w(
+        'Unable to persist co-occurrence validation fingerprint: $error',
+        'CooccurrencePack',
+      );
+    }
+  }
+
+  static Future<void> _deleteFileQuietly(File file) async {
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // Best-effort cleanup for validation state sidecar.
+    }
   }
 
   static Future<void> _requireColumns(

@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hashes;
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
+import 'package:nai_launcher/core/cloud_sync/bounded_transfer_scheduler.dart';
 import 'package:nai_launcher/core/cloud_sync/coordinator.dart';
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 import 'package:nai_launcher/core/cloud_sync/journal.dart';
@@ -943,6 +945,114 @@ void main() {
       );
     },
   );
+
+  test(
+    'history reads manifests concurrently within item, byte, and backend bounds while preserving input order',
+    () async {
+      final backend = _DelayedHistoryBackend(
+        maxConcurrent: 3,
+        delaysMs: {
+          'snap-0': 30,
+          'snap-1': 5,
+          'snap-2': 20,
+          'snap-3': 1,
+          'snap-4': 15,
+          'snap-5': 3,
+          'snap-6': 12,
+          'snap-7': 2,
+        },
+      );
+      for (var i = 0; i < 8; i++) {
+        final id = 'snap-$i';
+        final manifest = SnapshotManifest(
+          version: cloudSyncSchemaVersion,
+          snapshotId: id,
+          createdAt: DateTime.utc(2026, 1, 1, 0, i),
+          records: const [],
+        ).encode();
+        backend.objects['snapshot.$id'] = CloudObjectRead(
+          bytes: Uint8List.fromList(manifest),
+          revision: 'r$i',
+        );
+      }
+      backend.orderedIds = [for (var i = 0; i < 8; i++) 'snap-$i'];
+
+      final fixture = await _Fixture.create(backend: backend);
+      addTearDown(fixture.dispose);
+      final coordinator = SyncCoordinator(
+        backend: backend,
+        dataSource: fixture.source,
+        journalStore: fixture.journal,
+        transferLimits: const CloudTransferLimits(
+          profile: CloudTransferProfile.desktop,
+          maxConcurrentItems: 4,
+          maxBytesInFlight: 32 * 1024 * 1024,
+        ),
+      );
+
+      final entries = await coordinator.history(limit: 8);
+      // Output strictly preserves listSnapshotIds order despite out-of-order completions.
+      expect(entries.map((e) => e.id).toList(), backend.orderedIds);
+      // Bounded by backend's maxConcurrentObjectUploads (3 < desktop 4) and genuinely overlapped.
+      expect(backend.maxActiveManifestReads, greaterThanOrEqualTo(2));
+      expect(backend.maxActiveManifestReads, lessThanOrEqualTo(3));
+
+      // Tight byte budget (2 * 1 MiB) caps overlap to <= 2 even when concurrency allows 3.
+      backend.resetReadMetrics();
+      final byteBoundedCoordinator = SyncCoordinator(
+        backend: backend,
+        dataSource: fixture.source,
+        journalStore: fixture.journal,
+        transferLimits: const CloudTransferLimits(
+          profile: CloudTransferProfile.desktop,
+          maxConcurrentItems: 4,
+          maxBytesInFlight: 2 * maxCloudManifestResponseBytes,
+        ),
+      );
+      final byteBoundedEntries = await byteBoundedCoordinator.history(limit: 8);
+      expect(byteBoundedEntries.map((e) => e.id).toList(), backend.orderedIds);
+      expect(backend.maxActiveManifestReads, 2);
+    },
+  );
+
+  test('history honors cancellation and stops scheduling remaining manifests', () async {
+    final backend = _CancellableHistoryBackend();
+    for (var i = 0; i < 6; i++) {
+      final id = 'snap-$i';
+      final manifest = SnapshotManifest(
+        version: cloudSyncSchemaVersion,
+        snapshotId: id,
+        createdAt: DateTime.utc(2026, 1, 1, 0, i),
+        records: const [],
+      ).encode();
+      backend.objects['snapshot.$id'] = CloudObjectRead(
+        bytes: Uint8List.fromList(manifest),
+        revision: 'r$i',
+      );
+    }
+    backend.orderedIds = [for (var i = 0; i < 6; i++) 'snap-$i'];
+
+    final fixture = await _Fixture.create(backend: backend);
+    addTearDown(fixture.dispose);
+    final coordinator = SyncCoordinator(
+      backend: backend,
+      dataSource: fixture.source,
+      journalStore: fixture.journal,
+      transferLimits: const CloudTransferLimits(
+        profile: CloudTransferProfile.android,
+        maxConcurrentItems: 2,
+        maxBytesInFlight: 16 * 1024 * 1024,
+      ),
+    );
+    final token = OperationToken();
+    final pending = coordinator.history(limit: 6, token: token);
+    await backend.firstBatchStarted.future;
+    token.cancel();
+    backend.releaseAll();
+
+    await expectLater(pending, throwsA(isA<OperationCancelledException>()));
+    expect(backend.requestedIds.length, lessThan(6));
+  });
 }
 
 CloudSyncRecord _record(String id, List<int> bytes) => CloudSyncRecord(
@@ -1219,5 +1329,72 @@ class _MemorySource implements CloudSyncDataSource, CloudSyncPreviewStore {
     recoveryPoints.remove(operationId);
     baseRecoveryPoints.remove(operationId);
     artifacts.removeWhere((key, _) => key.startsWith('$operationId/'));
+  }
+}
+
+class _DelayedHistoryBackend extends CoordinatorTestBackend
+    implements ConcurrentCloudObjectUploadBackend {
+  _DelayedHistoryBackend({
+    required this.maxConcurrent,
+    required this.delaysMs,
+  });
+
+  final int maxConcurrent;
+  final Map<String, int> delaysMs;
+  List<String> orderedIds = const [];
+  int activeManifestReads = 0;
+  int maxActiveManifestReads = 0;
+
+  @override
+  int get maxConcurrentObjectUploads => maxConcurrent;
+
+  void resetReadMetrics() {
+    activeManifestReads = 0;
+    maxActiveManifestReads = 0;
+  }
+
+  @override
+  Future<List<String>> listSnapshotIds({int limit = 20}) async =>
+      orderedIds.take(limit).toList(growable: false);
+
+  @override
+  Future<CloudObjectRead?> readSnapshotManifest(String snapshotId) async {
+    activeManifestReads++;
+    if (activeManifestReads > maxActiveManifestReads) {
+      maxActiveManifestReads = activeManifestReads;
+    }
+    try {
+      await Future<void>.delayed(
+        Duration(milliseconds: delaysMs[snapshotId] ?? 5),
+      );
+      return await super.readSnapshotManifest(snapshotId);
+    } finally {
+      activeManifestReads--;
+    }
+  }
+}
+
+class _CancellableHistoryBackend extends CoordinatorTestBackend {
+  List<String> orderedIds = const [];
+  final List<String> requestedIds = [];
+  final Completer<void> firstBatchStarted = Completer<void>();
+  final Completer<void> _release = Completer<void>();
+
+  void releaseAll() {
+    if (!_release.isCompleted) _release.complete();
+  }
+
+  @override
+  Future<List<String>> listSnapshotIds({int limit = 20}) async =>
+      orderedIds.take(limit).toList(growable: false);
+
+  @override
+  Future<CloudObjectRead?> readSnapshotManifest(String snapshotId) async {
+    requestedIds.add(snapshotId);
+    if (requestedIds.length >= 2 && !firstBatchStarted.isCompleted) {
+      firstBatchStarted.complete();
+    }
+    await _release.future;
+    return super.readSnapshotManifest(snapshotId);
   }
 }

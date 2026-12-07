@@ -476,5 +476,44 @@ void main() {
         );
       },
     );
+
+    test(
+      'concurrent appends serialize cleanly with contiguous sequences and valid replay',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'session-concurrent-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final file = File('${directory.path}${Platform.pathSeparator}s.jsonl');
+        final storage = await JsonlSessionStorage.create(
+          file.path,
+          const SessionMetadata(id: 's', createdAt: 1),
+        );
+
+        await Future.wait([
+          for (var i = 0; i < 20; i++)
+            storage.appendEntry(
+              MessageEntry(id: 'm-$i', message: UserMessage.text('msg $i')),
+              'main',
+            ),
+        ]);
+
+        final reopened = JsonlSessionStorage(
+          file,
+          const SessionMetadata(id: 's', createdAt: 1),
+        );
+        final entries = await reopened.findEntries(
+          const EntryQuery(order: EntryOrder.oldestFirst),
+        );
+        expect(entries, hasLength(20));
+        expect(entries.map((e) => e.seq).toList(), [
+          for (var i = 1; i <= 20; i++) i,
+        ]);
+        expect(entries.first.parentId, isNull);
+        for (var i = 1; i < entries.length; i++) {
+          expect(entries[i].parentId, entries[i - 1].id);
+        }
+      },
+    );
   });
 }

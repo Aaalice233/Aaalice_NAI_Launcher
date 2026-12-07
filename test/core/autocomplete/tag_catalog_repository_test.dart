@@ -169,6 +169,22 @@ void main() {
     expect(overrides, {'extra': '额外'});
     expect(missing, {'worst_quality': '最差质量'});
   });
+
+  test(
+    'hydrates aliases only for winning sorted rows rather than 5x over-fetched candidates',
+    () async {
+      final results = await repository.search(_query('blue', limit: 20));
+
+      expect(results, hasLength(20));
+      expect(results.first.canonicalTag, 'blue_hair');
+      expect(results[1].canonicalTag, 'blue_eyes');
+      expect(results[1].aliases, ['aqua_eyes']);
+      // FTS fetches up to 5 * 20 = 100 rows, but aliases are hydrated strictly
+      // for the 20 winning sorted rows.
+      expect(repository.debugLastCandidateRowCount, greaterThan(20));
+      expect(repository.debugLastAliasHydratedCount, 20);
+    },
+  );
 }
 
 CompletionQuery _query(

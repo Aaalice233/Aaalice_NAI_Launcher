@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -24,6 +25,10 @@ class VibeLibraryPathHelper {
 
   /// 默认文件夹名称
   static const String _defaultFolderName = 'vibes';
+
+  /// Vibe 库目录迁移完成标记（仅本地状态，不参与云同步）
+  static const String _vibeMigrationMarkerKey =
+      'vibe_library_migration_v1_completed';
 
   /// 缓存的默认路径
   String? _cachedDefaultPath;
@@ -87,28 +92,31 @@ class VibeLibraryPathHelper {
   ///
   /// 旧位置：{appDir}/vibes/
   /// 新位置：{appDir}/NAI_Launcher/vibes/
-  Future<void> _migrateFromOldLocationIfNeeded(String appDirPath, String newPath) async {
+  Future<void> _migrateFromOldLocationIfNeeded(
+    String appDirPath,
+    String newPath,
+  ) async {
     try {
-      // 如果新路径已存在且有文件，不需要迁移
+      if (_isMigrationMarked(newPath)) {
+        return;
+      }
+
+      // 如果新路径已存在且有文件，不需要迁移（仅探查首条目录项，O(1) 短路）
       final newDir = Directory(newPath);
       if (await newDir.exists()) {
-        final files = await newDir.list().toList();
-        if (files.isNotEmpty) {
+        if (!await newDir.list(followLinks: false).isEmpty) {
+          await _markMigrated(newPath);
           return; // 新位置已有数据，不迁移
         }
       }
 
-      // 检查旧位置是否存在
+      // 检查旧位置是否存在且有文件（O(1) 短路）
       final oldPath = p.join(appDirPath, _defaultFolderName);
       final oldDir = Directory(oldPath);
-      if (!await oldDir.exists()) {
-        return; // 没有旧数据需要迁移
-      }
-
-      // 检查旧位置是否有文件
-      final oldFiles = await oldDir.list().toList();
-      if (oldFiles.isEmpty) {
-        return; // 旧位置为空，不需要迁移
+      if (!await oldDir.exists() ||
+          await oldDir.list(followLinks: false).isEmpty) {
+        await _markMigrated(newPath);
+        return; // 没有旧数据或旧位置为空，不需要迁移
       }
 
       AppLogger.i('发现旧版本 Vibe 库数据，开始迁移...', 'VibeLibrary');
@@ -116,11 +124,18 @@ class VibeLibraryPathHelper {
       AppLogger.i('到: $newPath', 'VibeLibrary');
 
       // 确保新目录存在
-      await FileSystemUtils.ensureDirectory(newPath, logTag: 'VibeLibrary');
+      final dirReady = await FileSystemUtils.ensureDirectory(
+        newPath,
+        logTag: 'VibeLibrary',
+      );
+      if (!dirReady) {
+        return;
+      }
 
-      // 迁移文件
+      // 流式迁移文件，仅在全部项目持久复制成功后推进迁移标记
       var migratedCount = 0;
-      for (final entity in oldFiles) {
+      var failedCount = 0;
+      await for (final entity in oldDir.list(followLinks: false)) {
         try {
           final fileName = p.basename(entity.path);
           final newFilePath = p.join(newPath, fileName);
@@ -134,8 +149,13 @@ class VibeLibraryPathHelper {
             migratedCount++;
           }
         } catch (e) {
+          failedCount++;
           AppLogger.e('迁移失败 ${entity.path}: $e', 'VibeLibrary');
         }
+      }
+
+      if (failedCount == 0) {
+        await _markMigrated(newPath);
       }
 
       AppLogger.i('Vibe 库数据迁移完成: $migratedCount 个项目', 'VibeLibrary');
@@ -143,6 +163,17 @@ class VibeLibraryPathHelper {
     } catch (e, stackTrace) {
       AppLogger.e('Vibe 库迁移过程出错: $e', 'VibeLibrary', stackTrace);
     }
+  }
+
+  bool _isMigrationMarked(String targetPath) {
+    if (!Hive.isBoxOpen(StorageKeys.settingsBox)) return false;
+    return _localStorage.getSetting<String>(_vibeMigrationMarkerKey) ==
+        targetPath;
+  }
+
+  Future<void> _markMigrated(String targetPath) async {
+    if (!Hive.isBoxOpen(StorageKeys.settingsBox)) return;
+    await _localStorage.setSetting(_vibeMigrationMarkerKey, targetPath);
   }
 
   /// 设置自定义路径

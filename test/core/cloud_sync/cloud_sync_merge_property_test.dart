@@ -521,6 +521,43 @@ void main() {
               includeNonCanonicalResources: true,
               useCopier: true,
             ),
+            // Wave 1C PBT witness (Trial 2): absent on local + defer + no copier
+            // must not leak orphaned deleted chunk tombstones.
+            (
+              ownerId: 'r-item-13',
+              chunkCount: 2,
+              ownerChoice: ConflictChoice.defer,
+              nonCanonicalChoice: ConflictChoice.remote,
+              ownerDeletedOnLocal: true,
+              ownerDeletedOnRemote: false,
+              includeDottedMetadata: false,
+              includeNonCanonicalResources: false,
+              useCopier: false,
+            ),
+            // Wave 1C audit witness: deletion conflict + keepBoth demotes to defer
+            // and must not leak chunk conflicts or orphaned chunk tombstones.
+            (
+              ownerId: 'r-item-14',
+              chunkCount: 2,
+              ownerChoice: ConflictChoice.keepBoth,
+              nonCanonicalChoice: ConflictChoice.local,
+              ownerDeletedOnLocal: true,
+              ownerDeletedOnRemote: false,
+              includeDottedMetadata: true,
+              includeNonCanonicalResources: true,
+              useCopier: false,
+            ),
+            (
+              ownerId: 'r-item-15',
+              chunkCount: 2,
+              ownerChoice: ConflictChoice.keepBoth,
+              nonCanonicalChoice: ConflictChoice.remote,
+              ownerDeletedOnLocal: false,
+              ownerDeletedOnRemote: true,
+              includeDottedMetadata: true,
+              includeNonCanonicalResources: true,
+              useCopier: true,
+            ),
           ],
           generate: (rng, size) {
             const choices = ConflictChoice.values;
@@ -626,29 +663,24 @@ void main() {
             // 3. Verify owner + canonical chunk invariants per resolution policy.
             final isOwnerDeletion =
                 s.ownerDeletedOnLocal || s.ownerDeletedOnRemote;
-            if (s.ownerChoice == ConflictChoice.defer) {
+            final ownerEffectivelyDeferred =
+                s.ownerChoice == ConflictChoice.defer ||
+                (s.ownerChoice == ConflictChoice.keepBoth && isOwnerDeletion);
+            if (ownerEffectivelyDeferred) {
               expect(result.conflicts.map((c) => c.id), contains(owner));
               for (final chunkId in canonicalChunkIds) {
                 expect(
                   result.conflicts.map((c) => c.id),
                   isNot(contains(chunkId)),
-                  reason: 'deferred owner must not emit duplicate chunk conflict',
+                  reason:
+                      'deferred owner must not emit duplicate chunk conflict',
                 );
-                if (!s.ownerDeletedOnLocal || s.useCopier) {
-                  expect(
-                    result.snapshot.records.containsKey(chunkId),
-                    isFalse,
-                    reason:
-                        'deferred owner must not emit orphaned chunk $chunkId',
-                  );
-                } else {
-                  // Known edge case discovered by PBT in record_merge.dart:137-155:
-                  // when owner is absent on local, deferred, and conflictCopier==null,
-                  // the value==null tombstone branch omits the deferred-owner skip guard
-                  // and emits a deleted resource tombstone. Tracked for Wave 1 followup.
-                  final leaked = result.snapshot.records[chunkId];
-                  expect(leaked?.deleted, isTrue);
-                }
+                expect(
+                  result.snapshot.records.containsKey(chunkId),
+                  isFalse,
+                  reason:
+                      'deferred owner must not emit orphaned chunk or tombstone $chunkId',
+                );
               }
             } else if (s.ownerChoice == ConflictChoice.local &&
                 s.ownerDeletedOnLocal) {

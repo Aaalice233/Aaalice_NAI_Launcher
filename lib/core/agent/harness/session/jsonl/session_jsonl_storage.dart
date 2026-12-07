@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
 
@@ -24,6 +25,7 @@ class JsonlSessionStorage implements SessionStorage {
   final io.File file;
   final SessionMetadata _metadata;
   final SessionState _state = SessionState();
+  Future<void>? _pendingWrite;
 
   static Future<JsonlSessionStorage> create(
     String path,
@@ -46,9 +48,7 @@ class JsonlSessionStorage implements SessionStorage {
   ) async {
     final mutations = _state.createForkMutations(options);
     final storage = await create(path, metadata);
-    for (final mutation in mutations) {
-      storage._applyForkMutation(mutation);
-    }
+    await storage._applyForkMutations(mutations);
     return storage;
   }
 
@@ -56,20 +56,15 @@ class JsonlSessionStorage implements SessionStorage {
     if (!file.existsSync()) {
       return;
     }
-    final scan = SessionJsonlLineStorage(file).scanCompleteLinesSync();
-    final lines = scan.lines;
-    if (lines.isEmpty) {
-      throw _invalidReplayLine(
-        'is missing a header',
-        path: file.path,
-        lineNumber: 1,
-      );
-    }
-    validateHeaderLine(lines.first, path: file.path, lineNumber: 1);
-    for (var index = 1; index < lines.length; index++) {
-      final lineNumber = index + 1;
+    var sawHeader = false;
+    SessionJsonlLineStorage(file).forEachCompleteLineSync((line, lineNumber) {
+      if (lineNumber == 1) {
+        validateHeaderLine(line, path: file.path, lineNumber: 1);
+        sawHeader = true;
+        return true;
+      }
       final mutation = parseMutationLine(
-        lines[index],
+        line,
         path: file.path,
         lineNumber: lineNumber,
       );
@@ -85,6 +80,14 @@ class JsonlSessionStorage implements SessionStorage {
         }
         rethrow;
       }
+      return true;
+    });
+    if (!sawHeader) {
+      throw _invalidReplayLine(
+        'is missing a header',
+        path: file.path,
+        lineNumber: 1,
+      );
     }
   }
 
@@ -153,49 +156,85 @@ class JsonlSessionStorage implements SessionStorage {
     }
   });
 
+  Future<T> _serializeWrite<T>(FutureOr<T> Function() action) {
+    final prior = _pendingWrite;
+    final completer = Completer<void>();
+    _pendingWrite = completer.future;
+
+    void release() {
+      if (identical(_pendingWrite, completer.future)) {
+        _pendingWrite = null;
+      }
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
+
+    if (prior == null) {
+      try {
+        final result = action();
+        if (result is Future<T>) {
+          return result.whenComplete(release);
+        }
+        release();
+        return Future<T>.value(result);
+      } catch (error, stackTrace) {
+        release();
+        return Future<T>.error(error, stackTrace);
+      }
+    }
+
+    return prior.then((_) => action()).whenComplete(release);
+  }
+
   void _append(Map<String, dynamic> json) {
     SessionJsonlLineStorage(file).appendJsonSync(json);
   }
 
-  void _applyForkMutation(SessionMutation mutation) {
-    // 先落盘再变更内存状态，写盘失败时内存与 JSONL 文件保持一致 (#11486)。
-    switch (mutation) {
-      case EntryMutation():
-        _append({
+  Future<void> _applyForkMutations(List<SessionMutation> mutations) =>
+      _serializeWrite(() {
+        if (mutations.isEmpty) return;
+        // 先编码并一次性落盘，写盘失败时内存与 JSONL 文件保持一致 (#11486)。
+        final encoded = <Map<String, dynamic>>[
+          for (final mutation in mutations) _encodeForkMutation(mutation),
+        ];
+        SessionJsonlLineStorage(file).appendJsonBatchSync(encoded);
+        for (final mutation in mutations) {
+          _state.applyMutation(mutation);
+        }
+      });
+
+  Map<String, dynamic> _encodeForkMutation(SessionMutation mutation) =>
+      switch (mutation) {
+        EntryMutation() => {
           'op': 'entry',
           if (mutation.lane != null) 'lane': mutation.lane,
           'entry': encodeEntry(mutation.entry),
-        });
-      case LaneMutation():
-        _append({
+        },
+        LaneMutation() => {
           'op': 'lane',
           'seq': mutation.seq,
           'lane': mutation.lane,
           'leafId': mutation.leafId,
-        });
-      case NameFactMutation():
-        _append({
+        },
+        NameFactMutation() => {
           'op': 'fact',
           'seq': mutation.seq,
           'fact': 'name',
           'name': mutation.name,
-        });
-      case LabelFactMutation():
-        _append({
+        },
+        LabelFactMutation() => {
           'op': 'fact',
           'seq': mutation.seq,
           'fact': 'label',
           'targetId': mutation.targetId,
           'label': mutation.label,
-        });
-      case RecordMutation():
-        throw SessionError(
+        },
+        RecordMutation() => throw SessionError(
           SessionErrorCode.storage,
           'Fork mutations must not contain records',
-        );
-    }
-    _state.applyMutation(mutation);
-  }
+        ),
+      };
 
   // -- 编码 ---------------------------------------------------------------
 
@@ -382,7 +421,7 @@ class JsonlSessionStorage implements SessionStorage {
   Future<List<LanePointer>> getLanes() async => _state.getLanes();
 
   @override
-  Future<void> createLane(String lane, String? at) async {
+  Future<void> createLane(String lane, String? at) => _serializeWrite(() {
     _state.validateNewLane(lane);
     _state.validateTarget(at);
     final seq = _state.nextSequence;
@@ -393,10 +432,10 @@ class JsonlSessionStorage implements SessionStorage {
       'leafId': at,
     });
     _state.applyMutation(LaneMutation(seq: seq, lane: lane, leafId: at));
-  }
+  });
 
   @override
-  Future<void> moveLane(String lane, String? to) async {
+  Future<void> moveLane(String lane, String? to) => _serializeWrite(() {
     _state.requireLane(lane);
     _state.validateTarget(to);
     final seq = _state.nextSequence;
@@ -407,22 +446,23 @@ class JsonlSessionStorage implements SessionStorage {
       'leafId': to,
     });
     _state.applyMutation(LaneMutation(seq: seq, lane: lane, leafId: to));
-  }
+  });
 
   @override
-  Future<SessionEntry> appendEntry(ProvisionedEntry entry, String lane) async {
-    final parentId = _state.requireLane(lane);
-    _state.validateUnusedId(entry.id);
-    entry.parentId = parentId;
-    entry.seq = _state.nextSequence;
-    entry.timestamp = DateTime.now().millisecondsSinceEpoch;
-    _append({'op': 'entry', 'lane': lane, 'entry': encodeEntry(entry)});
-    _state.applyMutation(EntryMutation(entry: entry, lane: lane));
-    return entry;
-  }
+  Future<SessionEntry> appendEntry(ProvisionedEntry entry, String lane) =>
+      _serializeWrite(() {
+        final parentId = _state.requireLane(lane);
+        _state.validateUnusedId(entry.id);
+        entry.parentId = parentId;
+        entry.seq = _state.nextSequence;
+        entry.timestamp = DateTime.now().millisecondsSinceEpoch;
+        _append({'op': 'entry', 'lane': lane, 'entry': encodeEntry(entry)});
+        _state.applyMutation(EntryMutation(entry: entry, lane: lane));
+        return entry;
+      });
 
   @override
-  Future<LaneRecord> appendRecord(NewRecord record) async {
+  Future<LaneRecord> appendRecord(NewRecord record) => _serializeWrite(() {
     _state.requireLane(record.lane);
     _state.validateUnusedId(record.id);
     final currentOpen = _state
@@ -440,7 +480,7 @@ class JsonlSessionStorage implements SessionStorage {
     _append({'op': 'record', 'record': encodedRecord});
     _state.applyMutation(RecordMutation(record: record));
     return record;
-  }
+  });
 
   @override
   Future<SessionEntry?> getEntry(String id) async => _state.getEntry(id);
@@ -481,17 +521,17 @@ class JsonlSessionStorage implements SessionStorage {
   Future<String?> getName() async => _state.getName();
 
   @override
-  Future<void> setName(String? name) async {
+  Future<void> setName(String? name) => _serializeWrite(() {
     final seq = _state.nextSequence;
     _append({'op': 'fact', 'seq': seq, 'fact': 'name', 'name': name});
     _state.applyMutation(NameFactMutation(seq: seq, name: name));
-  }
+  });
 
   @override
   Future<String?> getLabel(String id) async => _state.getLabel(id);
 
   @override
-  Future<void> setLabel(String id, String? label) async {
+  Future<void> setLabel(String id, String? label) => _serializeWrite(() {
     _state.validateTarget(id);
     final seq = _state.nextSequence;
     _append({
@@ -504,7 +544,7 @@ class JsonlSessionStorage implements SessionStorage {
     _state.applyMutation(
       LabelFactMutation(seq: seq, targetId: id, label: label),
     );
-  }
+  });
 
   @override
   Future<SessionStats> getStats() async => _state.getStats();

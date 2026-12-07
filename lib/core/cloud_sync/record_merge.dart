@@ -65,7 +65,13 @@ class CloudRecordMerger {
               ? ConflictChoice.keepBoth
               : ConflictChoice.defer);
       if (kind == 'metadata') {
-        metadataChoices[conflict.id] = choice;
+        final effectiveChoice =
+            choice == ConflictChoice.keepBoth &&
+                (deletion || conflict.local == null || conflict.remote == null)
+            ? ConflictChoice.defer
+            : choice;
+        metadataChoices[conflict.id] = effectiveChoice;
+        return effectiveChoice;
       }
       return choice;
     }
@@ -139,6 +145,13 @@ class CloudRecordMerger {
             local.records[entry.key] ??
             remote.records[entry.key] ??
             base.records[entry.key];
+        final resourceOwner = previous?.kind == 'resource'
+            ? canonicalResourceChunkOwner(entry.key)
+            : null;
+        if (resourceOwner != null &&
+            metadataChoices[resourceOwner] == ConflictChoice.defer) {
+          continue;
+        }
         // Resource chunks are owned by portable metadata. Their metadata
         // tombstone removes the complete graph; independent chunk tombstones
         // have no stable portable identity.
