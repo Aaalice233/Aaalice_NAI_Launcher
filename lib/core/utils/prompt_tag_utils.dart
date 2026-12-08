@@ -1,3 +1,5 @@
+import 'prompt_scan_primitives.dart';
+
 abstract final class PromptTagUtils {
   static final RegExp _numericWeightPrefix = RegExp(
     r'^[\(\[\{]*\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*$',
@@ -19,8 +21,12 @@ abstract final class PromptTagUtils {
     var escaped = false;
 
     void addTag(int end) {
-      final tag = prompt.substring(tokenStart, end).trim();
-      if (tag.isNotEmpty) tags.add(tag);
+      final (left, right) = PromptScanPrimitives.trimRange(
+        prompt,
+        tokenStart,
+        end,
+      );
+      if (left < right) tags.add(prompt.substring(left, right));
     }
 
     for (var index = 0; index < prompt.length; index++) {
@@ -51,39 +57,27 @@ abstract final class PromptTagUtils {
     // 1. Pair unescaped `||` fences left-to-right so matched `||...||` random
     //    choice blocks stay opaque and an odd trailing `||` cannot poison the
     //    remaining prompt.
-    final randomChoiceRanges = <(int, int)>[];
-    int? openPipe;
-    var escaped = false;
-    for (var i = 0; i < length; i++) {
-      final ch = prompt[i];
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (ch == r'\') {
-        escaped = true;
-        continue;
-      }
-      if (ch == '|' && i + 1 < length && prompt[i + 1] == '|') {
-        if (openPipe == null) {
-          openPipe = i;
-        } else {
-          final end = i + 2;
-          randomChoiceRanges.add((openPipe, end));
-          delta[openPipe]++;
-          delta[end]--;
-          openPipe = null;
-        }
-        i++;
-      }
+    final randomChoiceRanges = PromptScanPrimitives.findPairedDoublePipeRanges(
+      prompt,
+    );
+    for (final (start, end) in randomChoiceRanges) {
+      delta[start]++;
+      delta[end]--;
     }
 
-    // 2. Match brackets and numeric weight scopes outside paired `||...||`.
-    final openBrackets = <(String closeChar, int openIndex)>[];
+    // 2. Match paired brackets outside `||...||`.
+    PromptScanPrimitives.addPairedDelimiterDelta(
+      prompt,
+      delta,
+      pairs: PromptScanPrimitives.bracketPairs,
+      opaqueRanges: randomChoiceRanges,
+    );
+
+    // 3. Match numeric weight scopes (`w::...::`) outside paired `||...||`.
     int? openNumericWeight;
     var segmentStart = 0;
     var rangeCursor = 0;
-    escaped = false;
+    var escaped = false;
 
     for (var i = 0; i < length; i++) {
       if (rangeCursor < randomChoiceRanges.length &&
@@ -116,30 +110,6 @@ abstract final class PromptTagUtils {
           }
         }
         i++;
-        continue;
-      }
-
-      final closing = switch (ch) {
-        '(' => ')',
-        '[' => ']',
-        '{' => '}',
-        _ => null,
-      };
-      if (closing != null) {
-        openBrackets.add((closing, i));
-        continue;
-      }
-
-      if (ch == ')' || ch == ']' || ch == '}') {
-        final matchIndex = openBrackets.lastIndexWhere(
-          (entry) => entry.$1 == ch,
-        );
-        if (matchIndex >= 0) {
-          final openIndex = openBrackets[matchIndex].$2;
-          delta[openIndex]++;
-          delta[i + 1]--;
-          openBrackets.removeRange(matchIndex, openBrackets.length);
-        }
         continue;
       }
 

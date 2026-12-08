@@ -1,3 +1,5 @@
+import 'prompt_scan_primitives.dart';
+
 /// Source range in a character-library prompt.
 class CharacterPromptSourceRange {
   const CharacterPromptSourceRange(this.start, this.end);
@@ -102,30 +104,33 @@ abstract final class CharacterPromptBlockParser {
 
     final blocks = <CharacterNegativeBlock>[];
     final issues = <CharacterPromptBlockIssue>{};
-    var braceDepth = 0;
-    var bracketDepth = 0;
-    var parenDepth = 0;
+    final depth = ClampedBracketDepth();
     var index = 0;
 
     while (index < source.length) {
-      if (_isEscaped(source, index)) {
+      if (PromptScanPrimitives.isEscaped(source, index)) {
         index++;
         continue;
       }
 
       if (source.startsWith('||', index)) {
-        final closingPipe = _findClosingDoublePipe(source, index + 2);
+        final closingPipe = PromptScanPrimitives.findNextDoublePipe(
+          source,
+          index + 2,
+        );
         if (closingPipe != null) {
           index = closingPipe + 2;
           continue;
         }
       }
 
-      if (braceDepth == 0 &&
-          bracketDepth == 0 &&
-          parenDepth == 0 &&
-          _startsReservedBlock(source, index)) {
-        final close = _findClosingParen(source, index + _keyword.length);
+      if (depth.isTopLevel && _startsReservedBlock(source, index)) {
+        final close = PromptScanPrimitives.findMatchingDelimiter(
+          source,
+          index + _keyword.length,
+          '(',
+          ')',
+        );
         if (close == null) {
           issues.add(CharacterPromptBlockIssue.unclosedBlock);
           index += _keyword.length + 1;
@@ -158,20 +163,7 @@ abstract final class CharacterPromptBlockParser {
         continue;
       }
 
-      switch (source[index]) {
-        case '{':
-          braceDepth++;
-        case '}':
-          if (braceDepth > 0) braceDepth--;
-        case '[':
-          bracketDepth++;
-        case ']':
-          if (bracketDepth > 0) bracketDepth--;
-        case '(':
-          parenDepth++;
-        case ')':
-          if (parenDepth > 0) parenDepth--;
-      }
+      depth.consume(source[index]);
       index++;
     }
 
@@ -226,20 +218,6 @@ abstract final class CharacterPromptBlockParser {
         source[index] == '\r';
   }
 
-  static int? _findClosingParen(String source, int openingParen) {
-    var depth = 1;
-    for (var index = openingParen + 1; index < source.length; index++) {
-      if (_isEscaped(source, index)) continue;
-      if (source[index] == '(') {
-        depth++;
-      } else if (source[index] == ')') {
-        depth--;
-        if (depth == 0) return index;
-      }
-    }
-    return null;
-  }
-
   static String _removeBlocks(
     String source,
     List<CharacterNegativeBlock> blocks,
@@ -272,23 +250,13 @@ abstract final class CharacterPromptBlockParser {
     return result.trim();
   }
 
-  static int? _findClosingDoublePipe(String source, int start) {
-    for (var index = start; index + 1 < source.length; index++) {
-      if (_isEscaped(source, index)) continue;
-      if (source[index] == '|' && source[index + 1] == '|') {
-        return index;
-      }
-    }
-    return null;
-  }
-
   /// Escapes unbalanced unescaped parentheses so `negative(...)` boundaries
   /// round-trip cleanly without altering balanced groups or escaped pairs.
   static String _encodeBlockContent(String content) {
     final openIndices = <int>[];
     final unbalanced = <int>{};
     for (var i = 0; i < content.length; i++) {
-      if (_isEscaped(content, i)) continue;
+      if (PromptScanPrimitives.isEscaped(content, i)) continue;
       if (content[i] == '(') {
         openIndices.add(i);
       } else if (content[i] == ')') {
@@ -313,7 +281,7 @@ abstract final class CharacterPromptBlockParser {
       encoded = buffer.toString();
     }
     // A trailing odd backslash would escape the block's closing `)`.
-    if (_isEscaped(encoded, encoded.length)) {
+    if (PromptScanPrimitives.isEscaped(encoded, encoded.length)) {
       encoded = '$encoded ';
     }
     return encoded;
@@ -325,7 +293,7 @@ abstract final class CharacterPromptBlockParser {
     final escapedOpens = <int>[];
     final stripBackslashAt = <int>{};
     for (var i = 0; i < content.length; i++) {
-      if (!_isEscaped(content, i)) continue;
+      if (!PromptScanPrimitives.isEscaped(content, i)) continue;
       if (content[i] == '(') {
         escapedOpens.add(i);
       } else if (content[i] == ')') {
@@ -348,18 +316,6 @@ abstract final class CharacterPromptBlockParser {
       }
     }
     return buffer.toString();
-  }
-
-  static bool _isEscaped(String source, int index) {
-    var backslashes = 0;
-    for (
-      var cursor = index - 1;
-      cursor >= 0 && source[cursor] == r'\';
-      cursor--
-    ) {
-      backslashes++;
-    }
-    return backslashes.isOdd;
   }
 
   static bool _isHorizontalWhitespace(String value) =>

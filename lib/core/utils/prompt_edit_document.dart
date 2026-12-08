@@ -1,4 +1,5 @@
 import 'prompt_literal_scanner.dart';
+import 'prompt_scan_primitives.dart';
 
 /// A lossless projection of prompt text. Ranges always refer to the source,
 /// including disabled wrappers; whitespace and separators are never rebuilt.
@@ -107,14 +108,7 @@ class PromptEditDocument {
     final skipper = _StructureSkipper(source, upper);
     var complete = true;
     void append(int end) {
-      var left = start;
-      var right = end;
-      while (left < right && source[left].trim().isEmpty) {
-        left++;
-      }
-      while (right > left && source[right - 1].trim().isEmpty) {
-        right--;
-      }
+      final (left, right) = PromptScanPrimitives.trimRange(source, start, end);
       if (left < right) {
         spans.add(
           _span(
@@ -153,9 +147,11 @@ class PromptEditDocument {
         i++;
         continue;
       }
-      if ('{[('.contains(char)) stack.add(char);
-      if ('}])'.contains(char)) {
-        if (stack.isEmpty || '{[('.indexOf(stack.last) != '}])'.indexOf(char)) {
+      final closing = PromptScanPrimitives.closingBracketFor(char);
+      if (closing != null) {
+        stack.add(closing);
+      } else if (PromptScanPrimitives.isClosingBracket(char)) {
+        if (stack.isEmpty || stack.last != char) {
           complete = false;
         } else {
           stack.removeLast();
@@ -356,17 +352,17 @@ class PromptEditDocument {
 
   static PromptEditSpan? singleSelected(String source, int start, int end) {
     if (start < 0 || end > source.length || start >= end) return null;
-    while (start < end && source[start].trim().isEmpty) {
-      start++;
-    }
-    while (end > start && source[end - 1].trim().isEmpty) {
-      end--;
-    }
+    final (trimmedStart, trimmedEnd) = PromptScanPrimitives.trimRange(
+      source,
+      start,
+      end,
+    );
     for (final root in parse(source)) {
       for (final leaf in root.leaves) {
         if (leaf.complete &&
-            ((start == leaf.start && end == leaf.end) ||
-                (start == leaf.editStart && end == leaf.editEnd))) {
+            ((trimmedStart == leaf.start && trimmedEnd == leaf.end) ||
+                (trimmedStart == leaf.editStart &&
+                    trimmedEnd == leaf.editEnd))) {
           return leaf;
         }
       }

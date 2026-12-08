@@ -1,4 +1,5 @@
 import '../../data/models/prompt/prompt_tag.dart';
+import 'prompt_scan_primitives.dart';
 
 /// NAI 提示词解析器
 /// 将文本提示词解析为标签列表，支持权重语法
@@ -122,11 +123,20 @@ class NaiPromptParser {
   /// 支持逗号分隔，同时保护特殊语法（如 || 随机选择）
   static List<String> _splitByDelimiters(String prompt) {
     final segments = <String>[];
-    final buffer = StringBuffer();
-    var braceDepth = 0;
-    var bracketDepth = 0;
-    var parenDepth = 0;
+    final depth = ClampedBracketDepth();
+    var tokenStart = 0;
     var inPipe = false;
+
+    void addSegment(int end) {
+      final (left, right) = PromptScanPrimitives.trimRange(
+        prompt,
+        tokenStart,
+        end,
+      );
+      if (left < right) {
+        segments.add(prompt.substring(left, right));
+      }
+    }
 
     for (var i = 0; i < prompt.length; i++) {
       final char = prompt[i];
@@ -134,58 +144,29 @@ class NaiPromptParser {
       // 反斜杠只转义紧随其后的一个字符。成对反斜杠会互相转义，
       // 因此只有奇数个连续反斜杠才能保护后面的语法字符。
       if (char == '\\' && i + 1 < prompt.length) {
-        buffer
-          ..write(char)
-          ..write(prompt[i + 1]);
         i++;
         continue;
       }
 
       // 不平衡的闭括号不能把深度降为负数，否则后续顶层逗号会失效。
-      if (char == '{') {
-        braceDepth++;
-      } else if (char == '}' && braceDepth > 0) {
-        braceDepth--;
-      } else if (char == '[') {
-        bracketDepth++;
-      } else if (char == ']' && bracketDepth > 0) {
-        bracketDepth--;
-      } else if (char == '(') {
-        parenDepth++;
-      } else if (char == ')' && parenDepth > 0) {
-        parenDepth--;
-      }
+      depth.consume(char);
 
       // 检测双竖线语法 ||
       if (char == '|' && i + 1 < prompt.length && prompt[i + 1] == '|') {
         inPipe = !inPipe;
-        buffer.write('||');
         i++; // 跳过下一个 |
         continue;
       }
 
       // 在顶层遇到逗号时分割
-      if (char == ',' &&
-          braceDepth == 0 &&
-          bracketDepth == 0 &&
-          parenDepth == 0 &&
-          !inPipe) {
-        final segment = buffer.toString().trim();
-        if (segment.isNotEmpty) {
-          segments.add(segment);
-        }
-        buffer.clear();
-      } else {
-        buffer.write(char);
+      if (char == ',' && depth.isTopLevel && !inPipe) {
+        addSegment(i);
+        tokenStart = i + 1;
       }
     }
 
     // 添加最后一个片段
-    final lastSegment = buffer.toString().trim();
-    if (lastSegment.isNotEmpty) {
-      segments.add(lastSegment);
-    }
-
+    addSegment(prompt.length);
     return segments;
   }
 
@@ -220,9 +201,7 @@ class NaiPromptParser {
 
     // 1. 先处理 NAI 数值权重语法: weight::text::
     // 匹配: 数字::内容:: 或 数字::内容
-    final naiWeightMatch = RegExp(
-      r'^(-?\d+\.?\d*)::(.+?)(?:::)?$',
-    ).firstMatch(text);
+    final naiWeightMatch = _numericWeightPrefixPattern.firstMatch(text);
     if (naiWeightMatch != null) {
       final weightValue = double.tryParse(naiWeightMatch.group(1)!);
       if (weightValue != null) {
@@ -245,11 +224,15 @@ class NaiPromptParser {
     var netLayers = 0;
     var hasBracketWrapper = false;
     while (true) {
-      if (_isEnclosingPair(processedText, '{', '}')) {
+      if (PromptScanPrimitives.isEnclosedByPair(processedText, '{', '}')) {
         netLayers++;
         hasBracketWrapper = true;
         processedText = processedText.substring(1, processedText.length - 1);
-      } else if (_isEnclosingPair(processedText, '[', ']')) {
+      } else if (PromptScanPrimitives.isEnclosedByPair(
+        processedText,
+        '[',
+        ']',
+      )) {
         netLayers--;
         hasBracketWrapper = true;
         processedText = processedText.substring(1, processedText.length - 1);
@@ -270,29 +253,6 @@ class NaiPromptParser {
       weight.clamp(PromptTag.minWeight, PromptTag.maxWeight),
       syntaxType,
     );
-  }
-
-  static bool _isEnclosingPair(String text, String open, String close) {
-    if (text.length < 2 || !text.startsWith(open) || !text.endsWith(close)) {
-      return false;
-    }
-    var depth = 0;
-    for (var i = 0; i < text.length; i++) {
-      final char = text[i];
-      if (char == r'\' && i + 1 < text.length) {
-        i++;
-        continue;
-      }
-      if (char == open) {
-        depth++;
-      } else if (char == close) {
-        depth--;
-        if (depth == 0) {
-          return i == text.length - 1;
-        }
-      }
-    }
-    return false;
   }
 
   /// 将标签列表转换回提示词文本
