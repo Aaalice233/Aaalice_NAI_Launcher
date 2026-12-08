@@ -71,6 +71,41 @@ typedef _PlacementCase = ({
   int top,
 });
 
+/// Exact 78-byte witness from `PBT_SEED=20261208 PBT_RUNS=250 PBT_TRIAL=137`:
+/// valid 2x2 PNG with byte 15 mutated (`IHDR` -> `IHDh`), causing `PngDecoder`
+/// to skip the header chunk and emit an `Image(0, 0)` buffer.
+final Uint8List _missingIhdrZeroDimPngWitness = Uint8List.fromList(const [
+  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 104,
+  0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 114, 182, 13,
+  36, 0, 0, 0, 21, 73, 68, 65, 84, 120, 1, 99, 249, 15, 4, 140,
+  140, 140, 12, 44, 32, 2, 200, 102, 0, 0, 71, 112, 7, 8, 58, 166,
+  73, 150, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+]);
+
+int _crc32(List<int> bytes) {
+  var crc = 0xFFFFFFFF;
+  for (final byte in bytes) {
+    crc ^= byte;
+    for (var bit = 0; bit < 8; bit++) {
+      crc = (crc & 1) != 0 ? (crc >>> 1) ^ 0xEDB88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+}
+
+/// Patches IHDR width/height on a valid PNG and updates its IEEE CRC-32 so
+/// `PngDecoder.startDecode` accepts the chunk header checksum and exercises
+/// dimension validation directly.
+Uint8List _pngWithIhdrDimensions(Uint8List basePng, int width, int height) {
+  final copy = Uint8List.fromList(basePng);
+  final view = ByteData.sublistView(copy);
+  view.setUint32(16, width, Endian.big);
+  view.setUint32(20, height, Endian.big);
+  final crc = _crc32(copy.sublist(12, 29));
+  view.setUint32(29, crc, Endian.big);
+  return copy;
+}
+
 void main() {
   group('BinaryMaskCodec properties', () {
     test('encode/decode round-trips arbitrary binary masks losslessly', () {
@@ -312,6 +347,32 @@ void main() {
         corruptLengthPng[11] = 0xFF;
       }
 
+      final zeroWidthPng = _pngWithIhdrDimensions(validPng, 0, 2);
+      final zeroHeightPng = _pngWithIhdrDimensions(validPng, 2, 0);
+      final zeroBothPng = _pngWithIhdrDimensions(validPng, 0, 0);
+      final oversizedWidthPng = _pngWithIhdrDimensions(
+        validPng,
+        BinaryMaskCodec.maxDimension + 1,
+        1,
+      );
+      final oversizedHeightPng = _pngWithIhdrDimensions(
+        validPng,
+        1,
+        BinaryMaskCodec.maxDimension + 1,
+      );
+      final oversizedPixelCountPng = _pngWithIhdrDimensions(
+        validPng,
+        10000,
+        10000,
+      );
+      final extremeBombPng = _pngWithIhdrDimensions(
+        validPng,
+        0x7FFFFFFF,
+        0x7FFFFFFF,
+      );
+      final negativePnm = Uint8List.fromList('P5 -4 -4\n255\n'.codeUnits);
+      final oversizedPnm = Uint8List.fromList('P5 20000 20000\n255\n'.codeUnits);
+
       checkProperty<Uint8List>(
         description: 'BinaryMaskCodec.decode crash-freedom on corrupt bytes',
         pinnedExamples: [
@@ -321,6 +382,16 @@ void main() {
           Uint8List.fromList(validPng.sublist(0, validPng.length - 1)),
           corruptLengthPng,
           Uint8List.fromList(List.filled(64, 0xFF)),
+          _missingIhdrZeroDimPngWitness,
+          zeroWidthPng,
+          zeroHeightPng,
+          zeroBothPng,
+          oversizedWidthPng,
+          oversizedHeightPng,
+          oversizedPixelCountPng,
+          extremeBombPng,
+          negativePnm,
+          oversizedPnm,
         ],
         generate: (rng, size) {
           final mode = rng.nextInt(4);
@@ -376,5 +447,92 @@ void main() {
         },
       );
     });
+
+    test(
+      'decode returns null on missing-IHDR, zero-dimension, and oversized-dimension payloads',
+      () {
+        final validPng = BinaryMaskCodec.encode(
+          BinaryMask(
+            pixels: Uint8List.fromList([1, 0, 0, 1]),
+            width: 2,
+            height: 2,
+          ),
+        );
+        // Self-check: IHDR CRC helper reproduces valid PNG verbatim.
+        expect(_pngWithIhdrDimensions(validPng, 2, 2), equals(validPng));
+
+        // Pinned 78-byte witness from PBT_SEED=20261208 PBT_RUNS=250 PBT_TRIAL=137.
+        expect(_missingIhdrZeroDimPngWitness.length, equals(78));
+        expect(BinaryMaskCodec.decode(_missingIhdrZeroDimPngWitness), isNull);
+
+        // Zero-dimension PNG headers with valid IHDR CRC.
+        expect(
+          BinaryMaskCodec.decode(_pngWithIhdrDimensions(validPng, 0, 2)),
+          isNull,
+        );
+        expect(
+          BinaryMaskCodec.decode(_pngWithIhdrDimensions(validPng, 2, 0)),
+          isNull,
+        );
+        expect(
+          BinaryMaskCodec.decode(_pngWithIhdrDimensions(validPng, 0, 0)),
+          isNull,
+        );
+
+        // Oversized-dimension and pixel-budget-exceeding PNG headers with valid IHDR CRC.
+        expect(
+          BinaryMaskCodec.decode(
+            _pngWithIhdrDimensions(
+              validPng,
+              BinaryMaskCodec.maxDimension + 1,
+              1,
+            ),
+          ),
+          isNull,
+        );
+        expect(
+          BinaryMaskCodec.decode(
+            _pngWithIhdrDimensions(
+              validPng,
+              1,
+              BinaryMaskCodec.maxDimension + 1,
+            ),
+          ),
+          isNull,
+        );
+        expect(
+          BinaryMaskCodec.decode(_pngWithIhdrDimensions(validPng, 10000, 10000)),
+          isNull,
+        );
+        expect(
+          BinaryMaskCodec.decode(
+            _pngWithIhdrDimensions(validPng, 0x7FFFFFFF, 0x7FFFFFFF),
+          ),
+          isNull,
+        );
+
+        // Malformed non-PNG dimension headers.
+        expect(
+          BinaryMaskCodec.decode(Uint8List.fromList('P5 -4 -4\n255\n'.codeUnits)),
+          isNull,
+        );
+        expect(
+          BinaryMaskCodec.decode(
+            Uint8List.fromList('P5 20000 20000\n255\n'.codeUnits),
+          ),
+          isNull,
+        );
+
+        // Direct fromImage guards against empty or zero-dimension images.
+        expect(
+          () => BinaryMaskCodec.fromImage(img.Image.empty()),
+          throwsArgumentError,
+        );
+        expect(
+          () => BinaryMaskCodec.fromImage(img.Image(width: 0, height: 0)),
+          throwsArgumentError,
+        );
+      },
+    );
   });
 }
