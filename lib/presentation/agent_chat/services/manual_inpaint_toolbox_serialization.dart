@@ -9,14 +9,9 @@ import '../../../core/utils/nai_resolution_adapter.dart';
 import '../../../data/models/image/image_params.dart';
 import '../../../data/models/inpaint/inpaint_draft.dart';
 import '../../../data/services/inpaint_draft_repository.dart';
+import 'toolbox_json.dart';
 
-const manualInpaintDraftIdSchema = <String, dynamic>{
-  'type': 'object',
-  'properties': {
-    'draft_id': {'type': 'string'},
-  },
-  'required': ['draft_id'],
-};
+final manualInpaintDraftIdSchema = toolboxSingleKeyObject('draft_id');
 
 Map<String, dynamic> manualInpaintDraftJson(InpaintDraft draft) => {
   'draftId': draft.id,

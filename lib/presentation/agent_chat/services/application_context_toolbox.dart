@@ -49,8 +49,7 @@ class ApplicationContextToolbox {
       final selectedGenerated = selectedGeneratedId == null
           ? null
           : generation.findImageById(selectedGeneratedId);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'route': {
           'uri': uri.toString(),
           'path': uri.path,
@@ -112,8 +111,8 @@ class ApplicationContextToolbox {
         'Navigate the owning main application or open its queue management surface.',
     parameters: toolboxObject(
       properties: {
-        'destination': {'type': 'string', 'enum': _destinations.keys.toList()},
-        'settings_section': {'type': 'string', 'enum': _settingsSections},
+        'destination': toolboxEnum(_destinations.keys.toList()),
+        'settings_section': toolboxEnum(_settingsSections),
       },
       required: const ['destination'],
     ),
@@ -121,11 +120,7 @@ class ApplicationContextToolbox {
       final destination = params['destination'] as String;
       if (destination == 'queue') {
         _ref.read(shellPanelProvider.notifier).open(ShellPanel.queue);
-        return agentToolJsonResult({
-          'ok': true,
-          'destination': destination,
-          'queue_visible': true,
-        });
+        return agentToolOk({'destination': destination, 'queue_visible': true});
       }
       final path = _destinations[destination];
       if (path == null) {
@@ -143,11 +138,7 @@ class ApplicationContextToolbox {
           : '$path?section=${Uri.encodeQueryComponent(section)}';
       final router = _ref.read(appRouterProvider);
       router.go(target);
-      return agentToolJsonResult({
-        'ok': true,
-        'destination': destination,
-        'target_uri': target,
-      });
+      return agentToolOk({'destination': destination, 'target_uri': target});
     },
   );
 }

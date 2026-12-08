@@ -119,15 +119,20 @@ class QueueToolbox {
     parameters: toolboxObject(
       properties: {
         'include_completed': {'type': 'boolean'},
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
+        'limit': toolboxInt(minimum: 1, maximum: 100),
       },
     ),
     executeFn: (_, params) async {
       final queue = _ref.read(replicationQueueNotifierProvider);
       final execution = _ref.read(queueExecutionNotifierProvider);
-      final limit = (params['limit'] as int? ?? 50).clamp(1, 100);
-      return agentToolJsonResult({
-        'ok': true,
+      final limit = toolboxClampedInt(
+        params,
+        'limit',
+        fallback: 50,
+        min: 1,
+        max: 100,
+      );
+      return agentToolOk({
         'execution': queueExecutionJson(execution),
         'capacity': kMaxQueueCapacity,
         'remaining_capacity': queue.remainingCapacity,
@@ -153,15 +158,12 @@ class QueueToolbox {
     description:
         'Inspect one pending, running, failed, or completed queue task. '
         'The snapshot summary does not check referenced images; see inspect_generation_queue.',
-    parameters: _taskIdSchema,
+    parameters: toolboxSingleKeyObject('task_id'),
     executeFn: (_, params) async {
       final task = _findTask(params['task_id'] as String);
       return task == null
           ? agentToolError('not_found', 'Queue task not found.')
-          : agentToolJsonResult({
-              'ok': true,
-              'task': replicationTaskJson(task, full: true),
-            });
+          : agentToolOk({'task': replicationTaskJson(task, full: true)});
     },
   );
 
@@ -172,7 +174,7 @@ class QueueToolbox {
     parameters: toolboxObject(
       properties: {
         'task_id': {'type': 'string'},
-        'new_index': {'type': 'integer', 'minimum': 0},
+        'new_index': toolboxInt(minimum: 0),
       },
       required: const ['task_id', 'new_index'],
     ),
@@ -188,8 +190,7 @@ class QueueToolbox {
           .read(replicationQueueNotifierProvider.notifier)
           .reorder(oldIndex, params['new_index'] as int);
       return moved
-          ? agentToolJsonResult({
-              'ok': true,
+          ? agentToolOk({
               'task_id': params['task_id'],
               'new_index': params['new_index'],
             })
@@ -206,7 +207,7 @@ class QueueToolbox {
     description:
         'Delete one queued task. The task the queue is currently executing '
         'cannot be deleted.',
-    parameters: _taskIdSchema,
+    parameters: toolboxSingleKeyObject('task_id'),
     executeFn: (_, params) async {
       final id = params['task_id'] as String;
       final queue = _ref.read(replicationQueueNotifierProvider);
@@ -223,7 +224,7 @@ class QueueToolbox {
           .read(replicationQueueNotifierProvider.notifier)
           .remove(id);
       return removed
-          ? agentToolJsonResult({'ok': true, 'task_id': id})
+          ? agentToolOk({'task_id': id})
           : agentToolError('not_pending', 'Pending queue task not found.');
     },
   );
@@ -235,12 +236,11 @@ class QueueToolbox {
         'Prepare queue start or resume and return an exact current estimated Anlas total. No task is started.',
     parameters: toolboxObject(
       properties: {
-        'action': {
-          'type': 'string',
-          'enum': QueueControlPreparationKind.values
+        'action': toolboxEnum(
+          QueueControlPreparationKind.values
               .map((value) => value.name)
               .toList(),
-        },
+        ),
       },
       required: const ['action'],
     ),
@@ -379,8 +379,7 @@ class QueueToolbox {
           subscriptionUnsupported: authFinal.subscriptionUnsupported,
         ),
       );
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'queue_preparation_id': preparation.id,
         'action': kind.name,
         'task_count': tasks.length,
@@ -418,7 +417,7 @@ class QueueToolbox {
         return agentToolError('not_running', 'Queue is not running.');
       }
       await _ref.read(queueExecutionNotifierProvider.notifier).pause();
-      return agentToolJsonResult({'ok': true, 'status': 'paused'});
+      return agentToolOk({'status': 'paused'});
     },
   );
 
@@ -445,27 +444,20 @@ class QueueToolbox {
     parameters: toolboxObject(),
     executeFn: (_, __) async {
       await _ref.read(queueExecutionNotifierProvider.notifier).stopExecution();
-      return agentToolJsonResult({'ok': true, 'status': 'stopped'});
+      return agentToolOk({'status': 'stopped'});
     },
   );
 
-  DefinedAgentTool _retryFailed() => DefinedAgentTool(
+  DefinedAgentTool _retryFailed() => toolboxIdTool(
     name: 'retry_failed_generation_queue_task',
     label: 'Retry Failed Generation Queue Task',
     description: 'Move one failed task back to the pending queue.',
-    parameters: _taskIdSchema,
-    executeFn: (_, params) async {
-      final id = params['task_id'] as String;
-      final retried = await _ref
-          .read(queueExecutionNotifierProvider.notifier)
-          .retryFailedTask(id);
-      return retried
-          ? agentToolJsonResult({'ok': true, 'task_id': id})
-          : agentToolError(
-              'not_found_or_full',
-              'Failed task could not be retried.',
-            );
-    },
+    idKey: 'task_id',
+    requireNonEmpty: false,
+    errorCode: 'not_found_or_full',
+    errorMessage: 'Failed task could not be retried.',
+    execute: (id) =>
+        _ref.read(queueExecutionNotifierProvider.notifier).retryFailedTask(id),
   );
 
   DefinedAgentTool _retryAllFailed() => DefinedAgentTool(
@@ -488,7 +480,7 @@ class QueueToolbox {
           count++;
         }
       }
-      return agentToolJsonResult({'ok': true, 'retried': count});
+      return agentToolOk({'retried': count});
     },
   );
 
@@ -501,7 +493,7 @@ class QueueToolbox {
       await _ref
           .read(queueExecutionNotifierProvider.notifier)
           .clearFailedTasks();
-      return agentToolJsonResult({'ok': true});
+      return agentToolOk();
     },
   );
 
@@ -515,7 +507,7 @@ class QueueToolbox {
       _ref
           .read(replicationQueueNotifierProvider.notifier)
           .clearCompletedTasks();
-      return agentToolJsonResult({'ok': true});
+      return agentToolOk();
     },
   );
 
@@ -606,8 +598,7 @@ class QueueToolbox {
       );
       final error = await action(authorization);
       return error == null
-          ? agentToolJsonResult({
-              'ok': true,
+          ? agentToolOk({
               'status': kind == QueueControlPreparationKind.start
                   ? 'running'
                   : 'resumed',
@@ -692,13 +683,6 @@ class QueueToolbox {
     return total;
   }
 }
-
-final _taskIdSchema = toolboxObject(
-  properties: {
-    'task_id': {'type': 'string'},
-  },
-  required: const ['task_id'],
-);
 
 // 顶层函数：闭包不能捕获持有 Ref 的工具箱实例，否则无法发送到 isolate
 Future<List<String>> _taskFingerprints(List<ReplicationTask> tasks) =>

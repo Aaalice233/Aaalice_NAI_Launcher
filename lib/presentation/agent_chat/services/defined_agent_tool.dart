@@ -87,6 +87,9 @@ AgentToolResult agentToolJsonResult(Map<String, dynamic> value) {
   );
 }
 
+AgentToolResult agentToolOk([Map<String, dynamic> data = const {}]) =>
+    agentToolJsonResult({'ok': true, ...data});
+
 AgentToolResult agentToolError(
   String code,
   String message, {

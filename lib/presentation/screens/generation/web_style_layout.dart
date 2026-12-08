@@ -1,27 +1,13 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
-import 'package:nai_launcher/core/utils/localization_extension.dart';
-import '../../../core/platform/platform_capabilities.dart';
 import '../../../core/shortcuts/default_shortcuts.dart';
 import '../../../core/windowing/workspace_side_panel_contract.dart';
-import '../../../data/models/queue/replication_task.dart';
 import '../../agent_chat/providers/agent_chat_dock_provider.dart';
-import '../../providers/character_prompt_provider.dart';
-import '../../providers/image_generation_provider.dart';
-import '../../providers/generation/preview_selection_provider.dart';
-import '../../providers/krita/krita_bridge_notifier.dart';
 import '../../providers/layout_state_provider.dart';
-import '../../providers/replication_queue_provider.dart';
-import '../../router/app_routes.dart';
-import '../../services/image_workflow_launcher.dart';
-import '../../widgets/common/app_toast.dart';
 import '../../widgets/common/owned_scroll_controller.dart';
 import '../../widgets/shortcuts/shortcut_aware_widget.dart';
-import 'handlers/generation_action_handlers.dart';
+import 'handlers/generation_shortcut_bindings.dart';
 import 'widgets/fixed_tags_sidebar_slot.dart';
 import 'widgets/generation_workspace_row.dart';
 import 'widgets/image_preview.dart';
@@ -60,69 +46,16 @@ class _WebStyleGenerationLayoutState
   bool _isResizingRight = false;
 
   // 回调只在触发时取当前状态，快捷键表因此可以建一次复用，不随生成帧重建。
-  late final Map<String, VoidCallback> _shortcuts = _buildShortcuts();
-
-  bool get _isBusy {
-    final isKritaGenerating =
-        PlatformCapabilities.current.supportsKritaBridge &&
-        ref.read(kritaBridgeNotifierProvider).isBridgeGenerating;
-    // 提交后到开跑之间同样不能再次触发，否则快捷键会被静默吞掉。
-    return ref.read(imageGenerationNotifierProvider).isBusy ||
-        isKritaGenerating;
-  }
-
-  Map<String, VoidCallback> _buildShortcuts() => <String, VoidCallback>{
-    ShortcutIds.generateImage: () {
-      if (!_isBusy && !ref.read(generationCooldownProvider).isActive) {
-        unawaited(generateWithProtection(context, ref));
-      }
-    },
-    ShortcutIds.cancelGeneration: () {
-      if (ref.read(imageGenerationNotifierProvider).isGenerating) {
-        ref.read(imageGenerationNotifierProvider.notifier).cancel();
-      } else if (ref.read(generationPreviewSelectionProvider) != null) {
-        ref.read(generationPreviewSelectionProvider.notifier).clear();
-      }
-    },
-    ShortcutIds.addToQueue: () {
-      final currentParams = ref.read(generationParamsNotifierProvider);
-      if (currentParams.prompt.isNotEmpty) {
-        final task = ReplicationTask.create(prompt: currentParams.prompt);
-        ref.read(replicationQueueNotifierProvider.notifier).add(task);
-        AppToast.success(context, context.l10n.queue_taskAdded);
-      }
-    },
-    ShortcutIds.randomPrompt: () {
-      if (ref.read(randomPromptToolsVisibilityProvider)) {
-        ref.read(randomPromptModeProvider.notifier).toggle();
-      } else {
-        AppToast.info(context, context.l10n.randomPromptToolsHiddenHint);
-      }
-    },
-    ShortcutIds.clearPrompt: () {
-      ref.read(generationParamsNotifierProvider.notifier).updatePrompt('');
-      ref
-          .read(generationParamsNotifierProvider.notifier)
-          .updateNegativePrompt('');
-      ref.read(characterPromptNotifierProvider.notifier).clearAll();
-    },
-    // 官网式布局没有全屏编辑，该快捷键改为切换正/负输入
-    ShortcutIds.togglePromptMode: () {
-      widget.negativeModeNotifier.value = !widget.negativeModeNotifier.value;
-    },
-    ShortcutIds.openTagLibrary: () {
-      context.go(AppRoutes.tagLibraryPage);
-    },
-    ShortcutIds.upscaleImage: () {
-      final displayImages = ref
-          .read(imageGenerationNotifierProvider)
-          .displayImages;
-      if (displayImages.isNotEmpty) {
-        ImageWorkflowLauncher.openUpscale(ref, displayImages.first.bytes);
-        AppToast.info(context, context.l10n.img2img_upscalePanelOpened);
-      }
-    },
-  };
+  late final Map<String, VoidCallback> _shortcuts =
+      buildGenerationWorkspaceShortcuts(
+        context: context,
+        ref: ref,
+        // 官网式布局没有全屏编辑，该快捷键改为切换正/负输入
+        onTogglePromptMode: () {
+          widget.negativeModeNotifier.value =
+              !widget.negativeModeNotifier.value;
+        },
+      );
 
   @override
   Widget build(BuildContext context) {

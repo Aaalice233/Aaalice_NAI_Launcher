@@ -75,20 +75,29 @@ class TagLibraryToolbox {
         'query': {'type': 'string', 'maxLength': 500},
         'category_id': {'type': 'string'},
         'favorite_only': {'type': 'boolean'},
-        'offset': {'type': 'integer', 'minimum': 0},
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200},
+        'offset': toolboxInt(minimum: 0),
+        'limit': toolboxInt(minimum: 1, maximum: 200),
       },
     ),
     executeFn: (_, params) async {
       final state = _ref.read(tagLibraryPageNotifierProvider);
-      final query = (params['query'] as String? ?? '').trim();
+      final query = toolboxTrimmedString(params, 'query');
       final categoryId = params['category_id'] as String?;
       final favoriteOnly = params['favorite_only'] as bool? ?? false;
-      final offset = ((params['offset'] as num?)?.toInt() ?? 0).clamp(
-        0,
-        1 << 30,
+      final offset = toolboxClampedInt(
+        params,
+        'offset',
+        fallback: 0,
+        min: 0,
+        max: 1 << 30,
       );
-      final limit = ((params['limit'] as num?)?.toInt() ?? 50).clamp(1, 200);
+      final limit = toolboxClampedInt(
+        params,
+        'limit',
+        fallback: 50,
+        min: 1,
+        max: 200,
+      );
       final matching = state.entries
           .where(
             (entry) =>
@@ -97,8 +106,7 @@ class TagLibraryToolbox {
           )
           .toList(growable: false)
           .search(query);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'total': matching.length,
         'entries': [
           for (final entry in matching.skip(offset).take(limit))
@@ -112,16 +120,13 @@ class TagLibraryToolbox {
     name: 'get_tag_library_entry',
     label: 'Get Tag Library Entry',
     description: 'Get one complete reusable prompt entry by stable ID.',
-    parameters: _idSchema,
+    parameters: toolboxSingleKeyObject('entry_id'),
     executeFn: (_, params) async {
       final state = _ref.read(tagLibraryPageNotifierProvider);
       final entry = _entry(params['entry_id'] as String);
       return entry == null
           ? agentToolError('not_found', 'Tag library entry not found.')
-          : agentToolJsonResult({
-              'ok': true,
-              'entry': _entryJson(entry, state.categories),
-            });
+          : agentToolOk({'entry': _entryJson(entry, state.categories)});
     },
   );
 
@@ -224,7 +229,7 @@ class TagLibraryToolbox {
     Map<String, dynamic> params,
   ) async {
     final entry = await _addEntry(params);
-    return agentToolJsonResult({'ok': true, 'entry': _entryJson(entry)});
+    return agentToolOk({'entry': _entryJson(entry)});
   }
 
   Future<AgentToolResult> _createEntryWithThumbnail(
@@ -253,7 +258,7 @@ class TagLibraryToolbox {
       await notifier.updateEntry(persisted, failOnPersistenceError: true);
       step = 'commit_thumbnail';
       await mutation.commit();
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(persisted)});
+      return agentToolOk({'entry': _entryJson(persisted)});
     } on Object catch (error, stackTrace) {
       AppLogger.e(
         'Agent tag-library thumbnail failed: entryId=${entry?.id}, step=$step',
@@ -338,11 +343,12 @@ class TagLibraryToolbox {
       if (entry == null) {
         return agentToolError('not_found', 'Tag library entry not found.');
       }
-      final category = params['clear_category'] == true
-          ? null
-          : params.containsKey('category_id')
-          ? params['category_id'] as String?
-          : entry.categoryId;
+      final category = toolboxNullableUpdate(
+        params,
+        'category_id',
+        current: entry.categoryId,
+        clearKey: 'clear_category',
+      );
       final categoryError = _validateCategory(category);
       if (categoryError != null) return categoryError;
       final updated = entry.copyWith(
@@ -356,7 +362,7 @@ class TagLibraryToolbox {
         updatedAt: DateTime.now(),
       );
       await notifier.updateEntry(updated, failOnPersistenceError: true);
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(updated)});
+      return agentToolOk({'entry': _entryJson(updated)});
     },
   );
 
@@ -364,7 +370,7 @@ class TagLibraryToolbox {
     name: 'toggle_tag_library_favorite',
     label: 'Toggle Tag Library Favorite',
     description: 'Toggle the favorite state of a reusable prompt entry.',
-    parameters: _idSchema,
+    parameters: toolboxSingleKeyObject('entry_id'),
     executeFn: (_, params) async {
       final id = params['entry_id'] as String;
       if (_entry(id) == null) {
@@ -373,10 +379,7 @@ class TagLibraryToolbox {
       await _ref
           .read(tagLibraryPageNotifierProvider.notifier)
           .toggleFavorite(id);
-      return agentToolJsonResult({
-        'ok': true,
-        'entry': _entryJson(_entry(id)!),
-      });
+      return agentToolOk({'entry': _entryJson(_entry(id)!)});
     },
   );
 
@@ -399,8 +402,7 @@ class TagLibraryToolbox {
     parameters: toolboxObject(),
     executeFn: (_, __) async {
       final state = _ref.read(tagLibraryPageNotifierProvider);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'categories': [
           for (final category in state.categories)
             _categoryJson(category, state.entries),
@@ -429,10 +431,7 @@ class TagLibraryToolbox {
           .addCategory(name: params['name'] as String, parentId: parentId);
       return category == null
           ? agentToolError('duplicate_name', 'Category name already exists.')
-          : agentToolJsonResult({
-              'ok': true,
-              'category': _categoryJson(category),
-            });
+          : agentToolOk({'category': _categoryJson(category)});
     },
   );
 
@@ -459,11 +458,12 @@ class TagLibraryToolbox {
       if (category == null) {
         return agentToolError('not_found', 'Tag library category not found.');
       }
-      final parentId = params['move_to_root'] == true
-          ? null
-          : params.containsKey('parent_id')
-          ? params['parent_id'] as String?
-          : category.parentId;
+      final parentId = toolboxNullableUpdate(
+        params,
+        'parent_id',
+        current: category.parentId,
+        clearKey: 'move_to_root',
+      );
       if (state.categories.wouldCreateCycle(id, parentId)) {
         return agentToolError(
           'category_cycle',
@@ -477,10 +477,7 @@ class TagLibraryToolbox {
         parentId: parentId,
       );
       await notifier.updateCategory(updated);
-      return agentToolJsonResult({
-        'ok': true,
-        'category': _categoryJson(updated),
-      });
+      return agentToolOk({'category': _categoryJson(updated)});
     },
   );
 
@@ -520,14 +517,6 @@ class TagLibraryToolbox {
           );
   }
 }
-
-const _idSchema = <String, dynamic>{
-  'type': 'object',
-  'properties': {
-    'entry_id': {'type': 'string'},
-  },
-  'required': ['entry_id'],
-};
 
 String? _thumbnailExtension(Uint8List bytes) =>
     switch (detectSupportedImageMimeType(bytes)) {

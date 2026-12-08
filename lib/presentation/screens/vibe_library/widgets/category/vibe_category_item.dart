@@ -1,19 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../../../../core/utils/localization_extension.dart';
-import '../../../../widgets/common/context_menu_anchor.dart';
-import '../../../../widgets/common/inline_rename_field.dart';
-import '../../../../widgets/common/menu_action_label.dart';
-import '../../../../widgets/common/library_classification_drag.dart';
-import '../../../../widgets/common/surface_ink_well.dart';
 import '../../../../adaptive/interaction_policy.dart';
-
-enum _VibeCategoryAction { rename, addSubCategory, delete }
+import '../../../../widgets/common/category_tree_row.dart';
+import '../../../../widgets/common/library_classification_drag.dart';
 
 /// Vibe分类项组件
 ///
-/// 用于在Vibe库侧边栏显示分类项，支持展开/折叠、重命名、右键菜单等功能
-class VibeCategoryItem extends StatefulWidget {
+/// 用于在Vibe库侧边栏显示分类项，保留 Vibe 拖拽高亮契约并复用共享行控件。
+class VibeCategoryItem extends StatelessWidget {
   final IconData icon;
   final Color? iconColor;
   final String label;
@@ -48,243 +43,44 @@ class VibeCategoryItem extends StatefulWidget {
   });
 
   @override
-  State<VibeCategoryItem> createState() => _VibeCategoryItemState();
-}
-
-class _VibeCategoryItemState extends State<VibeCategoryItem> {
-  bool _isHovering = false;
-  bool _isEditing = false;
-
-  void _submitRename(String name) {
-    widget.onRename?.call(name);
-    _stopEditing();
-  }
-
-  void _stopEditing() => setState(() => _isEditing = false);
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isAcceptingDrop = LibraryClassificationDropTargetStatus.isAcceptingOf(
-      context,
-    );
-    final isTouch = context.interactionPolicy.shouldExposeTouchAlternatives;
-    const controlExtent = 48.0;
-    // Preserve a usable label/action area for deeply nested imported trees.
-    final indent = (12.0 + widget.depth * 16.0).clamp(12.0, 44.0).toDouble();
-
-    return MouseRegion(
-      onEnter: (_) => setState(() => _isHovering = true),
-      onExit: (_) => setState(() => _isHovering = false),
-      child: GestureDetector(
-        onSecondaryTapUp:
-            widget.onRename != null ||
-                widget.onAddSubCategory != null ||
-                widget.onDelete != null
-            ? (details) => _showContextMenu(context, details.globalPosition)
-            : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-          child: SurfaceInkWell(
-            borderRadius: BorderRadius.circular(8),
-            color: widget.isSelected
-                ? theme.colorScheme.primaryContainer
-                : isAcceptingDrop
-                ? theme.colorScheme.primary.withValues(alpha: 0.12)
-                : (_isHovering
-                      ? theme.colorScheme.surfaceContainerHighest
-                      : Colors.transparent),
-            // 未选中时悬停由底色表达
-            hoverColor: widget.isSelected ? null : Colors.transparent,
-            duration: const Duration(milliseconds: 150),
-            onTap: widget.onTap,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: controlExtent),
-              child: Padding(
-                padding: EdgeInsets.only(left: indent, right: isTouch ? 0 : 8),
-                child: Row(
-                  children: [
-                    // 展开/折叠按钮
-                    if (widget.hasChildren)
-                      IconButton(
-                        onPressed: widget.onExpand,
-                        tooltip: widget.isExpanded
-                            ? context.l10n.common_collapse
-                            : context.l10n.common_expand,
-                        icon: Icon(
-                          widget.isExpanded
-                              ? Icons.expand_more
-                              : Icons.chevron_right,
-                          size: 18,
-                          color: theme.colorScheme.outline,
-                        ),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: controlExtent,
-                          height: controlExtent,
-                        ),
-                      )
-                    else if (widget.reserveExpansionSpace)
-                      const SizedBox.square(dimension: controlExtent),
-
-                    // 图标
-                    Icon(
-                      widget.icon,
-                      size: 18,
-                      color:
-                          widget.iconColor ??
-                          (widget.isSelected
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(width: 8),
-
-                    // 名称（编辑模式或显示模式）
-                    Expanded(
-                      child: _isEditing
-                          ? InlineRenameField(
-                              name: widget.label,
-                              framed: false,
-                              style: const TextStyle(fontSize: 13),
-                              decoration: const InputDecoration(
-                                filled: false,
-                                isDense: true,
-                                border: InputBorder.none,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                              onSubmit: _submitRename,
-                              onCancel: _stopEditing,
-                            )
-                          : Text(
-                              widget.label,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: widget.isSelected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: widget.isSelected
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurface,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                    ),
-
-                    // 拖拽提示图标（悬停时显示）
-                    if (_isHovering && widget.onRename != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: Icon(
-                          Icons.edit_outlined,
-                          size: 14,
-                          color: theme.colorScheme.outline.withAlpha(128),
-                        ),
-                      ),
-
-                    // 数量
-                    Text(
-                      widget.count.toString(),
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: theme.colorScheme.outline,
-                      ),
-                    ),
-                    if (isTouch &&
-                        (widget.onRename != null ||
-                            widget.onAddSubCategory != null ||
-                            widget.onDelete != null))
-                      PopupMenuButton<_VibeCategoryAction>(
-                        tooltip: context.l10n.common_moreActions,
-                        onSelected: (action) {
-                          switch (action) {
-                            case _VibeCategoryAction.rename:
-                              setState(() => _isEditing = true);
-                            case _VibeCategoryAction.addSubCategory:
-                              widget.onAddSubCategory?.call();
-                            case _VibeCategoryAction.delete:
-                              widget.onDelete?.call();
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          if (widget.onRename != null)
-                            PopupMenuItem(
-                              value: _VibeCategoryAction.rename,
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.edit),
-                                title: Text(context.l10n.common_rename),
-                              ),
-                            ),
-                          if (widget.onAddSubCategory != null)
-                            PopupMenuItem(
-                              value: _VibeCategoryAction.addSubCategory,
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.create_new_folder),
-                                title: Text(
-                                  context.l10n.vibeLibrary_newSubCategory,
-                                ),
-                              ),
-                            ),
-                          if (widget.onDelete != null)
-                            PopupMenuItem(
-                              value: _VibeCategoryAction.delete,
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(
-                                  Icons.delete,
-                                  color: theme.colorScheme.error,
-                                ),
-                                title: Text(context.l10n.common_delete),
-                              ),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+    final l10n = context.l10n;
+    return CategoryTreeRow(
+      icon: icon,
+      iconColor: iconColor,
+      label: label,
+      count: count,
+      isSelected: isSelected,
+      depth: depth,
+      hasChildren: hasChildren,
+      isExpanded: isExpanded,
+      reserveExpansionSpace: reserveExpansionSpace,
+      onTap: onTap,
+      onExpand: onExpand,
+      onRename: onRename,
+      showTouchMenu: context.interactionPolicy.shouldExposeTouchAlternatives,
+      isDropHighlighted: LibraryClassificationDropTargetStatus.isAcceptingOf(
+        context,
       ),
-    );
-  }
-
-  void _showContextMenu(BuildContext context, Offset position) {
-    showMenu(
-      context: context,
-      position: contextMenuAnchorAt(context, position),
-      items: [
-        if (widget.onRename != null)
-          PopupMenuItem(
-            onTap: () {
-              Future.delayed(const Duration(milliseconds: 100), () {
-                if (mounted) {
-                  setState(() => _isEditing = true);
-                }
-              });
-            },
-            child: MenuActionLabel(
-              leading: const Icon(Icons.edit),
-              label: context.l10n.common_rename,
-            ),
+      hoverBackgroundColor: theme.colorScheme.surfaceContainerHighest,
+      hoverIndicatorIcon: Icons.edit_outlined,
+      hoverIndicatorColor: theme.colorScheme.outline.withAlpha(128),
+      countColor: theme.colorScheme.outline,
+      framedRenameField: false,
+      actions: [
+        if (onAddSubCategory != null)
+          CategoryTreeRowAction(
+            icon: Icons.create_new_folder,
+            label: l10n.vibeLibrary_newSubCategory,
+            onSelected: onAddSubCategory!,
           ),
-        if (widget.onAddSubCategory != null)
-          PopupMenuItem(
-            onTap: widget.onAddSubCategory,
-            child: MenuActionLabel(
-              leading: const Icon(Icons.create_new_folder),
-              label: context.l10n.vibeLibrary_newSubCategory,
-            ),
-          ),
-        if (widget.onDelete != null)
-          PopupMenuItem(
-            onTap: widget.onDelete,
-            child: MenuActionLabel(
-              leading: const Icon(Icons.delete),
-              label: context.l10n.common_delete,
-              destructive: true,
-            ),
+        if (onDelete != null)
+          CategoryTreeRowAction(
+            icon: Icons.delete,
+            label: l10n.common_delete,
+            destructive: true,
+            onSelected: onDelete!,
           ),
       ],
     );
