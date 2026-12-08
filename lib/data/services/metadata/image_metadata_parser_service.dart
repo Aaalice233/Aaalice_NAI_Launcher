@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:nai_png_codec/nai_png_codec.dart';
 
 import '../../../core/utils/exif_container.dart';
 import '../../../core/utils/portable_logger.dart';
@@ -24,6 +27,11 @@ class ImageMetadataParserService {
   static const String _jpegExifParser = 'JPEG EXIF';
   static const String _stealthParser = 'NovelAI stealth_pngcomp';
   static const int _maxSingleMetadataChunkBytes = 32 * 1024 * 1024;
+  static const int _maxStealthDecodePixels = 0x1000000;
+  static const List<int> _stealthMagicBytes = <int>[
+    0x73, 0x74, 0x65, 0x61, 0x6C, 0x74, 0x68, 0x5F, // stealth_
+    0x70, 0x6E, 0x67, 0x63, 0x6F, 0x6D, 0x70, // pngcomp
+  ];
 
   final MetadataTextDecoder _textDecoder;
   final MetadataFileRepository _fileRepository;
@@ -761,9 +769,7 @@ class ImageMetadataParserService {
     Stopwatch stopwatch, {
     List<String> precedingParsers = const [],
   }) {
-    final stealthText = ImageMetadataContainerCodec.extractStealthMetadataText(
-      bytes,
-    );
+    final stealthText = _extractStealthMetadataText(bytes);
     if (stealthText == null) {
       return MetadataParseResult.failed(
         [...precedingParsers, _stealthParser],
@@ -798,6 +804,111 @@ class ImageMetadataParserService {
   }
 
   void resetStatistics() => statistics.reset();
+
+  /// Single-consumer native `libspng` RGBA8 decode pilot for PNG stealth LSB
+  /// metadata extraction. Falls back cleanly to pure-Dart `package:image` for
+  /// WebP/non-PNG, 16-bit/sub-8-bit PNGs, APNGs, or when native FFI is absent.
+  static String? _extractStealthMetadataText(Uint8List bytes) {
+    if (!ImageMetadataContainerCodec.isPngHeader(bytes)) {
+      return ImageMetadataContainerCodec.extractStealthMetadataText(bytes);
+    }
+    try {
+      return decodePngRgbaWith<String?>(
+        bytes,
+        maxPixels: _maxStealthDecodePixels,
+        onDecoded: (width, height, rgba) =>
+            _extractStealthTextFromRgba(rgba, width, height),
+        onFallback: () =>
+            ImageMetadataContainerCodec.extractStealthMetadataText(bytes),
+      );
+    } on FormatException catch (e) {
+      PortableLogger.d('Native PNG stealth decode rejected input: $e', _tag);
+      return null;
+    } catch (e) {
+      PortableLogger.d('Failed to extract stealth_pngcomp metadata: $e', _tag);
+      return null;
+    }
+  }
+
+  static String? _extractStealthTextFromRgba(
+    Uint8List rgba,
+    int width,
+    int height,
+  ) {
+    if (width <= 0 || height <= 0 || rgba.length < width * height * 4) {
+      return null;
+    }
+    final headerBytes = _readRgbaAlphaLsbBytes(
+      rgba,
+      width,
+      height,
+      _stealthMagicBytes.length + 4,
+    );
+    if (headerBytes == null ||
+        headerBytes.length < _stealthMagicBytes.length + 4) {
+      return null;
+    }
+
+    for (var i = 0; i < _stealthMagicBytes.length; i++) {
+      if (headerBytes[i] != _stealthMagicBytes[i]) {
+        return null;
+      }
+    }
+
+    final bitLength = ByteData.sublistView(
+      headerBytes,
+      _stealthMagicBytes.length,
+      _stealthMagicBytes.length + 4,
+    ).getInt32(0);
+    if (bitLength <= 0) return null;
+
+    final byteLength = (bitLength + 7) ~/ 8;
+    final payload = _readRgbaAlphaLsbBytes(
+      rgba,
+      width,
+      height,
+      byteLength,
+      bitOffset: (_stealthMagicBytes.length + 4) * 8,
+    );
+    if (payload == null) return null;
+
+    final decoded = GZipCodec().decode(payload);
+    return utf8.decode(decoded);
+  }
+
+  static Uint8List? _readRgbaAlphaLsbBytes(
+    Uint8List rgba,
+    int width,
+    int height,
+    int byteCount, {
+    int bitOffset = 0,
+  }) {
+    final totalBits = byteCount * 8;
+    final capacityBits = width * height;
+    if (bitOffset < 0 || byteCount < 0 || bitOffset + totalBits > capacityBits) {
+      return null;
+    }
+
+    final output = Uint8List(byteCount);
+    final stride = width << 2;
+    var x = bitOffset ~/ height;
+    var y = bitOffset % height;
+    for (var byteIdx = 0; byteIdx < byteCount; byteIdx++) {
+      var value = 0;
+      for (var bitInByte = 7; bitInByte >= 0; bitInByte--) {
+        if (x >= width) return null;
+        final bit = rgba[(y * stride) + (x << 2) + 3] & 1;
+        value |= bit << bitInByte;
+        y++;
+        if (y == height) {
+          y = 0;
+          x++;
+        }
+      }
+      output[byteIdx] = value;
+    }
+    return output;
+  }
 
   void _updateStatistics(MetadataParseResult result, Duration elapsed) {
     statistics.totalParseTime += elapsed;

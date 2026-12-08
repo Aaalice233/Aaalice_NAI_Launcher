@@ -1,3 +1,4 @@
+import '../../../selection/card_selection.dart';
 import '../../../selection/card_selection_scope.dart';
 import 'dart:async';
 import 'dart:io';
@@ -40,10 +41,11 @@ const vibeLibraryGridSpacing = 16.0;
 Map<String, String> buildVibeCategoryLabels(
   List<VibeLibraryCategory> categories,
 ) {
-  return {
-    for (final category in categories)
-      category.id: categories.getPathString(category.id),
-  };
+  assert(() {
+    VibeLibraryContentView.debugCategoryLabelBuildCount++;
+    return true;
+  }());
+  return categories.buildPathLabelMap();
 }
 
 /// Vibe 库内容视图
@@ -59,6 +61,26 @@ class VibeLibraryContentView extends ConsumerStatefulWidget {
     required this.itemWidth,
   });
 
+  @visibleForTesting
+  static int debugContentBuildCount = 0;
+
+  @visibleForTesting
+  static int debugCategoryLabelBuildCount = 0;
+
+  @visibleForTesting
+  static bool debugTrackCardBuilds = false;
+
+  @visibleForTesting
+  static final Map<String, int> debugCardBuildCounts = <String, int>{};
+
+  @visibleForTesting
+  static void resetDebugCounters({bool trackCardBuilds = false}) {
+    debugContentBuildCount = 0;
+    debugCategoryLabelBuildCount = 0;
+    debugTrackCardBuilds = trackCardBuilds;
+    debugCardBuildCounts.clear();
+  }
+
   @override
   ConsumerState<VibeLibraryContentView> createState() =>
       _VibeLibraryContentViewState();
@@ -70,32 +92,87 @@ class _VibeLibraryContentViewState
   static const String _vibeLibraryGridKey = 'vibe_library_3d_grid';
   final FrameStaggerController _frameStaggerController =
       FrameStaggerController();
+  late final _LiveVibeSelectionState _liveSelection;
+  late final _LiveVibeSelectionCommands _liveCommands;
+  List<VibeLibraryCategory>? _lastCategories;
+  Map<String, String> _categoryLabels = const {};
+  List<VibeLibraryEntry>? _lastOrderedEntries;
+  List<String> _orderedIds = const [];
   bool _exportDialogLocked = false;
 
   @override
+  void initState() {
+    super.initState();
+    _liveSelection = _LiveVibeSelectionState(
+      () => mounted
+          ? ref.read(vibeLibrarySelectionNotifierProvider)
+          : const SelectionModeState(),
+    );
+    _liveCommands = _LiveVibeSelectionCommands(
+      () => mounted
+          ? ref.read(vibeLibrarySelectionNotifierProvider.notifier)
+          : null,
+    );
+  }
+
+  @override
   void dispose() {
+    _lastCategories = null;
+    _categoryLabels = const {};
+    _lastOrderedEntries = null;
+    _orderedIds = const [];
     _frameStaggerController.dispose();
     super.dispose();
   }
 
+  Map<String, String> _resolveCategoryLabels(
+    List<VibeLibraryCategory> categories,
+  ) {
+    if (identical(categories, _lastCategories)) {
+      return _categoryLabels;
+    }
+    _lastCategories = categories;
+    final labels = buildVibeCategoryLabels(categories);
+    _categoryLabels = labels;
+    return labels;
+  }
+
+  List<String> _resolveOrderedIds(List<VibeLibraryEntry> entries) {
+    if (identical(entries, _lastOrderedEntries)) {
+      return _orderedIds;
+    }
+    _lastOrderedEntries = entries;
+    final ids = List<String>.unmodifiable(entries.map((e) => e.id));
+    _orderedIds = ids;
+    return ids;
+  }
+
   @override
   Widget build(BuildContext context) {
+    assert(() {
+      VibeLibraryContentView.debugContentBuildCount++;
+      return true;
+    }());
+    // 保持 autoDispose 的选择态在首帧错峰占位期间存活，但不订阅其变更以避免网格整批重建。
+    ref.listen<bool>(
+      vibeLibrarySelectionNotifierProvider.select((_) => false),
+      (_, _) {},
+    );
     final state = ref.watch(vibeLibraryNotifierProvider);
-    final selectionState = ref.watch(vibeLibrarySelectionNotifierProvider);
     final categories = ref.watch(
       vibeLibraryCategoryNotifierProvider.select((state) => state.categories),
     );
-    final categoryLabels = buildVibeCategoryLabels(categories);
+    final categoryLabels = _resolveCategoryLabels(categories);
     final entries = state.currentEntries;
 
     // 使用 3D 卡片视图模式
     return CardSelectionScope(
-      selection: selectionState,
-      commands: ref.read(vibeLibrarySelectionNotifierProvider.notifier),
-      orderedIds: entries.map((e) => e.id).toList(),
+      selection: _liveSelection,
+      commands: _liveCommands,
+      orderedIds: _resolveOrderedIds(entries),
       child: CardSelectionShortcuts(
         reclaimFallbackFocus: true,
-        child: _build3DCardView(state, entries, selectionState, categoryLabels),
+        child: _build3DCardView(state, entries, categoryLabels),
       ),
     );
   }
@@ -104,7 +181,6 @@ class _VibeLibraryContentViewState
   Widget _build3DCardView(
     VibeLibraryState state,
     List<VibeLibraryEntry> entries,
-    SelectionModeState selectionState,
     Map<String, String> categoryLabels,
   ) {
     // 加载中状态
@@ -157,7 +233,6 @@ class _VibeLibraryContentViewState
       itemCount: entries.length,
       itemBuilder: (context, index) {
         final entry = entries[index];
-        final isSelected = selectionState.selectedIds.contains(entry.id);
 
         return FrameStaggeredChild(
           key: ValueKey<String>('vibe-grid-${entry.id}'),
@@ -168,56 +243,27 @@ class _VibeLibraryContentViewState
               borderRadius: BorderRadius.circular(12),
             ),
           ),
-          child: AgentResourceDragSource(
-            enableAddToAgentAction: !selectionState.isActive,
-            reference: AgentChatResourceReference(
-              kind: AgentChatResourceKind.vibeLibraryEntry,
-              source: 'vibe_library',
-              resourceId: entry.id,
-              display: {'name': entry.displayName},
-            ),
-            child: VibeCard(
-              entry: entry,
-              width: widget.itemWidth,
-              height: computeVibeCardHeight(widget.itemWidth),
-              isSelected: isSelected,
-              selectionMode: selectionState.isActive,
-              showFavoriteIndicator: true,
-              categoryLabel: categoryLabels[entry.categoryId],
-              onTap: () {
-                if (selectionState.isActive) {
-                  ref
-                      .read(vibeLibrarySelectionNotifierProvider.notifier)
-                      .toggle(entry.id);
-                } else {
-                  _showVibeDetail(context, entry);
-                }
-              },
-              onLongPress: () {
-                if (!selectionState.isActive) {
-                  ref
-                      .read(vibeLibrarySelectionNotifierProvider.notifier)
-                      .enterAndSelect(entry.id);
-                }
-              },
-              onFavoriteToggle: () {
-                ref
-                    .read(vibeLibraryNotifierProvider.notifier)
-                    .toggleFavorite(entry.id);
-              },
-              onSendToGeneration: () async {
-                final physicalKeys =
-                    HardwareKeyboard.instance.physicalKeysPressed;
-                final isShiftPressed =
-                    physicalKeys.contains(PhysicalKeyboardKey.shiftLeft) ||
-                    physicalKeys.contains(PhysicalKeyboardKey.shiftRight);
-                await _sendEntryToGeneration(context, entry, isShiftPressed);
-              },
-              onExport: () => _exportSingleEntry(context, entry),
-              onEdit: () => _showVibeDetail(context, entry),
-              onClassify: () => _classifyEntry(entry),
-              onDelete: () => _deleteSingleEntry(context, entry),
-            ),
+          child: _VibeLibraryCardTile(
+            entry: entry,
+            itemWidth: widget.itemWidth,
+            categoryLabel: categoryLabels[entry.categoryId],
+            onOpenDetail: () => _showVibeDetail(context, entry),
+            onFavoriteToggle: () {
+              ref
+                  .read(vibeLibraryNotifierProvider.notifier)
+                  .toggleFavorite(entry.id);
+            },
+            onSendToGeneration: () async {
+              final physicalKeys =
+                  HardwareKeyboard.instance.physicalKeysPressed;
+              final isShiftPressed =
+                  physicalKeys.contains(PhysicalKeyboardKey.shiftLeft) ||
+                  physicalKeys.contains(PhysicalKeyboardKey.shiftRight);
+              await _sendEntryToGeneration(context, entry, isShiftPressed);
+            },
+            onExport: () => _exportSingleEntry(context, entry),
+            onClassify: () => _classifyEntry(entry),
+            onDelete: () => _deleteSingleEntry(context, entry),
           ),
         );
       },
@@ -903,3 +949,193 @@ List<VibeReference> buildBundleVibesForGeneration(
 }
 
 /// 自定义上下文菜单路由
+
+class _VibeLibraryCardTile extends ConsumerWidget {
+  const _VibeLibraryCardTile({
+    required this.entry,
+    required this.itemWidth,
+    required this.categoryLabel,
+    required this.onOpenDetail,
+    required this.onFavoriteToggle,
+    required this.onSendToGeneration,
+    required this.onExport,
+    required this.onClassify,
+    required this.onDelete,
+  });
+
+  final VibeLibraryEntry entry;
+  final double itemWidth;
+  final String? categoryLabel;
+  final VoidCallback onOpenDetail;
+  final VoidCallback onFavoriteToggle;
+  final Future<void> Function() onSendToGeneration;
+  final VoidCallback onExport;
+  final VoidCallback onClassify;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    assert(() {
+      if (VibeLibraryContentView.debugTrackCardBuilds) {
+        VibeLibraryContentView.debugCardBuildCounts.update(
+          entry.id,
+          (count) => count + 1,
+          ifAbsent: () => 1,
+        );
+      }
+      return true;
+    }());
+    final selection = ref.watch(
+      vibeLibrarySelectionNotifierProvider.select(
+        (state) => (
+          isActive: state.isActive,
+          isSelected: state.selectedIds.contains(entry.id),
+        ),
+      ),
+    );
+    return AgentResourceDragSource(
+      enableAddToAgentAction: !selection.isActive,
+      reference: AgentChatResourceReference(
+        kind: AgentChatResourceKind.vibeLibraryEntry,
+        source: 'vibe_library',
+        resourceId: entry.id,
+        display: {'name': entry.displayName},
+      ),
+      child: VibeCard(
+        entry: entry,
+        width: itemWidth,
+        height: computeVibeCardHeight(itemWidth),
+        isSelected: selection.isSelected,
+        selectionMode: selection.isActive,
+        showFavoriteIndicator: true,
+        categoryLabel: categoryLabel,
+        onTap: () {
+          if (ref.read(vibeLibrarySelectionNotifierProvider).isActive) {
+            ref
+                .read(vibeLibrarySelectionNotifierProvider.notifier)
+                .toggle(entry.id);
+          } else {
+            onOpenDetail();
+          }
+        },
+        onLongPress: () {
+          if (!ref.read(vibeLibrarySelectionNotifierProvider).isActive) {
+            ref
+                .read(vibeLibrarySelectionNotifierProvider.notifier)
+                .enterAndSelect(entry.id);
+          }
+        },
+        onFavoriteToggle: onFavoriteToggle,
+        onSendToGeneration: onSendToGeneration,
+        onExport: onExport,
+        onEdit: onOpenDetail,
+        onClassify: onClassify,
+        onDelete: onDelete,
+      ),
+    );
+  }
+}
+
+/// 供 [CardSelectionScope] 持有的只读选择态代理。
+///
+/// 保持代理对象身份不变，避免任意卡片勾选变化通过 `InheritedWidget` 通知整棵网格重建；
+/// 快捷键、点击与拖拽回调在触发时读取实时选择状态。
+class _LiveVibeSelectionState implements SelectionModeState {
+  const _LiveVibeSelectionState(this._read);
+
+  static const _unchanged = Object();
+
+  final SelectionModeState Function() _read;
+
+  @override
+  bool get isActive => _read().isActive;
+
+  @override
+  Set<String> get selectedIds => _read().selectedIds;
+
+  @override
+  String? get lastSelectedId => _read().lastSelectedId;
+
+  @override
+  int get selectedCount => _read().selectedCount;
+
+  @override
+  bool get hasSelection => _read().hasSelection;
+
+  @override
+  bool isSelected(String id) => _read().isSelected(id);
+
+  @override
+  SelectionModeState copyWith({
+    bool? isActive,
+    Set<String>? selectedIds,
+    Object? lastSelectedId = _unchanged,
+  }) {
+    final current = _read();
+    return identical(lastSelectedId, _unchanged)
+        ? current.copyWith(isActive: isActive, selectedIds: selectedIds)
+        : current.copyWith(
+            isActive: isActive,
+            selectedIds: selectedIds,
+            lastSelectedId: lastSelectedId,
+          );
+  }
+}
+
+/// 供 [CardSelectionScope] 持有的实时命令代理，避免在 `autoDispose` 或外部失效后持有过期 Notifier。
+class _LiveVibeSelectionCommands implements CardSelectionCommands {
+  const _LiveVibeSelectionCommands(this._readNotifier);
+
+  final CardSelectionCommands? Function() _readNotifier;
+
+  @override
+  SelectionModeState get state =>
+      _readNotifier()?.state ?? const SelectionModeState();
+
+  @override
+  set state(SelectionModeState value) {
+    _readNotifier()?.state = value;
+  }
+
+  @override
+  void enter() => _readNotifier()?.enter();
+
+  @override
+  void exit() => _readNotifier()?.exit();
+
+  @override
+  void toggle(String id) => _readNotifier()?.toggle(id);
+
+  @override
+  void select(String id) => _readNotifier()?.select(id);
+
+  @override
+  void deselect(String id) => _readNotifier()?.deselect(id);
+
+  @override
+  void deselectAll(Iterable<String> ids) => _readNotifier()?.deselectAll(ids);
+
+  @override
+  void removeDeleted(Iterable<String> ids) =>
+      _readNotifier()?.removeDeleted(ids);
+
+  @override
+  void selectAll(Iterable<String> ids) => _readNotifier()?.selectAll(ids);
+
+  @override
+  void replaceSelection(List<String> ids) =>
+      _readNotifier()?.replaceSelection(ids);
+
+  @override
+  void clearSelection() => _readNotifier()?.clearSelection();
+
+  @override
+  void enterAndSelect(String id) => _readNotifier()?.enterAndSelect(id);
+
+  @override
+  void selectRange(String id, List<String> orderedIds) =>
+      _readNotifier()?.selectRange(id, orderedIds);
+
+  @override
+  bool isSelected(String id) => _readNotifier()?.isSelected(id) ?? false;
+}

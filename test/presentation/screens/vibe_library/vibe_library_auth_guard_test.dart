@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart';
+import 'package:nai_launcher/data/models/user/user_subscription.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_library_entry.dart';
 import 'package:nai_launcher/data/services/vibe_library_storage_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
@@ -14,10 +15,12 @@ import 'package:nai_launcher/data/services/auth_provider.dart';
 import 'package:nai_launcher/core/shortcuts/shortcut_config.dart';
 import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
+import 'package:nai_launcher/presentation/providers/subscription_provider.dart';
 import 'package:nai_launcher/presentation/providers/vibe_library_category_provider.dart';
 import 'package:nai_launcher/presentation/providers/vibe_library_provider.dart';
 import 'package:nai_launcher/presentation/screens/vibe_library/vibe_library_screen.dart';
 import 'package:nai_launcher/presentation/screens/vibe_library/widgets/vibe_image_encode_dialog.dart';
+import 'package:nai_launcher/presentation/widgets/common/themed_confirm_dialog.dart';
 
 void main() {
   for (final status in [AuthStatus.unauthenticated, AuthStatus.loading]) {
@@ -85,13 +88,49 @@ void main() {
     await _pumpLibrary(tester, container);
     await _startRawImageImport(tester);
     await _tapEncodeConfirm(tester);
+    await _pumpDialogTransition(tester);
+
+    // OD-1 扣费维持：未确认付费 Anlas 弹窗前不得触发编码或保存
+    expect(find.byType(VibeImageEncodeDialog), findsNothing);
+    expect(find.byType(ThemedConfirmDialog), findsOneWidget);
+    expect(paramsNotifier.encodeCalls, 0);
+    expect(storage.saveCalls, 0);
+
+    await _tapPaidDispatchConfirm(tester);
     await tester.pumpAndSettle();
 
     expect(paramsNotifier.encodeCalls, 1);
     expect(storage.saveCalls, 1);
     expect(container.read(authPromptRequestProvider), isNull);
+    expect(find.byType(ThemedConfirmDialog), findsNothing);
     expect(find.text('正在导入...'), findsNothing);
     await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('Vibe Library 取消付费 Anlas 确认弹窗后中止编码且不保存', (tester) async {
+    final paramsNotifier = _RecordingGenerationParamsNotifier();
+    final storage = _RecordingVibeLibraryStorageService();
+    final container = _createContainer(
+      status: AuthStatus.authenticated,
+      paramsNotifier: paramsNotifier,
+      storage: storage,
+    );
+    addTearDown(container.dispose);
+
+    await _pumpLibrary(tester, container);
+    await _startRawImageImport(tester);
+    await _tapEncodeConfirm(tester);
+    await _pumpDialogTransition(tester);
+
+    expect(find.byType(ThemedConfirmDialog), findsOneWidget);
+    await _tapPaidDispatchCancel(tester);
+    await tester.pumpAndSettle();
+
+    expect(paramsNotifier.encodeCalls, 0);
+    expect(storage.saveCalls, 0);
+    expect(container.read(authPromptRequestProvider), isNull);
+    expect(find.byType(ThemedConfirmDialog), findsNothing);
+    expect(find.text('正在导入...'), findsNothing);
   });
 }
 
@@ -106,6 +145,7 @@ ProviderContainer _createContainer({
         _DefaultShortcutConfigNotifier.new,
       ),
       authNotifierProvider.overrideWith(() => _TestAuthNotifier(status)),
+      subscriptionNotifierProvider.overrideWith(_TestSubscriptionNotifier.new),
       generationParamsNotifierProvider.overrideWith(() => paramsNotifier),
       vibeLibraryNotifierProvider.overrideWith(_TestVibeLibraryNotifier.new),
       vibeLibraryCategoryNotifierProvider.overrideWith(
@@ -157,6 +197,33 @@ Future<void> _tapEncodeConfirm(WidgetTester tester) async {
   await tester.tap(confirm);
 }
 
+Future<void> _tapPaidDispatchConfirm(WidgetTester tester) async {
+  final confirm = find.descendant(
+    of: find.byType(ThemedConfirmDialog),
+    matching: find.byType(FilledButton),
+  );
+  await tester.ensureVisible(confirm);
+  await tester.pump();
+  await tester.tap(confirm);
+}
+
+Future<void> _tapPaidDispatchCancel(WidgetTester tester) async {
+  final cancel = find.descendant(
+    of: find.byType(ThemedConfirmDialog),
+    matching: find.byType(TextButton),
+  );
+  await tester.ensureVisible(cancel);
+  await tester.pump();
+  await tester.tap(cancel);
+}
+
+Future<void> _pumpDialogTransition(WidgetTester tester) async {
+  // 导入遮罩在弹窗期间保留无限旋转进度条，推进帧动画而不调用 pumpAndSettle。
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump();
+}
+
 Future<void> _startRawImageImport(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('vibe-library-empty-import')));
   await tester.pump();
@@ -170,7 +237,21 @@ class _TestAuthNotifier extends AuthNotifier {
   final AuthStatus authStatus;
 
   @override
-  AuthState build() => AuthState(status: authStatus);
+  AuthState build() => AuthState(
+    status: authStatus,
+    accountId: authStatus == AuthStatus.authenticated ? 'test-account' : null,
+  );
+}
+
+class _TestSubscriptionNotifier extends SubscriptionNotifier {
+  @override
+  SubscriptionState build() => const SubscriptionState.loaded(
+    UserSubscription(
+      tier: 3,
+      active: true,
+      trainingStepsLeft: TrainingStepsInfo(fixedTrainingStepsLeft: 1000),
+    ),
+  );
 }
 
 class _RecordingGenerationParamsNotifier extends GenerationParamsNotifier {
