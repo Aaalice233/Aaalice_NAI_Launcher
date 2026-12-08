@@ -1,0 +1,263 @@
+name: Nightly Expanded-Seed PBT
+
+on:
+  schedule:
+    # Run daily at 03:00 UTC with a rotating YYYYMMDD seed.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      pbt_seed:
+        description: "Optional integer PBT_SEED override (defaults to UTC YYYYMMDD)"
+        required: false
+        default: ""
+        type: string
+      pbt_runs:
+        description: "Expanded PBT_RUNS for pure Dart property suites"
+        required: false
+        default: "1000"
+        type: string
+      pbt_runs_io:
+        description: "Expanded PBT_RUNS for SQLite/IO property suites"
+        required: false
+        default: "200"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-pbt-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: "3.47.5"
+  PUB_HOSTED_URL: "https://pub.dev"
+
+jobs:
+  nightly-pbt:
+    name: Expanded-Seed PBT & Stateful Models
+    runs-on: windows-2022
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout without LFS payloads
+        uses: actions/checkout@v6
+        with:
+          lfs: false
+
+      - name: Download verified bundled database
+        shell: pwsh
+        run: ./scripts/prepare_bundled_database.ps1
+
+      - name: Prepare incremental Flutter build
+        uses: ./.github/actions/prepare-flutter-build
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache-namespace: nai-hosted
+
+      - name: Verify official Flutter dependency sources
+        shell: pwsh
+        run: ./scripts/verify_flutter_sources.ps1
+
+      - name: Resolve nightly seed and trial budgets
+        id: config
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $rawSeed = '${{ inputs.pbt_seed }}'.Trim()
+          if ([string]::IsNullOrWhiteSpace($rawSeed)) {
+            $seed = [DateTime]::UtcNow.ToString('yyyyMMdd')
+          } else {
+            $parsedSeed = 0L
+            if (-not [int64]::TryParse($rawSeed, [ref]$parsedSeed)) {
+              throw "Invalid pbt_seed '$rawSeed': expected an integer."
+            }
+            $seed = $parsedSeed.ToString()
+          }
+
+          $rawPureRuns = '${{ inputs.pbt_runs }}'.Trim()
+          if ([string]::IsNullOrWhiteSpace($rawPureRuns)) { $rawPureRuns = '1000' }
+          $pureRuns = 0
+          if (-not [int]::TryParse($rawPureRuns, [ref]$pureRuns) -or $pureRuns -lt 1) {
+            throw "Invalid pbt_runs '$rawPureRuns': expected a positive integer."
+          }
+
+          $rawIoRuns = '${{ inputs.pbt_runs_io }}'.Trim()
+          if ([string]::IsNullOrWhiteSpace($rawIoRuns)) { $rawIoRuns = '200' }
+          $ioRuns = 0
+          if (-not [int]::TryParse($rawIoRuns, [ref]$ioRuns) -or $ioRuns -lt 1) {
+            throw "Invalid pbt_runs_io '$rawIoRuns': expected a positive integer."
+          }
+
+          New-Item -ItemType Directory -Force -Path tool/.tmp/nightly-pbt | Out-Null
+
+          "pbt_seed=$seed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "pbt_runs_pure=$pureRuns" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "pbt_runs_io=$ioRuns" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "Nightly PBT Config: PBT_SEED=$seed | Pure PBT_RUNS=$pureRuns | SQLite/IO PBT_RUNS=$ioRuns"
+          @(
+            "### Nightly Expanded-Seed PBT Configuration"
+            "- **PBT_SEED**: ``$seed``"
+            "- **Pure Dart `PBT_RUNS`**: ``$pureRuns``"
+            "- **SQLite/IO `PBT_RUNS`**: ``$ioRuns``"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Run pure Dart property suites (expanded runs)
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          PBT_SEED: ${{ steps.config.outputs.pbt_seed }}
+          PBT_RUNS: ${{ steps.config.outputs.pbt_runs_pure }}
+          PBT_MAX_SHRINK_STEPS: "400"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ioPattern = 'sqflite|sqlite|createTemp|Directory\.systemTemp'
+          $pureSuites = @(
+            Get-ChildItem -Path test -Recurse -Filter '*_property_test.dart' |
+              Sort-Object FullName |
+              Where-Object { -not (Select-String -Path $_.FullName -Pattern $ioPattern -Quiet) } |
+              ForEach-Object { $_.FullName.Replace((Get-Location).Path + '\', '').Replace('\', '/') }
+          )
+
+          if ($pureSuites.Count -eq 0) {
+            throw 'No pure Dart *_property_test.dart suites were discovered.'
+          }
+
+          Write-Host "Running $($pureSuites.Count) pure Dart property suites (PBT_SEED=$env:PBT_SEED, PBT_RUNS=$env:PBT_RUNS):"
+          $pureSuites | ForEach-Object { Write-Host "  - $_" }
+
+          $logPath = 'tool/.tmp/nightly-pbt/pure-pbt.log'
+          & flutter test --no-pub -j 4 --timeout=120s --reporter=expanded @pureSuites 2>&1 |
+            Tee-Object -FilePath $logPath
+          $exitCode = $LASTEXITCODE
+
+          if ($exitCode -ne 0) {
+            $trialMatch = Select-String -Path $logPath -Pattern 'PBT_TRIAL=(\d+)' | Select-Object -First 1
+            $trialHint = if ($trialMatch) { $trialMatch.Matches[0].Groups[1].Value } else { '<trial>' }
+            $reproPwsh = "`$env:PBT_SEED='$env:PBT_SEED'; `$env:PBT_RUNS='$env:PBT_RUNS'; `$env:PBT_TRIAL='$trialHint'; flutter test --no-pub $($pureSuites -join ' ')"
+            $reproPosix = "PBT_SEED=$env:PBT_SEED PBT_RUNS=$env:PBT_RUNS PBT_TRIAL=$trialHint flutter test --no-pub $($pureSuites -join ' ')"
+            Write-Host "::error::Pure Dart nightly PBT failed! Repro (pwsh): $reproPwsh"
+            Write-Host "Repro (POSIX): $reproPosix"
+            @(
+              ""
+              "#### Pure Dart PBT Failure Repro"
+              '```powershell'
+              $reproPwsh
+              '```'
+              '```bash'
+              $reproPosix
+              '```'
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit $exitCode
+          }
+
+      - name: Run SQLite and IO property suites (bounded runs)
+        if: success() || failure()
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          PBT_SEED: ${{ steps.config.outputs.pbt_seed }}
+          PBT_RUNS: ${{ steps.config.outputs.pbt_runs_io }}
+          PBT_MAX_SHRINK_STEPS: "250"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ioPattern = 'sqflite|sqlite|createTemp|Directory\.systemTemp'
+          $ioSuites = @(
+            Get-ChildItem -Path test -Recurse -Filter '*_property_test.dart' |
+              Sort-Object FullName |
+              Where-Object { Select-String -Path $_.FullName -Pattern $ioPattern -Quiet } |
+              ForEach-Object { $_.FullName.Replace((Get-Location).Path + '\', '').Replace('\', '/') }
+          )
+
+          if ($ioSuites.Count -eq 0) {
+            throw 'No SQLite/IO *_property_test.dart suites were discovered.'
+          }
+
+          Write-Host "Running $($ioSuites.Count) SQLite/IO property suites (PBT_SEED=$env:PBT_SEED, PBT_RUNS=$env:PBT_RUNS):"
+          $ioSuites | ForEach-Object { Write-Host "  - $_" }
+
+          $logPath = 'tool/.tmp/nightly-pbt/io-pbt.log'
+          & flutter test --no-pub -j 4 --timeout=120s --reporter=expanded @ioSuites 2>&1 |
+            Tee-Object -FilePath $logPath
+          $exitCode = $LASTEXITCODE
+
+          if ($exitCode -ne 0) {
+            $trialMatch = Select-String -Path $logPath -Pattern 'PBT_TRIAL=(\d+)' | Select-Object -First 1
+            $trialHint = if ($trialMatch) { $trialMatch.Matches[0].Groups[1].Value } else { '<trial>' }
+            $reproPwsh = "`$env:PBT_SEED='$env:PBT_SEED'; `$env:PBT_RUNS='$env:PBT_RUNS'; `$env:PBT_TRIAL='$trialHint'; flutter test --no-pub $($ioSuites -join ' ')"
+            $reproPosix = "PBT_SEED=$env:PBT_SEED PBT_RUNS=$env:PBT_RUNS PBT_TRIAL=$trialHint flutter test --no-pub $($ioSuites -join ' ')"
+            Write-Host "::error::SQLite/IO nightly PBT failed! Repro (pwsh): $reproPwsh"
+            Write-Host "Repro (POSIX): $reproPosix"
+            @(
+              ""
+              "#### SQLite/IO PBT Failure Repro"
+              '```powershell'
+              $reproPwsh
+              '```'
+              '```bash'
+              $reproPosix
+              '```'
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit $exitCode
+          }
+
+      - name: Run stateful BFS and command model suites
+        if: success() || failure()
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          PBT_SEED: ${{ steps.config.outputs.pbt_seed }}
+          PBT_RUNS: ${{ steps.config.outputs.pbt_runs_io }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $modelSuites = @(
+            'test/core/cloud_sync/cloud_sync_bfs_model_test.dart'
+            'test/presentation/providers/queue_execution_command_model_test.dart'
+            'test/presentation/providers/generation/image_generation_command_model_test.dart'
+          )
+
+          foreach ($suite in $modelSuites) {
+            if (-not (Test-Path -LiteralPath $suite -PathType Leaf)) {
+              throw "Missing required stateful model suite: $suite"
+            }
+          }
+
+          Write-Host "Running $($modelSuites.Count) stateful model suites (PBT_SEED=$env:PBT_SEED, PBT_RUNS=$env:PBT_RUNS):"
+          $modelSuites | ForEach-Object { Write-Host "  - $_" }
+
+          $logPath = 'tool/.tmp/nightly-pbt/stateful-models.log'
+          & flutter test --no-pub -j 4 --timeout=120s --reporter=expanded @modelSuites 2>&1 |
+            Tee-Object -FilePath $logPath
+          $exitCode = $LASTEXITCODE
+
+          if ($exitCode -ne 0) {
+            $trialMatch = Select-String -Path $logPath -Pattern 'trial=(\d+)|PBT_TRIAL=(\d+)' | Select-Object -First 1
+            $trialHint = if ($trialMatch) {
+              if ($trialMatch.Matches[0].Groups[1].Success) { $trialMatch.Matches[0].Groups[1].Value } else { $trialMatch.Matches[0].Groups[2].Value }
+            } else { '<trial>' }
+            $reproPwsh = "`$env:PBT_SEED='$env:PBT_SEED'; `$env:PBT_RUNS='$env:PBT_RUNS'; `$env:PBT_TRIAL='$trialHint'; flutter test --no-pub $($modelSuites -join ' ')"
+            $reproPosix = "PBT_SEED=$env:PBT_SEED PBT_RUNS=$env:PBT_RUNS PBT_TRIAL=$trialHint flutter test --no-pub $($modelSuites -join ' ')"
+            Write-Host "::error::Stateful model suite failed! Repro (pwsh): $reproPwsh"
+            Write-Host "Repro (POSIX): $reproPosix"
+            @(
+              ""
+              "#### Stateful Model Suite Failure Repro"
+              '```powershell'
+              $reproPwsh
+              '```'
+              '```bash'
+              $reproPosix
+              '```'
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit $exitCode
+          }
+
+      - name: Upload nightly PBT logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-pbt-logs-${{ steps.config.outputs.pbt_seed }}
+          path: tool/.tmp/nightly-pbt/*.log
+          if-no-files-found: warn
