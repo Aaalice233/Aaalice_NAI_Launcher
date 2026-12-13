@@ -1,7 +1,10 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:dbus/dbus.dart';
 import 'package:path/path.dart' as path;
+
+import 'app_logger.dart';
 
 typedef FileExplorerProcessLauncher = Future<void> Function(
   String executable,
@@ -118,7 +121,34 @@ class FileExplorerUtils {
     } else if (Platform.isMacOS) {
       await launcher('open', ['-R', absolutePath]);
     } else if (Platform.isLinux) {
+      if (startProcess == null && await _tryShowLinuxItem(file.absolute.uri)) {
+        return;
+      }
       await launcher('xdg-open', [path.dirname(absolutePath)]);
+    }
+  }
+
+  static Future<bool> _tryShowLinuxItem(Uri uri) async {
+    const service = 'org.freedesktop.FileManager1';
+    DBusClient? client;
+    try {
+      client = DBusClient.session();
+      await client.callMethod(
+        destination: service,
+        path: DBusObjectPath('/org/freedesktop/FileManager1'),
+        interface: service,
+        name: 'ShowItems',
+        values: [DBusArray.string([uri.toString()]), const DBusString('')],
+      ).timeout(const Duration(seconds: 5));
+      return true;
+    } on Exception catch (error) {
+      AppLogger.w(
+        'ShowItems unavailable (${error.runtimeType}), opening parent folder',
+        'FileExplorer',
+      );
+      return false;
+    } finally {
+      await client?.close();
     }
   }
 

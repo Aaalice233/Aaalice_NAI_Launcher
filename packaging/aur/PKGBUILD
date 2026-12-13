@@ -10,7 +10,8 @@ url='https://github.com/Aaalice233/Aaalice_NAI_Launcher'
 license=('MIT')
 depends=('glibc' 'gcc-libs' 'gtk3' 'libsecret' 'libayatana-appindicator'
          'gstreamer' 'gst-plugins-base-libs' 'libepoxy' 'libglvnd'
-         'mpv' 'libx11' 'libxrandr' 'xdg-user-dirs')
+         'libmpv.so' 'libx11' 'libxrandr' 'xdg-user-dirs' 'xdg-utils'
+         'hicolor-icon-theme')
 makedepends=('clang' 'cmake' 'ninja' 'pkgconf' 'rust' 'patch' 'git' 'sqlite'
              'flutter-bin>=3.47.5')
 optdepends=('gnome-keyring: Secret Service credential storage'
@@ -56,7 +57,11 @@ package() {
   install -Dm755 packaging/arch/nai-launcher-mcp "$pkgdir/usr/bin/nai-launcher-mcp"
   install -Dm644 packaging/arch/nai-launcher.desktop \
     "$pkgdir/usr/share/applications/com.aaalice.nai_launcher.desktop"
-  install -Dm644 assets/icons/Icon.png "$pkgdir/usr/share/pixmaps/nai-launcher.png"
+  local size
+  for size in 16 32 64 128 256 512; do
+    install -Dm644 "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/nai-launcher.png"
+  done
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 THIRD_PARTY_NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
   cp -a licenses/fonts "$pkgdir/usr/share/licenses/$pkgname/"

@@ -101,7 +101,7 @@ pwsh -NoProfile -File scripts/build_linux.ps1 -Generate -PackageArch
 
 在干净的 Ubuntu 24.04 x86_64 环境构建兼容 bundle，原生开发依赖包括 `libgtk-3-dev`、`libsecret-1-dev`、`libayatana-appindicator3-dev`、`libgstreamer1.0-dev`、`libgstreamer-plugins-base1.0-dev`、`libepoxy-dev`、`libmpv-dev`、`libx11-dev`、`libxrandr-dev` 和 `libsqlite3-dev`。从项目根目录打包，RPM 步骤在 Fedora 环境执行并传入 Ubuntu bundle 的路径。
 
-公开分发的 Arch 二进制包可复用这份通用 bundle。在 Arch 或 CachyOS 上运行 `bash scripts/package_linux_arch.sh <bundle路径> tool/.tmp/linux-arch-release 2.39`，再将安装包与对应的 `SHA256SUMS` 放入发布附件。打包机的 `-march=native` 适用于本机自用构建，公开包使用面向通用 x86_64 的构建产物。用户用 `pacman -U` 安装和升级下载的安装包。
+公开分发的 Arch 二进制包复用通用 x86_64 bundle。在安装了运行依赖和 bubblewrap 的 Arch 或 CachyOS 上执行 `bash scripts/package_linux_arch.sh <bundle路径> tool/.tmp/linux-arch-release 2.39 <干净的Arch根目录>`。根目录需要 base-devel、pacman 和 zstd。脚本在宿主上校验依赖，在隔离环境内生成 `.BUILDINFO`，防止记录个人路径和软件清单。省略第四个参数时使用本机 makepkg，适合本地自用。安装包及 `SHA256SUMS` 位于输出目录，用户用 `pacman -U` 安装和升级。
 
 ```bash
 bundle=build/linux/x64/release/bundle

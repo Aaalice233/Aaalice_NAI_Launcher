@@ -326,7 +326,7 @@ class _DesktopWindowConfiguration {
         );
       }
     });
-    final trayReady = await _initializeSystemTray();
+    var trayReady = await _initializeSystemTray();
     final listener = AppWindowListener(
       stateController,
       hideOnClose: trayReady && !Platform.isLinux,
@@ -335,9 +335,14 @@ class _DesktopWindowConfiguration {
       AppLifecycleListener(
         onExitRequested: () async {
           if (!DesktopAppShutdownService.isShuttingDown &&
-              trayReady &&
-              await listener.hideToTray()) {
-            return AppExitResponse.cancel;
+              await _linuxHasTrayHost()) {
+            // The panel may have started after the application.
+            if (!trayReady) trayReady = await _installSystemTray();
+            if (trayReady &&
+                !DesktopAppShutdownService.isShuttingDown &&
+                await listener.hideToTray()) {
+              return AppExitResponse.cancel;
+            }
           }
           await DesktopAppShutdownService.prepareForExit();
           return AppExitResponse.exit;
@@ -496,6 +501,10 @@ Future<bool> _initializeSystemTray() async {
   } else if (!(Platform.isWindows || Platform.isMacOS)) {
     return false;
   }
+  return _installSystemTray();
+}
+
+Future<bool> _installSystemTray() async {
   try {
     await trayManager.setIcon(
       Platform.isWindows

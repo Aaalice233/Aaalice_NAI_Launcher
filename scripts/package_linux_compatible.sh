@@ -21,7 +21,15 @@ workspace="$(mktemp -d "$root/tool/.tmp/linux-package.XXXXXX")"
 trap 'rm -rf -- "$workspace"' EXIT
 stage="$workspace/stage"
 desktop="$root/packaging/arch/nai-launcher.desktop"
-icon="$root/assets/icons/Icon.png"
+icons="$root/macos/Runner/Assets.xcassets/AppIcon.appiconset"
+
+stage_icons() {
+    local size
+    for size in 16 32 64 128 256 512; do
+        install -Dm644 -- "$icons/app_icon_$size.png" \
+            "$stage/usr/share/icons/hicolor/${size}x${size}/apps/nai-launcher.png"
+    done
+}
 
 stage_bundle() {
     install -d -- "$1"
@@ -40,7 +48,7 @@ stage_native() {
     install -Dm755 -- "$root/packaging/arch/nai-launcher" "$stage/usr/bin/nai-launcher"
     install -Dm755 -- "$root/packaging/arch/nai-launcher-mcp" "$stage/usr/bin/nai-launcher-mcp"
     install -Dm644 -- "$desktop" "$stage/usr/share/applications/com.aaalice.nai_launcher.desktop"
-    install -Dm644 -- "$icon" "$stage/usr/share/pixmaps/nai-launcher.png"
+    stage_icons
 }
 
 case "$format" in
@@ -52,7 +60,7 @@ case "$format" in
         installed_size="$(du -sk -- "$stage" | cut -f1)"
         sed -e "s/@VERSION@/$version/g" -e "s/@INSTALLED_SIZE@/$installed_size/g" \
             "$root/packaging/debian/control.in" > "$stage/DEBIAN/control"
-        artifact="nai-launcher_${version}-3_amd64.deb"
+        artifact="nai-launcher_${version}-5_amd64.deb"
         dpkg-deb --root-owner-group --build "$stage" "$workspace/$artifact"
         ;;
     appimage)
@@ -62,12 +70,13 @@ case "$format" in
         stage_licenses "$stage/usr/share/licenses/nai-launcher"
         install -Dm755 -- "$root/packaging/appimage/AppRun" "$stage/AppRun"
         sed 's@^Exec=/usr/bin/nai-launcher$@Exec=nai-launcher@' "$desktop" > "$stage/nai-launcher.desktop"
-        install -Dm644 -- "$icon" "$stage/nai-launcher.png"
+        stage_icons
+        install -Dm644 -- "$icons/app_icon_512.png" "$stage/nai-launcher.png"
         ln -s nai-launcher.png "$stage/.DirIcon"
         install -d "$stage/usr/bin"
         ln -s ../../AppRun "$stage/usr/bin/nai-launcher"
         desktop-file-validate "$stage/nai-launcher.desktop"
-        artifact="NAI_Launcher-${version}-3-x86_64.AppImage"
+        artifact="NAI_Launcher-${version}-5-x86_64.AppImage"
         ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" \
             --no-appstream --runtime-file "$APPIMAGE_RUNTIME" "$stage" "$workspace/$artifact"
         chmod +x -- "$workspace/$artifact"
