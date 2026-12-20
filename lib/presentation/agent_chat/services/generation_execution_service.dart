@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/agent/agent_types.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/focused_inpaint_utils.dart';
+import '../../providers/generation/generation_error_classifier.dart';
 import '../../providers/image_generation_provider.dart';
 import 'defined_agent_tool.dart';
 import 'generation_image_read_contract.dart';
@@ -170,6 +171,14 @@ class GenerationExecutionService {
         'generation_failed',
         'Generation failed: $errorCode.',
       ),
+      GenerationRunFailed(:final errorMessage)
+          when isGenerationRateLimitError(errorMessage) =>
+        agentToolError(
+          'generation_rate_limited',
+          'NovelAI answered HTTP 429 and the run was stopped. Do not retry '
+              'or submit any other generation; tell the user to wait and '
+              'start again themselves.',
+        ),
       GenerationRunFailed(:final errorMessage) => agentToolError(
         'generation_failed',
         'Generation failed: $errorMessage.',

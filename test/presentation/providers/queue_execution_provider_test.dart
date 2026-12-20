@@ -1349,6 +1349,60 @@ void main() {
     });
   });
 
+  group('NovelAI 返回 429', () {
+    const rateLimited = 'API_ERROR_429|Too many requests';
+
+    void failWithRateLimit(QueueRun run) {
+      run.generation.fail(0, message: rateLimited);
+      run.generation.settle(0);
+      run.elapse(const Duration(seconds: 30));
+    }
+
+    for (final strategy in FailureHandlingStrategy.values) {
+      test('${strategy.name} 下不重试也不推进，队列暂停在该任务上', () {
+        driveQueueRun(
+          (async) => QueueRun(
+            async,
+            prompts: ['limited', 'next'],
+            strategy: strategy,
+            localStorage: queueRetries(3),
+          ),
+          (run) {
+            failWithRateLimit(run);
+
+            expect(run.started, ['limited']);
+            expect(run.state.status, QueueExecutionStatus.paused);
+            expect(run.state.pausedForFailure, isTrue);
+            expect(run.state.retryCount, 0);
+            final queue = run.container.read(replicationQueueNotifierProvider);
+            expect(queue.tasks.map((task) => task.prompt), ['limited', 'next']);
+            expect(queue.tasks.first.status, ReplicationTaskStatus.failed);
+            expect(queue.tasks.first.errorMessage, rateLimited);
+          },
+        );
+      });
+    }
+
+    test('用户恢复后只重新提交一次该任务', () {
+      driveQueueRun(
+        (async) => QueueRun(
+          async,
+          prompts: ['limited', 'next'],
+          localStorage: queueRetries(3),
+        ),
+        (run) {
+          failWithRateLimit(run);
+
+          run.execution.resume();
+          run.flush();
+          expect(run.started, ['limited', 'limited']);
+          run.elapse(const Duration(seconds: 30));
+          expect(run.started, ['limited', 'limited']);
+        },
+      );
+    });
+  });
+
   group('上一次生成留下的终态', () {
     void finish(QueueRun run, int index, String outcome) {
       switch (outcome) {

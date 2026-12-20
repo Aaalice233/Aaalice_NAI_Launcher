@@ -104,10 +104,10 @@ void main() {
     },
   );
 
-  test('cancel interrupts an injected 429 concurrency retry delay', () async {
+  test('a 429 on the stream ends the run without resending', () async {
     final apiService = _MockNAIImageGenerationApiService();
-    final delayStarted = Completer<void>();
-    final blockedDelay = Completer<void>();
+    final delays = <Duration>[];
+    var streamCalls = 0;
     when(
       () => apiService.generateImageStream(
         any(),
@@ -115,15 +115,14 @@ void main() {
         minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
         focusedSelectionRect: any(named: 'focusedSelectionRect'),
       ),
-    ).thenAnswer((_) => Stream.value(ImageStreamChunk.error('API_ERROR_429')));
-    when(() => apiService.cancelGeneration(any())).thenReturn(null);
+    ).thenAnswer((_) {
+      streamCalls++;
+      return Stream.value(ImageStreamChunk.error('API_ERROR_429'));
+    });
 
     final coordinator = ImageGenerationCoordinator(
       apiService: apiService,
-      delay: (_) {
-        if (!delayStarted.isCompleted) delayStarted.complete();
-        return blockedDelay.future;
-      },
+      delay: (duration) async => delays.add(duration),
     );
     final command = GenerationCommand(
       runId: 1,
@@ -133,16 +132,75 @@ void main() {
       prepareBatch: (_, params) async => params,
     );
     final handle = coordinator.start(command);
-    final events = coordinator.execute(command, handle).toList();
 
-    await delayStarted.future;
-    coordinator.cancel(handle);
+    final events = await coordinator.execute(command, handle).toList();
 
-    final completedEvents = await events.timeout(const Duration(seconds: 1));
-    expect(completedEvents.last, isA<GenerationCancelled>());
-    expect(blockedDelay.isCompleted, isFalse);
-    blockedDelay.complete();
+    expect(streamCalls, 1);
+    expect(delays, isEmpty);
+    expect(
+      (events.last as GenerationFailed).error.toString(),
+      contains('API_ERROR_429'),
+    );
+    verifyNever(
+      () => apiService.generateImage(
+        any(),
+        onProgress: any(named: 'onProgress'),
+        focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
+        minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
+        focusedSelectionRect: any(named: 'focusedSelectionRect'),
+      ),
+    );
   });
+
+  for (final requestEachImage in [false, true]) {
+    final layout = requestEachImage ? 'image' : 'batch';
+    test('a 429 stops every later $layout of the run', () async {
+      final apiService = _MockNAIImageGenerationApiService();
+      final delays = <Duration>[];
+      var streamCalls = 0;
+      when(
+        () => apiService.generateImageStream(
+          any(),
+          focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
+          minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
+          focusedSelectionRect: any(named: 'focusedSelectionRect'),
+        ),
+      ).thenAnswer((_) {
+        streamCalls++;
+        return Stream.value(
+          streamCalls == 1
+              ? ImageStreamChunk.complete(Uint8List.fromList([1]))
+              : ImageStreamChunk.error('API_ERROR_429'),
+        );
+      });
+
+      final coordinator = ImageGenerationCoordinator(
+        apiService: apiService,
+        delay: (duration) async => delays.add(duration),
+      );
+      final command = GenerationCommand(
+        runId: 1,
+        params: const ImageParams(prompt: 'test'),
+        batchCount: requestEachImage ? 1 : 4,
+        batchSize: requestEachImage ? 4 : 1,
+        prepareBatch: (_, params) async => params,
+        requestEachImage: requestEachImage,
+      );
+      final handle = coordinator.start(command);
+
+      final events = await coordinator.execute(command, handle).toList();
+
+      expect(streamCalls, 2);
+      expect(delays, isEmpty);
+      // The image that did finish is still delivered before the failure.
+      final completed = events.whereType<GenerationCompleted>().single;
+      expect(completed.images, hasLength(1));
+      expect(
+        (events.last as GenerationFailed).error.toString(),
+        contains('API_ERROR_429'),
+      );
+    });
+  }
 
   test(
     'cancel before an empty stream ends prevents fallback request',
@@ -453,83 +511,68 @@ void main() {
     },
   );
 
-  test(
-    'streaming-not-allowed fallback retries 429 with the same budget',
-    () async {
-      final apiService = _MockNAIImageGenerationApiService();
-      final delays = <Duration>[];
-      var fallbackCalls = 0;
-      when(
-        () => apiService.generateImageStream(
-          any(),
-          focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
-          minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
-          focusedSelectionRect: any(named: 'focusedSelectionRect'),
+  test('a 429 on the fallback endpoint ends the run without resending', () async {
+    final apiService = _MockNAIImageGenerationApiService();
+    final delays = <Duration>[];
+    var fallbackCalls = 0;
+    when(
+      () => apiService.generateImageStream(
+        any(),
+        focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
+        minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
+        focusedSelectionRect: any(named: 'focusedSelectionRect'),
+      ),
+    ).thenAnswer(
+      (_) => Stream.value(ImageStreamChunk.error('Streaming is not allowed')),
+    );
+    when(
+      () => apiService.generateImage(
+        any(),
+        onProgress: any(named: 'onProgress'),
+        focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
+        minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
+        focusedSelectionRect: any(named: 'focusedSelectionRect'),
+      ),
+    ).thenAnswer((_) async {
+      fallbackCalls++;
+      throw DioException(
+        requestOptions: RequestOptions(path: '/generate-image'),
+        response: Response<void>(
+          requestOptions: RequestOptions(path: '/generate-image'),
+          statusCode: 429,
         ),
-      ).thenAnswer(
-        (_) => Stream.value(ImageStreamChunk.error('Streaming is not allowed')),
       );
-      when(
-        () => apiService.generateImage(
-          any(),
-          onProgress: any(named: 'onProgress'),
-          focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
-          minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
-          focusedSelectionRect: any(named: 'focusedSelectionRect'),
-        ),
-      ).thenAnswer((_) async {
-        fallbackCalls++;
-        if (fallbackCalls < 4) {
-          throw DioException(
-            requestOptions: RequestOptions(path: '/generate-image'),
-            response: Response<void>(
-              requestOptions: RequestOptions(path: '/generate-image'),
-              statusCode: 429,
-            ),
-          );
-        }
-        return (
-          <Uint8List>[
-            Uint8List.fromList([9]),
-          ],
-          <int, String>{},
-        );
-      });
+    });
 
-      final coordinator = ImageGenerationCoordinator(
-        apiService: apiService,
-        delay: (duration) async => delays.add(duration),
-      );
-      final command = GenerationCommand(
-        runId: 1,
-        params: const ImageParams(prompt: 'test'),
-        batchCount: 1,
-        batchSize: 1,
-        prepareBatch: (_, params) async => params,
-        materializeRandomSeed: false,
-        cancellableFallback: false,
-      );
-      final handle = coordinator.start(command);
+    final coordinator = ImageGenerationCoordinator(
+      apiService: apiService,
+      delay: (duration) async => delays.add(duration),
+    );
+    final command = GenerationCommand(
+      runId: 1,
+      params: const ImageParams(prompt: 'test'),
+      batchCount: 1,
+      batchSize: 1,
+      prepareBatch: (_, params) async => params,
+      materializeRandomSeed: false,
+      cancellableFallback: false,
+    );
+    final handle = coordinator.start(command);
 
-      final events = await coordinator.execute(command, handle).toList();
+    final events = await coordinator.execute(command, handle).toList();
 
-      expect(events.last, isA<GenerationCompleted>());
-      expect(fallbackCalls, 4);
-      expect(delays, const [
-        Duration(seconds: 1),
-        Duration(seconds: 2),
-        Duration(seconds: 4),
-      ]);
-      verify(
-        () => apiService.generateImageStream(
-          any(),
-          focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
-          minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
-          focusedSelectionRect: any(named: 'focusedSelectionRect'),
-        ),
-      ).called(1);
-    },
-  );
+    expect(fallbackCalls, 1);
+    expect(delays, isEmpty);
+    expect(events.last, isA<GenerationFailed>());
+    verify(
+      () => apiService.generateImageStream(
+        any(),
+        focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
+        minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
+        focusedSelectionRect: any(named: 'focusedSelectionRect'),
+      ),
+    ).called(1);
+  });
 
   test('cancel during fallback retry delay prevents another request', () async {
     final apiService = _MockNAIImageGenerationApiService();

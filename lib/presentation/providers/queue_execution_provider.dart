@@ -644,7 +644,17 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
 
   void _settleTaskFailure(String? errorMessage) {
     startExecution();
-    if (errorMessage != null && isDeterministicGenerationError(errorMessage)) {
+    if (errorMessage != null && isGenerationRateLimitError(errorMessage)) {
+      // 重试或推进到下一条都会再发请求，暂停等用户处理
+      _runSettlement(
+        () => _handleFailedTask(
+          revision: _executionRevision,
+          errorMessage: errorMessage,
+          strategy: FailureHandlingStrategy.pauseAndWait,
+        ),
+      );
+    } else if (errorMessage != null &&
+        isDeterministicGenerationError(errorMessage)) {
       _runSettlement(
         () => _handleFailedTask(
           revision: _executionRevision,
@@ -1017,6 +1027,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     required int revision,
     String? errorMessage,
     bool retryable = true,
+    FailureHandlingStrategy? strategy,
   }) async {
     // 结算前已被停止时任务已改回待执行，当前任务也可能属于重新开始的新会话
     if (revision != _executionRevision) return;
@@ -1041,7 +1052,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
       }
     }
 
-    switch (state.failureStrategy) {
+    switch (strategy ?? state.failureStrategy) {
       case FailureHandlingStrategy.autoRetry:
         if (!retryable) {
           await queueNotifier.moveToFailedPool(currentTaskId);
