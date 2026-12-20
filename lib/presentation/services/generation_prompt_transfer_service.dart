@@ -142,6 +142,13 @@ class GenerationTransferConfiguration {
   }
 
   static String? _resolveModel(AiTagGenerationInfo info) {
+    // Source 原文命中官网指纹时以它为准，旧缓存里的 Model ID 可能是补表前认错的值
+    final fingerprinted = info.fingerprintedModel;
+    if (fingerprinted != null &&
+        ImageModels.supportedModels.contains(fingerprinted)) {
+      return fingerprinted;
+    }
+
     for (final candidate in [info.extra['Model ID'], info.model]) {
       final model = candidate?.trim();
       if (model != null && ImageModels.supportedModels.contains(model)) {
