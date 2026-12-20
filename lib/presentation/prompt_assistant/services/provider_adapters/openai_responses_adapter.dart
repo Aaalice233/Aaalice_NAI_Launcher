@@ -399,6 +399,9 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
               'name': tool.name,
               'description': tool.description,
               'parameters': tool.parameters,
+              // Without `strict`, Responses treats the tool as strict and
+              // forces the model to fill every optional parameter.
+              'strict': false,
             },
         ],
     };

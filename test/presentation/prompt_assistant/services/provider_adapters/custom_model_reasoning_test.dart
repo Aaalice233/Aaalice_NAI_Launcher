@@ -557,6 +557,7 @@ void main() {
                 'name': 'lookup',
                 'description': 'Lookup',
                 'parameters': {},
+                'strict': false,
               },
             ],
           'input': [
