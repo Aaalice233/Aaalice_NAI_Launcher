@@ -70,6 +70,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     final theme = Theme.of(context);
     final primaryColor = theme.colorScheme.primary;
     final backgroundColor = theme.colorScheme.surface;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
 
     // 背景保持纯色：铺满全屏的低对比渐变在 8 位输出上会显示成同心色带（#543）。
     return Scaffold(
@@ -108,6 +109,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                           progress,
                           warmupState.subTaskMessage,
                           warmupState.error,
+                          reduceMotion: reduceMotion,
                         ),
                         const SizedBox(height: 16),
                       ],
@@ -209,8 +211,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     Color primaryColor,
     WarmupProgress progress,
     String? subTaskMessage,
-    String? error,
-  ) {
+    String? error, {
+    required bool reduceMotion,
+  }) {
     final l10n = context.l10n;
     final translatedTask = WarmupMessageLocalizer.localizeTask(
       l10n,
@@ -257,6 +260,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                       theme,
                       primaryColor,
                       progress.progress,
+                      reduceMotion: reduceMotion,
                     ),
                   ),
                 ),
@@ -282,7 +286,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
             // 当前任务（带加载指示器）
             AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 200),
               child: Row(
                 key: ValueKey(progress.currentTask),
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -293,6 +299,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                       width: 14,
                       height: 14,
                       child: CircularProgressIndicator(
+                        value: reduceMotion ? 0.72 : null,
                         strokeWidth: 2,
                         color: theme.colorScheme.onSurface.withValues(
                           alpha: 0.4,
@@ -335,7 +342,12 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     );
   }
 
-  Widget _buildProgressBar(ThemeData theme, Color primaryColor, double value) {
+  Widget _buildProgressBar(
+    ThemeData theme,
+    Color primaryColor,
+    double value, {
+    required bool reduceMotion,
+  }) {
     final lighterColor = Color.lerp(primaryColor, Colors.white, 0.4)!;
 
     return Container(
@@ -350,7 +362,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
             children: [
               // 进度填充
               AnimatedContainer(
-                duration: const Duration(milliseconds: 300),
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 300),
                 curve: Curves.easeOutCubic,
                 width: constraints.maxWidth * value,
                 decoration: BoxDecoration(
