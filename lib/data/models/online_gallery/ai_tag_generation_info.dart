@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../../core/constants/api_constants.dart';
 import '../../../core/constants/nai_model_source_fingerprints.dart';
 
 /// Structured generation info extracted from aitag.win `ai_json` / `prompt_text`.
@@ -213,10 +214,28 @@ class AiTagGenerationInfo {
     return source == null ? null : NaiModelSourceFingerprints.modelOf(source);
   }
 
+  // 指纹能认出的全部模型的紧凑标签。ImageModels 只有完整显示名，且不含 V1/V2；
+  // 模型 ID 里的 furry、2 与 V1 系列也读不出版本，所以按 ID 逐个列出
+  static const Map<String, String> _fingerprintBadgeLabels = {
+    ImageModels.animeDiffusionV5Full: 'NAI V5 Full',
+    ImageModels.animeDiffusionV5FullMedium: 'NAI V5 Full Medium',
+    ImageModels.animeDiffusionV5Curated: 'NAI V5 Curated',
+    ImageModels.animeDiffusionV45Full: 'NAI V4.5 Full',
+    ImageModels.animeDiffusionV45Curated: 'NAI V4.5 Curated',
+    ImageModels.animeDiffusionV4Full: 'NAI V4 Full',
+    ImageModels.animeDiffusionV4Curated: 'NAI V4 Curated',
+    ImageModels.animeDiffusionV3: 'NAI V3',
+    ImageModels.furryDiffusionV3: 'NAI Furry V3',
+    ImageModels.animeV2: 'NAI V2',
+    ImageModels.animeFull: 'NAI V1 Full',
+    ImageModels.animeCurated: 'NAI V1 Curated',
+    ImageModels.furry: 'NAI Furry V1',
+  };
+
   /// Compact model label for gallery badges without rewriting raw metadata.
   String modelBadgeLabel({String? fallbackType}) {
     if (fingerprintedModel case final modelId?) {
-      return _novelAiBadgeLabel(modelId);
+      return _fingerprintBadgeLabels[modelId] ?? _novelAiBadgeLabel(modelId);
     }
 
     final descriptor = [
