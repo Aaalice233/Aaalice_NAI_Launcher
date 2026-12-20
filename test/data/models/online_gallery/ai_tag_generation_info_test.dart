@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
+import 'package:nai_launcher/core/constants/nai_model_source_fingerprints.dart';
 import 'package:nai_launcher/data/models/online_gallery/ai_tag_generation_info.dart';
 
 AiTagGenerationInfo _info(
@@ -52,6 +53,32 @@ void main() {
         ).modelBadgeLabel(),
         'NAI V5 Full Medium',
       );
+    });
+
+    test('每个官网指纹在没有软件名时都按模型给出完整标签', () {
+      const expectedLabels = {
+        ImageModels.animeDiffusionV5Full: 'NAI V5 Full',
+        ImageModels.animeDiffusionV5FullMedium: 'NAI V5 Full Medium',
+        ImageModels.animeDiffusionV5Curated: 'NAI V5 Curated',
+        ImageModels.animeDiffusionV45Full: 'NAI V4.5 Full',
+        ImageModels.animeDiffusionV45Curated: 'NAI V4.5 Curated',
+        ImageModels.animeDiffusionV4Full: 'NAI V4 Full',
+        ImageModels.animeDiffusionV4Curated: 'NAI V4 Curated',
+        ImageModels.animeDiffusionV3: 'NAI V3',
+        ImageModels.furryDiffusionV3: 'NAI Furry V3',
+        ImageModels.animeV2: 'NAI V2',
+        ImageModels.animeFull: 'NAI V1 Full',
+        ImageModels.animeCurated: 'NAI V1 Curated',
+        ImageModels.furry: 'NAI Furry V1',
+      };
+      for (final MapEntry(key: source, value: model)
+          in NaiModelSourceFingerprints.knownSources.entries) {
+        final label = _info(source, software: null).modelBadgeLabel();
+
+        expect(expectedLabels, contains(model), reason: '$source -> $model');
+        expect(label, expectedLabels[model], reason: source);
+        expect(label, isNot('NAI'), reason: source);
+      }
     });
 
     test('SDXL 指纹认作 NAI V3，即使没有 NovelAI 字样', () {

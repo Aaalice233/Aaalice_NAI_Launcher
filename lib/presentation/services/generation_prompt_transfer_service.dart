@@ -84,7 +84,9 @@ class GenerationTransferConfiguration {
       info.model,
       info.extra['Model ID'],
     ].whereType<String>().join(' ').toLowerCase();
+    // 官网指纹本身就说明是 NovelAI 的图，即使没有软件名
     final isNovelAi =
+        info.fingerprintedModel != null ||
         descriptor.contains('novelai') ||
         RegExp(r'\bnai(?:[-_\s]|$)').hasMatch(descriptor);
     if (!isNovelAi) return null;
@@ -142,11 +144,13 @@ class GenerationTransferConfiguration {
   }
 
   static String? _resolveModel(AiTagGenerationInfo info) {
-    // Source 原文命中官网指纹时以它为准，旧缓存里的 Model ID 可能是补表前认错的值
+    // Source 原文命中官网指纹时以它为准，旧缓存里的 Model ID 可能是补表前认错的值；
+    // 认出的是启动器不能生成的 V1/V2 时不迁移模型，不再按字符串猜（3B3287AF 会被猜成 V3）
     final fingerprinted = info.fingerprintedModel;
-    if (fingerprinted != null &&
-        ImageModels.supportedModels.contains(fingerprinted)) {
-      return fingerprinted;
+    if (fingerprinted != null) {
+      return ImageModels.supportedModels.contains(fingerprinted)
+          ? fingerprinted
+          : null;
     }
 
     for (final candidate in [info.extra['Model ID'], info.model]) {

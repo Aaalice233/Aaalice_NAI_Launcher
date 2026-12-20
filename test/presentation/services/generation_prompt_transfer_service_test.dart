@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
+import 'package:nai_launcher/core/constants/nai_model_source_fingerprints.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/models/character/character_prompt.dart';
@@ -301,6 +302,61 @@ void main() {
           model,
           reason: '$source / $modelId',
         );
+      }
+    }
+  });
+
+  test('a known fingerprint marks the image as NovelAI without a software', () {
+    const expected = {
+      'Stable Diffusion XL C1E1DE52': ImageModels.animeDiffusionV3,
+      'DiffusionModelMetaName.NAIv4next 4BDE2A90':
+          ImageModels.animeDiffusionV45Full,
+    };
+    for (final MapEntry(key: source, value: model) in expected.entries) {
+      final info = AiTagGenerationInfo(
+        model: source,
+        width: 832,
+        height: 1216,
+        prettyJson: '{}',
+        rawJson: '{}',
+      );
+
+      final configuration = GenerationTransferConfiguration.tryFromAiTag(info);
+
+      expect(configuration, isNotNull, reason: source);
+      expect(configuration!.model, model, reason: source);
+      expect(configuration.width, 832, reason: source);
+    }
+  });
+
+  test('V1/V2 fingerprints are NovelAI but transfer no model', () {
+    final legacy = {
+      for (final MapEntry(key: source, value: model)
+          in NaiModelSourceFingerprints.knownSources.entries)
+        if (!ImageModels.supportedModels.contains(model)) source: model,
+    };
+    expect(legacy.values.toSet(), {
+      ImageModels.animeCurated,
+      ImageModels.animeFull,
+      ImageModels.animeV2,
+    });
+    for (final source in legacy.keys) {
+      for (final software in [null, 'NovelAI']) {
+        final info = AiTagGenerationInfo(
+          software: software,
+          model: source,
+          steps: 28,
+          prettyJson: '{}',
+          rawJson: '{}',
+        );
+
+        final configuration = GenerationTransferConfiguration.tryFromAiTag(info);
+
+        // Other settings still transfer; the generator has no such model, and
+        // the hash must not be guessed (3B3287AF once read as V3).
+        expect(configuration, isNotNull, reason: '$source / $software');
+        expect(configuration!.model, isNull, reason: '$source / $software');
+        expect(configuration.steps, 28, reason: '$source / $software');
       }
     }
   });
