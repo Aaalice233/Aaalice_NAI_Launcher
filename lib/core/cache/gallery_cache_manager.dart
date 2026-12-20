@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:hive_ce/hive_ce.dart';
 
 import '../../core/utils/app_logger.dart';
 import '../../data/services/image_metadata_service.dart';
 import '../../data/services/statistics_cache_service.dart';
-import '../constants/storage_keys.dart';
 import '../database/datasources/gallery_data_source.dart';
 
 /// 缓存统计信息
@@ -164,15 +162,13 @@ class GalleryCacheManager {
     );
   }
 
-  /// 已入库的元数据被就地改写（图片数不变）后调用：统计页随即重算。
+  /// 已入库的元数据被就地改写（图片数不变）后调用：统计页随即重算，持久化的统计缓存作废。
   ///
-  /// 持久化的统计缓存只按图片数与缓存时长判断是否有效，看不出这种改写，盒子已打开时
-  /// 一并清除。启动早期盒子还没打开时清不到，但预热恢复的缓存在统计页首次显示时
-  /// 本来就会重算。
+  /// 持久化的统计缓存只按图片数与缓存时长判断是否有效，看不出这种改写；启动早期它的
+  /// 盒子还没打开时，由 [StatisticsCacheService] 记下待清除，首次读写缓存之前补清。
   Future<void> invalidateRewrittenMetadata() async {
     invalidateStatistics();
-    if (!Hive.isBoxOpen(StorageKeys.statisticsCacheBox)) return;
-    await StatisticsCacheService().clearCache();
+    await StatisticsCacheService().invalidate();
   }
 
   /// 获取缓存统计（带缓存）

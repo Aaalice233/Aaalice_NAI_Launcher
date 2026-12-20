@@ -1,10 +1,10 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../../data/models/gallery/nai_image_metadata.dart';
-import '../../../data/models/gallery/nai_image_metadata_raw_decoder.dart';
 import '../../constants/nai_model_source_fingerprints.dart';
 import '../../utils/app_logger.dart';
 import '../database_error_summary.dart';
@@ -18,10 +18,14 @@ import 'gallery_tables.dart';
 /// 按已存的 Source 重算入库时写下的模型。
 ///
 /// 指纹表补全后，之前入库的记录里 model、full_prompt_text 与全文索引仍是当时
-/// 认错的值，而扫描器对未变化的文件永久跳过。这里只认 Source 能直接确定的模型，
-/// 认不出的行不动；每份指纹表只完整走一遍，状态表记下指纹表摘要与游标，
-/// 中断后从游标续跑。所有写入都是单消息事务：池内连接共用一个 sqflite isolate，
-/// 跨消息持写锁会让其他连接干等满 busy_timeout。
+/// 认错的值，而扫描器对未变化的文件永久跳过。这里只认官网指纹表精确命中的
+/// Source，其余行一律不动：EXIF 的相机或软件名也会落进 source 列，文字兜底规则
+/// 会把它们认成 NAI 模型，而回填是不可逆的改写。
+///
+/// 每份指纹表只完整走一遍，状态表记下指纹表摘要与游标，中断后从游标续跑。
+/// 所有写入都是单消息事务：池内连接共用一个 sqflite isolate，跨消息持写锁会让
+/// 其他连接干等满 busy_timeout。降级到旧版本期间入库的坏行，升级回同一份指纹表
+/// 时不会再被检查，要等指纹表下次变化。
 class GalleryModelSourceBackfill {
   GalleryModelSourceBackfill({
     required this.gateway,
@@ -30,6 +34,8 @@ class GalleryModelSourceBackfill {
     this.onRowsCorrected,
     this.batchSize = _defaultBatchSize,
     this.batchPause = _defaultBatchPause,
+    this.maxCorrectionsPerBatch = _defaultMaxCorrectionsPerBatch,
+    this.cursorFlushBatches = _defaultCursorFlushBatches,
   });
 
   final GalleryDatabaseGateway gateway;
@@ -39,25 +45,49 @@ class GalleryModelSourceBackfill {
   /// 一轮回填改写过记录时在结束后调用一次，让依赖已入库模型的上层缓存失效。
   final Future<void> Function()? onRowsCorrected;
 
+  /// 每批读出检查的行数。
   final int batchSize;
+
+  /// 批与批之间让出 sqflite isolate 的时长。
   final Duration batchPause;
+
+  /// 一批最多改写的行数：每份 raw_json 都要在主 isolate 解码，也决定单个写事务的大小。
+  final int maxCorrectionsPerBatch;
+
+  /// 连续这么多批没有改写时才把游标落盘一次，其余时候游标只在内存里推进。
+  final int cursorFlushBatches;
+
+  /// 测试用：本批扫描完、读取待改写行的 raw_json 之前调用。
+  @visibleForTesting
+  Future<void> Function()? afterScanForTesting;
+
+  /// 测试用：本批改写提交之前调用。
+  @visibleForTesting
+  Future<void> Function()? beforeCommitForTesting;
 
   // 与全文索引回填相同：每批只读三个短列，期间其他数据库操作在 isolate 里排队
   static const _defaultBatchSize = 500;
   static const _defaultBatchPause = Duration(milliseconds: 50);
+  static const _defaultMaxCorrectionsPerBatch = 50;
+  // 无改写时约每一万行落盘一次游标；中途被杀只多读一段，改写条件保证重做幂等
+  static const _defaultCursorFlushBatches = 20;
 
-  // 判定规则本身（不只是指纹表）改变时加一，让已回填过的库再走一遍
+  // 回填自身的判定逻辑改变时加一，让已回填过的库再走一遍
   static const _ruleRevision = 1;
 
-  /// 当前指纹表与判定规则的摘要；状态表里的摘要与它不同就要从头回填。
-  static final String fingerprintDigest = _computeDigest();
+  /// 当前指纹表的摘要；状态表里的摘要与它不同就要从头回填。
+  static final String fingerprintDigest = digestOf(
+    NaiModelSourceFingerprints.knownSources,
+  );
 
   bool _pending = false;
   bool _stopRequested = false;
   Future<void>? _run;
 
-  static String _computeDigest() {
-    final entries = NaiModelSourceFingerprints.knownSources.entries.toList()
+  /// [sources] 这份指纹表连同回填判定规则版本的摘要，与条目顺序无关。
+  @visibleForTesting
+  static String digestOf(Map<String, String> sources) {
+    final entries = sources.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     final text = StringBuffer('rule:$_ruleRevision\n');
     for (final MapEntry(key: source, value: model) in entries) {
@@ -136,10 +166,18 @@ class GalleryModelSourceBackfill {
     var scannedRows = 0;
     var correctedRows = 0;
     try {
-      while (!_stopRequested) {
+      int? cursor = await gateway.execute(
+        'readModelSourceBackfillCursor',
+        _readCursor,
+        timeout: const Duration(seconds: 10),
+      );
+      var batchesSinceFlush = 0;
+      while (cursor != null && !_stopRequested) {
+        final from = cursor;
+        final flushCursor = batchesSinceFlush + 1 >= cursorFlushBatches;
         final batch = await gateway.execute(
           'backfillIndexedModels',
-          _backfillNextBatch,
+          (db) => _backfillNextBatch(db, from, flushCursor: flushCursor),
           timeout: const Duration(seconds: 30),
         );
         if (batch == null) {
@@ -152,6 +190,8 @@ class GalleryModelSourceBackfill {
           );
           return;
         }
+        cursor = batch.nextCursor;
+        batchesSinceFlush = batch.cursorPersisted ? 0 : batchesSinceFlush + 1;
         scannedRows += batch.scannedRows;
         if (batch.correctedRows > 0) {
           correctedRows += batch.correctedRows;
@@ -182,15 +222,15 @@ class GalleryModelSourceBackfill {
     }
   }
 
-  /// 检查下一批并推进游标，返回本批读过与改写的行数；已全部检查完时返回 null。
+  /// 检查游标之后的下一批，返回新游标与本批检查、改写的行数；检查到底时记为完成并返回 null。
   ///
-  /// 改写、索引覆盖与游标推进在同一个事务里提交，中断后重做这一批结果不变。
-  Future<({int scannedRows, int correctedRows})?> _backfillNextBatch(
+  /// 有改写时改写、索引覆盖与游标推进在同一个事务里提交，中断后重做这一批结果不变；
+  /// 没有改写时不开写事务，只在 [flushCursor] 时单独把游标落盘。
+  Future<_BatchResult?> _backfillNextBatch(
     Database db,
-  ) async {
-    final cursor = await _readCursor(db);
-    if (cursor == null) return null;
-
+    int cursor, {
+    required bool flushCursor,
+  }) async {
     final rows = await db.rawQuery(
       'SELECT image_id, model, source FROM ${GalleryTables.metadata} '
       'WHERE image_id > ? ORDER BY image_id LIMIT ?',
@@ -205,20 +245,46 @@ class GalleryModelSourceBackfill {
     }
 
     final corrections = <int, _ModelCorrection>{};
+    var lastChecked = cursor;
+    var scannedRows = 0;
     for (final row in rows) {
+      final imageId = (row['image_id'] as num).toInt();
+      lastChecked = imageId;
+      scannedRows++;
       final source = row['source'] as String?;
-      final model = NaiImageMetadataRawDecoder.modelIdFromSource(source);
+      final model = source == null
+          ? null
+          : NaiModelSourceFingerprints.modelOf(source);
       final storedModel = row['model'] as String?;
       if (model == null || model == storedModel) continue;
-      corrections[(row['image_id'] as num).toInt()] = _ModelCorrection(
+      corrections[imageId] = _ModelCorrection(
         source: source!,
         storedModel: storedModel,
         model: model,
       );
+      // 余下的行留给下一批，游标只推进到已检查的这一行
+      if (corrections.length >= maxCorrectionsPerBatch) break;
     }
-    if (corrections.isNotEmpty) {
-      await _loadCorrectedPromptTexts(db, corrections);
+
+    if (corrections.isEmpty) {
+      if (flushCursor) {
+        await db.rawUpdate(
+          'UPDATE ${GalleryTables.modelSourceBackfill} '
+          'SET next_image_id = ? WHERE id = 0',
+          [lastChecked],
+        );
+      }
+      return _BatchResult(
+        nextCursor: lastChecked,
+        scannedRows: scannedRows,
+        correctedRows: 0,
+        cursorPersisted: flushCursor,
+      );
     }
+
+    await afterScanForTesting?.call();
+    await _loadCorrectedPromptTexts(db, corrections);
+    await beforeCommitForTesting?.call();
 
     final imageIds = [
       for (final MapEntry(key: imageId, value: correction)
@@ -246,14 +312,19 @@ class GalleryModelSourceBackfill {
       batch.rawUpdate(
         'UPDATE ${GalleryTables.modelSourceBackfill} '
         'SET next_image_id = ? WHERE id = 0',
-        [(rows.last['image_id'] as num).toInt()],
+        [lastChecked],
       );
     });
     var correctedRows = 0;
     for (final result in results.take(imageIds.length)) {
       correctedRows += (result as num?)?.toInt() ?? 0;
     }
-    return (scannedRows: rows.length, correctedRows: correctedRows);
+    return _BatchResult(
+      nextCursor: lastChecked,
+      scannedRows: scannedRows,
+      correctedRows: correctedRows,
+      cursorPersisted: true,
+    );
   }
 
   /// 按应用读取图库记录的同一方式还原元数据（角色提示词只存在 raw_json 里），
@@ -293,6 +364,20 @@ class GalleryModelSourceBackfill {
     );
     return rows.isEmpty ? null : (rows.first['next_image_id'] as num?)?.toInt();
   }
+}
+
+class _BatchResult {
+  const _BatchResult({
+    required this.nextCursor,
+    required this.scannedRows,
+    required this.correctedRows,
+    required this.cursorPersisted,
+  });
+
+  final int nextCursor;
+  final int scannedRows;
+  final int correctedRows;
+  final bool cursorPersisted;
 }
 
 class _ModelCorrection {
