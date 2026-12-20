@@ -71,11 +71,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     final primaryColor = theme.colorScheme.primary;
     final backgroundColor = theme.colorScheme.surface;
 
+    // 背景保持纯色：铺满全屏的低对比渐变在 8 位输出上会显示成同心色带（#543）。
     return Scaffold(
       backgroundColor: backgroundColor,
       body: Stack(
         children: [
-          _buildBackground(primaryColor, backgroundColor),
           SafeArea(
             child: AdaptiveSlotLayout(
               builder: (context, areas) => SingleChildScrollView(
@@ -130,26 +130,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildBackground(Color primaryColor, Color backgroundColor) {
-    return AnimatedBuilder(
-      animation: _glowAnimation,
-      builder: (context, child) {
-        return Container(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: const Alignment(0, -0.3),
-              radius: 1.5,
-              colors: [
-                primaryColor.withValues(alpha: _glowAnimation.value * 0.15),
-                backgroundColor,
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 
