@@ -6,10 +6,13 @@ class NaiModelSourceFingerprints {
 
   // 官网按整串精确匹配；5BB76870 是服务端 V4.5 Curated 重绘实写值，官网表缺这一项，靠家族默认才认成 Curated
   static const Map<String, String> _modelBySource = {
+    // 81E2A1BD、AD5A716B 是带精准参考时服务端实写的 Full / Curated 权重（官网 baf3132 起收录）
+    'NovelAI Diffusion V5 81E2A1BD': ImageModels.animeDiffusionV5Full,
     'NovelAI Diffusion V5 657484A5': ImageModels.animeDiffusionV5Full,
     'NovelAI Diffusion V5 0ADF9AB7': ImageModels.animeDiffusionV5Full,
     'NovelAI Diffusion V5 93F4BD30': ImageModels.animeDiffusionV5FullMedium,
     'NovelAI Diffusion V5 70AB5786': ImageModels.animeDiffusionV5FullMedium,
+    'NovelAI Diffusion V5 AD5A716B': ImageModels.animeDiffusionV5Curated,
     'NovelAI Diffusion V5 DB276663': ImageModels.animeDiffusionV5Curated,
     'DiffusionModelMetaName.NAIv4next 4BDE2A90':
         ImageModels.animeDiffusionV45Full,
