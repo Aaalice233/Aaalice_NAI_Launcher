@@ -178,6 +178,7 @@ class AssistantModelMetadata {
       allowEmptySignature: rule.allowEmptySignature,
       alwaysIncludeEncryptedReasoning: rule.alwaysIncludeEncryptedReasoning,
       requestReasoningReplay: !configurable,
+      thinkingTokenBudgetField: rule.thinkingTokenBudgetField,
     );
   }
 
@@ -230,9 +231,20 @@ class AssistantModelMetadata {
     AgentReasoningModelRule rule,
     ThinkingLevel level,
   ) {
-    if (rule.thinkingBudgets[level] case final budget?) return budget;
+    // Pi getGoogleBudget：预算表止于 high，xhigh 用 high 的预算（对齐 Pi 1.10.0）。
+    final budgetLevel =
+        rule.api == AgentReasoningApi.geminiBudget &&
+            level == ThinkingLevel.xhigh
+        ? ThinkingLevel.high
+        : level;
+    if (rule.thinkingBudgets[budgetLevel] case final budget?) return budget;
     if (rule.api == AgentReasoningApi.geminiBudget) return -1;
-    if (rule.api != AgentReasoningApi.anthropicBudget) return null;
+    // Pi DEFAULT_THINKING_BUDGETS 与 clampReasoning：Anthropic 预算思考与
+    // 带 thinkingTokenBudgetField 的 Chat Completions 模型共用。
+    if (rule.api != AgentReasoningApi.anthropicBudget &&
+        rule.thinkingTokenBudgetField == null) {
+      return null;
+    }
     return switch (level) {
       ThinkingLevel.minimal => 1024,
       ThinkingLevel.low => 2048,

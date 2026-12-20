@@ -82,7 +82,10 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
           request.provider,
           reasoningApi: request.reasoningRequest?.api,
         ): maxOutputTokens,
-      ...chatReasoningPayload(request.reasoningRequest),
+      ...chatReasoningPayload(
+        request.reasoningRequest,
+        maxTokensCeiling: request.maxOutputTokens,
+      ),
     };
 
     final response = await _postWithFallback(
@@ -128,6 +131,12 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
     final toolOrder = <int>[];
     final emittedToolCallIds = <String>{};
     String? finishReason;
+    // OpenRouter 的 native_finish_reason：上游服务商自己的结束原因。跨块保留，
+    // 只重复 finish_reason 的尾块不会把它冲掉（对齐 Pi 1.10.0 #11931）。
+    String? nativeFinishReason;
+    String? nativeAtFinish;
+    final isOpenRouter = _isOpenRouter(request.provider);
+    var hasVisibleText = false;
     Usage? usage;
     var sawError = false;
     var sawDone = false;
@@ -169,12 +178,14 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
               }
               final content = delta['content'];
               if (content is String && content.isNotEmpty) {
+                hasVisibleText |= content.trim().isNotEmpty;
                 pending.add(AgentWireTextDelta(content));
               } else if (content is List) {
                 for (final item in content) {
                   if (item is! Map<String, dynamic>) continue;
                   if (item['type'] == 'text' && item['text'] is String) {
                     final text = item['text'] as String;
+                    hasVisibleText |= text.trim().isNotEmpty;
                     if (text.isNotEmpty) pending.add(AgentWireTextDelta(text));
                   } else if (item['type'] == 'thinking') {
                     final thinking = _mistralThinkingText(item['thinking']);
@@ -213,9 +224,16 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
                 }
               }
             }
+            if (isOpenRouter) {
+              final native = first['native_finish_reason'];
+              if (native is String && native.isNotEmpty) {
+                nativeFinishReason = native;
+              }
+            }
             final fr = first['finish_reason'];
             if (fr is String && fr.isNotEmpty) {
               finishReason = fr;
+              nativeAtFinish = nativeFinishReason;
             }
           }
         }
@@ -261,6 +279,7 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
       return;
     }
 
+    var hasToolCall = false;
     final orderedIndexes = [...toolOrder]..sort();
     for (final index in orderedIndexes) {
       final buffer = toolBuffers[index]!;
@@ -271,17 +290,58 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
       if (buffer.id.isNotEmpty && !emittedToolCallIds.add(buffer.id)) {
         continue;
       }
+      hasToolCall = true;
       yield AgentWireToolCallDone(
         id: buffer.id,
         name: buffer.name,
         arguments: parseToolArguments(buffer.args.toString()),
       );
     }
-    yield AgentWireFinish(
-      stopReason: stopReasonFromName(finishReason),
-      usage: usage,
+    final stopReason = stopReasonFromName(finishReason);
+    final failure = _finishFailure(
+      finishReason: finishReason,
+      stopReason: stopReason,
+      nativeAtFinish: nativeAtFinish,
+      nativeFinishReason: nativeFinishReason,
+      hasVisibleOutput: hasVisibleText || hasToolCall,
     );
+    if (failure != null) {
+      yield AgentWireError(failure);
+      return;
+    }
+    yield AgentWireFinish(stopReason: stopReason, usage: usage);
   }
+
+  /// Pi `mapStopReason` 与 OpenRouter 结束原因处理（对齐 Pi 1.10.0）：
+  /// `finish_reason: "error"` 写成 `Provider finish_reason: error` 以便重试
+  /// 分类识别 (#12206)，并附上与之不同的 native_finish_reason (#11931)；
+  /// OpenRouter 把 Gemini 的瞬时 `MALFORMED_RESPONSE` 报成没有可见输出的
+  /// `stop` 时，改成可重试的空响应错误 (#12407)。
+  static String? _finishFailure({
+    required String? finishReason,
+    required StopReason stopReason,
+    required String? nativeAtFinish,
+    required String? nativeFinishReason,
+    required bool hasVisibleOutput,
+  }) {
+    if (stopReason == StopReason.error) {
+      final native = nativeAtFinish != null && nativeAtFinish != finishReason
+          ? ' (native_finish_reason: $nativeAtFinish)'
+          : '';
+      return 'Provider finish_reason: $finishReason$native';
+    }
+    if (stopReason == StopReason.stop &&
+        !hasVisibleOutput &&
+        nativeFinishReason?.toLowerCase() == 'malformed_response') {
+      return 'OpenRouter returned an empty response '
+          '(native_finish_reason: $nativeFinishReason)';
+    }
+    return null;
+  }
+
+  static bool _isOpenRouter(ProviderConfig provider) =>
+      provider.preset == ProviderPreset.openRouter ||
+      provider.baseUrl.toLowerCase().contains('openrouter.ai');
 
   Stream<AgentWireEvent> _completeAgentNonStream({
     required Dio dio,
@@ -400,7 +460,10 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
       return const {};
     }
 
-    return chatReasoningPayload(reasoning);
+    return chatReasoningPayload(
+      reasoning,
+      maxTokensCeiling: request.effectiveMaxOutputTokens,
+    );
   }
 
   List<Map<String, dynamic>> _buildAgentMessages(AgentChatRequest request) {
