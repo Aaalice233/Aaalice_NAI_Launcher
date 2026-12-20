@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../../../data/models/gallery/local_image_record.dart'
     show MetadataStatus;
 import '../../../data/models/gallery/nai_image_metadata.dart';
+import '../../../data/models/gallery/nai_image_metadata_raw_decoder.dart';
 
 /// 画廊图片记录
 ///
@@ -243,7 +244,12 @@ class GalleryMetadataRecord {
       scale: (map['cfg_scale'] as num?)?.toDouble(),
       width: map['width'] as int?,
       height: map['height'] as int?,
-      model: map['model'] as String?,
+      // 早于指纹表补全入库的行存的是当时认错的模型，Source 能确定时以它为准
+      model:
+          NaiImageMetadataRawDecoder.modelIdFromSource(
+            map['source'] as String?,
+          ) ??
+          map['model'] as String?,
       smea: (map['smea'] as num?)?.toInt() == 1,
       smeaDyn: (map['smea_dyn'] as num?)?.toInt() == 1,
       noiseSchedule: map['noise_schedule'] as String?,
