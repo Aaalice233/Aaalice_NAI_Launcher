@@ -5,7 +5,10 @@ import '../agent_types.dart';
 final _overflowPatterns = <RegExp>[
   _pattern('prompt (?:is )?too long'),
   _pattern('prompt exceeds max length'),
-  _pattern('request_too_large'),
+  // Anthropic 请求体积错误码，不能是更长标识符的一部分 (#12343)。
+  _pattern('(?<![a-z0-9_])request_too_large(?![a-z0-9_])'),
+  // OpenCode Go 的请求体上限，以 HTTP 400 返回 (#12625)。
+  _pattern(r'decoded body exceeds \d+ bytes'),
   _pattern('input is too long for requested model'),
   _pattern('exceeds the context window'),
   _pattern(

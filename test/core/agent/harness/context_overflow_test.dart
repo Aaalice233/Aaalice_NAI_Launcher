@@ -34,9 +34,35 @@ void main() {
     'Range of input length should be [1, 98304]',
     'prompt too long; exceeded max context length by 1200 tokens',
     'github-copilot API error (413): {"message":"failed to parse request"}',
+    // The status alone indicates overflow, whatever the code says (Pi 1.10.0).
+    '413: {"code":"plugin_request_too_large","message":"request too large"}',
+    // Complete request-size error codes (#12343).
+    'request_too_large',
+    '400 {"error":{"type":"request_too_large","message":"Request exceeds the '
+        'maximum size"}}',
+    'Anthropic error: REQUEST_TOO_LARGE',
+    // OpenCode Go reports its request body cap as HTTP 400; "Upstream request
+    // failed" is also retryable, so overflow must be detected (#12625).
+    '400: {"param":null,"type":"invalid_request_error","code":'
+        '"invalid_request_error","message":"Upstream request failed: '
+        '[invalid_request_error] decoded body exceeds 50331648 bytes '
+        '(request_id: gw-ede9672ddf8c-33635dd)"}',
   ]) {
     test('detects provider overflow: $errorMessage', () {
       expect(isContextOverflow(_error(errorMessage)), isTrue);
+    });
+  }
+
+  // Request-size codes inside longer identifiers are other errors (#12343).
+  for (final errorMessage in [
+    '400 {"code":"plugin_request_too_large","message":"plugin input rejected"}',
+    '400 invalid_request_error: my_plugin_request_too_large_flag was set',
+    'Unknown error code xrequest_too_large',
+    'Unknown error code request_too_large2',
+    'Unknown error code request_too_large_flag',
+  ]) {
+    test('ignores request_too_large inside an identifier: $errorMessage', () {
+      expect(isContextOverflow(_error(errorMessage), 200000), isFalse);
     });
   }
 

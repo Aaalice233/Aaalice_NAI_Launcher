@@ -17,12 +17,16 @@ class ShellCaptureProgress {
     required this.truncation,
     required this.fullOutputPath,
     required this.lastLineBytes,
+    this.fullOutputError,
   });
 
   final String output;
   final TruncationResult truncation;
   final String? fullOutputPath;
   final int lastLineBytes;
+
+  /// 全文临时文件写入失败的原因；失败后不再报告 [fullOutputPath]。
+  final String? fullOutputError;
 }
 
 class ShellCaptureOptions {
@@ -58,6 +62,7 @@ class ShellCaptureResult {
     required this.cancelled,
     required this.truncated,
     this.executionError,
+    this.fullOutputError,
   });
 
   final String output;
@@ -68,6 +73,9 @@ class ShellCaptureResult {
   final bool cancelled;
   final bool truncated;
   final ExecutionError? executionError;
+
+  /// 输出被截断、但全文临时文件没能保存时的原因（对齐 Pi 1.10.0 #10585）。
+  final String? fullOutputError;
 }
 
 ExecutionError _toExecutionError(Object error) {
@@ -76,6 +84,11 @@ ExecutionError _toExecutionError(Object error) {
   }
   return ExecutionError(ExecutionErrorCode.unknown, error.toString());
 }
+
+String _failureText(Object error) => switch (error) {
+  FileError(:final message) || ExecutionError(:final message) => message,
+  _ => error.toString(),
+};
 
 /// 过滤二进制控制字符（保留 \t \n \r）。
 String sanitizeBinaryOutput(String str) {
@@ -112,6 +125,7 @@ executeShellWithCapture(
   var hasOpenLine = false;
   var currentLineBytes = 0;
   String? fullOutputPath;
+  String? fullOutputError;
   var fullOutputRequested = false;
   var acceptingOutput = true;
   var writeChain = Future<HarnessResult<void, ExecutionError>>.value(
@@ -119,8 +133,24 @@ executeShellWithCapture(
   );
   ExecutionError? captureError;
 
+  // 全文文件写失败不让命令失败：放弃该文件并记下原因，残缺文件会被当成
+  // 完整输出，所以删掉（对齐 Pi 1.10.0 #10585）。
+  Future<HarnessResult<void, ExecutionError>> failFullOutput(
+    Object error,
+  ) async {
+    fullOutputError ??= _failureText(error);
+    final path = fullOutputPath;
+    fullOutputPath = null;
+    if (path != null) {
+      await env.remove(path, force: true);
+    }
+    return err(_toExecutionError(error));
+  }
+
   void appendFullOutput(String text) {
-    if (!fullOutputRequested || captureError != null) {
+    if (!fullOutputRequested ||
+        captureError != null ||
+        fullOutputError != null) {
       return;
     }
     writeChain = writeChain.then((previous) async {
@@ -128,7 +158,7 @@ executeShellWithCapture(
         return previous;
       }
       if (fullOutputPath == null) {
-        return err(
+        return failFullOutput(
           ExecutionError(
             ExecutionErrorCode.unknown,
             'Full output path was not created',
@@ -138,7 +168,7 @@ executeShellWithCapture(
       final appendResult = await env.appendFile(fullOutputPath!, text);
       return appendResult is HarnessOk
           ? ok(null)
-          : err(_toExecutionError((appendResult as HarnessErr).error));
+          : failFullOutput(appendResult.errorOrNull!);
     });
   }
 
@@ -157,13 +187,13 @@ executeShellWithCapture(
       );
       final path = tempFile.valueOrNull;
       if (path == null) {
-        return err(_toExecutionError(tempFile.errorOrNull!));
+        return failFullOutput(tempFile.errorOrNull!);
       }
       fullOutputPath = path;
       final appendResult = await env.appendFile(path, initialContent);
       return appendResult is HarnessOk
           ? ok(null)
-          : err(_toExecutionError((appendResult as HarnessErr).error));
+          : failFullOutput(appendResult.errorOrNull!);
     });
   }
 
@@ -176,9 +206,10 @@ executeShellWithCapture(
   }
 
   ShellCaptureProgress createProgress() {
-    // 裁剪首条不完整行时，若整个滚动尾部都是单条超长行的末尾，保留 tailOutput 本身 (#12092)。
+    // 裁剪首条不完整行后若只剩空白（整个滚动尾部是单条超长行的末尾，其后
+    // 可能还有空行），保留 tailOutput 本身 (#12092、#12350)。
     final clipped = getSnapshotText();
-    final snapshotText = clipped.isNotEmpty ? clipped : tailOutput;
+    final snapshotText = clipped.trim().isEmpty ? tailOutput : clipped;
     final tailTruncation = truncateTail(snapshotText);
     final totalLines = completedLines + (hasOpenLine ? 1 : 0);
     final truncated = totalLines > defaultMaxLines || totalBytes > defaultMaxBytes;
@@ -205,6 +236,7 @@ executeShellWithCapture(
       truncation: truncation,
       fullOutputPath: fullOutputPath,
       lastLineBytes: currentLineBytes,
+      fullOutputError: fullOutputError,
     );
   }
 
@@ -267,11 +299,8 @@ executeShellWithCapture(
     if (progress.truncation.truncated && !fullOutputRequested) {
       ensureFullOutputFile(tailOutput);
     }
-    final writeResult = await writeChain;
-    final writeError = writeResult.errorOrNull;
-    if (writeError != null) {
-      return err(writeError);
-    }
+    // 全文文件写失败已记入 fullOutputError，命令结果照常返回。
+    await writeChain;
     if (captureError != null) {
       return err(captureError!);
     }
@@ -291,6 +320,7 @@ executeShellWithCapture(
             exitCode: null,
             cancelled: true,
             truncated: progress.truncation.truncated,
+            fullOutputError: progress.fullOutputError,
           ),
         );
       }
@@ -305,6 +335,7 @@ executeShellWithCapture(
             cancelled: false,
             truncated: progress.truncation.truncated,
             executionError: error,
+            fullOutputError: progress.fullOutputError,
           ),
         );
       }
@@ -320,6 +351,7 @@ executeShellWithCapture(
         exitCode: cancelled ? null : value.exitCode,
         cancelled: cancelled,
         truncated: progress.truncation.truncated,
+        fullOutputError: progress.fullOutputError,
       ),
     );
   } catch (error) {
