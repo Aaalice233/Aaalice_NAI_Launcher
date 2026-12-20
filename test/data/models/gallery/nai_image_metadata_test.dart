@@ -1703,6 +1703,33 @@ void main() {
         parse(source: source, model: ImageModels.animeDiffusionV5Full).model,
       );
     });
+
+    test('V5 Full images made with precise references read back as Full', () {
+      const source = 'NovelAI Diffusion V5 81E2A1BD';
+
+      expect(
+        parse(source: source).effectiveModel,
+        ImageModels.animeDiffusionV5Full,
+      );
+
+      // 修正前入库的记录缓存的是家族默认 Curated，读取时要按 Source 纠正
+      const cached = NaiImageMetadata(
+        prompt: '1girl',
+        model: ImageModels.animeDiffusionV5Curated,
+        source: source,
+      );
+      final upgraded = cached.upgradeFromRawJsonIfNeeded();
+      expect(upgraded.model, ImageModels.animeDiffusionV5Full);
+      expect(upgraded.effectiveModel, ImageModels.animeDiffusionV5Full);
+    });
+
+    test('the V5 Curated precise-reference fingerprint is recognized', () {
+      // 结果与家族默认相同，只有 sourceModel 能区分是认出了指纹还是回落
+      final metadata = parse(source: 'NovelAI Diffusion V5 AD5A716B');
+
+      expect(metadata.sourceModel, ImageModels.animeDiffusionV5Curated);
+      expect(metadata.effectiveModel, ImageModels.animeDiffusionV5Curated);
+    });
   });
 }
 

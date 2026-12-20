@@ -36,6 +36,21 @@ void main() {
       }
     });
 
+    test(
+      'maps the V5 fingerprints the server writes with precise references',
+      () {
+        // 不认识时会被家族默认归成 Curated，V5 Full 的精准参考图就显示成了 Curated
+        expect(
+          NaiModelSourceFingerprints.modelOf('NovelAI Diffusion V5 81E2A1BD'),
+          ImageModels.animeDiffusionV5Full,
+        );
+        expect(
+          NaiModelSourceFingerprints.modelOf('NovelAI Diffusion V5 AD5A716B'),
+          ImageModels.animeDiffusionV5Curated,
+        );
+      },
+    );
+
     test('maps the V4.5 Curated inpainting fingerprint the server writes', () {
       expect(
         NaiModelSourceFingerprints.modelOf('NovelAI Diffusion V4.5 5BB76870'),
