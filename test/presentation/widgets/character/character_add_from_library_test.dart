@@ -213,18 +213,132 @@ void main() {
     expect(character.prompt, 'girl, blue eyes');
     expect(character.negativePrompt, 'red hair, glasses');
   });
+
+  testWidgets(
+    'unmounting CharacterPromptButton while library picker is open avoids disposed ref errors',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final entry = TagLibraryEntry.create(
+        name: 'Alice unmounted button',
+        content: 'girl, blue eyes, negative(red hair)',
+      );
+      final tagLibraryNotifier = _TestTagLibraryPageNotifier([entry]);
+      final characterNotifier = _TestCharacterPromptNotifier();
+      final showHost = ValueNotifier<bool>(true);
+      addTearDown(showHost.dispose);
+
+      await tester.pumpWidget(
+        buildTestApp(
+          ValueListenableBuilder<bool>(
+            valueListenable: showHost,
+            builder: (context, visible, _) =>
+                visible ? const CharacterPromptButton() : const SizedBox.shrink(),
+          ),
+          overrides: [
+            tagLibraryPageNotifierProvider.overrideWith(() => tagLibraryNotifier),
+            characterPromptNotifierProvider.overrideWith(() => characterNotifier),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Characters'));
+      await tester.pumpAndSettle();
+      await openLibraryMenuItem(tester);
+      expect(find.byType(TagLibraryPickerDialog), findsOneWidget);
+
+      showHost.value = false;
+      await tester.pump();
+      expect(find.byType(CharacterPromptButton), findsNothing);
+      expect(find.byType(TagLibraryPickerDialog), findsOneWidget);
+
+      await tester.tap(find.text('Alice unmounted button'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(characterNotifier.current.characters, isEmpty);
+      expect(tagLibraryNotifier.recordedUsageIds, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'unmounting InlineCharacterRow while library picker is open avoids disposed ref errors',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final entry = TagLibraryEntry.create(
+        name: 'Alice unmounted row',
+        content: 'girl, green eyes, negative(glasses)',
+      );
+      final tagLibraryNotifier = _TestTagLibraryPageNotifier([entry]);
+      final characterNotifier = _TestCharacterPromptNotifier(
+        const CharacterPromptConfig(
+          characters: [
+            CharacterPrompt(id: 'char-1', name: 'Existing', prompt: 'boy'),
+          ],
+        ),
+      );
+      final showHost = ValueNotifier<bool>(true);
+      addTearDown(showHost.dispose);
+
+      await tester.pumpWidget(
+        buildTestApp(
+          ValueListenableBuilder<bool>(
+            valueListenable: showHost,
+            builder: (context, visible, _) =>
+                visible ? const InlineCharacterRow() : const SizedBox.shrink(),
+          ),
+          overrides: [
+            tagLibraryPageNotifierProvider.overrideWith(() => tagLibraryNotifier),
+            characterPromptNotifierProvider.overrideWith(() => characterNotifier),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('character-add-menu')));
+      await tester.pumpAndSettle();
+      await openLibraryMenuItem(tester);
+      expect(find.byType(TagLibraryPickerDialog), findsOneWidget);
+
+      showHost.value = false;
+      await tester.pump();
+      expect(find.byType(InlineCharacterRow), findsNothing);
+      expect(find.byType(TagLibraryPickerDialog), findsOneWidget);
+
+      await tester.tap(find.text('Alice unmounted row'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        characterNotifier.current.characters.map((c) => c.id),
+        ['char-1'],
+      );
+      expect(tagLibraryNotifier.recordedUsageIds, isEmpty);
+    },
+  );
 }
 
 class _TestTagLibraryPageNotifier extends TagLibraryPageNotifier {
   _TestTagLibraryPageNotifier(this.entries);
 
   final List<TagLibraryEntry> entries;
+  final List<String> recordedUsageIds = [];
 
   @override
   TagLibraryPageState build() => TagLibraryPageState(entries: entries);
 
   @override
-  Future<void> recordUsage(String id) async {}
+  Future<void> recordUsage(String id) async {
+    recordedUsageIds.add(id);
+  }
 }
 
 class _TestCharacterPromptNotifier extends CharacterPromptNotifier {

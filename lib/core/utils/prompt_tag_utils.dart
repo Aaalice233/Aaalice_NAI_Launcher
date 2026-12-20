@@ -1,3 +1,5 @@
+import 'prompt_scan_primitives.dart';
+
 abstract final class PromptTagUtils {
   static final RegExp _numericWeightPrefix = RegExp(
     r'^[\(\[\{]*\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*$',
@@ -7,21 +9,28 @@ abstract final class PromptTagUtils {
   );
 
   /// Splits NovelAI prompts only at top-level separators. Commas inside
-  /// emphasis wrappers and numeric weights remain part of the same tag.
+  /// matched emphasis wrappers, random-choice blocks (`||...||`), and numeric
+  /// weights remain part of the same tag; unmatched opening delimiters do not
+  /// poison subsequent tags.
   static List<String> splitTopLevel(String prompt) {
     if (prompt.trim().isEmpty) return const [];
+    final delta = _protectedDepthDelta(prompt);
     final tags = <String>[];
-    final wrappers = <String>[];
     var tokenStart = 0;
-    var numericWeightOpen = false;
+    var depth = 0;
     var escaped = false;
 
     void addTag(int end) {
-      final tag = prompt.substring(tokenStart, end).trim();
-      if (tag.isNotEmpty) tags.add(tag);
+      final (left, right) = PromptScanPrimitives.trimRange(
+        prompt,
+        tokenStart,
+        end,
+      );
+      if (left < right) tags.add(prompt.substring(left, right));
     }
 
     for (var index = 0; index < prompt.length; index++) {
+      depth += delta[index];
       final character = prompt[index];
       if (escaped) {
         escaped = false;
@@ -31,44 +40,85 @@ abstract final class PromptTagUtils {
         escaped = true;
         continue;
       }
-      if (index + 1 < prompt.length &&
-          character == ':' &&
-          prompt[index + 1] == ':') {
-        if (numericWeightOpen) {
-          numericWeightOpen = false;
-        } else {
-          final prefix = prompt.substring(tokenStart, index).trimLeft();
-          if (_numericWeightPrefix.hasMatch(prefix)) {
-            numericWeightOpen = true;
-          }
-        }
-        index++;
-        continue;
-      }
-
-      final closing = switch (character) {
-        '(' => ')',
-        '[' => ']',
-        '{' => '}',
-        _ => null,
-      };
-      if (closing != null) {
-        wrappers.add(closing);
-        continue;
-      }
-      if (wrappers.isNotEmpty && character == wrappers.last) {
-        wrappers.removeLast();
-        continue;
-      }
       if ((character == ',' || character == '，' || character == '\n') &&
-          wrappers.isEmpty &&
-          !numericWeightOpen) {
+          depth == 0) {
         addTag(index);
         tokenStart = index + 1;
       }
     }
     addTag(prompt.length);
     return List.unmodifiable(tags);
+  }
+
+  static List<int> _protectedDepthDelta(String prompt) {
+    final length = prompt.length;
+    final delta = List<int>.filled(length + 1, 0);
+
+    // 1. Pair unescaped `||` fences left-to-right so matched `||...||` random
+    //    choice blocks stay opaque and an odd trailing `||` cannot poison the
+    //    remaining prompt.
+    final randomChoiceRanges = PromptScanPrimitives.findPairedDoublePipeRanges(
+      prompt,
+    );
+    for (final (start, end) in randomChoiceRanges) {
+      delta[start]++;
+      delta[end]--;
+    }
+
+    // 2. Match paired brackets outside `||...||`.
+    PromptScanPrimitives.addPairedDelimiterDelta(
+      prompt,
+      delta,
+      pairs: PromptScanPrimitives.bracketPairs,
+      opaqueRanges: randomChoiceRanges,
+    );
+
+    // 3. Match numeric weight scopes (`w::...::`) outside paired `||...||`.
+    int? openNumericWeight;
+    var segmentStart = 0;
+    var rangeCursor = 0;
+    var escaped = false;
+
+    for (var i = 0; i < length; i++) {
+      if (rangeCursor < randomChoiceRanges.length &&
+          i == randomChoiceRanges[rangeCursor].$1) {
+        i = randomChoiceRanges[rangeCursor].$2 - 1;
+        rangeCursor++;
+        escaped = false;
+        continue;
+      }
+
+      final ch = prompt[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch == r'\') {
+        escaped = true;
+        continue;
+      }
+
+      if (ch == ':' && i + 1 < length && prompt[i + 1] == ':') {
+        if (openNumericWeight != null) {
+          delta[openNumericWeight]++;
+          delta[i + 2]--;
+          openNumericWeight = null;
+        } else {
+          final prefix = prompt.substring(segmentStart, i).trimLeft();
+          if (_numericWeightPrefix.hasMatch(prefix)) {
+            openNumericWeight = i;
+          }
+        }
+        i++;
+        continue;
+      }
+
+      if (ch == ',' || ch == '，' || ch == '\n') {
+        segmentStart = i + 1;
+      }
+    }
+
+    return delta;
   }
 
   /// Produces individually actionable tags for display. Numeric weight groups

@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/agent/agent_types.dart';
+import '../../../core/network/nai_api_endpoint.dart';
+import '../../../core/network/nai_api_endpoint_service.dart';
 import '../../../core/storage/replication_queue_blob_store.dart';
 import '../../../core/storage/replication_queue_blob_store_provider.dart';
 import '../../../core/services/anlas_calculator.dart';
@@ -10,12 +12,15 @@ import '../../../core/utils/json_utf8_stream.dart';
 import '../../../data/models/queue/replication_task.dart';
 import '../../../data/models/queue/replication_task_generation_snapshot.dart';
 import '../../../data/models/queue/replication_task_status.dart';
+import '../../../data/services/auth_provider.dart';
 import '../../providers/generation/image_workflow_controller.dart';
 import '../../providers/image_generation_provider.dart';
 import '../../providers/queue_execution_provider.dart';
 import '../../providers/queued_generation_request.dart';
 import '../../providers/replication_queue_provider.dart';
 import '../../providers/subscription_billing.dart';
+import '../../providers/subscription_provider.dart';
+import '../../utils/paid_dispatch_authorization.dart';
 import 'defined_agent_tool.dart';
 import 'generation_anlas_estimator.dart';
 import 'queue_toolbox_serialization.dart';
@@ -30,7 +35,18 @@ class QueueControlPreparation {
     required this.taskFingerprints,
     required this.estimatedAnlas,
     required this.billing,
-  }) : id = const Uuid().v4(),
+    this.contentFingerprintsById = const {},
+    SubscriptionBillingView? liveBillingSnapshot,
+    this.accountId,
+    String? endpointSignature,
+    this.subscriptionUnsupported = false,
+  }) : liveBillingSnapshot = liveBillingSnapshot ?? billing,
+       endpointSignature =
+           endpointSignature ??
+           PaidDispatchIdentity.endpointSignatureOf(
+             NaiApiEndpointConfig.official,
+           ),
+       id = const Uuid().v4(),
        createdAt = DateTime.now();
 
   final String id;
@@ -38,10 +54,23 @@ class QueueControlPreparation {
   final QueueControlPreparationKind kind;
   final List<String> taskIds;
   final List<String> taskFingerprints;
+  final Map<String, String> contentFingerprintsById;
   final int estimatedAnlas;
 
   /// 估出 [estimatedAnlas] 时依据的订阅视图；审批时与当前视图不同就不能沿用。
   final SubscriptionBillingView billing;
+  final SubscriptionBillingView liveBillingSnapshot;
+  final String? accountId;
+  final String endpointSignature;
+  final bool subscriptionUnsupported;
+
+  PaidDispatchIdentity get identity => PaidDispatchIdentity(
+    accountId: accountId,
+    endpointSignature: endpointSignature,
+    billing: subscriptionUnsupported
+        ? SubscriptionBillingView.unverified
+        : liveBillingSnapshot,
+  );
 }
 
 class QueueControlRuntime {
@@ -90,15 +119,20 @@ class QueueToolbox {
     parameters: toolboxObject(
       properties: {
         'include_completed': {'type': 'boolean'},
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
+        'limit': toolboxInt(minimum: 1, maximum: 100),
       },
     ),
     executeFn: (_, params) async {
       final queue = _ref.read(replicationQueueNotifierProvider);
       final execution = _ref.read(queueExecutionNotifierProvider);
-      final limit = (params['limit'] as int? ?? 50).clamp(1, 100);
-      return agentToolJsonResult({
-        'ok': true,
+      final limit = toolboxClampedInt(
+        params,
+        'limit',
+        fallback: 50,
+        min: 1,
+        max: 100,
+      );
+      return agentToolOk({
         'execution': queueExecutionJson(execution),
         'capacity': kMaxQueueCapacity,
         'remaining_capacity': queue.remainingCapacity,
@@ -124,15 +158,12 @@ class QueueToolbox {
     description:
         'Inspect one pending, running, failed, or completed queue task. '
         'The snapshot summary does not check referenced images; see inspect_generation_queue.',
-    parameters: _taskIdSchema,
+    parameters: toolboxSingleKeyObject('task_id'),
     executeFn: (_, params) async {
       final task = _findTask(params['task_id'] as String);
       return task == null
           ? agentToolError('not_found', 'Queue task not found.')
-          : agentToolJsonResult({
-              'ok': true,
-              'task': replicationTaskJson(task, full: true),
-            });
+          : agentToolOk({'task': replicationTaskJson(task, full: true)});
     },
   );
 
@@ -143,7 +174,7 @@ class QueueToolbox {
     parameters: toolboxObject(
       properties: {
         'task_id': {'type': 'string'},
-        'new_index': {'type': 'integer', 'minimum': 0},
+        'new_index': toolboxInt(minimum: 0),
       },
       required: const ['task_id', 'new_index'],
     ),
@@ -159,8 +190,7 @@ class QueueToolbox {
           .read(replicationQueueNotifierProvider.notifier)
           .reorder(oldIndex, params['new_index'] as int);
       return moved
-          ? agentToolJsonResult({
-              'ok': true,
+          ? agentToolOk({
               'task_id': params['task_id'],
               'new_index': params['new_index'],
             })
@@ -177,7 +207,7 @@ class QueueToolbox {
     description:
         'Delete one queued task. The task the queue is currently executing '
         'cannot be deleted.',
-    parameters: _taskIdSchema,
+    parameters: toolboxSingleKeyObject('task_id'),
     executeFn: (_, params) async {
       final id = params['task_id'] as String;
       final queue = _ref.read(replicationQueueNotifierProvider);
@@ -194,7 +224,7 @@ class QueueToolbox {
           .read(replicationQueueNotifierProvider.notifier)
           .remove(id);
       return removed
-          ? agentToolJsonResult({'ok': true, 'task_id': id})
+          ? agentToolOk({'task_id': id})
           : agentToolError('not_pending', 'Pending queue task not found.');
     },
   );
@@ -206,12 +236,11 @@ class QueueToolbox {
         'Prepare queue start or resume and return an exact current estimated Anlas total. No task is started.',
     parameters: toolboxObject(
       properties: {
-        'action': {
-          'type': 'string',
-          'enum': QueueControlPreparationKind.values
+        'action': toolboxEnum(
+          QueueControlPreparationKind.values
               .map((value) => value.name)
               .toList(),
-        },
+        ),
       },
       required: const ['action'],
     ),
@@ -223,8 +252,48 @@ class QueueToolbox {
       if (tasks.isEmpty) {
         return agentToolError('queue_empty', 'Queue is empty.');
       }
+      final authBefore = _ref.read(authNotifierProvider);
+      final endpointBefore = PaidDispatchIdentity.endpointSignatureOf(
+        _ref.read(naiApiEndpointServiceProvider).current,
+      );
+      final subscriptionSub = _ref.listen(
+        subscriptionNotifierProvider,
+        (_, __) {},
+      );
+      final SubscriptionBillingView rawBilling;
+      final SubscriptionBillingView liveBillingSnapshot;
+      try {
+        final estimator = GenerationAnlasEstimator(_ref);
+        rawBilling = await estimator.freshBilling();
+        liveBillingSnapshot = _ref
+            .read(subscriptionNotifierProvider.notifier)
+            .billingView;
+      } finally {
+        subscriptionSub.close();
+      }
+      final authAfterBilling = _ref.read(authNotifierProvider);
+      final endpointAfterBilling = PaidDispatchIdentity.endpointSignatureOf(
+        _ref.read(naiApiEndpointServiceProvider).current,
+      );
+      if (authAfterBilling.accountId != authBefore.accountId ||
+          authAfterBilling.subscriptionUnsupported !=
+              authBefore.subscriptionUnsupported) {
+        return agentToolError(
+          'account_changed',
+          'Account changed during estimation; prepare it again.',
+        );
+      }
+      if (endpointAfterBilling != endpointBefore) {
+        return agentToolError(
+          'endpoint_changed',
+          'API endpoint changed during estimation; prepare it again.',
+        );
+      }
+      final billing = PaidDispatchIdentity.effectiveBillingOf(
+        authAfterBilling,
+        rawBilling,
+      );
       final estimator = GenerationAnlasEstimator(_ref);
-      final billing = await estimator.freshBilling();
       late final int estimate;
       try {
         estimate = await _estimate(tasks, estimator, billing);
@@ -254,7 +323,7 @@ class QueueToolbox {
           'A queued generation snapshot is invalid: ${error.message}',
         );
       }
-      if (estimate == AnlasCalculator.invalidCost) {
+      if (estimate == AnlasCalculator.invalidCost || estimate < 0) {
         return agentToolError('invalid_cost', 'Unable to estimate queue cost.');
       }
       final fingerprints = await _taskFingerprints(tasks);
@@ -264,17 +333,53 @@ class QueueToolbox {
           'Queue changed during estimation; prepare it again.',
         );
       }
+      final authFinal = _ref.read(authNotifierProvider);
+      final endpointFinal = PaidDispatchIdentity.endpointSignatureOf(
+        _ref.read(naiApiEndpointServiceProvider).current,
+      );
+      if (authFinal.accountId != authAfterBilling.accountId ||
+          authFinal.subscriptionUnsupported !=
+              authAfterBilling.subscriptionUnsupported) {
+        return agentToolError(
+          'account_changed',
+          'Account changed during estimation; prepare it again.',
+        );
+      }
+      if (endpointFinal != endpointAfterBilling) {
+        return agentToolError(
+          'endpoint_changed',
+          'API endpoint changed during estimation; prepare it again.',
+        );
+      }
+      final pageParams = _ref.read(generationParamsNotifierProvider);
+      final pageBatchSize = _ref.read(imagesPerRequestProvider).clamp(1, 4);
+      final pageFocused = _ref
+          .read(imageWorkflowControllerProvider)
+          .focusedSnapshot;
+      final contentFingerprintsById = <String, String>{
+        for (final task in tasks)
+          task.id: QueueBatchAuthorization.fingerprintTaskContent(
+            task,
+            pageParams: pageParams,
+            pageBatchSize: pageBatchSize,
+            pageFocused: pageFocused,
+          ),
+      };
       final preparation = _runtime.add(
         QueueControlPreparation(
           kind: kind,
           taskIds: tasks.map((task) => task.id).toList(),
           taskFingerprints: fingerprints,
+          contentFingerprintsById: contentFingerprintsById,
           estimatedAnlas: estimate,
           billing: billing,
+          liveBillingSnapshot: liveBillingSnapshot,
+          accountId: authFinal.accountId,
+          endpointSignature: endpointFinal,
+          subscriptionUnsupported: authFinal.subscriptionUnsupported,
         ),
       );
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'queue_preparation_id': preparation.id,
         'action': kind.name,
         'task_count': tasks.length,
@@ -288,10 +393,10 @@ class QueueToolbox {
     name: 'start_generation_queue',
     label: 'Start Generation Queue',
     kind: QueueControlPreparationKind.start,
-    action: () async {
+    action: (authorization) async {
       final result = await _ref
           .read(queueExecutionNotifierProvider.notifier)
-          .startQueue();
+          .startAuthorizedQueue(authorization);
       return switch (result) {
         QueueStartResult.started => null,
         QueueStartResult.empty => 'queue_empty',
@@ -312,7 +417,7 @@ class QueueToolbox {
         return agentToolError('not_running', 'Queue is not running.');
       }
       await _ref.read(queueExecutionNotifierProvider.notifier).pause();
-      return agentToolJsonResult({'ok': true, 'status': 'paused'});
+      return agentToolOk({'status': 'paused'});
     },
   );
 
@@ -320,11 +425,13 @@ class QueueToolbox {
     name: 'resume_generation_queue',
     label: 'Resume Generation Queue',
     kind: QueueControlPreparationKind.resume,
-    action: () async {
+    action: (authorization) async {
       if (!_ref.read(queueExecutionNotifierProvider).isPaused) {
         return 'not_paused';
       }
-      await _ref.read(queueExecutionNotifierProvider.notifier).resume();
+      await _ref
+          .read(queueExecutionNotifierProvider.notifier)
+          .resumeAuthorizedQueue(authorization);
       return null;
     },
   );
@@ -337,27 +444,20 @@ class QueueToolbox {
     parameters: toolboxObject(),
     executeFn: (_, __) async {
       await _ref.read(queueExecutionNotifierProvider.notifier).stopExecution();
-      return agentToolJsonResult({'ok': true, 'status': 'stopped'});
+      return agentToolOk({'status': 'stopped'});
     },
   );
 
-  DefinedAgentTool _retryFailed() => DefinedAgentTool(
+  DefinedAgentTool _retryFailed() => toolboxIdTool(
     name: 'retry_failed_generation_queue_task',
     label: 'Retry Failed Generation Queue Task',
     description: 'Move one failed task back to the pending queue.',
-    parameters: _taskIdSchema,
-    executeFn: (_, params) async {
-      final id = params['task_id'] as String;
-      final retried = await _ref
-          .read(queueExecutionNotifierProvider.notifier)
-          .retryFailedTask(id);
-      return retried
-          ? agentToolJsonResult({'ok': true, 'task_id': id})
-          : agentToolError(
-              'not_found_or_full',
-              'Failed task could not be retried.',
-            );
-    },
+    idKey: 'task_id',
+    requireNonEmpty: false,
+    errorCode: 'not_found_or_full',
+    errorMessage: 'Failed task could not be retried.',
+    execute: (id) =>
+        _ref.read(queueExecutionNotifierProvider.notifier).retryFailedTask(id),
   );
 
   DefinedAgentTool _retryAllFailed() => DefinedAgentTool(
@@ -380,7 +480,7 @@ class QueueToolbox {
           count++;
         }
       }
-      return agentToolJsonResult({'ok': true, 'retried': count});
+      return agentToolOk({'retried': count});
     },
   );
 
@@ -393,7 +493,7 @@ class QueueToolbox {
       await _ref
           .read(queueExecutionNotifierProvider.notifier)
           .clearFailedTasks();
-      return agentToolJsonResult({'ok': true});
+      return agentToolOk();
     },
   );
 
@@ -407,7 +507,7 @@ class QueueToolbox {
       _ref
           .read(replicationQueueNotifierProvider.notifier)
           .clearCompletedTasks();
-      return agentToolJsonResult({'ok': true});
+      return agentToolOk();
     },
   );
 
@@ -415,7 +515,8 @@ class QueueToolbox {
     required String name,
     required String label,
     required QueueControlPreparationKind kind,
-    required Future<String?> Function() action,
+    required Future<String?> Function(QueueBatchAuthorization authorization)
+    action,
   }) => DefinedAgentTool(
     name: name,
     label: label,
@@ -444,6 +545,33 @@ class QueueToolbox {
           'Prepare this queue action again.',
         );
       }
+      final currentAuth = _ref.read(authNotifierProvider);
+      final currentEndpoint = PaidDispatchIdentity.endpointSignatureOf(
+        _ref.read(naiApiEndpointServiceProvider).current,
+      );
+      final currentLiveBilling = _ref
+          .read(subscriptionNotifierProvider.notifier)
+          .billingView;
+      if (currentAuth.accountId != preparation.accountId ||
+          currentAuth.subscriptionUnsupported !=
+              preparation.subscriptionUnsupported) {
+        return agentToolError(
+          'account_changed',
+          'Account changed after estimation; prepare it again.',
+        );
+      }
+      if (currentEndpoint != preparation.endpointSignature) {
+        return agentToolError(
+          'endpoint_changed',
+          'API endpoint changed after estimation; prepare it again.',
+        );
+      }
+      if (currentLiveBilling != preparation.liveBillingSnapshot) {
+        return agentToolError(
+          'billing_changed',
+          'Subscription tier or billing status changed after estimation; prepare it again.',
+        );
+      }
       final currentTasks = _pendingTasks();
       if (!_sameList(
             currentTasks.map((task) => task.id).toList(),
@@ -459,10 +587,18 @@ class QueueToolbox {
           'Queue changed after estimation; prepare it again.',
         );
       }
-      final error = await action();
+      final authorization = QueueBatchAuthorization(
+        identity: preparation.identity,
+        orderedTaskIds: List<String>.unmodifiable(preparation.taskIds),
+        taskFingerprintsById: Map<String, String>.unmodifiable(
+          preparation.contentFingerprintsById,
+        ),
+        estimatedTotalAnlas: preparation.estimatedAnlas,
+        authorizedCostCeiling: preparation.estimatedAnlas,
+      );
+      final error = await action(authorization);
       return error == null
-          ? agentToolJsonResult({
-              'ok': true,
+          ? agentToolOk({
               'status': kind == QueueControlPreparationKind.start
                   ? 'running'
                   : 'resumed',
@@ -547,13 +683,6 @@ class QueueToolbox {
     return total;
   }
 }
-
-final _taskIdSchema = toolboxObject(
-  properties: {
-    'task_id': {'type': 'string'},
-  },
-  required: const ['task_id'],
-);
 
 // 顶层函数：闭包不能捕获持有 Ref 的工具箱实例，否则无法发送到 isolate
 Future<List<String>> _taskFingerprints(List<ReplicationTask> tasks) =>

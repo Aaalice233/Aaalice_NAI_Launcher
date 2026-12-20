@@ -1,3 +1,5 @@
+import 'prompt_scan_primitives.dart';
+
 /// Source range in a character-library prompt.
 class CharacterPromptSourceRange {
   const CharacterPromptSourceRange(this.start, this.end);
@@ -84,8 +86,9 @@ abstract final class CharacterPromptBlockParser {
     final negative = parsedPositive.mergeNegativePrompt(negativePrompt);
 
     if (negative.isEmpty) return positive;
-    if (positive.isEmpty) return '$_keyword($negative)';
-    return '$positive, $_keyword($negative)';
+    final encodedNegative = _encodeBlockContent(negative);
+    if (positive.isEmpty) return '$_keyword($encodedNegative)';
+    return '$positive, $_keyword($encodedNegative)';
   }
 
   static CharacterPromptBlockParseResult parse(String source) {
@@ -101,22 +104,33 @@ abstract final class CharacterPromptBlockParser {
 
     final blocks = <CharacterNegativeBlock>[];
     final issues = <CharacterPromptBlockIssue>{};
-    var braceDepth = 0;
-    var bracketDepth = 0;
-    var parenDepth = 0;
+    final depth = ClampedBracketDepth();
     var index = 0;
 
     while (index < source.length) {
-      if (_isEscaped(source, index)) {
+      if (PromptScanPrimitives.isEscaped(source, index)) {
         index++;
         continue;
       }
 
-      if (braceDepth == 0 &&
-          bracketDepth == 0 &&
-          parenDepth == 0 &&
-          _startsReservedBlock(source, index)) {
-        final close = _findClosingParen(source, index + _keyword.length);
+      if (source.startsWith('||', index)) {
+        final closingPipe = PromptScanPrimitives.findNextDoublePipe(
+          source,
+          index + 2,
+        );
+        if (closingPipe != null) {
+          index = closingPipe + 2;
+          continue;
+        }
+      }
+
+      if (depth.isTopLevel && _startsReservedBlock(source, index)) {
+        final close = PromptScanPrimitives.findMatchingDelimiter(
+          source,
+          index + _keyword.length,
+          '(',
+          ')',
+        );
         if (close == null) {
           issues.add(CharacterPromptBlockIssue.unclosedBlock);
           index += _keyword.length + 1;
@@ -149,20 +163,7 @@ abstract final class CharacterPromptBlockParser {
         continue;
       }
 
-      switch (source[index]) {
-        case '{':
-          braceDepth++;
-        case '}':
-          if (braceDepth > 0) braceDepth--;
-        case '[':
-          bracketDepth++;
-        case ']':
-          if (bracketDepth > 0) bracketDepth--;
-        case '(':
-          parenDepth++;
-        case ')':
-          if (parenDepth > 0) parenDepth--;
-      }
+      depth.consume(source[index]);
       index++;
     }
 
@@ -172,9 +173,11 @@ abstract final class CharacterPromptBlockParser {
 
     final negativeParts = blocks
         .map(
-          (block) => source
-              .substring(block.contentRange.start, block.contentRange.end)
-              .trim(),
+          (block) => _decodeBlockContent(
+            source
+                .substring(block.contentRange.start, block.contentRange.end)
+                .trim(),
+          ),
         )
         .where((part) => part.isNotEmpty)
         .toList(growable: false);
@@ -215,20 +218,6 @@ abstract final class CharacterPromptBlockParser {
         source[index] == '\r';
   }
 
-  static int? _findClosingParen(String source, int openingParen) {
-    var depth = 1;
-    for (var index = openingParen + 1; index < source.length; index++) {
-      if (_isEscaped(source, index)) continue;
-      if (source[index] == '(') {
-        depth++;
-      } else if (source[index] == ')') {
-        depth--;
-        if (depth == 0) return index;
-      }
-    }
-    return null;
-  }
-
   static String _removeBlocks(
     String source,
     List<CharacterNegativeBlock> blocks,
@@ -261,16 +250,72 @@ abstract final class CharacterPromptBlockParser {
     return result.trim();
   }
 
-  static bool _isEscaped(String source, int index) {
-    var backslashes = 0;
-    for (
-      var cursor = index - 1;
-      cursor >= 0 && source[cursor] == r'\';
-      cursor--
-    ) {
-      backslashes++;
+  /// Escapes unbalanced unescaped parentheses so `negative(...)` boundaries
+  /// round-trip cleanly without altering balanced groups or escaped pairs.
+  static String _encodeBlockContent(String content) {
+    final openIndices = <int>[];
+    final unbalanced = <int>{};
+    for (var i = 0; i < content.length; i++) {
+      if (PromptScanPrimitives.isEscaped(content, i)) continue;
+      if (content[i] == '(') {
+        openIndices.add(i);
+      } else if (content[i] == ')') {
+        if (openIndices.isNotEmpty) {
+          openIndices.removeLast();
+        } else {
+          unbalanced.add(i);
+        }
+      }
     }
-    return backslashes.isOdd;
+    unbalanced.addAll(openIndices);
+
+    var encoded = content;
+    if (unbalanced.isNotEmpty) {
+      final buffer = StringBuffer();
+      for (var i = 0; i < content.length; i++) {
+        if (unbalanced.contains(i)) {
+          buffer.write(r'\');
+        }
+        buffer.write(content[i]);
+      }
+      encoded = buffer.toString();
+    }
+    // A trailing odd backslash would escape the block's closing `)`.
+    if (PromptScanPrimitives.isEscaped(encoded, encoded.length)) {
+      encoded = '$encoded ';
+    }
+    return encoded;
+  }
+
+  /// Unescapes only unbalanced escaped parentheses emitted by [compose], while
+  /// preserving balanced escaped pairs such as `\(evil\)` verbatim.
+  static String _decodeBlockContent(String content) {
+    final escapedOpens = <int>[];
+    final stripBackslashAt = <int>{};
+    for (var i = 0; i < content.length; i++) {
+      if (!PromptScanPrimitives.isEscaped(content, i)) continue;
+      if (content[i] == '(') {
+        escapedOpens.add(i);
+      } else if (content[i] == ')') {
+        if (escapedOpens.isNotEmpty) {
+          escapedOpens.removeLast();
+        } else {
+          stripBackslashAt.add(i - 1);
+        }
+      }
+    }
+    for (final open in escapedOpens) {
+      stripBackslashAt.add(open - 1);
+    }
+    if (stripBackslashAt.isEmpty) return content;
+
+    final buffer = StringBuffer();
+    for (var i = 0; i < content.length; i++) {
+      if (!stripBackslashAt.contains(i)) {
+        buffer.write(content[i]);
+      }
+    }
+    return buffer.toString();
   }
 
   static bool _isHorizontalWhitespace(String value) =>

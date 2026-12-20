@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../widgets/common/image_viewport_surface.dart';
@@ -12,6 +11,7 @@ import 'agent_chat_shared_widgets.dart';
 import '../../adaptive/interaction_policy.dart';
 import '../../widgets/common/draggable_memory_image.dart';
 import '../models/agent_chat_prompt_envelope.dart';
+import '../models/agent_chat_turn_timeline.dart';
 import '../providers/agent_chat_notifier.dart';
 import 'agent_chat_panel_controller.dart';
 import 'agent_chat_panel_view_data.dart';
@@ -20,7 +20,7 @@ import 'agent_chat_resource_widgets.dart';
 import 'agent_chat_tool_widgets.dart';
 import 'agent_chat_turn.dart';
 
-class AgentChatMessages extends StatelessWidget {
+class AgentChatMessages extends StatefulWidget {
   const AgentChatMessages({
     super.key,
     required this.viewData,
@@ -31,6 +31,61 @@ class AgentChatMessages extends StatelessWidget {
   final AgentChatPanelViewData viewData;
   final AgentChatPanelCommands commands;
   final AgentChatPanelController controller;
+
+  @visibleForTesting
+  static int debugThreadProjectionCount = 0;
+
+  @visibleForTesting
+  static void resetDebugCounters() {
+    debugThreadProjectionCount = 0;
+  }
+
+  @override
+  State<AgentChatMessages> createState() => _AgentChatMessagesState();
+}
+
+class _AgentChatMessagesState extends State<AgentChatMessages> {
+  List<Message>? _projectedMessages;
+  int _projectedMessagesLength = -1;
+  List<AgentChatTurnTimeline>? _projectedTimeline;
+  int _projectedTimelineLength = -1;
+  AgentChatThreadModel? _projectedThread;
+  int _lastAssistantMessageIndex = -1;
+  int _lastUserMessageIndex = -1;
+
+  AgentChatPanelViewData get viewData => widget.viewData;
+  AgentChatPanelCommands get commands => widget.commands;
+  AgentChatPanelController get controller => widget.controller;
+
+  AgentChatThreadModel _resolveThread(AgentChatState state) {
+    final cached = _projectedThread;
+    if (cached != null &&
+        identical(_projectedMessages, state.messages) &&
+        _projectedMessagesLength == state.messages.length &&
+        identical(_projectedTimeline, state.turns) &&
+        _projectedTimelineLength == state.turns.length) {
+      return cached;
+    }
+    AgentChatMessages.debugThreadProjectionCount++;
+    _projectedMessages = state.messages;
+    _projectedMessagesLength = state.messages.length;
+    _projectedTimeline = state.turns;
+    _projectedTimelineLength = state.turns.length;
+    final thread = AgentChatThreadModel.fromMessages(
+      state.messages,
+      timeline: state.turns,
+    );
+    _projectedThread = thread;
+    _lastAssistantMessageIndex = state.messages.lastIndexWhere(
+      (message) =>
+          message is AssistantMessage &&
+          message.toolCalls.isEmpty &&
+          message.stopReason != StopReason.toolUse &&
+          message.text.trim().isNotEmpty,
+    );
+    _lastUserMessageIndex = state.messages.lastIndexWhere(isVisualUserMessage);
+    return thread;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -59,25 +114,14 @@ class AgentChatMessages extends StatelessWidget {
     if (viewData.isEmpty) {
       return _hero(context, theme);
     }
-    final lastAssistantMessageIndex = state.messages.lastIndexWhere(
-      (message) =>
-          message is AssistantMessage &&
-          message.toolCalls.isEmpty &&
-          message.stopReason != StopReason.toolUse &&
-          message.text.trim().isNotEmpty,
-    );
-    final lastUserMessageIndex = state.messages.lastIndexWhere(
-      isVisualUserMessage,
-    );
     final canEditLastUserMessage =
         !viewData.running &&
         !state.sessionTransitioning &&
         state.queuedMessages.isEmpty &&
         state.pendingResources.isEmpty;
-    final thread = AgentChatThreadModel.fromMessages(
-      state.messages,
-      timeline: state.turns,
-    );
+    final thread = _resolveThread(state);
+    final lastAssistantMessageIndex = _lastAssistantMessageIndex;
+    final lastUserMessageIndex = _lastUserMessageIndex;
     final streaming = state.streamingMessage;
     final streamingUsesTools =
         streaming != null &&
@@ -93,22 +137,23 @@ class AgentChatMessages extends StatelessWidget {
                 .join('\n\n'),
             if (streamingUsesTools) streaming.text.trim(),
           ].where((text) => text.isNotEmpty).join('\n\n');
-    if (thread.turns.isEmpty &&
-        (state.streamingMessage != null ||
-            state.status == AgentChatRunStatus.running ||
-            state.activities.isNotEmpty)) {
-      thread.turns.add(
-        AgentChatTurnModel(
-          ordinal: 0,
-          timeline: state.turns.isEmpty ? null : state.turns.last,
-        ),
-      );
-    }
+    final turns =
+        thread.turns.isEmpty &&
+            (state.streamingMessage != null ||
+                state.status == AgentChatRunStatus.running ||
+                state.activities.isNotEmpty)
+        ? [
+            AgentChatTurnModel(
+              ordinal: 0,
+              timeline: state.turns.isEmpty ? null : state.turns.last,
+            ),
+          ]
+        : thread.turns;
     return Stack(
       children: [
         AgentChatThreadViewport(
           sessionId: state.activeSessionId,
-          turns: thread.turns,
+          turns: turns,
           controller: controller,
           horizontalPadding:
               AgentChatLayoutContract.transcriptHorizontalPadding(

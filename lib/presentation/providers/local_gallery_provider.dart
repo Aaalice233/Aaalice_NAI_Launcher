@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:freezed_annotation/freezed_annotation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' hide AsyncError;
@@ -14,6 +15,7 @@ import '../../core/database/datasources/gallery_data_source.dart';
 import '../../data/repositories/gallery_folder_repository.dart';
 import '../../data/services/gallery/gallery_filter_service.dart';
 import '../../data/services/gallery/gallery_stream_scanner.dart';
+import '../../data/services/gallery/local_gallery_query.dart';
 import '../../data/services/gallery/scan_state_manager.dart';
 import '../../data/services/gallery/unified_gallery_service.dart';
 import '../../l10n/app_localizations.dart';
@@ -157,12 +159,18 @@ abstract class LocalGalleryState with _$LocalGalleryState {
 class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   LocalGalleryState? _cachedState;
   LocalGalleryService? _service;
+  Future<LocalGalleryService>? _serviceFuture;
   Future<void>? _initialization;
   Future<int>? _favoriteCountLoad;
   DateTime? _lastSynchronizedAt;
   int _filterRequestSerial = 0;
   _GalleryPageRead? _pageRead;
   int _groupRequestSerial = 0;
+  final Set<String> _hydratedGroupedKeys = <String>{};
+  final Map<String, String> _pendingGroupedHydration = <String, String>{};
+  bool _groupedHydrationScheduled = false;
+  static const int _initialGroupedHydrationWindow = 60;
+  static const int _groupedHydrationBatchSize = 48;
   final Map<String, String> _deferredAdmissions = {};
   final Map<String, String> _deferredRemovals = {};
 
@@ -170,21 +178,47 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
   @override
   LocalGalleryState build() {
+    ref.onDispose(() {
+      _finishPageRead();
+      _serviceFuture = null;
+      _initialization = null;
+      _favoriteCountLoad = null;
+    });
     if (_cachedState != null) return _cachedState!;
     return const LocalGalleryState();
   }
 
   void _setState(LocalGalleryState newState) {
+    if (!ref.mounted) return;
     _cachedState = newState;
     state = newState;
   }
 
-  /// 获取共享服务实例，所有调用方等待同一个初始化 Future。
-  Future<LocalGalleryService> getService() async {
+  /// 获取共享服务实例，所有调用方等待同一个初始化与延迟变更冲刷完成的 Future。
+  Future<LocalGalleryService> getService() {
     final cached = _service;
-    if (cached != null) return cached;
+    if (cached != null) return Future<LocalGalleryService>.value(cached);
+    final pending = _serviceFuture;
+    if (pending != null) return pending;
 
+    late final Future<LocalGalleryService> operation;
+    operation = _prepareService().whenComplete(() {
+      if (_service == null && identical(_serviceFuture, operation)) {
+        _serviceFuture = null;
+      }
+    });
+    _serviceFuture = operation;
+    return operation;
+  }
+
+  Future<LocalGalleryService> _prepareService() async {
+    if (!ref.mounted) {
+      throw StateError('LocalGalleryNotifier disposed before service init');
+    }
     await ref.read(galleryServiceProvider.notifier).ensureInitialized();
+    if (!ref.mounted) {
+      throw StateError('LocalGalleryNotifier disposed during service init');
+    }
     final service = ref.read(galleryServiceProvider);
     if (service is ErrorGalleryService) {
       throw GalleryDatabaseException(
@@ -196,9 +230,20 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         message: 'Gallery service initialization completed without readiness',
       );
     }
+    while (_deferredAdmissions.isNotEmpty || _deferredRemovals.isNotEmpty) {
+      if (!ref.mounted) {
+        throw StateError('LocalGalleryNotifier disposed during deferred flush');
+      }
+      await _flushDeferredAdmissions(service);
+      if (!ref.mounted) {
+        throw StateError('LocalGalleryNotifier disposed during deferred flush');
+      }
+      await _flushDeferredRemovals(service);
+    }
+    if (!ref.mounted) {
+      throw StateError('LocalGalleryNotifier disposed before service ready');
+    }
     _service = service;
-    await _flushDeferredAdmissions(service);
-    await _flushDeferredRemovals(service);
     return service;
   }
 
@@ -225,6 +270,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       }
     }
     if (addedCount > 0) GalleryCacheManager().invalidateStatistics();
+    if (!ref.mounted) return;
     await _updateFolders(service, filePaths);
   }
 
@@ -236,6 +282,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
     _deferredRemovals.clear();
     try {
       await service.removeDeletedImagesImmediately(filePaths);
+      if (!ref.mounted) return;
       await _updateFolders(service, filePaths);
     } catch (e, stackTrace) {
       AppLogger.e(
@@ -265,7 +312,8 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
     late final Future<void> operation;
     operation = _initialize().whenComplete(() {
-      if (state.error != null && identical(_initialization, operation)) {
+      if ((!ref.mounted || state.error != null) &&
+          identical(_initialization, operation)) {
         _initialization = null;
       }
     });
@@ -274,6 +322,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   }
 
   Future<void> _initialize() async {
+    if (!ref.mounted) return;
     _setState(
       state.copyWith(
         isLoading: true,
@@ -285,6 +334,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
     try {
       final service = await getService();
+      if (!ref.mounted) return;
 
       // 检测是否为首次大量索引
       final totalCount = service.totalCount;
@@ -312,11 +362,13 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
       // 加载首页
       await loadPage(0);
+      if (!ref.mounted) return;
 
       // 后台扫描（通过服务层自动处理）
       _setState(state.copyWith(isIndexing: false, isPageLoading: false));
       _lastSynchronizedAt = DateTime.now();
     } on GalleryPermissionDeniedException catch (e) {
+      if (!ref.mounted) return;
       AppLogger.e('Gallery permission denied', e, null, 'LocalGalleryNotifier');
       _setState(
         state.copyWith(
@@ -329,6 +381,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         ),
       );
     } on GalleryScanException catch (e) {
+      if (!ref.mounted) return;
       AppLogger.e('Gallery scan failed', e, null, 'LocalGalleryNotifier');
       _setState(
         state.copyWith(
@@ -342,6 +395,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         ),
       );
     } catch (e) {
+      if (!ref.mounted) return;
       AppLogger.e(
         'Failed to initialize gallery',
         e,
@@ -411,9 +465,11 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   Future<void> _loadRequestedPage(_GalleryPageRead request) async {
     AsyncError? failure;
     try {
-      await _readPage(await getService(), request);
+      final service = await getService();
+      if (!ref.mounted || request != _pageRead) return;
+      await _readPage(service, request);
     } catch (error, stackTrace) {
-      if (request != _pageRead) return;
+      if (!ref.mounted || request != _pageRead) return;
       failure = AsyncError(error, stackTrace);
       AppLogger.e(
         'Failed to load page ${request.page}: ${error.runtimeType}',
@@ -445,6 +501,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
     LocalGalleryService service,
     _GalleryPageRead request,
   ) async {
+    if (!ref.mounted || request != _pageRead) return;
     final pageSize = state.pageSize;
     final totalItems = state.hasFilters
         ? service.filteredCount
@@ -453,14 +510,16 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
     final lastPage = totalPages > 0 ? totalPages - 1 : 0;
     var page = request.page.clamp(0, lastPage);
     var records = await service.getPage(page, pageSize: pageSize);
+    if (!ref.mounted || request != _pageRead) return;
     if (records.isEmpty && page > 0 && page != lastPage) {
       final fallback = await service.getPage(lastPage, pageSize: pageSize);
+      if (!ref.mounted || request != _pageRead) return;
       if (fallback.isNotEmpty) {
         page = lastPage;
         records = fallback;
       }
     }
-    if (request != _pageRead) return;
+    if (!ref.mounted || request != _pageRead) return;
     _setState(
       state.copyWith(
         currentImages: records,
@@ -491,20 +550,24 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   ///
   /// 执行增量扫描，更新文件列表和索引
   Future<void> refresh({bool scan = true}) async {
+    if (!ref.mounted) return;
     _setState(state.copyWith(isLoading: true, error: null));
     if (!state.isInitialized) {
       // 共享服务已被别处初始化时，页面初始化只读它的内存列表，还得真正刷一次磁盘。
       final serviceWasReady = ref.read(galleryServiceProvider).isInitialized;
       await initialize();
-      if (!serviceWasReady || !state.isInitialized) return;
+      if (!ref.mounted || !serviceWasReady || !state.isInitialized) return;
     }
 
     try {
       final service = await getService();
+      if (!ref.mounted) return;
       await service.refresh(scan: scan);
+      if (!ref.mounted) return;
 
       // 重新应用当前过滤
       await service.applyFilter(state.filterCriteria);
+      if (!ref.mounted) return;
 
       _setState(
         state.copyWith(
@@ -515,9 +578,11 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       );
 
       await _reloadView(_pageRead?.page ?? state.currentPage);
+      if (!ref.mounted) return;
       _favoriteCountLoad = null;
       _lastSynchronizedAt = DateTime.now();
     } on GalleryScanException catch (e) {
+      if (!ref.mounted) return;
       _setState(
         state.copyWith(
           error: LocalGalleryError(
@@ -528,6 +593,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         ),
       );
     } catch (e) {
+      if (!ref.mounted) return;
       _setState(
         state.copyWith(
           error: LocalGalleryError(
@@ -563,6 +629,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
     }
 
     final admission = await _admitImmediately(service, filePaths);
+    if (!ref.mounted) return admission;
     await _updateFolders(service, filePaths);
     return admission;
   }
@@ -570,9 +637,12 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   Future<void> _updateFolders(
     LocalGalleryService service,
     List<String> paths,
-  ) => ref
-      .read(galleryCategoryNotifierProvider.notifier)
-      .updateForImagePaths(paths, service.imageCountInFolder);
+  ) {
+    if (!ref.mounted) return Future<void>.value();
+    return ref
+        .read(galleryCategoryNotifierProvider.notifier)
+        .updateForImagePaths(paths, service.imageCountInFolder);
+  }
 
   /// 文件已从磁盘删掉后调用：直接移出列表，不为几张图重新枚举整个图库根目录。
   Future<void> removeDeletedImages(List<String> filePaths) async {
@@ -602,10 +672,12 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       final count = await service.removeDeletedImagesImmediately(filePaths);
       mustReload = count > 0 || visible;
     } finally {
-      await Future.wait([
-        _updateFolders(service, filePaths),
-        if (mustReload) _refreshAfterRemoval(service, removed),
-      ]);
+      if (ref.mounted) {
+        await Future.wait([
+          _updateFolders(service, filePaths),
+          if (mustReload) _refreshAfterRemoval(service, removed),
+        ]);
+      }
     }
   }
 
@@ -613,6 +685,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
     LocalGalleryService service,
     bool Function(LocalImageRecord) removed,
   ) async {
+    if (!ref.mounted) return;
     _favoriteCountLoad = null;
     final count = state.hasFilters ? service.filteredCount : service.totalCount;
     ++_groupRequestSerial;
@@ -643,8 +716,9 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       _finishPageRead();
       return;
     }
-    if (!state.isInitialized) return;
+    if (!ref.mounted || !state.isInitialized) return;
     final failure = await _startPageRead(page);
+    if (!ref.mounted) return;
     if (state.isGroupedView) await _loadGroupedImages();
     if (failure != null) {
       Error.throwWithStackTrace(failure.error, failure.stackTrace);
@@ -674,6 +748,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
           'LocalGalleryNotifier',
         );
 
+        if (!ref.mounted) return admission;
         // 更新状态计数
         _setState(
           state.copyWith(
@@ -683,6 +758,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         );
       }
 
+      if (!ref.mounted) return admission;
       // 扫描器抢先收录时同样要重取，否则开着图库会看不到新图。
       final page = _pageRead?.page ?? state.currentPage;
       if (anyIndexed &&
@@ -822,14 +898,17 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
     // 更新服务层的分页大小
     try {
       final service = await getService();
+      if (!ref.mounted) return;
       await service.setPageSize(size);
     } catch (e) {
+      if (!ref.mounted) return;
       AppLogger.d(
         'Failed to update gallery service page size: $e',
         'LocalGallery',
       );
     }
 
+    if (!ref.mounted) return;
     await loadPage(0);
   }
 
@@ -1012,12 +1091,123 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
   /// 设置分组视图
   Future<void> setGroupedView(bool value) async {
-    if (!value) ++_groupRequestSerial;
+    if (!value) {
+      ++_groupRequestSerial;
+      _clearGroupedHydrationState();
+    }
     _setState(state.copyWith(isGroupedView: value, isGroupedLoading: false));
     if (value) {
       await _loadGroupedImages();
     } else {
       await _applyFilters();
+    }
+  }
+
+  void _clearGroupedHydrationState() {
+    _hydratedGroupedKeys.clear();
+    _pendingGroupedHydration.clear();
+    _groupedHydrationScheduled = false;
+  }
+
+  /// Lazily schedules rich record hydration for a visible grouped-view item.
+  /// Repeated calls for already-hydrated or queued items are O(1) no-ops.
+  void ensureGroupedRecordHydrated(String filePath) {
+    if (!ref.mounted || !state.isGroupedView) return;
+    final key = galleryFilePathKey(filePath);
+    if (_hydratedGroupedKeys.contains(key) ||
+        _pendingGroupedHydration.containsKey(key)) {
+      return;
+    }
+    _pendingGroupedHydration[key] = filePath;
+    if (_groupedHydrationScheduled) return;
+    _groupedHydrationScheduled = true;
+    final request = _groupRequestSerial;
+    Future<void>.microtask(() => _flushGroupedHydration(request));
+  }
+
+  /// Hydrates a specific window of grouped-view paths on demand (e.g. after
+  /// scrolling or jumping to a date group).
+  Future<void> hydrateGroupedPaths(Iterable<String> filePaths) async {
+    if (!ref.mounted || !state.isGroupedView) return;
+    final request = _groupRequestSerial;
+    final toHydrate = <String>[];
+    final requestedKeys = <String>[];
+    for (final path in filePaths) {
+      final key = galleryFilePathKey(path);
+      if (_hydratedGroupedKeys.contains(key)) continue;
+      _pendingGroupedHydration.remove(key);
+      _hydratedGroupedKeys.add(key);
+      requestedKeys.add(key);
+      toHydrate.add(path);
+    }
+    if (toHydrate.isEmpty) return;
+
+    try {
+      final service = await getService();
+      if (!ref.mounted || request != _groupRequestSerial || !state.isGroupedView) {
+        return;
+      }
+      final hydrated = await service.getRecordsByPaths(toHydrate);
+      if (!ref.mounted || request != _groupRequestSerial || !state.isGroupedView) {
+        return;
+      }
+      _mergeHydratedGroupedRecords(hydrated);
+    } catch (e) {
+      for (final key in requestedKeys) {
+        _hydratedGroupedKeys.remove(key);
+      }
+      AppLogger.w(
+        'Failed to hydrate grouped image window: $e',
+        'LocalGalleryNotifier',
+      );
+    }
+  }
+
+  Future<void> _flushGroupedHydration(int request) async {
+    _groupedHydrationScheduled = false;
+    if (!ref.mounted || request != _groupRequestSerial || !state.isGroupedView) {
+      _pendingGroupedHydration.clear();
+      return;
+    }
+    if (_pendingGroupedHydration.isEmpty) return;
+
+    final batchEntries = _pendingGroupedHydration.entries
+        .take(_groupedHydrationBatchSize)
+        .toList(growable: false);
+    for (final entry in batchEntries) {
+      _pendingGroupedHydration.remove(entry.key);
+    }
+    final batchPaths = [for (final entry in batchEntries) entry.value];
+
+    await hydrateGroupedPaths(batchPaths);
+
+    if (ref.mounted &&
+        request == _groupRequestSerial &&
+        state.isGroupedView &&
+        _pendingGroupedHydration.isNotEmpty &&
+        !_groupedHydrationScheduled) {
+      _groupedHydrationScheduled = true;
+      Future<void>.microtask(() => _flushGroupedHydration(request));
+    }
+  }
+
+  void _mergeHydratedGroupedRecords(List<LocalImageRecord> hydrated) {
+    if (hydrated.isEmpty || state.groupedImages.isEmpty) return;
+    final byKey = <String, LocalImageRecord>{
+      for (final record in hydrated) galleryFilePathKey(record.path): record,
+    };
+    var changed = false;
+    final next = List<LocalImageRecord>.generate(state.groupedImages.length, (
+      index,
+    ) {
+      final current = state.groupedImages[index];
+      final updated = byKey[galleryFilePathKey(current.path)];
+      if (updated == null || updated == current) return current;
+      changed = true;
+      return updated;
+    }, growable: false);
+    if (changed) {
+      _setState(state.copyWith(groupedImages: next));
     }
   }
 
@@ -1030,25 +1220,82 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   }
 
   Future<void> _loadGroupedImages() async {
+    if (!ref.mounted) return;
     final request = ++_groupRequestSerial;
+    _clearGroupedHydrationState();
     _setState(state.copyWith(isGroupedLoading: true));
     try {
-      // 加载所有过滤后的图片用于分组
       final service = await getService();
-      final allRecords = <LocalImageRecord>[];
+      if (!ref.mounted || request != _groupRequestSerial) return;
 
-      // 分批加载所有图片
+      if (service is GroupedGallerySummarySource) {
+        final summaries = await (service as GroupedGallerySummarySource)
+            .getGroupedImageSummaries();
+        if (!ref.mounted || request != _groupRequestSerial) return;
+        if (summaries.isEmpty) {
+          _setState(
+            state.copyWith(
+              groupedImages: const [],
+              isGroupedLoading: false,
+              error: null,
+            ),
+          );
+          return;
+        }
+
+        // Hydrate only the initial visible window eagerly; remaining groups
+        // keep their exact order/counts/modifiedAt from listing stats and
+        // hydrate rich records lazily as they become visible.
+        final initialCount = min(
+          _initialGroupedHydrationWindow,
+          summaries.length,
+        );
+        final initialPaths = [
+          for (var i = 0; i < initialCount; i++) summaries[i].path,
+        ];
+        final hydratedInitial = await service.getRecordsByPaths(initialPaths);
+        if (!ref.mounted || request != _groupRequestSerial) return;
+
+        final hydratedByKey = <String, LocalImageRecord>{
+          for (final record in hydratedInitial)
+            galleryFilePathKey(record.path): record,
+        };
+        for (final path in initialPaths) {
+          _hydratedGroupedKeys.add(galleryFilePathKey(path));
+        }
+
+        final merged = List<LocalImageRecord>.generate(summaries.length, (
+          index,
+        ) {
+          if (index >= initialCount) return summaries[index];
+          final summary = summaries[index];
+          return hydratedByKey[galleryFilePathKey(summary.path)] ?? summary;
+        }, growable: false);
+
+        _setState(
+          state.copyWith(
+            groupedImages: merged,
+            isGroupedLoading: false,
+            error: null,
+          ),
+        );
+        return;
+      }
+
+      // Fallback for test doubles implementing only LocalGalleryService.getPage.
+      final allRecords = <LocalImageRecord>[];
       const batchSize = 100;
-      int page = 0;
+      var page = 0;
       while (true) {
         final records = await service.getPage(page, pageSize: batchSize);
-        if (request != _groupRequestSerial) return;
+        if (!ref.mounted || request != _groupRequestSerial) return;
         if (records.isEmpty) break;
         allRecords.addAll(records);
         if (records.length < batchSize) break;
         page++;
       }
 
+      if (!ref.mounted || request != _groupRequestSerial) return;
       _setState(
         state.copyWith(
           groupedImages: allRecords,
@@ -1057,7 +1304,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         ),
       );
     } catch (e) {
-      if (request != _groupRequestSerial) return;
+      if (!ref.mounted || request != _groupRequestSerial) return;
       AppLogger.e(
         'Failed to load grouped images',
         e,
@@ -1082,6 +1329,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   Future<void> _applyFilters() async {
     try {
       final service = await getService();
+      if (!ref.mounted) return;
       final criteria = state.filterCriteria;
       final requestSerial = ++_filterRequestSerial;
 
@@ -1098,6 +1346,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       );
 
       await service.applyFilter(criteria);
+      if (!ref.mounted) return;
 
       if (requestSerial != _filterRequestSerial ||
           state.filterCriteria != criteria) {
@@ -1128,6 +1377,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         await loadPage(0);
       }
     } on GalleryFilterException catch (e) {
+      if (!ref.mounted) return;
       AppLogger.e('Filter failed', e, null, 'LocalGalleryNotifier');
       _setState(
         state.copyWith(
@@ -1138,6 +1388,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         ),
       );
     } catch (e) {
+      if (!ref.mounted) return;
       AppLogger.e('Failed to apply filters', e, null, 'LocalGalleryNotifier');
     }
   }
@@ -1149,18 +1400,33 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   Future<bool> toggleFavorite(String filePath) async {
     try {
       final service = await getService();
+      if (!ref.mounted) return false;
       final isFav = await service.toggleFavorite(filePath);
+      if (!ref.mounted) return isFav;
       final targetKey = galleryFilePathKey(filePath);
 
-      // 更新当前页显示
+      // 更新当前页与分组视图显示
       final updatedImages = state.currentImages.map((record) {
         if (galleryFilePathKey(record.path) == targetKey) {
           return record.copyWith(isFavorite: isFav);
         }
         return record;
       }).toList();
+      final updatedGroupedImages = state.groupedImages.isEmpty
+          ? state.groupedImages
+          : state.groupedImages.map((record) {
+              if (galleryFilePathKey(record.path) == targetKey) {
+                return record.copyWith(isFavorite: isFav);
+              }
+              return record;
+            }).toList();
 
-      _setState(state.copyWith(currentImages: updatedImages));
+      _setState(
+        state.copyWith(
+          currentImages: updatedImages,
+          groupedImages: updatedGroupedImages,
+        ),
+      );
 
       // 如果启用了收藏过滤，收藏/取消收藏都要重新应用，保证收藏栏即时增删。
       if (state.filterCriteria.showFavoritesOnly) {
@@ -1170,6 +1436,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       _favoriteCountLoad = null;
       return isFav;
     } on GalleryDatabaseException catch (e) {
+      if (!ref.mounted) return false;
       AppLogger.e('Toggle favorite failed', e, null, 'LocalGalleryNotifier');
       _setState(
         state.copyWith(
@@ -1181,6 +1448,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       );
       return false;
     } catch (e) {
+      if (!ref.mounted) return false;
       AppLogger.e('Toggle favorite failed', e, null, 'LocalGalleryNotifier');
       return false;
     }
@@ -1316,6 +1584,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         },
       );
 
+      if (!ref.mounted) return;
       if (_shouldCancelRebuild) {
         _shouldCancelRebuild = false;
         _setState(state.copyWith(isRebuildingIndex: false, isLoading: false));
@@ -1324,6 +1593,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
       // 刷新服务状态
       final service = await getService();
+      if (!ref.mounted) return;
 
       // 刷新状态
       _setState(
@@ -1337,8 +1607,10 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
       await _reloadView(0);
     } on GalleryCancelledException {
+      if (!ref.mounted) return;
       _setState(state.copyWith(isRebuildingIndex: false, isLoading: false));
     } on GalleryScanException catch (e) {
+      if (!ref.mounted) return;
       AppLogger.e('Full scan failed', e, null, 'LocalGalleryNotifier');
       _setState(
         state.copyWith(
@@ -1351,6 +1623,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         ),
       );
     } catch (e) {
+      if (!ref.mounted) return;
       AppLogger.e('Full scan failed', e, null, 'LocalGalleryNotifier');
       _setState(
         state.copyWith(

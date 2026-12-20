@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -616,23 +615,11 @@ class ImageMetadataService {
     try {
       _checkCancelled(cancelToken);
 
-      final file = File(path);
-      // 检查文件是否存在
-      if (!await file.exists()) {
-        AppLogger.w(
-          '[MetadataFlow] File NOT FOUND: $path',
-          'ImageMetadataService',
-        );
-        _statistics.recordFailure('file_not_found', totalStopwatch.elapsed);
-        return null;
-      }
-
-      _checkCancelled(cancelToken);
-
       NaiImageMetadata? metadata;
       String? parseError;
 
       // 容器格式由解析器根据文件签名判断，不能依赖拖拽来源是否提供扩展名。
+      // 文件存在性已由前置 snapshot 校验，缺失时 parseFile 直接返回失败，避免重复 stat/exists。
       final parseStopwatch = Stopwatch()..start();
 
       try {

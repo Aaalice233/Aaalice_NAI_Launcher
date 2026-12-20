@@ -5,6 +5,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../../core/platform/platform_capabilities.dart';
 import '../../../core/utils/app_logger.dart';
+import '../../../core/utils/window_state_persistence.dart';
 import '../../../core/windowing/desktop_window_controller.dart';
 import '../../../l10n/app_localizations.dart';
 import 'heading_semantics.dart';
@@ -36,12 +37,17 @@ class DesktopWindowFrame extends StatefulWidget {
 class _DesktopWindowFrameState extends State<DesktopWindowFrame> {
   Size? _lastValidViewport;
 
+  static const Size _initialFallbackViewport = Size(
+    minimumWindowWidth,
+    minimumWindowHeight,
+  );
+
   bool _isValidViewport(BoxConstraints constraints) {
     return constraints.hasBoundedWidth &&
         constraints.hasBoundedHeight &&
         constraints.maxWidth.isFinite &&
         constraints.maxHeight.isFinite &&
-        constraints.maxHeight >= desktopWindowHeaderHeight &&
+        constraints.maxHeight > desktopWindowHeaderHeight &&
         constraints.maxWidth >= desktopWindowButtonWidth * 3;
   }
 
@@ -67,11 +73,7 @@ class _DesktopWindowFrameState extends State<DesktopWindowFrame> {
         // not churn during that transient native lifecycle state.
         final layoutViewport = isViewportValid
             ? currentViewport
-            : _lastValidViewport ??
-                  const Size(
-                    desktopWindowButtonWidth * 3,
-                    desktopWindowHeaderHeight,
-                  );
+            : _lastValidViewport ?? _initialFallbackViewport;
 
         return ClipRect(
           child: OverflowBox(

@@ -49,6 +49,10 @@ class AgentChatDraftController {
 
   Future<void>? _composerDraftSaveFuture;
   bool _composerDraftDirty = false;
+  String? _pendingDraftSessionId;
+  String _pendingDraftText = '';
+  String? _lastPersistedDraftSessionId;
+  String? _lastPersistedDraftText;
 
   Future<AgentChatSessionDraft> loadSession(String sessionId) async {
     final resources = await _resourceStore.load(sessionId);
@@ -58,6 +62,8 @@ class AgentChatDraftController {
           defaultValue: '',
         ) ??
         '';
+    _lastPersistedDraftSessionId = sessionId;
+    _lastPersistedDraftText = composerText;
     return AgentChatSessionDraft(
       resources: resources,
       composerText: composerText,
@@ -114,6 +120,10 @@ class AgentChatDraftController {
     final current = _readState();
     if (value == current.composerText) return;
     _writeState(current.copyWith(composerText: value));
+    final sessionId = current.activeSessionId;
+    if (sessionId.isEmpty) return;
+    _pendingDraftSessionId = sessionId;
+    _pendingDraftText = value;
     _composerDraftDirty = true;
     _composerDraftSaveFuture ??= _saveComposerDraftLoop();
   }
@@ -122,13 +132,19 @@ class AgentChatDraftController {
     try {
       while (_composerDraftDirty) {
         _composerDraftDirty = false;
-        final current = _readState();
-        if (current.activeSessionId.isNotEmpty) {
-          await _localStorage.setSetting(
-            'agent_chat_composer_draft:${current.activeSessionId}',
-            current.composerText,
-          );
+        final sessionId = _pendingDraftSessionId;
+        final text = _pendingDraftText;
+        if (sessionId == null || sessionId.isEmpty) continue;
+        if (sessionId == _lastPersistedDraftSessionId &&
+            text == _lastPersistedDraftText) {
+          continue;
         }
+        await _localStorage.setSetting(
+          'agent_chat_composer_draft:$sessionId',
+          text,
+        );
+        _lastPersistedDraftSessionId = sessionId;
+        _lastPersistedDraftText = text;
       }
     } finally {
       _composerDraftSaveFuture = null;
@@ -140,14 +156,20 @@ class AgentChatDraftController {
 
   Future<void> clearComposerText() async {
     _composerDraftDirty = false;
+    _pendingDraftSessionId = null;
+    _pendingDraftText = '';
     await _composerDraftSaveFuture;
     final current = _readState();
-    _writeState(current.copyWith(composerText: ''));
+    if (current.composerText.isNotEmpty) {
+      _writeState(current.copyWith(composerText: ''));
+    }
     if (current.activeSessionId.isNotEmpty) {
       await _localStorage.setSetting(
         'agent_chat_composer_draft:${current.activeSessionId}',
         '',
       );
+      _lastPersistedDraftSessionId = current.activeSessionId;
+      _lastPersistedDraftText = '';
     }
   }
 

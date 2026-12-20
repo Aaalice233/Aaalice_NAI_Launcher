@@ -62,7 +62,7 @@ class SyncOperationRunner {
     required OperationToken token,
     required bool recovering,
     SyncProgressCallback? onProgress,
-  }) async {
+  }) => journalStore.runExclusive(() async {
     if (!identical(OperationToken.current, token)) {
       return token.runInScope(
         () => run(
@@ -101,16 +101,24 @@ class SyncOperationRunner {
           await dataSource.rollbackForRecovery(current.operationId);
         }
         if (current.phase != JournalPhase.savingBase) {
-          await _assertRemoteGuard(current);
-          current = current.copyWith(
-            phase: JournalPhase.applyStarted,
-            now: now(),
-          );
-          await journalStore.write(current);
+          // Once an upload operation has committed its own HEAD, a peer
+          // subsequently advancing HEAD must not roll back our local apply.
+          if (!current.uploadRequired) {
+            await _assertRemoteGuard(current);
+          }
+          if (current.phase != JournalPhase.applyStarted) {
+            current = current.copyWith(
+              phase: JournalPhase.applyStarted,
+              now: now(),
+            );
+            await journalStore.write(current);
+          }
           onProgress?.call(const SyncProgress(phase: SyncPhase.applying));
           await token.checkpoint();
           await dataSource.apply(current.operationId);
-          await _assertRemoteGuard(current);
+          if (!current.uploadRequired) {
+            await _assertRemoteGuard(current);
+          }
         }
       }
       current = current.copyWith(phase: JournalPhase.savingBase, now: now());
@@ -128,27 +136,10 @@ class SyncOperationRunner {
       await _rollbackAndClean(durable, error, stackTrace, onProgress);
       rethrow;
     }
-  }
+  });
 
   Future<void> _assertRemoteGuard(SyncJournal journal) async {
     final remote = await backend.readHead();
-    if (journal.uploadRequired) {
-      if (remote == null) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.conflict,
-          'Remote HEAD disappeared before the local apply.',
-        );
-      }
-      final head = SnapshotHead.decode(remote.bytes);
-      if (head.snapshotId != journal.snapshotId ||
-          head.manifestSha256 != journal.manifestSha256) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.conflict,
-          'Remote HEAD advanced before the local apply.',
-        );
-      }
-      return;
-    }
     if (remote?.revision != journal.expectedRevision) {
       throw const CloudBackendException(
         CloudBackendErrorKind.conflict,
@@ -157,30 +148,46 @@ class SyncOperationRunner {
     }
   }
 
-  Future<void> discardPending() async {
-    final journal = await journalStore.read();
+  Future<void> discardPending() => journalStore.runExclusive(() async {
+    var journal = await journalStore.read();
     if (journal == null) return;
     if (journal.phase == JournalPhase.completed) {
       await dataSource.completeOperation(journal.operationId);
       await journalStore.delete();
       return;
     }
-    if (journal.appliesLocally &&
-        journal.phase.index >= JournalPhase.applyStarted.index &&
-        journal.phase.index <= JournalPhase.savingBase.index) {
-      await dataSource.rollbackForRecovery(journal.operationId);
+    final needsLocalRollback =
+        journal.appliesLocally &&
+        journal.phase.index >= JournalPhase.applyStarted.index;
+    final needsBaseRollback =
+        journal.phase == JournalPhase.savingBase ||
+        journal.phase == JournalPhase.rollbackStarted;
+    if (needsLocalRollback || needsBaseRollback) {
+      if (journal.phase != JournalPhase.rollbackStarted) {
+        journal = journal.copyWith(
+          phase: JournalPhase.rollbackStarted,
+          now: now(),
+        );
+        await journalStore.write(journal);
+      }
+      if (needsLocalRollback) {
+        await dataSource.rollbackForRecovery(journal.operationId);
+      }
+      if (needsBaseRollback) {
+        await dataSource.restoreBaseForRecovery(journal.operationId);
+      }
     }
-    if (journal.phase == JournalPhase.savingBase) {
-      await dataSource.restoreBaseForRecovery(journal.operationId);
-    }
+    await journalStore.write(
+      journal.copyWith(phase: JournalPhase.completed, now: now()),
+    );
     await dataSource.rollback(journal.operationId);
     await journalStore.delete();
-  }
+  });
 
   Future<void> recoverPending({
     OperationToken? token,
     SyncProgressCallback? onProgress,
-  }) async {
+  }) => journalStore.runExclusive(() async {
     final journal = await journalStore.read();
     if (journal == null) return;
     if (journal.phase == JournalPhase.completed) {
@@ -192,6 +199,10 @@ class SyncOperationRunner {
       if (journal.appliesLocally) {
         await dataSource.rollbackForRecovery(journal.operationId);
       }
+      await dataSource.restoreBaseForRecovery(journal.operationId);
+      await journalStore.write(
+        journal.copyWith(phase: JournalPhase.completed, now: now()),
+      );
       await dataSource.rollback(journal.operationId);
       await journalStore.delete();
       return;
@@ -202,7 +213,7 @@ class SyncOperationRunner {
       recovering: true,
       onProgress: onProgress,
     );
-  }
+  });
 
   Future<void> _complete(SyncJournal journal) async {
     await journalStore.write(
@@ -219,22 +230,34 @@ class SyncOperationRunner {
     SyncProgressCallback? onProgress,
   ) async {
     onProgress?.call(const SyncProgress(phase: SyncPhase.rollingBack));
+    final needsLocalRollback =
+        journal.appliesLocally &&
+        journal.phase.index >= JournalPhase.applyStarted.index;
+    final needsBaseRollback =
+        journal.phase == JournalPhase.savingBase ||
+        journal.phase == JournalPhase.rollbackStarted;
     final rollback = journal.copyWith(
-      phase: JournalPhase.rollbackStarted,
+      phase: (needsLocalRollback || needsBaseRollback)
+          ? JournalPhase.rollbackStarted
+          : JournalPhase.completed,
       error: original,
       stackTrace: stackTrace,
       now: now(),
     );
     await journalStore.write(rollback);
     try {
-      if (journal.appliesLocally &&
-          journal.phase.index >= JournalPhase.applyStarted.index) {
+      if (needsLocalRollback) {
         await dataSource.rollbackForRecovery(journal.operationId);
       }
+      if (needsBaseRollback) {
+        await dataSource.restoreBaseForRecovery(journal.operationId);
+      }
+      if (rollback.phase != JournalPhase.completed) {
+        await journalStore.write(
+          rollback.copyWith(phase: JournalPhase.completed, now: now()),
+        );
+      }
       await dataSource.rollback(journal.operationId);
-      await journalStore.write(
-        rollback.copyWith(phase: JournalPhase.completed, now: now()),
-      );
       await journalStore.delete();
     } catch (rollbackError) {
       throw CloudSyncRollbackException(original, rollbackError);

@@ -61,10 +61,10 @@ void main(List<String> arguments) {
   _validateSourceLock(root, package, sourceLock);
   final version = package['version'] as String;
   final outputs = <String, String>{
-    _reasoningCatalogPath: _formatGeneratedCatalog(
+    _reasoningCatalogPath: formatGeneratedCatalog(
       _generateReasoningCatalog(root, version),
     ),
-    _modelProfilesPath: _formatGeneratedCatalog(
+    _modelProfilesPath: formatGeneratedCatalog(
       _generateModelProfiles(root, version),
     ),
   };
@@ -113,7 +113,7 @@ void _validateSourceLock(
   }
 }
 
-String _formatGeneratedCatalog(String source) {
+String formatGeneratedCatalog(String source) {
   final temp = File('tool/.tmp/pi_reasoning_model_catalog.dart');
   temp.parent.createSync(recursive: true);
   try {
@@ -132,7 +132,150 @@ String _formatGeneratedCatalog(String source) {
   }
 }
 
-String _generateReasoningCatalog(Directory root, String version) {
+class ReasoningCatalogRule {
+  const ReasoningCatalogRule({
+    required this.api,
+    required this.levels,
+    required this.levelMap,
+    required this.supportsReasoningEffort,
+    required this.requiresReasoningContent,
+    required this.allowEmptySignature,
+    required this.alwaysIncludeEncryptedReasoning,
+    required this.thinkingBudgets,
+    required this.disabledEffort,
+    required this.contextWindow,
+    required this.maxOutputTokens,
+  });
+
+  final String api;
+  final List<String> levels;
+  final Map<String, String?> levelMap;
+  final bool supportsReasoningEffort;
+  final bool requiresReasoningContent;
+  final bool allowEmptySignature;
+  final bool alwaysIncludeEncryptedReasoning;
+  final Map<String, int> thinkingBudgets;
+  final String? disabledEffort;
+  final int contextWindow;
+  final int maxOutputTokens;
+
+  String get canonicalKey => jsonEncode({
+    'api': api,
+    'levels': levels,
+    'levelMap': [
+      for (final entry in levelMap.entries) [entry.key, entry.value],
+    ],
+    'supportsReasoningEffort': supportsReasoningEffort,
+    'requiresReasoningContent': requiresReasoningContent,
+    'allowEmptySignature': allowEmptySignature,
+    'alwaysIncludeEncryptedReasoning': alwaysIncludeEncryptedReasoning,
+    'thinkingBudgets': [
+      for (final entry in thinkingBudgets.entries) [entry.key, entry.value],
+    ],
+    'disabledEffort': disabledEffort,
+    'contextWindow': contextWindow,
+    'maxOutputTokens': maxOutputTokens,
+  });
+
+  String get levelsExpr =>
+      '[${levels.map((level) => 'ThinkingLevel.$level').join(', ')}]';
+
+  String get levelMapExpr =>
+      '{${levelMap.entries.map((entry) => 'ThinkingLevel.${entry.key}: ${entry.value == null ? 'null' : _quote(entry.value!)}').join(', ')}}';
+
+  String get thinkingBudgetsExpr =>
+      '{${thinkingBudgets.entries.map((entry) => 'ThinkingLevel.${entry.key}: ${entry.value}').join(', ')}}';
+}
+
+String renderReasoningCatalog(
+  String version,
+  Map<String, Map<String, ReasoningCatalogRule>> catalog,
+) {
+  final ruleCounts = <String, int>{};
+  final rulesByKey = <String, ReasoningCatalogRule>{};
+  for (final models in catalog.values) {
+    for (final rule in models.values) {
+      final key = rule.canonicalKey;
+      ruleCounts[key] = (ruleCounts[key] ?? 0) + 1;
+      rulesByKey.putIfAbsent(key, () => rule);
+    }
+  }
+
+  final sharedRuleNames = <String, String>{};
+  final emittedRules = <ReasoningCatalogRule>[];
+  for (final entry in ruleCounts.entries) {
+    final rule = rulesByKey[entry.key]!;
+    if (entry.value >= 2) {
+      sharedRuleNames[entry.key] = '_r${sharedRuleNames.length}';
+      emittedRules.add(rule);
+    }
+  }
+  for (final models in catalog.values) {
+    for (final rule in models.values) {
+      if (!sharedRuleNames.containsKey(rule.canonicalKey)) {
+        emittedRules.add(rule);
+      }
+    }
+  }
+
+  final levelsCounts = <String, int>{};
+  final levelMapCounts = <String, int>{};
+  final budgetsCounts = <String, int>{};
+  for (final rule in emittedRules) {
+    final levelsKey = rule.levelsExpr;
+    levelsCounts[levelsKey] = (levelsCounts[levelsKey] ?? 0) + 1;
+    if (rule.levelMap.isNotEmpty) {
+      final mapKey = rule.levelMapExpr;
+      levelMapCounts[mapKey] = (levelMapCounts[mapKey] ?? 0) + 1;
+    }
+    if (rule.thinkingBudgets.isNotEmpty) {
+      final budgetsKey = rule.thinkingBudgetsExpr;
+      budgetsCounts[budgetsKey] = (budgetsCounts[budgetsKey] ?? 0) + 1;
+    }
+  }
+
+  final sharedLevels = <String, String>{};
+  for (final entry in levelsCounts.entries) {
+    if (entry.value >= 2) {
+      sharedLevels[entry.key] = '_l${sharedLevels.length}';
+    }
+  }
+  final sharedLevelMaps = <String, String>{};
+  for (final entry in levelMapCounts.entries) {
+    if (entry.value >= 2) {
+      sharedLevelMaps[entry.key] = '_m${sharedLevelMaps.length}';
+    }
+  }
+  final sharedBudgets = <String, String>{};
+  for (final entry in budgetsCounts.entries) {
+    if (entry.value >= 2) {
+      sharedBudgets[entry.key] = '_b${sharedBudgets.length}';
+    }
+  }
+
+  String formatRuleConstructor(ReasoningCatalogRule rule) {
+    final args = <String>[
+      'api: AgentReasoningApi.${rule.api}',
+      'levels: ${sharedLevels[rule.levelsExpr] ?? rule.levelsExpr}',
+      if (rule.levelMap.isNotEmpty)
+        'levelMap: ${sharedLevelMaps[rule.levelMapExpr] ?? rule.levelMapExpr}',
+      // AgentReasoningModelRule defaults supportsReasoningEffort to true.
+      if (!rule.supportsReasoningEffort) 'supportsReasoningEffort: false',
+      if (rule.requiresReasoningContent) 'requiresReasoningContent: true',
+      if (rule.allowEmptySignature) 'allowEmptySignature: true',
+      if (rule.alwaysIncludeEncryptedReasoning)
+        'alwaysIncludeEncryptedReasoning: true',
+      if (rule.thinkingBudgets.isNotEmpty)
+        'thinkingBudgets: '
+            '${sharedBudgets[rule.thinkingBudgetsExpr] ?? rule.thinkingBudgetsExpr}',
+      if (rule.disabledEffort != null)
+        'disabledEffort: ${_quote(rule.disabledEffort!)}',
+      'contextWindow: ${rule.contextWindow}',
+      'maxOutputTokens: ${rule.maxOutputTokens}',
+    ];
+    return 'AgentReasoningModelRule(${args.join(', ')})';
+  }
+
   final output = StringBuffer()
     ..writeln('// GENERATED from @earendil-works/pi-ai $version.')
     ..writeln(
@@ -142,11 +285,51 @@ String _generateReasoningCatalog(Directory root, String version) {
     ..writeln("import '../../../core/agent/agent_types.dart';")
     ..writeln("import 'agent_protocol.dart';")
     ..writeln("import 'agent_reasoning_model_rule.dart';")
-    ..writeln()
-    ..writeln(
-      'const piReasoningModelCatalog = '
-      '<String, Map<String, AgentReasoningModelRule>>{',
+    ..writeln();
+
+  for (final entry in sharedLevels.entries) {
+    output.writeln('const ${entry.value} = <ThinkingLevel>${entry.key};');
+  }
+  if (sharedLevels.isNotEmpty) output.writeln();
+
+  for (final entry in sharedLevelMaps.entries) {
+    output.writeln(
+      'const ${entry.value} = <ThinkingLevel, String?>${entry.key};',
     );
+  }
+  if (sharedLevelMaps.isNotEmpty) output.writeln();
+
+  for (final entry in sharedBudgets.entries) {
+    output.writeln('const ${entry.value} = <ThinkingLevel, int>${entry.key};');
+  }
+  if (sharedBudgets.isNotEmpty) output.writeln();
+
+  for (final entry in sharedRuleNames.entries) {
+    final rule = rulesByKey[entry.key]!;
+    output.writeln('const ${entry.value} = ${formatRuleConstructor(rule)};');
+  }
+  if (sharedRuleNames.isNotEmpty) output.writeln();
+
+  output.writeln(
+    'const piReasoningModelCatalog = '
+    '<String, Map<String, AgentReasoningModelRule>>{',
+  );
+  for (final providerEntry in catalog.entries) {
+    output.writeln('  ${_quote(providerEntry.key)}: {');
+    for (final modelEntry in providerEntry.value.entries) {
+      final rule = modelEntry.value;
+      final ruleExpr =
+          sharedRuleNames[rule.canonicalKey] ?? formatRuleConstructor(rule);
+      output.writeln('    ${_quote(modelEntry.key)}: $ruleExpr,');
+    }
+    output.writeln('  },');
+  }
+  output.writeln('};');
+  return output.toString();
+}
+
+String _generateReasoningCatalog(Directory root, String version) {
+  final catalog = <String, Map<String, ReasoningCatalogRule>>{};
 
   for (final provider in _providers) {
     final models = [
@@ -154,7 +337,7 @@ String _generateReasoningCatalog(Directory root, String version) {
         if (model['reasoning'] == true) model,
     ];
 
-    output.writeln("  ${_quote(provider)}: {");
+    final providerModels = <String, ReasoningCatalogRule>{};
     for (final model in models) {
       final modelId = model['id'] as String;
       final sourceLevelMap =
@@ -166,39 +349,36 @@ String _generateReasoningCatalog(Directory root, String version) {
           if (_supportsLevel(api, modelId, level, sourceLevelMap)) level,
       ];
       final emittedLevelMap = _emittedLevelMap(api, modelId, sourceLevelMap);
-      final mapEntries = <String>[
+      final levelMap = <String, String?>{
         for (final level in _levels)
           if (emittedLevelMap.containsKey(level))
-            'ThinkingLevel.$level: '
-                '${emittedLevelMap[level] == null ? 'null' : _quote(emittedLevelMap[level] as String)}',
-      ];
+            level: emittedLevelMap[level] as String?,
+      };
       final supportsEffort = _supportsReasoningEffort(model, compat);
-      final thinkingBudgets = _thinkingBudgets(api, model['id'] as String);
+      final thinkingBudgets = _thinkingBudgets(api, modelId);
       final disabledEffort = _disabledEffort(
         api,
         supportedLevels,
         sourceLevelMap,
       );
-      output.writeln(
-        '    ${_quote(model['id'] as String)}: AgentReasoningModelRule('
-        'api: AgentReasoningApi.$api, '
-        'levels: [${supportedLevels.map((level) => 'ThinkingLevel.$level').join(', ')}], '
-        'levelMap: {${mapEntries.join(', ')}}, '
-        'supportsReasoningEffort: $supportsEffort, '
-        'requiresReasoningContent: '
-        "${compat['requiresReasoningContentOnAssistantMessages'] == true}, "
-        "allowEmptySignature: ${compat['allowEmptySignature'] == true}, "
-        "alwaysIncludeEncryptedReasoning: ${provider == 'xai'}, "
-        'thinkingBudgets: {${thinkingBudgets.entries.map((entry) => 'ThinkingLevel.${entry.key}: ${entry.value}').join(', ')}}, '
-        "disabledEffort: ${disabledEffort == null ? 'null' : _quote(disabledEffort)}, "
-        "contextWindow: ${model['contextWindow']}, "
-        "maxOutputTokens: ${model['maxTokens']}),",
+      providerModels[modelId] = ReasoningCatalogRule(
+        api: api,
+        levels: supportedLevels,
+        levelMap: levelMap,
+        supportsReasoningEffort: supportsEffort,
+        requiresReasoningContent:
+            compat['requiresReasoningContentOnAssistantMessages'] == true,
+        allowEmptySignature: compat['allowEmptySignature'] == true,
+        alwaysIncludeEncryptedReasoning: provider == 'xai',
+        thinkingBudgets: thinkingBudgets,
+        disabledEffort: disabledEffort,
+        contextWindow: model['contextWindow'] as int,
+        maxOutputTokens: model['maxTokens'] as int,
       );
     }
-    output.writeln('  },');
+    catalog[provider] = providerModels;
   }
-  output.writeln('};');
-  return output.toString();
+  return renderReasoningCatalog(version, catalog);
 }
 
 String _generateModelProfiles(Directory root, String version) {

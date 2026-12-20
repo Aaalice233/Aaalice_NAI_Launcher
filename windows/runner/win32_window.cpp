@@ -299,7 +299,9 @@ void Win32Window::QueueChildContentResize() {
     return;
   }
   child_resize_pending_ = true;
-  PostMessage(window_handle_, kResizeChildContentMessage, 0, 0);
+  if (!PostMessage(window_handle_, kResizeChildContentMessage, 0, 0)) {
+    child_resize_pending_ = false;
+  }
 }
 
 void Win32Window::ResizeChildContent() {

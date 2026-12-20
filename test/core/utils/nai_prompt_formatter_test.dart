@@ -3,6 +3,7 @@ import 'package:nai_launcher/core/utils/kaomoji_tags.dart';
 import 'package:nai_launcher/core/utils/nai_prompt_formatter.dart';
 import 'package:nai_launcher/core/utils/novelai_auto_text.dart';
 import 'package:nai_launcher/core/utils/prompt_edit_document.dart';
+import 'package:nai_launcher/core/utils/text_space_converter.dart';
 
 void main() {
   group('rendered text follows the web quote rule', () {
@@ -209,6 +210,24 @@ void main() {
         NaiPromptFormatter.format(prompt),
         r'girl, alice_\(wonderland\), negative(red_hair, 1.2::blue_eyes::)',
       );
+    });
+
+    test('未闭合的 <3 或比较符号不会禁用后续空格转下划线', () {
+      expect(
+        TextSpaceConverter.convert(
+          '<3 long hair',
+          protectChars: TextSpaceConverter.naiFormat,
+        ),
+        '<3_long_hair',
+      );
+      expect(
+        TextSpaceConverter.convert(
+          '<alias name> long hair',
+          protectChars: TextSpaceConverter.naiFormat,
+        ),
+        '<alias name> long_hair',
+      );
+      expect(NaiPromptFormatter.format('<3 long hair'), '<3_long_hair');
     });
   });
 }

@@ -40,7 +40,55 @@ void main() {
     expect(source, contains('PostMessage(window_handle_,'));
     expect(source, contains('case kResizeChildContentMessage:'));
     expect(source, contains('ResizeChildContent();'));
+    expect(
+      RegExp(
+        r'if\s*\(\s*!\s*PostMessage\s*\(\s*window_handle_\s*,\s*kResizeChildContentMessage\s*,\s*0\s*,\s*0\s*\)\s*\)\s*\{\s*child_resize_pending_\s*=\s*false;',
+        multiLine: true,
+      ).hasMatch(source),
+      isTrue,
+      reason:
+          'QueueChildContentResize must reset child_resize_pending_ if PostMessage fails',
+    );
   });
+
+  test(
+    'runner forwards top-level minimize lifecycle through HandleTopLevelWindowProc before Win32Window',
+    () {
+      final flutterSource = File(
+        'windows/runner/flutter_window.cpp',
+      ).readAsStringSync();
+      final win32Source = File(
+        'windows/runner/win32_window.cpp',
+      ).readAsStringSync();
+
+      final handlerStart = flutterSource.indexOf(
+        'FlutterWindow::MessageHandler(',
+      );
+      expect(handlerStart, greaterThanOrEqualTo(0));
+      final handlerBody = flutterSource.substring(handlerStart);
+      final topLevelForward = RegExp(
+        r'HandleTopLevelWindowProc\s*\(\s*hwnd\s*,\s*message\s*,\s*wparam\s*,\s*lparam\s*\)',
+        multiLine: true,
+      ).firstMatch(handlerBody);
+      final win32Delegate = handlerBody.indexOf(
+        'return Win32Window::MessageHandler(hwnd, message, wparam, lparam);',
+      );
+      expect(topLevelForward, isNotNull);
+      expect(win32Delegate, greaterThan(topLevelForward!.start));
+
+      final resizeStart = win32Source.indexOf('Win32Window::ResizeChildContent(');
+      expect(resizeStart, greaterThanOrEqualTo(0));
+      final resizeBody = win32Source.substring(resizeStart);
+      expect(
+        resizeBody.indexOf('if (IsIconic(window_handle_))'),
+        lessThan(resizeBody.indexOf('MoveWindow(child_content_,')),
+      );
+      expect(
+        resizeBody.indexOf('if (!has_last_valid_client_rect_)'),
+        lessThan(resizeBody.indexOf('MoveWindow(child_content_,')),
+      );
+    },
+  );
 
   test('runner focuses the Flutter child only on activation', () {
     final source = File('windows/runner/win32_window.cpp').readAsStringSync();

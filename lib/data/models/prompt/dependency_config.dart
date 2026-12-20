@@ -67,9 +67,9 @@ abstract class DependencyConfig with _$DependencyConfig {
       final value = int.tryParse(parts[0].trim()) ?? 0;
       return (value, value);
     }
-    final min = int.tryParse(parts[0].trim()) ?? 0;
-    final max = int.tryParse(parts[1].trim()) ?? min;
-    return (min, max);
+    final first = int.tryParse(parts[0].trim()) ?? 0;
+    final second = int.tryParse(parts[1].trim()) ?? first;
+    return first <= second ? (first, second) : (second, first);
   }
 
   /// 按源的结果查映射，都没有匹配时使用默认值
@@ -134,7 +134,7 @@ abstract class DependencyConfig with _$DependencyConfig {
     if (result == null) return 0;
 
     final (min, max) = parseRange(result);
-    if (min == max) return min;
+    if (min >= max) return min;
 
     return min + (randomInt() % (max - min + 1));
   }

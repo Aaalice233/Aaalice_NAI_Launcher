@@ -44,7 +44,7 @@ class GalleryService extends _$GalleryService {
       _service = null;
       _initialization = null;
     });
-    return _PlaceholderGalleryService();
+    return const _PlaceholderGalleryService();
   }
 
   Future<void> ensureInitialized() {
@@ -109,145 +109,92 @@ class GalleryService extends _$GalleryService {
   }
 }
 
-class ErrorGalleryService implements LocalGalleryService {
+/// Shared forwarding skeleton for unavailable [LocalGalleryService] states
+/// (initializing placeholder or terminal initialization error).
+abstract class _UnavailableGalleryService implements LocalGalleryService {
+  const _UnavailableGalleryService();
+
+  Never _throwUnavailable();
+
+  @override
+  bool get isInitialized => false;
+  @override
+  int get filteredCount => 0;
+  @override
+  int get totalCount => 0;
+  @override
+  FilterCriteria get currentFilter => const FilterCriteria();
+
+  @override
+  int imageCountInFolder(String path) => _throwUnavailable();
+  @override
+  Future<List<File>> initialize() => _throwUnavailable();
+  @override
+  Future<List<LocalImageRecord>> getPage(int page, {int? pageSize}) =>
+      _throwUnavailable();
+  @override
+  Future<LocalGalleryQueryPage> queryPage({
+    required int page,
+    int pageSize = 50,
+    FilterCriteria criteria = const FilterCriteria(),
+    bool includeFilePathMatches = false,
+  }) => _throwUnavailable();
+  @override
+  Future<int?> getImageIdByPath(String filePath) => _throwUnavailable();
+  @override
+  Future<void> applyFilter(FilterCriteria criteria) => _throwUnavailable();
+  @override
+  Future<bool> toggleFavorite(String filePath) => _throwUnavailable();
+  @override
+  Future<bool> isFavorite(String filePath) => _throwUnavailable();
+  @override
+  Future<int> getFavoriteCount() => _throwUnavailable();
+  @override
+  Future<NaiImageMetadata?> getMetadata(String filePath) => _throwUnavailable();
+  @override
+  Future<void> refresh({bool scan = true}) => _throwUnavailable();
+  @override
+  Future<GalleryIndexAdmission> addNewImageImmediately(
+    String filePath, {
+    NaiImageMetadata? metadata,
+  }) => _throwUnavailable();
+  @override
+  Future<int> removeDeletedImagesImmediately(List<String> filePaths) =>
+      _throwUnavailable();
+  @override
+  Future<void> setSearchQuery(String query) => _throwUnavailable();
+  @override
+  Future<void> setDateRange(DateTime? start, DateTime? end) =>
+      _throwUnavailable();
+  @override
+  Future<void> setShowFavoritesOnly(bool value) => _throwUnavailable();
+  @override
+  Future<void> setPageSize(int size) => _throwUnavailable();
+  @override
+  Future<void> clearFilters() => _throwUnavailable();
+  @override
+  Future<void> dispose() async {}
+  @override
+  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) =>
+      _throwUnavailable();
+  @override
+  Future<List<String>> getFilteredImagePaths() => _throwUnavailable();
+}
+
+class ErrorGalleryService extends _UnavailableGalleryService {
   const ErrorGalleryService({required this.error});
 
   final String error;
 
   @override
-  bool get isInitialized => false;
-  @override
-  int get filteredCount => 0;
-  @override
-  int get totalCount => 0;
-  @override
-  FilterCriteria get currentFilter => const FilterCriteria();
-
-  Never _throwError() => throw GalleryDatabaseException(message: error);
-
-  @override
-  int imageCountInFolder(String path) => _throwError();
-
-  @override
-  Future<List<File>> initialize() => _throwError();
-  @override
-  Future<List<LocalImageRecord>> getPage(int page, {int? pageSize}) =>
-      _throwError();
-  @override
-  Future<LocalGalleryQueryPage> queryPage({
-    required int page,
-    int pageSize = 50,
-    FilterCriteria criteria = const FilterCriteria(),
-    bool includeFilePathMatches = false,
-  }) => _throwError();
-  @override
-  Future<int?> getImageIdByPath(String filePath) => _throwError();
-  @override
-  Future<void> applyFilter(FilterCriteria criteria) => _throwError();
-  @override
-  Future<bool> toggleFavorite(String filePath) => _throwError();
-  @override
-  Future<bool> isFavorite(String filePath) => _throwError();
-  @override
-  Future<int> getFavoriteCount() => _throwError();
-  @override
-  Future<NaiImageMetadata?> getMetadata(String filePath) => _throwError();
-  @override
-  Future<void> refresh({bool scan = true}) => _throwError();
-  @override
-  Future<GalleryIndexAdmission> addNewImageImmediately(
-    String filePath, {
-    NaiImageMetadata? metadata,
-  }) => _throwError();
-  @override
-  Future<int> removeDeletedImagesImmediately(List<String> filePaths) =>
-      _throwError();
-  @override
-  Future<void> setSearchQuery(String query) => _throwError();
-  @override
-  Future<void> setDateRange(DateTime? start, DateTime? end) => _throwError();
-  @override
-  Future<void> setShowFavoritesOnly(bool value) => _throwError();
-  @override
-  Future<void> setPageSize(int size) => _throwError();
-  @override
-  Future<void> clearFilters() => _throwError();
-  @override
-  Future<void> dispose() async {}
-  @override
-  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) =>
-      _throwError();
-  @override
-  Future<List<String>> getFilteredImagePaths() => _throwError();
+  Never _throwUnavailable() => throw GalleryDatabaseException(message: error);
 }
 
-class _PlaceholderGalleryService implements LocalGalleryService {
-  @override
-  int imageCountInFolder(String path) => _throwNotInitialized();
-  @override
-  bool get isInitialized => false;
-  @override
-  int get filteredCount => 0;
-  @override
-  int get totalCount => 0;
-  @override
-  FilterCriteria get currentFilter => const FilterCriteria();
+class _PlaceholderGalleryService extends _UnavailableGalleryService {
+  const _PlaceholderGalleryService();
 
-  Never _throwNotInitialized() => throw const GalleryNotInitializedException(
+  @override
+  Never _throwUnavailable() => throw const GalleryNotInitializedException(
     message: 'Gallery service is initializing, please wait...',
   );
-
-  @override
-  Future<List<File>> initialize() => _throwNotInitialized();
-  @override
-  Future<List<LocalImageRecord>> getPage(int page, {int? pageSize}) =>
-      _throwNotInitialized();
-  @override
-  Future<LocalGalleryQueryPage> queryPage({
-    required int page,
-    int pageSize = 50,
-    FilterCriteria criteria = const FilterCriteria(),
-    bool includeFilePathMatches = false,
-  }) => _throwNotInitialized();
-  @override
-  Future<int?> getImageIdByPath(String filePath) => _throwNotInitialized();
-  @override
-  Future<void> applyFilter(FilterCriteria criteria) => _throwNotInitialized();
-  @override
-  Future<bool> toggleFavorite(String filePath) => _throwNotInitialized();
-  @override
-  Future<bool> isFavorite(String filePath) => _throwNotInitialized();
-  @override
-  Future<int> getFavoriteCount() => _throwNotInitialized();
-  @override
-  Future<NaiImageMetadata?> getMetadata(String filePath) =>
-      _throwNotInitialized();
-  @override
-  Future<void> refresh({bool scan = true}) => _throwNotInitialized();
-  @override
-  Future<GalleryIndexAdmission> addNewImageImmediately(
-    String filePath, {
-    NaiImageMetadata? metadata,
-  }) => _throwNotInitialized();
-  @override
-  Future<int> removeDeletedImagesImmediately(List<String> filePaths) =>
-      _throwNotInitialized();
-  @override
-  Future<void> setSearchQuery(String query) => _throwNotInitialized();
-  @override
-  Future<void> setDateRange(DateTime? start, DateTime? end) =>
-      _throwNotInitialized();
-  @override
-  Future<void> setShowFavoritesOnly(bool value) => _throwNotInitialized();
-  @override
-  Future<void> setPageSize(int size) => _throwNotInitialized();
-  @override
-  Future<void> clearFilters() => _throwNotInitialized();
-  @override
-  Future<void> dispose() async {}
-  @override
-  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) =>
-      _throwNotInitialized();
-  @override
-  Future<List<String>> getFilteredImagePaths() => _throwNotInitialized();
 }

@@ -20,6 +20,13 @@ bool isFavoriteOnlyFastFilter(FilterCriteria criteria) {
   return !withoutFavorites.hasFilters;
 }
 
+/// Optional capability exposed by [LocalGalleryServiceImpl] so grouped view
+/// can build date groups directly from already-fetched listing metadata and
+/// hydrate rich records lazily for visible windows/groups on demand.
+abstract interface class GroupedGallerySummarySource {
+  Future<List<LocalImageRecord>> getGroupedImageSummaries();
+}
+
 /// Owns the authoritative in-memory file ordering and derived query results.
 class LocalGalleryQuery {
   LocalGalleryQuery({
@@ -86,6 +93,45 @@ class LocalGalleryQuery {
       if (galleryFilePathKey(file.path) == key) return file.path;
     }
     return normalized;
+  }
+
+  /// Resolves [filePaths] against [_allFiles] in a single O(N + S) pass using
+  /// only O(S) transient keys (no persistent gallery-wide lookup index).
+  /// Preserves caller requested order, path aliases, and untracked fallback.
+  List<String> resolveTrackedPaths(Iterable<String> filePaths) {
+    final requested = filePaths is List<String>
+        ? filePaths
+        : filePaths.toList(growable: false);
+    if (requested.isEmpty) return const [];
+
+    final normalized = List<String>.generate(
+      requested.length,
+      (i) => normalizeGalleryFilePath(requested[i]),
+      growable: false,
+    );
+    final keys = List<String>.generate(
+      requested.length,
+      (i) => galleryFilePathKey(normalized[i]),
+      growable: false,
+    );
+
+    final resolvedByKey = <String, String?>{for (final key in keys) key: null};
+    var remaining = resolvedByKey.length;
+
+    for (final file in _allFiles) {
+      if (remaining == 0) break;
+      final key = galleryFilePathKey(file.path);
+      if (resolvedByKey.containsKey(key) && resolvedByKey[key] == null) {
+        resolvedByKey[key] = file.path;
+        remaining--;
+      }
+    }
+
+    return List<String>.generate(
+      requested.length,
+      (i) => resolvedByKey[keys[i]] ?? normalized[i],
+      growable: false,
+    );
   }
 
   bool containsPath(String filePath) {
@@ -268,13 +314,44 @@ class LocalGalleryQuery {
     );
   }
 
+  Future<List<LocalImageRecord>> getGroupedImageSummaries() =>
+      _repository.loadGroupedSummaries(effectiveFiles);
+
   Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) async {
     if (paths.isEmpty) return [];
+
+    // Resolve all requested paths in one O(N + S) pass with O(S) transient keys,
+    // then merge existence check + stat into one bounded-batch stat pass.
+    final resolvedPaths = resolveTrackedPaths(paths);
+    final candidates = [for (final path in resolvedPaths) File(path)];
     final existing = <File>[];
-    for (final path in paths) {
-      final file = File(resolveTrackedPath(path));
-      if (await file.exists()) existing.add(file);
+
+    const statBatchSize = 32;
+    for (var start = 0; start < candidates.length; start += statBatchSize) {
+      final end = min(start + statBatchSize, candidates.length);
+      final slice = candidates.sublist(start, end);
+      final verified = await Future.wait(
+        slice.map((file) async {
+          try {
+            final stat = await file.stat();
+            if (stat.type == FileSystemEntityType.file) {
+              return GalleryListedFile(
+                file,
+                modifiedAt: stat.modified,
+                size: stat.size,
+                reuseStatInLoadRecords: true,
+              );
+            }
+          } catch (_) {
+            // Missing or inaccessible file is omitted from resolved records.
+          }
+          return null;
+        }),
+      );
+      existing.addAll(verified.whereType<File>());
     }
+
+    if (existing.isEmpty) return [];
     return _repository.loadRecords(existing, includeErrorPlaceholders: false);
   }
 

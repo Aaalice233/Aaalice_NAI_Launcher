@@ -31,10 +31,7 @@ class FixedTagsToolbox {
         'List ordered positive or negative fixed prompt fragments and their current applied projection.',
     parameters: toolboxObject(
       properties: {
-        'prompt_type': {
-          'type': 'string',
-          'enum': ['positive', 'negative', 'all'],
-        },
+        'prompt_type': toolboxEnum(const ['positive', 'negative', 'all']),
         'enabled_only': {'type': 'boolean'},
         'category_id': {'type': 'string'},
       },
@@ -49,8 +46,7 @@ class FixedTagsToolbox {
             (categoryId == null || entry.categoryId == categoryId) &&
             (!enabledOnly || entry.enabled);
       });
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'entries': [for (final entry in entries) _entryJson(entry)],
         'links': [
           for (final link in state.links)
@@ -89,14 +85,14 @@ class FixedTagsToolbox {
           .addEntry(
             name: params['name'] as String,
             content: params['content'] as String,
-            weight: (params['weight'] as num?)?.toDouble() ?? 1,
+            weight: toolboxDouble(params, 'weight') ?? 1,
             position: _position(params['position'] as String?),
             enabled: params['enabled'] as bool? ?? true,
             promptType: _promptType(params['prompt_type'] as String?),
             sourceEntryId: params['source_entry_id'] as String?,
             categoryId: params['category_id'] as String?,
           );
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(entry)});
+      return agentToolOk({'entry': _entryJson(entry)});
     },
   );
 
@@ -110,15 +106,9 @@ class FixedTagsToolbox {
         'library_entry_id': {'type': 'string'},
         'name': {'type': 'string'},
         'weight': {'type': 'number', 'minimum': 0.5, 'maximum': 2.0},
-        'position': {
-          'type': 'string',
-          'enum': ['prefix', 'suffix'],
-        },
+        'position': toolboxEnum(const ['prefix', 'suffix']),
         'enabled': {'type': 'boolean'},
-        'prompt_type': {
-          'type': 'string',
-          'enum': ['positive', 'negative'],
-        },
+        'prompt_type': toolboxEnum(const ['positive', 'negative']),
       },
       required: const ['library_entry_id'],
     ),
@@ -134,14 +124,14 @@ class FixedTagsToolbox {
           .addEntry(
             name: params['name'] as String? ?? source.name,
             content: source.content,
-            weight: (params['weight'] as num?)?.toDouble() ?? 1,
+            weight: toolboxDouble(params, 'weight') ?? 1,
             position: _position(params['position'] as String?),
             enabled: params['enabled'] as bool? ?? true,
             promptType: _promptType(params['prompt_type'] as String?),
             sourceEntryId: source.id,
             categoryId: source.categoryId,
           );
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(entry)});
+      return agentToolOk({'entry': _entryJson(entry)});
     },
   );
 
@@ -164,22 +154,24 @@ class FixedTagsToolbox {
       if (current == null) {
         return agentToolError('not_found', 'Fixed tag not found.');
       }
-      final sourceId = params['clear_source'] == true
-          ? null
-          : params.containsKey('source_entry_id')
-          ? params['source_entry_id'] as String?
-          : current.sourceEntryId;
+      final sourceId = toolboxNullableUpdate(
+        params,
+        'source_entry_id',
+        current: current.sourceEntryId,
+        clearKey: 'clear_source',
+      );
       final sourceError = _validateSource(sourceId);
       if (sourceError != null) return sourceError;
-      final categoryId = params['clear_category'] == true
-          ? null
-          : params.containsKey('category_id')
-          ? params['category_id'] as String?
-          : current.categoryId;
+      final categoryId = toolboxNullableUpdate(
+        params,
+        'category_id',
+        current: current.categoryId,
+        clearKey: 'clear_category',
+      );
       final updated = current.copyWith(
         name: params['name'] as String? ?? current.name,
         content: params['content'] as String? ?? current.content,
-        weight: (params['weight'] as num?)?.toDouble() ?? current.weight,
+        weight: toolboxDouble(params, 'weight') ?? current.weight,
         position: params.containsKey('position')
             ? _position(params['position'] as String?)
             : current.position,
@@ -192,7 +184,7 @@ class FixedTagsToolbox {
         updatedAt: DateTime.now(),
       );
       await _ref.read(fixedTagsNotifierProvider.notifier).updateEntry(updated);
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(updated)});
+      return agentToolOk({'entry': _entryJson(updated)});
     },
   );
 
@@ -200,14 +192,14 @@ class FixedTagsToolbox {
     name: 'toggle_fixed_tag_enabled',
     label: 'Toggle Fixed Tag Enabled',
     description: 'Toggle one fixed tag and its provider-managed linked state.',
-    parameters: _idSchema,
+    parameters: toolboxSingleKeyObject('entry_id'),
     executeFn: (_, params) async {
       final id = params['entry_id'] as String;
       if (_find(id) == null) {
         return agentToolError('not_found', 'Fixed tag not found.');
       }
       await _ref.read(fixedTagsNotifierProvider.notifier).toggleEnabled(id);
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(_find(id)!)});
+      return agentToolOk({'entry': _entryJson(_find(id)!)});
     },
   );
 
@@ -230,7 +222,7 @@ class FixedTagsToolbox {
     parameters: toolboxObject(
       properties: {
         'entry_id': {'type': 'string'},
-        'new_index': {'type': 'integer', 'minimum': 0},
+        'new_index': toolboxInt(minimum: 0),
       },
       required: const ['entry_id', 'new_index'],
     ),
@@ -248,7 +240,7 @@ class FixedTagsToolbox {
       await _ref
           .read(fixedTagsNotifierProvider.notifier)
           .reorder(oldIndex, newIndex);
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(_find(id)!)});
+      return agentToolOk({'entry': _entryJson(_find(id)!)});
     },
   );
 
@@ -269,14 +261,6 @@ class FixedTagsToolbox {
           );
   }
 }
-
-const _idSchema = <String, dynamic>{
-  'type': 'object',
-  'properties': {
-    'entry_id': {'type': 'string'},
-  },
-  'required': ['entry_id'],
-};
 
 const _mutationProperties = <String, dynamic>{
   'name': {'type': 'string'},

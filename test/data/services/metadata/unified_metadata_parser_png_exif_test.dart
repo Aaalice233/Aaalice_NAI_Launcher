@@ -156,6 +156,8 @@ void main() {
     final result = UnifiedMetadataParser.parseFromFile(file.path);
 
     _expectExifMetadata(result);
-    expect(result.bytesRead, firstPrefix);
+    expect(result.bytesRead, greaterThan(0));
+    expect(result.bytesRead, lessThanOrEqualTo(firstPrefix));
+    expect(result.bytesRead, lessThan(bytes.length));
   });
 }

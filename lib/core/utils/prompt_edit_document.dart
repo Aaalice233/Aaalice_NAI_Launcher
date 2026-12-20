@@ -1,4 +1,5 @@
 import 'prompt_literal_scanner.dart';
+import 'prompt_scan_primitives.dart';
 
 /// A lossless projection of prompt text. Ranges always refer to the source,
 /// including disabled wrappers; whitespace and separators are never rebuilt.
@@ -107,14 +108,7 @@ class PromptEditDocument {
     final skipper = _StructureSkipper(source, upper);
     var complete = true;
     void append(int end) {
-      var left = start;
-      var right = end;
-      while (left < right && source[left].trim().isEmpty) {
-        left++;
-      }
-      while (right > left && source[right - 1].trim().isEmpty) {
-        right--;
-      }
+      final (left, right) = PromptScanPrimitives.trimRange(source, start, end);
       if (left < right) {
         spans.add(
           _span(
@@ -153,9 +147,11 @@ class PromptEditDocument {
         i++;
         continue;
       }
-      if ('{[('.contains(char)) stack.add(char);
-      if ('}])'.contains(char)) {
-        if (stack.isEmpty || '{[('.indexOf(stack.last) != '}])'.indexOf(char)) {
+      final closing = PromptScanPrimitives.closingBracketFor(char);
+      if (closing != null) {
+        stack.add(closing);
+      } else if (PromptScanPrimitives.isClosingBracket(char)) {
+        if (stack.isEmpty || stack.last != char) {
           complete = false;
         } else {
           stack.removeLast();
@@ -180,7 +176,9 @@ class PromptEditDocument {
     var innerStart = start;
     var innerEnd = end;
     final numeric = _numericOpening.matchAsPrefix(source, start);
-    if (numeric != null && raw.endsWith('::')) {
+    if (numeric != null &&
+        raw.endsWith('::') &&
+        !_hasUnmatchedNumericClose(source, numeric.end, end - 2)) {
       innerStart = numeric.end;
       innerEnd -= 2;
     } else if ((raw.startsWith('{') && raw.endsWith('}')) ||
@@ -314,6 +312,35 @@ class PromptEditDocument {
     return closings;
   }
 
+  static bool _hasUnmatchedNumericClose(String source, int lower, int upper) {
+    final skipper = _StructureSkipper(source, upper);
+    var numericDepth = 0;
+    for (var i = lower; i < upper; i++) {
+      final resume = skipper.skip(i);
+      if (resume == _StructureSkipper.unterminated) return false;
+      if (resume != null) {
+        i = resume - 1;
+        continue;
+      }
+      final opening =
+          _numericOpeningAt(source, i, lower) ??
+          (i >= lower + 2 && source.startsWith('::', i - 2)
+              ? _numericOpening.matchAsPrefix(source, i)
+              : null);
+      if (opening != null && opening.end <= upper) {
+        numericDepth++;
+        i = opening.end - 1;
+        continue;
+      }
+      if (i + 1 < upper && source.startsWith('::', i)) {
+        if (numericDepth == 0) return true;
+        numericDepth--;
+        i++;
+      }
+    }
+    return false;
+  }
+
   static Match? _numericOpeningAt(String source, int index, int lower) {
     if (index > lower &&
         source[index - 1].trim().isNotEmpty &&
@@ -325,17 +352,17 @@ class PromptEditDocument {
 
   static PromptEditSpan? singleSelected(String source, int start, int end) {
     if (start < 0 || end > source.length || start >= end) return null;
-    while (start < end && source[start].trim().isEmpty) {
-      start++;
-    }
-    while (end > start && source[end - 1].trim().isEmpty) {
-      end--;
-    }
+    final (trimmedStart, trimmedEnd) = PromptScanPrimitives.trimRange(
+      source,
+      start,
+      end,
+    );
     for (final root in parse(source)) {
       for (final leaf in root.leaves) {
         if (leaf.complete &&
-            ((start == leaf.start && end == leaf.end) ||
-                (start == leaf.editStart && end == leaf.editEnd))) {
+            ((trimmedStart == leaf.start && trimmedEnd == leaf.end) ||
+                (trimmedStart == leaf.editStart &&
+                    trimmedEnd == leaf.editEnd))) {
           return leaf;
         }
       }

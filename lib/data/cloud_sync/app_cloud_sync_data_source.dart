@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -55,6 +56,37 @@ class AppCloudSyncDataSource
 
   static const _maxVerificationCacheBytes = 16 * 1024 * 1024;
   static const _maxVerificationCacheEntries = 100000;
+  static final Map<String, Future<void>> _rootMutationTails = {};
+  static final Object _rootMutationZoneKey = Object();
+
+  String get _rootLockKey =>
+      _root.absolute.path.replaceAll('\\', '/').toLowerCase();
+
+  Future<T> _runExclusiveForRoot<T>(Future<T> Function() action) {
+    final key = _rootLockKey;
+    final activeKeys = Zone.current[_rootMutationZoneKey] as Set<String>?;
+    if (activeKeys != null && activeKeys.contains(key)) {
+      return _operations.runExclusiveMutation(action);
+    }
+    final previous = _rootMutationTails[key] ?? Future<void>.value();
+    final released = Completer<void>();
+    _rootMutationTails[key] = released.future;
+    final nextKeys = <String>{...?activeKeys, key};
+    return () async {
+      await previous;
+      try {
+        return await runZoned(
+          () => _operations.runExclusiveMutation(action),
+          zoneValues: {_rootMutationZoneKey: nextKeys},
+        );
+      } finally {
+        if (identical(_rootMutationTails[key], released.future)) {
+          _rootMutationTails.remove(key);
+        }
+        released.complete();
+      }
+    }();
+  }
 
   PortableRecordCodec get _codec => PortableRecordCodec(stableId: _stableId);
 
@@ -432,7 +464,7 @@ class AppCloudSyncDataSource
     String operationId,
     CloudSyncSnapshotData snapshot, {
     CloudSyncSnapshotData? recoveryPoint,
-  }) async {
+  }) => _runExclusiveForRoot(() async {
     if (_preparedSnapshots[snapshot] != true ||
         (recoveryPoint != null && _preparedSnapshots[recoveryPoint] != true)) {
       throw const CloudFormatException('snapshot was not prepared');
@@ -470,7 +502,7 @@ class AppCloudSyncDataSource
       await _operations.deleteOperation(operationId);
       Error.throwWithStackTrace(error, stackTrace);
     }
-  }
+  });
 
   @override
   Future<CloudSyncSnapshotData> readStaged(String operationId) async {
@@ -657,31 +689,34 @@ class AppCloudSyncDataSource
   }
 
   @override
-  Future<void> restoreBaseForRecovery(String operationId) async {
-    final previous = await _operations.readSnapshot(_baseRecovery(operationId));
-    if (previous != null) {
-      final snapshotId = await _operations.readSnapshotId(
-        _baseRecovery(operationId),
-      );
-      if (snapshotId == null) {
-        throw const CloudFormatException(
-          'base recovery snapshot id is missing',
+  Future<void> restoreBaseForRecovery(String operationId) =>
+      _runExclusiveForRoot(() async {
+        final previous = await _operations.readSnapshot(
+          _baseRecovery(operationId),
         );
-      }
-      await saveBase(previous, snapshotId);
-      return;
-    }
-    final absentMarker = await _operations.readArtifact(
-      operationId,
-      'base-absent',
-    );
-    if (absentMarker == null ||
-        absentMarker.length != 1 ||
-        absentMarker.single != 1) {
-      throw const CloudFormatException('base recovery state is missing');
-    }
-    await _operations.deleteSnapshot(_base);
-  }
+        if (previous != null) {
+          final snapshotId = await _operations.readSnapshotId(
+            _baseRecovery(operationId),
+          );
+          if (snapshotId == null) {
+            throw const CloudFormatException(
+              'base recovery snapshot id is missing',
+            );
+          }
+          await saveBase(previous, snapshotId);
+          return;
+        }
+        final absentMarker = await _operations.readArtifact(
+          operationId,
+          'base-absent',
+        );
+        if (absentMarker == null ||
+            absentMarker.length != 1 ||
+            absentMarker.single != 1) {
+          throw const CloudFormatException('base recovery state is missing');
+        }
+        await _operations.deleteSnapshot(_base);
+      });
 
   @override
   Future<Map<String, String>> readVerifiedCloudObjects() async {
@@ -758,10 +793,10 @@ class AppCloudSyncDataSource
   Future<void> saveBase(
     CloudSyncSnapshotData snapshot,
     String snapshotId,
-  ) async {
+  ) => _runExclusiveForRoot(() async {
     await _decodeSnapshot(snapshot);
     await _operations.writeSnapshot(_base, snapshot, snapshotId: snapshotId);
-  }
+  });
 
   @override
   Future<void> writeUploadArtifact(
@@ -778,9 +813,8 @@ class AppCloudSyncDataSource
   Future<void> deleteUploadArtifact(String operationId, String name) =>
       _operations.deleteArtifact(operationId, name);
 
-  Future<void> _collectStartupGarbage() async {
-    await _operations.collectUnreferencedBlobs();
-  }
+  Future<void> _collectStartupGarbage() =>
+      _runExclusiveForRoot(() => _operations.collectUnreferencedBlobs());
 
   Future<void> _writePreviewMetadata(
     File destination,
@@ -806,7 +840,7 @@ class AppCloudSyncDataSource
   }
 
   Future<T> _exclusivePreview<T>(Future<T> Function() action) =>
-      _operations.runExclusiveMutation(action);
+      _runExclusiveForRoot(action);
 
   void _validatePreviewId(String value) {
     if (!RegExp(r'^[A-Za-z0-9._-]{1,200}$').hasMatch(value)) {
@@ -815,11 +849,12 @@ class AppCloudSyncDataSource
   }
 
   @override
-  Future<void> completeOperation(String operationId) async {
-    await _operations.deleteOperation(operationId);
-    _stagedSnapshots.remove(operationId);
-    _recoverySnapshots.remove(operationId);
-  }
+  Future<void> completeOperation(String operationId) =>
+      _runExclusiveForRoot(() async {
+        await _operations.deleteOperation(operationId);
+        _stagedSnapshots.remove(operationId);
+        _recoverySnapshots.remove(operationId);
+      });
 
   String _stableId(String adapterId, String id) =>
       'r-${sha256.convert(utf8.encode('$adapterId\u0000$id'))}';

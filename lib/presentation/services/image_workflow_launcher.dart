@@ -19,6 +19,7 @@ import '../providers/krita/krita_bridge_notifier.dart';
 import '../providers/quality_preset_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../screens/director_tools/director_tools_screen.dart';
+import '../screens/generation/handlers/generation_action_handlers.dart';
 import '../utils/metadata_import_applier.dart';
 import '../utils/prompt_preset_import_utils.dart';
 import '../widgets/common/app_toast.dart';
@@ -399,10 +400,10 @@ class ImageWorkflowLauncher {
       );
       return;
     }
-    AppToast.info(context, context.l10n.img2img_variationsStarted);
-
-    final currentParams = ref.read(generationParamsNotifierProvider);
-    ref.read(imageGenerationNotifierProvider.notifier).generate(currentParams);
+    final submitted = await submitGenerationWithProtection(context, ref);
+    if (submitted && context.mounted) {
+      AppToast.info(context, context.l10n.img2img_variationsStarted);
+    }
   }
 
   static void _applyVariationMetadata(

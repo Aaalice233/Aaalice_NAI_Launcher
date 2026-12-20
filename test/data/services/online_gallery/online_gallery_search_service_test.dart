@@ -65,4 +65,48 @@ void main() {
     );
     expect(logs.where((line) => line.contains('lighthouse')), isEmpty);
   });
+
+  test(
+    'repeated filterByPlan runs stay deterministic across clear and clearSource',
+    () async {
+      final adapter = aiTagCharacterGallery();
+      final service = OnlineGallerySearchService();
+      final page = await adapter.search(
+        const GallerySearchRequest(cursor: '1', pageSize: 60, query: 'anchor'),
+      );
+
+      final plan = await service.buildPlan(
+        sourceId: GallerySourceId.aiTag,
+        feedKind: GalleryFeedKind.search,
+        serverTagLimit: 1,
+        fuzzySearchEnabled: false,
+        rawQuery: 'anchor silver_ribbon',
+        metadataLoader: (_) async => {},
+      );
+
+      final first = await service.filterByPlan(
+        candidates: page.items,
+        plan: plan,
+        capabilities: adapter.capabilities.tagSearch,
+        feedKind: GalleryFeedKind.search,
+        cancelToken: CancelToken(),
+        detailLoader: (item, token) => adapter.detail(item, cancelToken: token),
+      );
+      service.clearSource(GallerySourceId.aiTag);
+      final second = await service.filterByPlan(
+        candidates: page.items,
+        plan: plan,
+        capabilities: adapter.capabilities.tagSearch,
+        feedKind: GalleryFeedKind.search,
+        cancelToken: CancelToken(),
+        detailLoader: (item, token) => adapter.detail(item, cancelToken: token),
+      );
+      service.clear();
+
+      expect(first.items.map((item) => item.id), [11]);
+      expect(second.items.map((item) => item.id), [11]);
+      expect(first.detailFailures, 0);
+      expect(second.detailFailures, 0);
+    },
+  );
 }

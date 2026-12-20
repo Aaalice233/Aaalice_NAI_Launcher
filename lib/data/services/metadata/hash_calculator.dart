@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../../core/utils/isolate_pool.dart';
 import '../../../core/utils/local_file_identity.dart';
@@ -15,14 +16,28 @@ import '../../../core/utils/local_file_identity.dart';
 /// - 去重（相同路径同时只有一个计算任务）
 /// - 路径到哈希的映射缓存（按文件身份校验，文件被改写后自动失效）
 class FileHashCalculator {
-  static final FileHashCalculator _instance = FileHashCalculator._internal();
-  factory FileHashCalculator() => _instance;
-  FileHashCalculator._internal();
+  static FileHashCalculator? _activeInstance;
+  factory FileHashCalculator() =>
+      _activeInstance ??= FileHashCalculator._internal();
+  FileHashCalculator._internal({int maxEntries = maxPathEntries})
+    : assert(maxEntries > 0),
+      _maxPathEntries = maxEntries;
+
+  @visibleForTesting
+  FileHashCalculator.forTesting({int maxEntries = maxPathEntries})
+    : assert(maxEntries > 0),
+      _maxPathEntries = maxEntries;
 
   // 低于此体积时同步计算比 isolate 往返更快
   static const int backgroundHashMinBytes = 64 * 1024;
 
-  final _pathEntries = <String, _PathHashEntry>{};
+  /// 路径到哈希映射缓存上限（LRU 淘汰），避免遍历大画廊时无界增长。
+  static const int maxPathEntries = 2000;
+
+  final int _maxPathEntries;
+
+  final LinkedHashMap<String, _PathHashEntry> _pathEntries =
+      LinkedHashMap<String, _PathHashEntry>();
   final _pendingSnapshots = <String, Future<FileHashSnapshot>>{};
   final _semaphore = _Semaphore(3);
 
@@ -34,6 +49,7 @@ class FileHashCalculator {
     final cached = _pathEntries[filePath];
     if (cached != null) {
       if (cached.identity == await LocalFileIdentity.stat(filePath)) {
+        _touchPathEntry(filePath, cached);
         _hashCacheHitCount++;
         return FileHashSnapshot._(filePath, cached.hash, cached.identity);
       }
@@ -71,7 +87,7 @@ class FileHashCalculator {
     final identity = await LocalFileIdentity.stat(filePath);
     final hash = await calculateFromBytesInBackground(bytes);
     if (identity != null && identity.size == bytes.length) {
-      _pathEntries[filePath] = _PathHashEntry(hash, identity);
+      _putPathEntry(filePath, _PathHashEntry(hash, identity));
     }
     return hash;
   }
@@ -90,6 +106,16 @@ class FileHashCalculator {
     return _verified(filePath, cached, LocalFileIdentity.statSync(filePath));
   }
 
+  /// 清除路径映射缓存（保留进行中的并发计算去重表，适合内存压力时调用）
+  void clearPathCache() {
+    _pathEntries.clear();
+  }
+
+  /// 仅当单例已创建时清空路径映射缓存，避免内存压力回调意外实例化。
+  static void clearActivePathCache() {
+    _activeInstance?.clearPathCache();
+  }
+
   /// 清除所有缓存
   void clearCache() {
     _pathEntries.clear();
@@ -106,6 +132,7 @@ class FileHashCalculator {
     'hashCacheHitCount': _hashCacheHitCount,
     'pendingCalculations': _pendingSnapshots.length,
     'pathMappings': _pathEntries.length,
+    'maxPathEntries': _maxPathEntries,
   };
 
   void resetStatistics() {
@@ -127,7 +154,7 @@ class FileHashCalculator {
       final stable =
           before != null && before == await LocalFileIdentity.stat(filePath);
       if (stable) {
-        _pathEntries[filePath] = _PathHashEntry(hash, before);
+        _putPathEntry(filePath, _PathHashEntry(hash, before));
       }
 
       _hashComputeCount++;
@@ -142,9 +169,26 @@ class FileHashCalculator {
     _PathHashEntry cached,
     LocalFileIdentity? identity,
   ) {
-    if (cached.identity == identity) return cached.hash;
+    if (cached.identity == identity) {
+      _touchPathEntry(filePath, cached);
+      return cached.hash;
+    }
     _forget(filePath, cached);
     return null;
+  }
+
+  void _putPathEntry(String filePath, _PathHashEntry entry) {
+    _pathEntries.remove(filePath);
+    while (_pathEntries.length >= _maxPathEntries) {
+      _pathEntries.remove(_pathEntries.keys.first);
+    }
+    _pathEntries[filePath] = entry;
+  }
+
+  void _touchPathEntry(String filePath, _PathHashEntry entry) {
+    if (!identical(_pathEntries[filePath], entry)) return;
+    _pathEntries.remove(filePath);
+    _pathEntries[filePath] = entry;
   }
 
   void _forget(String filePath, _PathHashEntry stale) {

@@ -16,7 +16,13 @@ import 'core/utils/app_logger.dart';
 import 'core/platform/platform_capabilities.dart';
 import 'core/services/desktop_app_shutdown_service.dart';
 import 'core/services/interactive_work_gate.dart';
+import 'core/services/tokenizers/qwen_prompt_token_encoder.dart';
 import 'core/shortcuts/default_shortcuts.dart';
+import 'data/datasources/local/pool_cache_service.dart';
+import 'data/services/gallery/gallery_filter_service.dart';
+import 'data/services/metadata/hash_calculator.dart';
+import 'data/services/precise_ref_library_storage_service.dart';
+import 'data/services/vibe_display_cache_repository.dart';
 import 'presentation/adaptive/interaction_policy.dart';
 import 'presentation/adaptive/window_size_class.dart';
 import 'presentation/router/app_router_config.dart';
@@ -267,6 +273,12 @@ class _AppBootstrapEffectsState extends ConsumerState<AppBootstrapEffects>
     PaintingBinding.instance.imageCache
       ..clear()
       ..clearLiveImages();
+    PreciseRefLibraryStorageService.clearActiveMemoryThumbnailCaches();
+    VibeDisplayCacheRepository.clearActiveMemoryThumbnailCaches();
+    GalleryFilterService.clearActiveCaches();
+    QwenPromptTokenEncoder.clearActivePieceCaches();
+    FileHashCalculator.clearActivePathCache();
+    PoolCacheService.clearActiveTransientEntries();
     unawaited(
       GalleryCacheManager().clearL1MemoryCache().catchError((Object error) {
         AppLogger.w(

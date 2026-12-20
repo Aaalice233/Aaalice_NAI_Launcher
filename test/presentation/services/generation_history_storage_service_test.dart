@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -680,6 +681,224 @@ void main() {
       },
     );
   });
+
+  group('bounded startup restore and lazy reads', () {
+    Map<String, dynamic> sizedRecord(
+      int index,
+      int byteLength, {
+      String? filePath,
+    }) => <String, dynamic>{
+      'bytes': Uint8List.fromList(
+        List<int>.filled(byteLength, (index + 1) & 0xff),
+      ),
+      'width': 512,
+      'height': 768,
+      'createdAt': DateTime.utc(2026, 8, 26, 12, index).toIso8601String(),
+      'kind': GeneratedImageKind.completed.name,
+      'metadata': null,
+      'fixedTagUsageSnapshot': null,
+      'preserveOriginalBytesOnSave': false,
+      'filePath': filePath,
+    };
+
+    test(
+      'bounds eager startup restore by byte budget and leaves deferred records lazy on disk',
+      () async {
+        const order = ['img-0', 'img-1', 'img-2', 'img-3', 'img-4', 'img-5'];
+        await historyBox.putAll({
+          orderKey: order,
+          for (final (i, id) in order.indexed)
+            recordKey(id): sizedRecord(
+              i,
+              1024,
+              filePath: i.isEven ? null : '/saved/$id.png',
+            ),
+        });
+
+        final countingStorage = _CountingBoxStorage();
+        final service = GenerationHistoryStorageService(
+          boxStorage: countingStorage,
+          maxRestoreBytes: 2500,
+        );
+
+        final index = await service.loadIndex();
+        expect(index.order, order);
+        expect(index.initialImages.map((item) => item.id), ['img-0', 'img-1']);
+        expect(index.deferredIds, ['img-2', 'img-3', 'img-4', 'img-5']);
+        expect(index.hasDeferred, isTrue);
+
+        // Must stop after img-2 overflows budget and never read img-3..img-5.
+        expect(countingStorage.readKeys, [
+          orderKey,
+          recordKey('img-0'),
+          recordKey('img-1'),
+          recordKey('img-2'),
+        ]);
+
+        // Unsaved no-path image in initial window & deferred tail stay intact.
+        expect(index.initialImages.first.filePath, isNull);
+        final deferredUnsaved = await service.loadImageById('img-4');
+        expect(deferredUnsaved, isNotNull);
+        expect(deferredUnsaved!.filePath, isNull);
+        expect(deferredUnsaved.bytes, hasLength(1024));
+
+        // Subsequent save from caller knowing only initial window preserves deferred tail
+        // while evicting explicitly removed hydrated image img-1.
+        await service.persistImages(
+          changedImages: const [],
+          order: const ['img-0', 'img-4'],
+        );
+        await service.flush();
+
+        expect(await storedOrder(), ['img-0', 'img-4', 'img-2', 'img-3', 'img-5']);
+        expect(historyBox.containsKey(recordKey('img-1')), isFalse);
+        expect(historyBox.containsKey(recordKey('img-2')), isTrue);
+        expect(historyBox.containsKey(recordKey('img-4')), isTrue);
+      },
+    );
+
+    test(
+      'always restores the first valid preview even when it exceeds maxRestoreBytes',
+      () async {
+        const order = ['broken', 'oversized-preview', 'later-1', 'later-2'];
+        await historyBox.putAll({
+          orderKey: order,
+          recordKey('broken'): {'bytes': Uint8List(0), 'width': 0, 'height': 0},
+          recordKey('oversized-preview'): sizedRecord(0, 4096, filePath: null),
+          recordKey('later-1'): sizedRecord(1, 512),
+          recordKey('later-2'): sizedRecord(2, 512),
+        });
+
+        final countingStorage = _CountingBoxStorage();
+        final service = GenerationHistoryStorageService(
+          boxStorage: countingStorage,
+          maxRestoreBytes: 1024,
+        );
+
+        final restored = await service.load();
+        expect(restored.map((item) => item.id), ['oversized-preview']);
+        expect(restored.single.bytes, hasLength(4096));
+        expect(restored.single.filePath, isNull);
+        // Budget already exhausted after first valid record: never reads later-1/later-2.
+        expect(countingStorage.readKeys, [
+          orderKey,
+          recordKey('broken'),
+          recordKey('oversized-preview'),
+        ]);
+
+        // Deferred records remain lazily readable via loadRange.
+        final range = await service.loadRange(offset: 2, limit: 2);
+        expect(range.map((item) => item.id), ['later-1', 'later-2']);
+      },
+    );
+
+    test(
+      'loadOrder reads only the order index without decoding record blobs',
+      () async {
+        const order = ['a', 'b', 'c'];
+        await historyBox.putAll({
+          orderKey: order,
+          for (final (i, id) in order.indexed)
+            recordKey(id): sizedRecord(i, 2048),
+        });
+
+        final countingStorage = _CountingBoxStorage();
+        final service = GenerationHistoryStorageService(
+          boxStorage: countingStorage,
+        );
+
+        expect(await service.loadOrder(), order);
+        expect(countingStorage.readKeys, [orderKey]);
+      },
+    );
+
+    test(
+      'clear called mid-restore aborts remaining reads and never resurrects deleted history',
+      () async {
+        const order = ['first', 'second', 'third'];
+        await historyBox.putAll({
+          orderKey: order,
+          recordKey('first'): sizedRecord(0, 1024),
+          recordKey('second'): sizedRecord(1, 1024),
+          recordKey('third'): sizedRecord(2, 1024),
+        });
+
+        final gate = _PausingBoxStorage(pauseOnKey: recordKey('first'));
+        final service = GenerationHistoryStorageService(boxStorage: gate);
+
+        final loading = service.load();
+        await gate.paused.future;
+
+        final clearing = service.clear();
+        gate.release.complete();
+
+        final restored = await loading;
+        await clearing;
+
+        expect(restored, isEmpty);
+        // Never proceeded to read second/third after clear() bumped epoch.
+        expect(gate.readKeys, [orderKey, recordKey('first')]);
+        expect(await storedOrder(), isEmpty);
+        expect(historyBox.keys.toSet(), {orderKey});
+      },
+    );
+
+    test(
+      'clear called during order rebuild aborts rebuild without rewriting stale order',
+      () async {
+        await historyBox.putAll({
+          recordKey('first'): sizedRecord(0, 512),
+          recordKey('second'): sizedRecord(1, 512),
+        });
+
+        final gate = _PausingBoxStorage(pauseOnKey: recordKey('first'));
+        final service = GenerationHistoryStorageService(boxStorage: gate);
+
+        final loading = service.load();
+        await gate.paused.future;
+
+        final clearing = service.clear();
+        gate.release.complete();
+
+        expect(await loading, isEmpty);
+        await clearing;
+
+        expect(await storedOrder(), isEmpty);
+        expect(historyBox.keys.toSet(), {orderKey});
+      },
+    );
+  });
+}
+
+class _CountingBoxStorage extends GenerationHistoryBoxStorage {
+  final List<String> readKeys = <String>[];
+
+  @override
+  Future<Object?> read(String key) {
+    readKeys.add(key);
+    return super.read(key);
+  }
+}
+
+class _PausingBoxStorage extends GenerationHistoryBoxStorage {
+  _PausingBoxStorage({required this.pauseOnKey});
+
+  final String pauseOnKey;
+  final List<String> readKeys = <String>[];
+  final Completer<void> paused = Completer<void>();
+  final Completer<void> release = Completer<void>();
+  bool _didPause = false;
+
+  @override
+  Future<Object?> read(String key) async {
+    readKeys.add(key);
+    if (!_didPause && key == pauseOnKey) {
+      _didPause = true;
+      paused.complete();
+      await release.future;
+    }
+    return super.read(key);
+  }
 }
 
 class _InterruptedOrderWriteStorage extends GenerationHistoryBoxStorage {

@@ -18,17 +18,14 @@ class TagGroupCacheService {
   /// 最大递归深度，防止循环引用导致无限递归
   static const int _maxRecursionDepth = 10;
 
-  Box? _box;
+  LazyBox<dynamic>? _box;
   Future<void>? _initFuture;
   bool _isInitialized = false;
 
-  /// 内存缓存（避免频繁反序列化）
-  final Map<String, TagGroup> _memoryCache = {};
-
-  /// 初始化服务
+  /// 初始化服务（使用 LazyBox 按需读盘，避免启动时全量常驻内存）
   Future<void> init() async {
-    if (_isInitialized) return;
-    _box = await Hive.openBox(_boxName);
+    if (_isInitialized && _box != null && _box!.isOpen) return;
+    _box = await Hive.openLazyBox<dynamic>(_boxName);
     _isInitialized = true;
     AppLogger.d('TagGroupCacheService initialized', 'TagGroupCache');
   }
@@ -37,12 +34,14 @@ class TagGroupCacheService {
   Future<void> _ensureInit() async {
     if (_isInitialized && _box != null && _box!.isOpen) return;
 
-    _initFuture ??= init();
-    await _initFuture;
+    final future = _initFuture ??= init().whenComplete(() {
+      _initFuture = null;
+    });
+    await future;
   }
 
   /// 检查服务是否已初始化
-  bool get isInitialized => _isInitialized;
+  bool get isInitialized => _isInitialized && _box != null && _box!.isOpen;
 
   /// 生成缓存 key
   String _cacheKey(String groupTitle) {
@@ -59,9 +58,6 @@ class TagGroupCacheService {
       final key = _cacheKey(groupTitle);
       final json = jsonEncode(group.toJson());
       await _box?.put(key, json);
-
-      // 同时更新内存缓存
-      _memoryCache[groupTitle] = group;
 
       AppLogger.d(
         'Saved TagGroup to cache: $groupTitle (${group.tagCount} tags)',
@@ -88,7 +84,6 @@ class TagGroupCacheService {
         final key = _cacheKey(entry.key);
         final json = jsonEncode(entry.value.toJson());
         await _box?.put(key, json);
-        _memoryCache[entry.key] = entry.value;
       }
 
       AppLogger.d(
@@ -101,23 +96,15 @@ class TagGroupCacheService {
     }
   }
 
-  /// 从持久化缓存读取 TagGroup
+  /// 从持久化缓存按需读取 TagGroup
   Future<TagGroup?> getTagGroup(String groupTitle) async {
-    // 优先检查内存缓存
-    if (_memoryCache.containsKey(groupTitle)) {
-      return _memoryCache[groupTitle];
-    }
-
     await _ensureInit();
     try {
       final key = _cacheKey(groupTitle);
-      final json = _box?.get(key) as String?;
+      final json = await _box?.get(key) as String?;
       if (json != null) {
         final data = jsonDecode(json) as Map<String, dynamic>;
-        final group = TagGroup.fromJson(data);
-        // 加载到内存缓存
-        _memoryCache[groupTitle] = group;
-        return group;
+        return TagGroup.fromJson(data);
       }
     } catch (e) {
       AppLogger.e(
@@ -151,12 +138,11 @@ class TagGroupCacheService {
       final keys =
           _box?.keys.where((k) => k.toString().startsWith('group_')) ?? [];
       for (final key in keys) {
-        final json = _box?.get(key) as String?;
+        final json = await _box?.get(key) as String?;
         if (json != null) {
           final data = jsonDecode(json) as Map<String, dynamic>;
           final group = TagGroup.fromJson(data);
           result[group.title] = group;
-          _memoryCache[group.title] = group;
         }
       }
     } catch (e) {
@@ -168,13 +154,10 @@ class TagGroupCacheService {
 
   /// 检查缓存是否存在（同步方法）
   ///
-  /// 注意：此方法仅检查内存缓存和已初始化的 Hive Box。
+  /// 注意：此方法仅检查已初始化的 Hive LazyBox 键索引。
   /// 如果服务尚未初始化，将返回 false（即使磁盘上存在缓存）。
   /// 对于需要确保检查磁盘缓存的场景，请使用 [hasCachedAsync]。
   bool hasCached(String groupTitle) {
-    if (_memoryCache.containsKey(groupTitle)) {
-      return true;
-    }
     if (!_isInitialized || _box == null || !_box!.isOpen) {
       return false;
     }
@@ -187,41 +170,23 @@ class TagGroupCacheService {
   /// 此方法会先确保服务已初始化，然后再检查缓存。
   /// 在需要可靠检查磁盘缓存的场景下使用此方法。
   Future<bool> hasCachedAsync(String groupTitle) async {
-    if (_memoryCache.containsKey(groupTitle)) {
-      return true;
-    }
     await _ensureInit();
     final key = _cacheKey(groupTitle);
     return _box?.containsKey(key) ?? false;
   }
 
-  /// 获取符合热度阈值的标签数量（从缓存实时计算）
+  /// 获取符合热度阈值的标签数量（同步方法，惰性存储不保留内存副本，始终返回 null）
   ///
-  /// 返回 null 表示缓存中没有该组的数据
-  int? getFilteredTagCount(String groupTitle, int minPostCount) {
-    final group = _memoryCache[groupTitle];
-    if (group == null) {
-      return null;
-    }
-    return group.getTagCountAboveThreshold(minPostCount);
-  }
+  /// 请使用 [getFilteredTagCountsAsync] 按需从持久化存储计算。
+  int? getFilteredTagCount(String groupTitle, int minPostCount) => null;
 
-  /// 批量获取过滤后的标签数量（同步方法，仅从内存缓存计算）
+  /// 批量获取过滤后的标签数量（同步方法，惰性存储不保留内存副本，始终返回空映射）
   ///
-  /// 返回已缓存组的过滤后数量，未缓存的组不包含在结果中
+  /// 请使用 [getFilteredTagCountsAsync] 按需从持久化存储计算。
   Map<String, int> getFilteredTagCounts(
     List<String> groupTitles,
     int minPostCount,
-  ) {
-    final result = <String, int>{};
-    for (final title in groupTitles) {
-      final count = getFilteredTagCount(title, minPostCount);
-      if (count != null) {
-        result[title] = count;
-      }
-    }
-    return result;
-  }
+  ) => const {};
 
   /// 异步批量获取过滤后的标签数量（包含子组）
   ///
@@ -297,44 +262,61 @@ class TagGroupCacheService {
     return count;
   }
 
-  /// 获取符合热度阈值的标签列表
-  List<TagGroupEntry>? getFilteredTags(String groupTitle, int minPostCount) {
-    final group = _memoryCache[groupTitle];
-    if (group == null) {
-      return null;
-    }
-    return group.getTagsAboveThreshold(minPostCount);
-  }
+  /// 获取符合热度阈值的标签列表（同步方法，惰性存储不保留内存副本，始终返回 null）
+  ///
+  /// 请使用 [getTagGroup] 按需读取后过滤。
+  List<TagGroupEntry>? getFilteredTags(String groupTitle, int minPostCount) =>
+      null;
 
   /// 清除指定组的缓存
   Future<void> removeTagGroup(String groupTitle) async {
     await _ensureInit();
     final key = _cacheKey(groupTitle);
     await _box?.delete(key);
-    _memoryCache.remove(groupTitle);
   }
 
   /// 清除所有缓存
   Future<void> clearCache() async {
     await _ensureInit();
     await _box?.clear();
-    _memoryCache.clear();
     AppLogger.d('TagGroup cache cleared', 'TagGroupCache');
   }
 
-  /// 获取缓存统计信息
+  /// 关闭惰性 Box（测试或释放资源时使用）
+  Future<void> close() async {
+    if (_box != null && _box!.isOpen) {
+      await _box!.close();
+    }
+    _box = null;
+    _isInitialized = false;
+    _initFuture = null;
+  }
+
+  /// 获取缓存统计信息（逐条惰性读取，不常驻整表到内存）
   Future<Map<String, dynamic>> getCacheStats() async {
     await _ensureInit();
-    final groups = await getAllCachedGroups();
+    var groupCount = 0;
     var totalTags = 0;
-    for (final group in groups.values) {
-      totalTags += group.tagCount;
+
+    try {
+      final keys =
+          _box?.keys.where((k) => k.toString().startsWith('group_')) ?? [];
+      for (final key in keys) {
+        final json = await _box?.get(key) as String?;
+        if (json == null) continue;
+        final data = jsonDecode(json) as Map<String, dynamic>;
+        final group = TagGroup.fromJson(data);
+        groupCount++;
+        totalTags += group.tagCount;
+      }
+    } catch (e) {
+      AppLogger.e('Failed to compute tag group stats', e, null, 'TagGroupCache');
     }
 
     return {
-      'groupCount': groups.length,
+      'groupCount': groupCount,
       'totalTags': totalTags,
-      'memoryCacheSize': _memoryCache.length,
+      'memoryCacheSize': 0,
     };
   }
 }

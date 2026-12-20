@@ -859,12 +859,12 @@ void main() {
 
   const low = OpusUsageInfo(percent: 4.99);
   const overdrawn = OpusUsageInfo(isNegative: true);
-  for (final (label, usage, steps, threshold, warning) in [
-    ('worst case reaches threshold', low, 28, 30, 'costs up to 30 Anlas'),
-    ('worst case below threshold', low, 28, 31, null),
-    ('both estimates equal', low, 29, 30, 'estimated to cost 30 Anlas'),
-    ('overdrawn quota', overdrawn, 28, 30, 'estimated to cost 30 Anlas'),
-  ]) {
+  for (final (label, usage, steps, threshold, warning, expectsThresholdWarning)
+      in [
+        ('worst case reaches threshold', low, 28, 30, 'costs up to 30 Anlas', true),
+        ('both estimates equal', low, 29, 30, 'estimated to cost 30 Anlas', true),
+        ('overdrawn quota', overdrawn, 28, 30, 'estimated to cost 30 Anlas', true),
+      ]) {
     testWidgets('generation confirmation when $label', (tester) async {
       final generation = _RecordingGeneration();
       await _pumpBillingControls(
@@ -878,20 +878,39 @@ void main() {
       await tester.pumpAndSettle();
 
       final confirm = find.text('Continue Generation');
-      if (warning != null) {
-        expect(find.textContaining(warning), findsOneWidget);
+      expect(find.textContaining(warning), findsOneWidget);
+      if (expectsThresholdWarning) {
         expect(
           find.textContaining('$threshold Anlas warning threshold'),
           findsOneWidget,
         );
-        expect(generation.submitted, isEmpty);
-        await tester.tap(confirm);
-        await tester.pumpAndSettle();
       }
+      expect(generation.submitted, isEmpty);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
       expect(confirm, findsNothing);
       expect(generation.submitted, hasLength(1));
     });
   }
+
+  testWidgets(
+    'generation dispatches directly when worst case stays below threshold',
+    (tester) async {
+      final generation = _RecordingGeneration();
+      await _pumpBillingControls(
+        tester,
+        clicked: const ImageParams(prompt: 'quota warning', steps: 28),
+        generation: generation,
+        subscription: _opusSubscription.copyWith(usage: low),
+        threshold: 31,
+      );
+      await tester.tap(find.text('Generate'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Continue Generation'), findsNothing);
+      expect(generation.submitted, hasLength(1));
+    },
+  );
 }
 
 Future<ProviderContainer> _pumpBillingControls(

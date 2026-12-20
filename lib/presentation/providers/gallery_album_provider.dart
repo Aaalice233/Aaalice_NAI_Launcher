@@ -62,17 +62,28 @@ class GalleryAlbumState {
 /// 变更后节流导出 sidecar（.gallery_albums.json）跟随图库目录。
 @Riverpod(keepAlive: true)
 class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
-  final GalleryDataSource _dataSource = GalleryDataSource();
-  final GalleryAlbumSidecarService _sidecarService =
-      GalleryAlbumSidecarService();
+  GalleryAlbumNotifier({
+    GalleryDataSource? dataSource,
+    GalleryAlbumSidecarService? sidecarService,
+  }) : _dataSource = dataSource ?? GalleryDataSource(),
+       _sidecarService = sidecarService ?? GalleryAlbumSidecarService();
+
+  final GalleryDataSource _dataSource;
+  final GalleryAlbumSidecarService _sidecarService;
 
   final _moveLock = Lock();
   Timer? _sidecarExportTimer;
   late Future<void> _initialLoad;
+  int _loadGeneration = 0;
+  int _selectionGeneration = 0;
 
   @override
   GalleryAlbumState build() {
-    ref.onDispose(() => _sidecarExportTimer?.cancel());
+    ref.onDispose(() {
+      _loadGeneration++;
+      _selectionGeneration++;
+      _sidecarExportTimer?.cancel();
+    });
     _initialLoad = Future<void>.microtask(_load);
     return const GalleryAlbumState(isLoading: true);
   }
@@ -82,9 +93,12 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
   GalleryAlbumRepository get _albums => _dataSource.albums;
 
   Future<void> _load() async {
+    if (!ref.mounted) return;
+    final generation = ++_loadGeneration;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final records = await _albums.getAlbums();
+      if (!ref.mounted || generation != _loadGeneration) return;
       state = state.copyWith(
         albums: [
           for (final record in records)
@@ -104,6 +118,7 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
         isLoading: false,
       );
     } catch (e) {
+      if (!ref.mounted || generation != _loadGeneration) return;
       AppLogger.e('加载相簿失败', e, null, 'GalleryAlbum');
       state = state.copyWith(isLoading: false, error: '加载相簿失败: $e');
     }
@@ -113,12 +128,15 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
 
   /// 仅清空选中状态（不联动图库过滤；由分类选择等互斥场景使用）
   void clearSelection() {
-    if (state.selectedAlbumId == null) return;
+    if (!ref.mounted || state.selectedAlbumId == null) return;
+    _selectionGeneration++;
     state = state.copyWith(clearSelectedAlbumId: true);
   }
 
   /// 选择相簿并联动图库过滤（null=全部，'favorites'=收藏相簿）
   Future<void> selectAlbum(String? albumId) async {
+    if (!ref.mounted) return;
+    final selectionGeneration = ++_selectionGeneration;
     state = state.copyWith(
       selectedAlbumId: albumId,
       clearSelectedAlbumId: albumId == null,
@@ -130,15 +148,20 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
     final gallery = ref.read(localGalleryNotifierProvider.notifier);
     if (albumId == 'favorites') {
       await gallery.setSelectedCategory(null, null);
+      if (!ref.mounted || selectionGeneration != _selectionGeneration) return;
       // 每个 setter 各触发一次过滤：先清相簿，避免中间态落在“相簿 ∩ 收藏”
       await gallery.setSelectedAlbum(null);
+      if (!ref.mounted || selectionGeneration != _selectionGeneration) return;
       await gallery.setShowFavoritesOnly(true);
     } else if (albumId != null) {
       await gallery.setShowFavoritesOnly(false);
+      if (!ref.mounted || selectionGeneration != _selectionGeneration) return;
       await gallery.setSelectedCategory(null, null);
+      if (!ref.mounted || selectionGeneration != _selectionGeneration) return;
       await gallery.setSelectedAlbum(albumId);
     } else {
       await gallery.setShowFavoritesOnly(false);
+      if (!ref.mounted || selectionGeneration != _selectionGeneration) return;
       await gallery.setSelectedAlbum(null);
     }
   }
@@ -147,6 +170,7 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
   Future<bool> createAlbum(String name, {String? parentId}) async {
     try {
       await _albums.createAlbum(name: name.trim(), parentId: parentId);
+      if (!ref.mounted) return true;
       await _load();
       _scheduleSidecarExport();
       return true;
@@ -159,7 +183,7 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
   /// 重命名相簿
   Future<bool> renameAlbum(String albumId, String newName) async {
     final success = await _albums.renameAlbum(albumId, newName.trim());
-    if (success) {
+    if (success && ref.mounted) {
       await _load();
       _scheduleSidecarExport();
     }
@@ -181,7 +205,7 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
         slot: slot,
         displayOrder: displayOrder,
       );
-      if (changed) {
+      if (changed && ref.mounted) {
         await _load();
         _scheduleSidecarExport();
       }
@@ -191,12 +215,13 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
 
   /// 移动相簿到新父级（含防环校验）
   Future<bool> moveAlbum(String albumId, String? newParentId) async {
+    if (!ref.mounted) return false;
     if (newParentId != null &&
         state.albums.wouldCreateCycle(albumId, newParentId)) {
       return false;
     }
     final success = await _albums.moveAlbum(albumId, newParentId);
-    if (success) {
+    if (success && ref.mounted) {
       await _load();
       _scheduleSidecarExport();
     }
@@ -206,9 +231,10 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
   /// 删除相簿（子相簿提升为根级；成员文件不受影响）
   Future<bool> deleteAlbum(String albumId) async {
     final success = await _albums.deleteAlbum(albumId);
-    if (success) {
+    if (success && ref.mounted) {
       if (state.selectedAlbumId == albumId) {
         await selectAlbum(null);
+        if (!ref.mounted) return success;
       }
       await _load();
       _scheduleSidecarExport();
@@ -219,7 +245,7 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
   /// 设置封面
   Future<bool> setAlbumCover(String albumId, String? coverPath) async {
     final success = await _albums.updateAlbumCover(albumId, coverPath);
-    if (success) {
+    if (success && ref.mounted) {
       await _load();
       _scheduleSidecarExport();
     }
@@ -230,7 +256,7 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
   Future<int> addImagesByPaths(String albumId, List<String> paths) async {
     if (paths.isEmpty) return 0;
     final added = await _addPathsToAlbums({albumId: paths});
-    if (added > 0) {
+    if (added > 0 && ref.mounted) {
       await _load();
       _scheduleSidecarExport();
     }
@@ -243,8 +269,9 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
     final idMap = await _dataSource.getImageIdsByPaths(paths);
     final imageIds = idMap.values.whereType<int>().toList();
     final removed = await _albums.removeImagesFromAlbum(albumId, imageIds);
-    if (removed > 0) {
+    if (removed > 0 && ref.mounted) {
       await _load();
+      if (!ref.mounted) return removed;
       _scheduleSidecarExport();
       // 当前浏览的正是该相簿时，过滤视图需立即反映成员变化
       await ref
@@ -268,18 +295,22 @@ class GalleryAlbumNotifier extends _$GalleryAlbumNotifier {
 
   /// 节流导出 sidecar：短时间内的多次变更合并为一次写盘
   void _scheduleSidecarExport() {
+    if (!ref.mounted) return;
     _sidecarExportTimer?.cancel();
     _sidecarExportTimer = Timer(const Duration(milliseconds: 500), () {
+      if (!ref.mounted) return;
       unawaited(exportSidecar());
     });
   }
 
   Future<void> exportSidecar() async {
     try {
+      if (!ref.mounted) return;
       final rootPath = await GalleryFolderRepository.instance.getRootPath();
-      if (rootPath == null || rootPath.isEmpty) return;
+      if (!ref.mounted || rootPath == null || rootPath.isEmpty) return;
 
       final memberPaths = await _albums.getAllAlbumMemberPaths();
+      if (!ref.mounted) return;
       final albums = [
         for (final album in state.albums)
           album.copyWith(

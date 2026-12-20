@@ -58,4 +58,23 @@ void main() {
     expect(config.getCountForResult('0-3', () => 5), 1);
     expect(config.getCountForResult(null, () => 0), 0);
   });
+
+  test('倒置范围字符串归一化后安全取值，不抛出除零异常', () {
+    final config = _config(DependencyType.count);
+
+    expect(DependencyConfig.parseRange('2-1'), (1, 2));
+    expect(DependencyConfig.parseRange('5-1'), (1, 5));
+    expect(config.getCountForResult('2-1', () => 0), 1);
+    expect(config.getCountForResult('2-1', () => 1), 2);
+    expect(config.getCountForResult('5-1', () => 4), 5);
+
+    final invertedRangeRule = config.copyWith(
+      mappingRules: const {'4-2': '2-1'},
+      defaultValue: '0',
+    );
+    expect(
+      invertedRangeRule.getResultForSource(sourceCount: 3, sourceValues: const []),
+      '2-1',
+    );
+  });
 }

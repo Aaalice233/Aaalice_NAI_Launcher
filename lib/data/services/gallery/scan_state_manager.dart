@@ -468,7 +468,7 @@ class ScanStateManager {
 
   /// 初始化
   Future<void> initialize() async {
-    if (_box != null) return;
+    if (_box != null && _box!.isOpen) return;
     _box = await Hive.openBox<String>(_hiveBoxName);
     _loadLogs();
     AppLogger.i('ScanStateManager initialized', 'ScanStateManager');
@@ -561,6 +561,11 @@ class ScanStateManager {
   ///
   /// 只清除与当前扫描类型匹配的检查点，避免不同类型扫描互相干扰
   void completeScan() {
+    if (_shouldCancel || _status == ScanStatus.cancelled) {
+      _isScanning = false;
+      _currentScanType = null;
+      return;
+    }
     _isScanning = false;
     _status = ScanStatus.completed;
     _statistics = _statistics.copyWith(endTime: DateTime.now());
@@ -597,6 +602,7 @@ class ScanStateManager {
     double? speed,
     Duration? estimatedRemaining,
   }) {
+    if (_shouldCancel || _status == ScanStatus.cancelled) return;
     _progress = _progress.copyWith(
       processed: processed,
       total: total,

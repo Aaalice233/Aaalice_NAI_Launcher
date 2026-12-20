@@ -196,4 +196,43 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
   });
+
+  test('bounds path mappings with LRU eviction and supports active path clear', () async {
+    expect(
+      calculator.getStatistics()['maxPathEntries'],
+      FileHashCalculator.maxPathEntries,
+    );
+
+    final bounded = FileHashCalculator.forTesting(maxEntries: 3);
+    final files = [
+      for (var i = 0; i < 4; i++) fileNamed('bounded_$i.bin'),
+    ];
+    for (var i = 0; i < files.length; i++) {
+      await writeFile(files[i], [i, i + 1, i + 2], modified: DateTime(2026, 9, 1));
+    }
+
+    await bounded.snapshot(files[0].path);
+    await bounded.snapshot(files[1].path);
+    await bounded.snapshot(files[2].path);
+    expect(bounded.getStatistics()['pathMappings'], 3);
+
+    // Touch files[0] so files[1] becomes the least recently used entry.
+    expect(bounded.verifiedHashForPathSync(files[0].path), isNotNull);
+
+    await bounded.snapshot(files[3].path);
+    expect(bounded.getStatistics()['pathMappings'], 3);
+    expect(bounded.verifiedHashForPathSync(files[0].path), isNotNull);
+    expect(bounded.verifiedHashForPathSync(files[1].path), isNull);
+    expect(bounded.verifiedHashForPathSync(files[2].path), isNotNull);
+    expect(bounded.verifiedHashForPathSync(files[3].path), isNotNull);
+
+    bounded.clearPathCache();
+    expect(bounded.getStatistics()['pathMappings'], 0);
+
+    // Singleton active path cache clears cleanly without disturbing future hashes.
+    await hashAt(files[0].path);
+    expect(calculator.getStatistics()['pathMappings'], 1);
+    FileHashCalculator.clearActivePathCache();
+    expect(calculator.getStatistics()['pathMappings'], 0);
+  });
 }

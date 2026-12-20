@@ -43,10 +43,18 @@ class AssetDatabaseManager {
   }
 
   @visibleForTesting
+  static int debugValidationCallCount = 0;
+
+  @visibleForTesting
+  static int debugFullIntegrityCheckCount = 0;
+
+  @visibleForTesting
   static void resetForTesting() {
     _initialized = false;
     _initialization = null;
     _instance._tagCatalogDbPath = null;
+    debugValidationCallCount = 0;
+    debugFullIntegrityCheckCount = 0;
   }
 
   static Future<void> _initialize() async {
@@ -91,25 +99,22 @@ class AssetDatabaseManager {
     var existingUsable = false;
     if (await target.exists()) {
       try {
-        await _validateDatabase(
-          target.path,
-          requiredTables: requiredTables,
-          verifyIntegrity: false,
-        );
-        existingUsable = true;
-
         final expectedSize = metadata['size'] as int;
+        final expectedSchemaVersion = metadata['schemaVersion'] as int?;
+        final expectedDataVersion = metadata['dataVersion'] as String?;
         if (await _stateMatches(
           state,
           target: target,
           hash: expectedHash,
           size: expectedSize,
+          expectedSchemaVersion: expectedSchemaVersion,
+          expectedDataVersion: expectedDataVersion,
         )) {
           await _validateDatabase(
             target.path,
             requiredTables: requiredTables,
-            expectedSchemaVersion: metadata['schemaVersion'] as int?,
-            expectedDataVersion: metadata['dataVersion'] as String?,
+            expectedSchemaVersion: expectedSchemaVersion,
+            expectedDataVersion: expectedDataVersion,
             verifyIntegrity: false,
           );
           return;
@@ -121,8 +126,8 @@ class AssetDatabaseManager {
           await _validateDatabase(
             target.path,
             requiredTables: requiredTables,
-            expectedSchemaVersion: metadata['schemaVersion'] as int?,
-            expectedDataVersion: metadata['dataVersion'] as String?,
+            expectedSchemaVersion: expectedSchemaVersion,
+            expectedDataVersion: expectedDataVersion,
           );
           await _writeInstallState(
             state,
@@ -132,6 +137,13 @@ class AssetDatabaseManager {
           );
           return;
         }
+
+        await _validateDatabase(
+          target.path,
+          requiredTables: requiredTables,
+          verifyIntegrity: false,
+        );
+        existingUsable = true;
       } catch (error) {
         AppLogger.w(
           'Existing $fileName is not usable and will be replaced: $error',
@@ -213,6 +225,10 @@ class AssetDatabaseManager {
     String? expectedDataVersion,
     bool verifyIntegrity = true,
   }) async {
+    debugValidationCallCount++;
+    if (verifyIntegrity) {
+      debugFullIntegrityCheckCount++;
+    }
     final file = File(path);
     final header = await file
         .openRead(0, 16)
@@ -269,12 +285,22 @@ class AssetDatabaseManager {
     required File target,
     required String hash,
     required int size,
+    int? expectedSchemaVersion,
+    String? expectedDataVersion,
   }) async {
     try {
       if (!await state.exists()) return false;
       final data =
           jsonDecode(await state.readAsString()) as Map<String, dynamic>;
       final stat = await target.stat();
+      if (expectedSchemaVersion != null &&
+          data['schemaVersion'] != expectedSchemaVersion) {
+        return false;
+      }
+      if (expectedDataVersion != null &&
+          data['dataVersion'] != expectedDataVersion) {
+        return false;
+      }
       return data['sha256'] == hash &&
           data['size'] == size &&
           data['modifiedMillis'] == stat.modified.millisecondsSinceEpoch &&

@@ -191,10 +191,20 @@ and `packages/coding-agent` components from
 [pi](https://github.com/earendil-works/pi), formerly published as
 `badlogic/pi-mono`. Agent model reasoning metadata and provider request mapping
 under `lib/presentation/agent_chat/` and `lib/presentation/prompt_assistant/`
-are adapted from `@earendil-works/pi-ai` 1.6.0. The adaptation was reviewed
-against `@earendil-works/pi-agent-core`, `@earendil-works/pi-coding-agent`, and
-`@earendil-works/pi-ai` 1.6.0 (repository revision
-`faac585884ae2c013a6b1400f3e9e77f10b34bac`).
+are adapted from `@earendil-works/pi-ai` 1.6.0. The loop, tools, and model
+catalog adaptation was reviewed against `@earendil-works/pi-agent-core`,
+`@earendil-works/pi-coding-agent`, and `@earendil-works/pi-ai` 1.6.0
+(repository revision `faac585884ae2c013a6b1400f3e9e77f10b34bac`); the lane,
+entry, and record session tree architecture under
+`lib/core/agent/harness/session/` reflects the Pi `0.84.4` harness session
+design.
+
+On-disk session format notice: Launcher session files written by
+`lib/core/agent/harness/session/jsonl/` use an unversioned `op`-discriminated
+JSONL envelope (`{"op":"header"|"entry"|"record"|"lane"|"fact",...}`) with
+Launcher-specific message payload encoding. These files are **not**
+wire-compatible with upstream Pi `0.84.4` JSONL v4 session files
+(`{"kind":"header","version":4,...}`).
 
 MIT License
 

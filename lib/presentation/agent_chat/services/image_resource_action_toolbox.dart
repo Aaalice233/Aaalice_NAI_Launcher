@@ -41,11 +41,9 @@ final class ImageResourceActionToolbox {
       description:
           'Copy a stable generated-image resource_ref to the system image '
           'clipboard. This performs an external mutation.',
-      parameters: toolboxObject(
-        properties: {
-          'resource_ref': {'type': 'object'},
-        },
-        required: const ['resource_ref'],
+      parameters: toolboxSingleKeyObject(
+        'resource_ref',
+        schema: const {'type': 'object'},
       ),
       executionModeOverride: ToolExecutionMode.sequential,
       executeFn: (_, args) => service.copy(args),
@@ -57,11 +55,9 @@ final class ImageResourceActionToolbox {
           'Send a stable generated-image resource_ref through the configured '
           'Krita Bridge. Platform support, bridge configuration, and an '
           'authenticated client connection are required.',
-      parameters: toolboxObject(
-        properties: {
-          'resource_ref': {'type': 'object'},
-        },
-        required: const ['resource_ref'],
+      parameters: toolboxSingleKeyObject(
+        'resource_ref',
+        schema: const {'type': 'object'},
       ),
       executionModeOverride: ToolExecutionMode.sequential,
       executeFn: (_, args) => service.sendKrita(args),

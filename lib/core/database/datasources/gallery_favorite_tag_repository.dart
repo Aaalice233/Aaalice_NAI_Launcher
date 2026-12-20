@@ -45,25 +45,42 @@ class SqliteGalleryFavoriteTagRepository
         );
 
         final isCurrentlyFavorite = exists.isNotEmpty;
+        final nextFavorite = !isCurrentlyFavorite;
 
-        if (isCurrentlyFavorite) {
-          await db.delete(
-            GalleryTables.favorites,
-            where: 'image_id = ?',
+        await db.applyAtomically((batch) {
+          if (isCurrentlyFavorite) {
+            batch.delete(
+              GalleryTables.favorites,
+              where: 'image_id = ?',
+              whereArgs: [imageId],
+            );
+          } else {
+            batch.insert(
+              GalleryTables.favorites,
+              {
+                'image_id': imageId,
+                'favorited_at': DateTime.now().millisecondsSinceEpoch,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          batch.update(
+            GalleryTables.images,
+            {'is_favorite': nextFavorite ? 1 : 0},
+            where: 'id = ?',
             whereArgs: [imageId],
           );
-          context.favoriteCache.remove(imageId);
-          AppLogger.d('Removed favorite: $imageId', 'GalleryDS');
-          return false;
-        } else {
-          await db.insert(GalleryTables.favorites, {
-            'image_id': imageId,
-            'favorited_at': DateTime.now().millisecondsSinceEpoch,
-          });
+        }, noResult: true);
+
+        if (nextFavorite) {
           context.favoriteCache.add(imageId);
           AppLogger.d('Added favorite: $imageId', 'GalleryDS');
-          return true;
+        } else {
+          context.favoriteCache.remove(imageId);
+          AppLogger.d('Removed favorite: $imageId', 'GalleryDS');
         }
+        context.removeImage(imageId);
+        return nextFavorite;
       },
       timeout: const Duration(seconds: 10),
       maxRetries: 3,

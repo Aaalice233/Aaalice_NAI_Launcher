@@ -167,4 +167,19 @@ void main() {
       '1.05::b::',
     ]);
   });
+  test('stray :: inside numeric prefix/suffix does not fuse a weighted label', () {
+    const source = '1.2::a:: b::';
+    final span = PromptEditDocument.parse(source).single;
+    expect(span.raw, source);
+    expect(span.prefix, isEmpty);
+    expect(span.suffix, isEmpty);
+    expect(span.label, source);
+    expect(PromptEditDocument.singleSelected(source, 5, 10), isNull);
+
+    // Stacked and nested numeric groups remain intact.
+    final nested = PromptEditDocument.parse('1.20::cat, 0.80::dog::::, bird');
+    expect(nested.first.prefix, '1.20::');
+    expect(nested.first.suffix, '::');
+    expect(nested.first.leaves.map((leaf) => leaf.label), ['cat', 'dog']);
+  });
 }

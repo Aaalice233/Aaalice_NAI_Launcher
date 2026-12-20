@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include "spng.h"
 
 #if defined(_WIN32)
@@ -14,7 +15,96 @@ NAI_EXPORT void nai_png_free(void *memory) { free(memory); }
 NAI_EXPORT const char *nai_png_error(int code) {
     if (code == -1001) return "Decoded PNG exceeds the 512 MiB memory budget";
     if (code == -1002) return "Invalid PNG codec arguments";
+    if (code == -1003) return "Unsupported PNG bit depth for RGBA8 decode";
+    if (code == -1004) return "Animated PNG requires a frame-aware decoder";
+    if (code == -1005) return "Decoded PNG exceeds caller pixel limit";
     return spng_strerror(-code);
+}
+
+static int has_apng_actl(const uint8_t *input, size_t input_size) {
+    static const uint8_t png_sig[8] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
+    };
+    if (input_size < 20 || memcmp(input, png_sig, 8) != 0) return 0;
+    size_t offset = 8;
+    while (offset <= input_size - 12) {
+        uint32_t len = ((uint32_t)input[offset] << 24) |
+                       ((uint32_t)input[offset + 1] << 16) |
+                       ((uint32_t)input[offset + 2] << 8) |
+                       (uint32_t)input[offset + 3];
+        const uint8_t *type = input + offset + 4;
+        if ((size_t)len > input_size - offset - 12) break;
+        if (memcmp(type, "acTL", 4) == 0) return 1;
+        if (memcmp(type, "IEND", 4) == 0) break;
+        offset += (size_t)len + 12;
+    }
+    return 0;
+}
+
+/* Decodes an 8-bit still PNG to straight RGBA8 with tRNS applied.
+ * Returns:
+ *   0     success (*out_width, *out_height, *output, *output_size populated)
+ *  -1001  decoded RGBA8 buffer exceeds 512 MiB guard
+ *  -1002  invalid arguments
+ *  -1003  unsupported bit depth (only ihdr.bit_depth == 8 is decoded here)
+ *  -1004  animated PNG (acTL chunk present; caller must fall back)
+ *  -1005  width * height exceeds max_pixels (when max_pixels > 0)
+ *  other  negative libspng error code
+ */
+NAI_EXPORT int nai_png_decode_rgba(const uint8_t *input, size_t input_size,
+                                   uint64_t max_pixels,
+                                   uint32_t *out_width, uint32_t *out_height,
+                                   void **output, size_t *output_size) {
+    if (!input || !input_size || !out_width || !out_height || !output ||
+        !output_size) return -1002;
+    *out_width = 0;
+    *out_height = 0;
+    *output = NULL;
+    *output_size = 0;
+    if (has_apng_actl(input, input_size)) return -1004;
+
+    int result = 0;
+    void *pixels = NULL;
+    spng_ctx *decoder = spng_ctx_new(0);
+    if (!decoder) return -SPNG_EMEM;
+
+    struct spng_ihdr header;
+    size_t pixel_size = 0;
+
+#define DECODE_CHECK(call) do { \
+    result = (call); \
+    if (result) { \
+        result = result > 0 ? -result : (result == SPNG_IO_EOF ? -SPNG_EOF : -SPNG_EIO); \
+        goto done; \
+    } \
+} while (0)
+    DECODE_CHECK(spng_set_png_buffer(decoder, input, input_size));
+    DECODE_CHECK(spng_get_ihdr(decoder, &header));
+    if (header.bit_depth != 8) { result = -1003; goto done; }
+    if (max_pixels > 0 &&
+        (uint64_t)header.width * (uint64_t)header.height > max_pixels) {
+        result = -1005;
+        goto done;
+    }
+    DECODE_CHECK(spng_decoded_image_size(decoder, SPNG_FMT_RGBA8, &pixel_size));
+    if (pixel_size > (size_t)512 * 1024 * 1024) { result = -1001; goto done; }
+    pixels = malloc(pixel_size);
+    if (!pixels) { result = -SPNG_EMEM; goto done; }
+    DECODE_CHECK(spng_decode_image(decoder, pixels, pixel_size,
+                                   SPNG_FMT_RGBA8, SPNG_DECODE_TRNS));
+    DECODE_CHECK(spng_decode_chunks(decoder));
+
+    *out_width = header.width;
+    *out_height = header.height;
+    *output = pixels;
+    *output_size = pixel_size;
+    pixels = NULL;
+
+done:
+    free(pixels);
+    spng_ctx_free(decoder);
+    return result;
+#undef DECODE_CHECK
 }
 
 NAI_EXPORT int nai_png_encode_rgba(const uint8_t *pixels, size_t pixel_size,

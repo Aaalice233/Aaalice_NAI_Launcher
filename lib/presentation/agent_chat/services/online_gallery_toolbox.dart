@@ -36,8 +36,7 @@ class OnlineGalleryToolbox {
     description:
         'List gallery sources and their verified feed and tag-search capabilities, including per-account server limits and client residual filtering.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async => agentToolJsonResult({
-      'ok': true,
+    executeFn: (_, __) async => agentToolOk({
       'sources': [
         for (final source in GallerySourceId.values) _capabilitiesJson(source),
       ],
@@ -58,16 +57,12 @@ class OnlineGalleryToolbox {
         'media_id is null when the listing has no real cover yet; that resource_ref resolves to the first media of the work.',
     parameters: toolboxObject(
       properties: {
-        'source': {
-          'type': 'string',
-          'enum': GallerySourceId.values.map((value) => value.key).toList(),
-          'description':
+        'source': toolboxEnum(
+          GallerySourceId.values.map((value) => value.key).toList(),
+          description:
               'Defaults to danbooru when omitted; explicit valid values select their matching adapter.',
-        },
-        'mode': {
-          'type': 'string',
-          'enum': ['search', 'ranking', 'favorites'],
-        },
+        ),
+        'mode': toolboxEnum(const ['search', 'ranking', 'favorites']),
         'query': {
           'type': 'string',
           'maxLength': 1000,
@@ -79,26 +74,21 @@ class OnlineGalleryToolbox {
           'maxLength': 4000,
           'description': 'Prompt filter; no prompt filter when omitted.',
         },
-        'ratings': {
-          'type': 'array',
-          'items': {
-            'type': 'string',
-            'enum': ['g', 's', 'q', 'e'],
-          },
-          'maxItems': 4,
-        },
+        'ratings': toolboxStringArray(
+          items: toolboxEnum(const ['g', 's', 'q', 'e']),
+          maxItems: 4,
+        ),
         'fuzzy': {'type': 'boolean'},
         'random': {
           'type': 'boolean',
           'description':
               'If true, sample from the matching source/feed. Requires that source to advertise this mode in random_feeds.',
         },
-        'ranking_scale': {
-          'type': 'string',
-          'enum': PopularScale.values.map((value) => value.name).toList(),
-          'description':
+        'ranking_scale': toolboxEnum(
+          PopularScale.values.map((value) => value.name).toList(),
+          description:
               'Defaults to ${_browseDefaults.popularScale.name} when omitted.',
-        },
+        ),
         'ranking_date': {
           'type': 'string',
           'description': 'Defaults to the latest ranking when omitted.',
@@ -118,13 +108,12 @@ class OnlineGalleryToolbox {
           'description':
               'Loads the next page of the browse made with the same parameters; repeat them unchanged. Fails with pagination_scope_changed once the gallery shows anything else.',
         },
-        'limit': {
-          'type': 'integer',
-          'minimum': 1,
-          'maximum': 100,
-          'description':
+        'limit': toolboxInt(
+          minimum: 1,
+          maximum: 100,
+          description:
               'Maximum returned items. With random=true this is the requested random sample size, not a candidate-page size.',
-        },
+        ),
       },
       required: const ['mode'],
     ),
@@ -179,7 +168,13 @@ class OnlineGalleryToolbox {
     try {
       throwIfAborted(signal);
       return await notifier.runWithExplicitNetworkAccess(() async {
-        final limit = (params['limit'] as int? ?? 30).clamp(1, 100);
+        final limit = toolboxClampedInt(
+          params,
+          'limit',
+          fallback: 30,
+          min: 1,
+          max: 100,
+        );
         if (params['load_more'] == true) {
           if (!scope.describes(_ref.read(onlineGalleryNotifierProvider))) {
             return agentToolError(
@@ -226,8 +221,7 @@ class OnlineGalleryToolbox {
           }
         }
         throwIfAborted(signal);
-        return agentToolJsonResult({
-          'ok': true,
+        return agentToolOk({
           'source': source.key,
           'mode': feed.name,
           if (source == GallerySourceId.quickTagCloud)
@@ -254,14 +248,13 @@ class OnlineGalleryToolbox {
         'Compatibility search entry point; source defaults to danbooru when omitted. Use browse_online_gallery for all modes and filters.',
     parameters: toolboxObject(
       properties: {
-        'source': {
-          'type': 'string',
-          'enum': GallerySourceId.values.map((value) => value.key).toList(),
-          'description':
+        'source': toolboxEnum(
+          GallerySourceId.values.map((value) => value.key).toList(),
+          description:
               'Defaults to danbooru when omitted; explicit valid values select their matching adapter.',
-        },
+        ),
         'query': {'type': 'string'},
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
+        'limit': toolboxInt(minimum: 1, maximum: 100),
       },
       required: const ['query'],
     ),
@@ -365,8 +358,7 @@ class OnlineGalleryToolbox {
       final favorite = await _ref
           .read(onlineGalleryNotifierProvider.notifier)
           .toggleFavorite(item);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'source': item.sourceId.key,
         'work_id': item.sourceWorkId,
         'favorite': favorite,
@@ -429,8 +421,8 @@ const _browseDefaults = OnlineGalleryState();
 
 class _BrowseScope {
   _BrowseScope(this.source, this.feed, Map<String, dynamic> params)
-    : query = (params['query'] as String? ?? '').trim(),
-      prompt = (params['prompt'] as String? ?? '').trim(),
+    : query = toolboxTrimmedString(params, 'query'),
+      prompt = toolboxTrimmedString(params, 'prompt'),
       ratings = OnlineGalleryCommandService.normalizeRatings(
         toolboxStrings(params['ratings']).toSet(),
       ),
@@ -635,10 +627,9 @@ Map<String, dynamic> _rawMetadataJson(String? raw) {
 }
 
 final _identityProperties = <String, dynamic>{
-  'source': {
-    'type': 'string',
-    'enum': GallerySourceId.values.map((value) => value.key).toList(),
-  },
+  'source': toolboxEnum(
+    GallerySourceId.values.map((value) => value.key).toList(),
+  ),
   'work_id': {'type': 'string'},
 };
 

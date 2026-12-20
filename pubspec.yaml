@@ -77,7 +77,6 @@ dependencies:
   go_router: ^18.1.4
 
   # UI 组件
-  flex_color_scheme: ^7.3.1
   google_fonts: ^6.3.3
   emoji_picker_flutter: ^2.1.1
   fl_chart: ^0.68.0
@@ -133,8 +132,6 @@ dependencies:
   device_info_plus: ^10.1.0
   timeago: ^3.7.1
   package_info_plus: ^8.0.0
-
-  png_chunks_extract: any
 
   # 版本号解析
   pub_semver: ^2.1.4

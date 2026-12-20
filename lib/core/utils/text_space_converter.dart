@@ -1,3 +1,5 @@
+import 'prompt_scan_primitives.dart';
+
 /// 空格转换工具类
 /// 将标签内部的空格转换为下划线，同时保护特定位置的空格
 class TextSpaceConverter {
@@ -61,22 +63,20 @@ class TextSpaceConverter {
       }
     }
 
-    // 预计算：每个位置是否在尖括号内部
-    final inAngleBracket = List<bool>.filled(length, false);
-    var angleBracketDepth = 0;
-    for (var i = 0; i < length; i++) {
-      if (chars[i] == '<') {
-        angleBracketDepth++;
-      }
-      inAngleBracket[i] = angleBracketDepth > 0;
-      if (chars[i] == '>') {
-        angleBracketDepth = (angleBracketDepth - 1).clamp(0, 100);
-      }
-    }
+    // 预计算：仅将成对闭合的尖括号 <...> 内部标记为保护区域，避免 <3 或 a < b 禁用后续转换
+    final angleDelta = List<int>.filled(length + 1, 0);
+    PromptScanPrimitives.addPairedDelimiterDelta(
+      text,
+      angleDelta,
+      pairs: const {'<': '>'},
+      respectEscapes: false,
+    );
 
     // 构建结果
     final result = StringBuffer();
+    var angleDepth = 0;
     for (var i = 0; i < length; i++) {
+      angleDepth += angleDelta[i];
       final char = chars[i];
 
       if (char != ' ') {
@@ -89,7 +89,7 @@ class TextSpaceConverter {
       final nextIdx = nextNonSpaceIdx[i];
 
       // 如果在尖括号内部，保留空格
-      if (inAngleBracket[i]) {
+      if (angleDepth > 0) {
         result.write(' ');
         continue;
       }

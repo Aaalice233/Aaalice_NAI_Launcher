@@ -196,6 +196,72 @@ void main() {
 
     expect(context.getQuery<int>(cacheKey), isNull);
   });
+
+  test('软删除记录不会挤占 FTS LIMIT 配额，恢复路径后重新可搜', () async {
+    final deletedIds = <int>[];
+    for (var i = 0; i < 6; i++) {
+      final id = await addImage('deleted_$i');
+      deletedIds.add(id);
+      await metadata.upsertMetadata(
+        id,
+        NaiImageMetadata(prompt: 'starlight beacon $i'),
+      );
+    }
+    final liveA = await addImage('live_a');
+    final liveB = await addImage('live_b');
+    await metadata.upsertMetadata(
+      liveA,
+      const NaiImageMetadata(prompt: 'starlight beacon live alpha'),
+    );
+    await metadata.upsertMetadata(
+      liveB,
+      const NaiImageMetadata(prompt: 'starlight beacon live beta'),
+    );
+
+    await images.batchMarkAsDeleted([
+      for (var i = 0; i < 6; i++) 'G:/gallery/deleted_$i.png',
+    ]);
+
+    gateway.statements.clear();
+    final matched = await ftsIndex.matchImageIds(
+      _RecordingDatabase(db, gateway.statements),
+      '"starlight"*',
+      limit: 2,
+    );
+
+    expect(matched, unorderedEquals([liveA, liveB]));
+
+    final ftsQuery = gateway.statements.singleWhere(
+      (s) => s.sql.contains('MATCH ?'),
+    );
+    final plan = await db.rawQuery(
+      'EXPLAIN QUERY PLAN ${ftsQuery.sql}',
+      ftsQuery.arguments,
+    );
+    expect(
+      plan.any(
+        (step) =>
+            (step['detail']! as String).contains(GalleryTables.ftsIndex) &&
+            RegExp(r'VIRTUAL TABLE INDEX \d+:\S')
+                .hasMatch(step['detail']! as String),
+      ),
+      isTrue,
+      reason: 'EXPLAIN QUERY PLAN: $plan',
+    );
+
+    // 恢复其中一张已删图片的路径（清除 is_deleted=0）后应立即回到 FTS 结果中
+    await images.updateFilePath(
+      deletedIds.first,
+      'G:/gallery/restored_0.png',
+      newFileName: 'restored_0.png',
+    );
+    final afterRestore = await ftsIndex.matchImageIds(
+      db,
+      '"starlight"*',
+      limit: 3,
+    );
+    expect(afterRestore, unorderedEquals([liveA, liveB, deletedIds.first]));
+  });
 }
 
 typedef _Statement = ({String sql, List<Object?> arguments});
@@ -342,9 +408,39 @@ class _RecordingBatch implements Batch {
   }
 
   @override
+  void rawQuery(String sql, [List<Object?>? arguments]) {
+    _record(sql, arguments);
+    _inner.rawQuery(sql, arguments);
+  }
+
+  @override
   void rawUpdate(String sql, [List<Object?>? arguments]) {
     _record(sql, arguments);
     _inner.rawUpdate(sql, arguments);
+  }
+
+  @override
+  void update(
+    String table,
+    Map<String, Object?> values, {
+    String? where,
+    List<Object?>? whereArgs,
+    ConflictAlgorithm? conflictAlgorithm,
+  }) {
+    _record('UPDATE $table WHERE $where', whereArgs);
+    _inner.update(
+      table,
+      values,
+      where: where,
+      whereArgs: whereArgs,
+      conflictAlgorithm: conflictAlgorithm,
+    );
+  }
+
+  @override
+  void delete(String table, {String? where, List<Object?>? whereArgs}) {
+    _record('DELETE FROM $table WHERE $where', whereArgs);
+    _inner.delete(table, where: where, whereArgs: whereArgs);
   }
 
   @override

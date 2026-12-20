@@ -103,19 +103,19 @@ class ThreeWayMerger<T> {
               : ConflictChoice.defer);
       switch (choice) {
         case ConflictChoice.local:
-          _put(output, left!);
+          _put(output, left ?? _tombstone(id));
         case ConflictChoice.remote:
-          _put(output, right!);
+          _put(output, right ?? _tombstone(id));
         case ConflictChoice.keepBoth:
-          if (deletionConflict) {
+          if (deletionConflict || left == null || right == null) {
             conflicts.add(conflict);
             continue;
           }
-          _put(output, left!);
+          _put(output, left);
           _put(
             output,
             SyncRecord(
-              id: _copyId(id, right!, output),
+              id: _copyId(id, right, output),
               value: right.value,
               deleted: right.deleted,
             ),

@@ -13,9 +13,16 @@ import 'vibe_library_storage_protocol.dart';
 /// Cache failures never alter full Hive entries; callers can rebuild both
 /// caches solely from the repository's source entries.
 class VibeDisplayCacheRepository {
-  VibeDisplayCacheRepository(this._repository);
+  VibeDisplayCacheRepository(this._repository) {
+    _activeInstances.removeWhere((ref) => ref.target == null);
+    _activeInstances.add(WeakReference(this));
+  }
 
   static const _tag = 'VibeLibrary';
+  static const int maxMemoryThumbnailEntries = 256;
+  static const int maxMemoryThumbnailBytes = 16 * 1024 * 1024;
+  static final List<WeakReference<VibeDisplayCacheRepository>> _activeInstances =
+      <WeakReference<VibeDisplayCacheRepository>>[];
 
   final VibeLibraryRepositoryProtocol _repository;
   final AsyncWorkPool _thumbnailReadPool = AsyncWorkPool(4);
@@ -25,8 +32,27 @@ class VibeDisplayCacheRepository {
   // 重建先取键快照再逐条读；排在它后面的镜像写入才不会被重建结果覆盖或漏掉
   Future<void> _maintenance = Future<void>.value();
 
-  // 缩略图 ≤256px/64KB，256 条上限最多约 16MB
-  final LRUCache<String, Uint8List> _memoryThumbnails = LRUCache(maxSize: 256);
+  // 缩略图 ≤256px/64KB，256 条且总字节上限 16MB
+  final LRUCache<String, Uint8List> _memoryThumbnails = LRUCache(
+    maxSize: maxMemoryThumbnailEntries,
+    maxWeight: maxMemoryThumbnailBytes,
+    weigher: (bytes) => bytes.length,
+  );
+
+  /// 仅清空内存中的缩略图字节缓存（不影响磁盘镜像与缩略图存储）。
+  void clearMemoryThumbnailCache() {
+    _memoryThumbnails.clear();
+  }
+
+  /// 在系统内存压力下仅清理已创建实例的缩略图缓存，绝不实例化未创建的 provider。
+  static void clearActiveMemoryThumbnailCaches() {
+    _activeInstances.removeWhere((weakRef) {
+      final instance = weakRef.target;
+      if (instance == null) return true;
+      instance.clearMemoryThumbnailCache();
+      return false;
+    });
+  }
 
   Future<List<VibeLibraryEntry>> getEntries() => _serialized(() async {
     if (await _repository.isDisplayCacheReady()) {

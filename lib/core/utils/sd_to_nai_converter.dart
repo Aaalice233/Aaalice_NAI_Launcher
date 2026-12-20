@@ -14,6 +14,12 @@ import 'prompt_edit_document.dart';
 class SdToNaiConverter {
   SdToNaiConverter._();
 
+  static final RegExp _decimalWeightPattern = RegExp(
+    r'^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$',
+  );
+  // Dart's double.toStringAsFixed emits exponential notation at >= 1e21.
+  static const double _maxDecimalWeightMagnitude = 1e21;
+
   /// 检测文本是否包含带数值的 SD 权重语法。
   ///
   /// 普通圆括号和方括号也可用于 NAI 提示词，因此不据此推断 SD 权重。
@@ -267,9 +273,14 @@ class SdToNaiConverter {
     final beforeColon = content.substring(0, colonIndex).trim();
     final afterColon = content.substring(colonIndex + 1).trim();
 
-    // 检查冒号后面是否是有效的数字
+    // 检查冒号后面是否是有限十进制数值（拒绝 NaN / Infinity / 科学计数法）
+    if (!_decimalWeightPattern.hasMatch(afterColon)) {
+      return null;
+    }
     final weight = double.tryParse(afterColon);
-    if (weight == null) {
+    if (weight == null ||
+        !weight.isFinite ||
+        weight.abs() >= _maxDecimalWeightMagnitude) {
       return null;
     }
 
@@ -347,11 +358,10 @@ class SdToNaiConverter {
       var s = item[0] as String;
       final w = item[1] as double;
 
-      final weightStr = formatEmphasisWeight(w, fractionDigits: 5);
+      final safeWeight =
+          w.isFinite && w.abs() < _maxDecimalWeightMagnitude ? w : 1.0;
+      final weightStr = formatEmphasisWeight(safeWeight, fractionDigits: 5);
       final hasWeight = weightStr != '1';
-
-      // 处理转义字符
-      s = _processEscapes(s);
 
       if (hasWeight) {
         // 有权重：使用 weight::text 格式

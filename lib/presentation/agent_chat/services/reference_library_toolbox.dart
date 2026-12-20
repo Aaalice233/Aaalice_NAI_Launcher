@@ -28,8 +28,7 @@ class ReferenceLibraryToolbox {
     parameters: toolboxObject(),
     executeFn: (_, __) async {
       final params = _ref.read(generationParamsNotifierProvider);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'vibes': [
           for (final indexed in params.vibeReferencesV4.indexed)
             {

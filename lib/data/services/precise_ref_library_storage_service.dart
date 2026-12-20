@@ -30,7 +30,10 @@ class PreciseRefLibraryStorageService {
     String? overrideDirectory,
     StorageFileSystem fileSystem = const StorageFileSystem(),
   }) : _overrideDirectory = overrideDirectory,
-       _fileSystem = fileSystem;
+       _fileSystem = fileSystem {
+    _activeInstances.removeWhere((ref) => ref.target == null);
+    _activeInstances.add(WeakReference(this));
+  }
 
   static const String _entriesBoxName = 'precise_ref_library_entries';
   static const String _thumbnailCacheBoxName =
@@ -38,6 +41,10 @@ class PreciseRefLibraryStorageService {
   static const String _importingMarker = '.importing-';
   static const String _deletingMarker = '.deleting-';
   static const String _tag = 'PreciseRefLibrary';
+  static const int maxMemoryThumbnailEntries = 256;
+  static const int maxMemoryThumbnailBytes = 16 * 1024 * 1024;
+  static final List<WeakReference<PreciseRefLibraryStorageService>>
+      _activeInstances = <WeakReference<PreciseRefLibraryStorageService>>[];
   static final RegExp _managedImageFileName = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpe?g|webp|gif|bmp)$',
     caseSensitive: false,
@@ -52,8 +59,27 @@ class PreciseRefLibraryStorageService {
   final Map<String, Future<Uint8List?>> _thumbnailLoadsById = {};
   final Set<String> _deletingIds = {};
 
-  // 缩略图 ≤256px/64KB，256 条上限最多约 16MB
-  final LRUCache<String, Uint8List> _memoryThumbnails = LRUCache(maxSize: 256);
+  // 缩略图 ≤256px/64KB，256 条且总字节上限 16MB
+  final LRUCache<String, Uint8List> _memoryThumbnails = LRUCache(
+    maxSize: maxMemoryThumbnailEntries,
+    maxWeight: maxMemoryThumbnailBytes,
+    weigher: (bytes) => bytes.length,
+  );
+
+  /// 仅清空内存中的缩略图字节缓存（保留磁盘 LazyBox）。
+  void clearMemoryThumbnailCache() {
+    _memoryThumbnails.clear();
+  }
+
+  /// 在系统内存压力下仅清理已创建实例的缩略图缓存，绝不实例化未创建的 provider。
+  static void clearActiveMemoryThumbnailCaches() {
+    _activeInstances.removeWhere((weakRef) {
+      final instance = weakRef.target;
+      if (instance == null) return true;
+      instance.clearMemoryThumbnailCache();
+      return false;
+    });
+  }
 
   /// 初始化（注册 Adapter、打开 box 并修复中断操作留下的暂存文件）。
   Future<void> init() {
@@ -535,6 +561,9 @@ class PreciseRefLibraryStorageService {
     _thumbnailLoadsById.clear();
     _deletingIds.clear();
     _memoryThumbnails.clear();
+    _activeInstances.removeWhere(
+      (weakRef) => weakRef.target == null || identical(weakRef.target, this),
+    );
   }
 }
 

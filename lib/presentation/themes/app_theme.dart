@@ -2,24 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../providers/font_provider.dart';
-
-// Import all 16 theme presets
-import 'presets/bold_retro_theme.dart';
-import 'presets/grunge_collage_theme.dart';
-import 'presets/fluid_saturated_theme.dart';
-import 'presets/material_you_theme.dart';
-import 'presets/flat_design_theme.dart';
-import 'presets/hand_drawn_theme.dart';
-import 'presets/midnight_editorial_theme.dart';
-import 'presets/zen_minimalist_theme.dart';
-import 'presets/minimal_glass_theme.dart';
-import 'presets/neo_dark_theme.dart';
-import 'presets/pro_ai_theme.dart';
-import 'presets/social_theme.dart';
-import 'presets/retro_wave_theme.dart';
-import 'presets/brutalist_theme.dart';
-import 'presets/apple_light_theme.dart';
-import 'presets/system_theme.dart';
+import 'specs/theme_preset_specs.dart';
 
 /// 风格类型枚举 - 16 套主题
 enum AppStyle {
@@ -43,130 +26,34 @@ enum AppStyle {
   system, // 跟随系统
 }
 
+const _presetSpecs = <AppStyle, ThemePresetSpec>{
+  AppStyle.grungeCollage: grungeCollagePresetSpec,
+  AppStyle.boldRetro: boldRetroPresetSpec,
+  AppStyle.fluidSaturated: fluidSaturatedPresetSpec,
+  AppStyle.materialYou: materialYouPresetSpec,
+  AppStyle.flatDesign: flatDesignPresetSpec,
+  AppStyle.handDrawn: handDrawnPresetSpec,
+  AppStyle.midnightEditorial: midnightEditorialPresetSpec,
+  AppStyle.zenMinimalist: zenMinimalistPresetSpec,
+  AppStyle.minimalGlass: minimalGlassPresetSpec,
+  AppStyle.neoDark: neoDarkPresetSpec,
+  AppStyle.proAi: proAiPresetSpec,
+  AppStyle.social: socialPresetSpec,
+  AppStyle.retroWave: retroWavePresetSpec,
+  AppStyle.brutalist: brutalistPresetSpec,
+  AppStyle.appleLight: appleLightPresetSpec,
+  AppStyle.system: systemPresetSpec,
+};
+
 extension AppStyleExtension on AppStyle {
-  /// 主题元数据映射
-  static final _metadata = <AppStyle, _ThemeMetadata>{
-    AppStyle.boldRetro: _ThemeMetadata(
-      BoldRetroTheme.displayName,
-      BoldRetroTheme.description,
-      true,
-      BoldRetroTheme.supportsDarkMode,
-    ),
-    AppStyle.grungeCollage: _ThemeMetadata(
-      GrungeCollageTheme.displayName,
-      GrungeCollageTheme.description,
-      true,
-      GrungeCollageTheme.supportsDarkMode,
-    ),
-    AppStyle.fluidSaturated: _ThemeMetadata(
-      FluidSaturatedTheme.displayName,
-      FluidSaturatedTheme.description,
-      true,
-      FluidSaturatedTheme.supportsDarkMode,
-    ),
-    AppStyle.materialYou: _ThemeMetadata(
-      MaterialYouTheme.displayName,
-      MaterialYouTheme.description,
-      true,
-      MaterialYouTheme.supportsDarkMode,
-    ),
-    AppStyle.flatDesign: _ThemeMetadata(
-      FlatDesignTheme.displayName,
-      FlatDesignTheme.description,
-      true,
-      FlatDesignTheme.supportsDarkMode,
-    ),
-    AppStyle.handDrawn: _ThemeMetadata(
-      HandDrawnTheme.displayName,
-      HandDrawnTheme.description,
-      true,
-      HandDrawnTheme.supportsDarkMode,
-    ),
-    AppStyle.midnightEditorial: _ThemeMetadata(
-      MidnightEditorialTheme.displayName,
-      MidnightEditorialTheme.description,
-      true,
-      MidnightEditorialTheme.supportsDarkMode,
-    ),
-    AppStyle.zenMinimalist: _ThemeMetadata(
-      ZenMinimalistTheme.displayName,
-      ZenMinimalistTheme.description,
-      true,
-      ZenMinimalistTheme.supportsDarkMode,
-    ),
-    AppStyle.minimalGlass: _ThemeMetadata(
-      MinimalGlassTheme.displayName,
-      MinimalGlassTheme.description,
-      false,
-      MinimalGlassTheme.supportsDarkMode,
-    ),
-    AppStyle.neoDark: _ThemeMetadata(
-      NeoDarkTheme.displayName,
-      NeoDarkTheme.description,
-      false,
-      NeoDarkTheme.supportsDarkMode,
-    ),
-    AppStyle.proAi: _ThemeMetadata(
-      ProAiTheme.displayName,
-      ProAiTheme.description,
-      false,
-      ProAiTheme.supportsDarkMode,
-    ),
-    AppStyle.social: _ThemeMetadata(
-      SocialTheme.displayName,
-      SocialTheme.description,
-      false,
-      SocialTheme.supportsDarkMode,
-    ),
-    AppStyle.retroWave: _ThemeMetadata(
-      RetroWaveTheme.displayName,
-      RetroWaveTheme.description,
-      false,
-      RetroWaveTheme.supportsDarkMode,
-    ),
-    AppStyle.brutalist: _ThemeMetadata(
-      BrutalistTheme.displayName,
-      BrutalistTheme.description,
-      true,
-      BrutalistTheme.supportsDarkMode,
-    ),
-    AppStyle.appleLight: _ThemeMetadata(
-      AppleLightTheme.displayName,
-      AppleLightTheme.description,
-      true,
-      AppleLightTheme.supportsDarkMode,
-    ),
-    AppStyle.system: _ThemeMetadata(
-      SystemTheme.displayName,
-      SystemTheme.description,
-      true,
-      SystemTheme.supportsDarkMode,
-    ),
-  };
+  ThemePresetSpec get _spec => _presetSpecs[this]!;
 
-  _ThemeMetadata get _meta => _metadata[this]!;
-
-  String get displayName => _meta.displayName;
-  String get description => _meta.description;
-  bool get supportsLightMode => _meta.supportsLightMode;
-  bool get supportsDarkMode => _meta.supportsDarkMode;
+  String get displayName => _spec.displayName;
+  String get description => _spec.description;
+  bool get supportsLightMode => _spec.supportsLightMode;
+  bool get supportsDarkMode => _spec.supportsDarkMode;
   bool supportsBrightness(Brightness brightness) =>
       brightness == Brightness.dark ? supportsDarkMode : supportsLightMode;
-}
-
-/// 主题元数据
-class _ThemeMetadata {
-  final String displayName;
-  final String description;
-  final bool supportsLightMode;
-  final bool supportsDarkMode;
-
-  const _ThemeMetadata(
-    this.displayName,
-    this.description,
-    this.supportsLightMode,
-    this.supportsDarkMode,
-  );
 }
 
 /// 应用主题管理器
@@ -178,72 +65,10 @@ class AppTheme {
           .where((style) => style.supportsBrightness(brightness))
           .toList(growable: false);
 
-  /// 主题构建器映射
+  /// 延迟构建缓存：仅在首次访问对应预设与亮度时初始化字体与样式。
   static final _themeBuilders = <AppStyle, _ThemeBuilder>{
-    AppStyle.boldRetro: _ThemeBuilder(
-      () => BoldRetroTheme.light,
-      () => BoldRetroTheme.dark,
-    ),
-    AppStyle.grungeCollage: _ThemeBuilder(
-      () => GrungeCollageTheme.light,
-      () => GrungeCollageTheme.dark,
-    ),
-    AppStyle.fluidSaturated: _ThemeBuilder(
-      () => FluidSaturatedTheme.light,
-      () => FluidSaturatedTheme.dark,
-    ),
-    AppStyle.materialYou: _ThemeBuilder(
-      () => MaterialYouTheme.light,
-      () => MaterialYouTheme.dark,
-    ),
-    AppStyle.flatDesign: _ThemeBuilder(
-      () => FlatDesignTheme.light,
-      () => FlatDesignTheme.dark,
-    ),
-    AppStyle.handDrawn: _ThemeBuilder(
-      () => HandDrawnTheme.light,
-      () => HandDrawnTheme.dark,
-    ),
-    AppStyle.midnightEditorial: _ThemeBuilder(
-      () => MidnightEditorialTheme.light,
-      () => MidnightEditorialTheme.dark,
-    ),
-    AppStyle.zenMinimalist: _ThemeBuilder(
-      () => ZenMinimalistTheme.light,
-      () => ZenMinimalistTheme.dark,
-    ),
-    AppStyle.minimalGlass: _ThemeBuilder(
-      () => MinimalGlassTheme.light,
-      () => MinimalGlassTheme.dark,
-    ),
-    AppStyle.neoDark: _ThemeBuilder(
-      () => NeoDarkTheme.light,
-      () => NeoDarkTheme.dark,
-    ),
-    AppStyle.proAi: _ThemeBuilder(
-      () => ProAiTheme.light,
-      () => ProAiTheme.dark,
-    ),
-    AppStyle.social: _ThemeBuilder(
-      () => SocialTheme.light,
-      () => SocialTheme.dark,
-    ),
-    AppStyle.retroWave: _ThemeBuilder(
-      () => RetroWaveTheme.light,
-      () => RetroWaveTheme.dark,
-    ),
-    AppStyle.brutalist: _ThemeBuilder(
-      () => BrutalistTheme.light,
-      () => BrutalistTheme.dark,
-    ),
-    AppStyle.appleLight: _ThemeBuilder(
-      () => AppleLightTheme.light,
-      () => AppleLightTheme.dark,
-    ),
-    AppStyle.system: _ThemeBuilder(
-      () => SystemTheme.light,
-      () => SystemTheme.dark,
-    ),
+    for (final entry in _presetSpecs.entries)
+      entry.key: _ThemeBuilder(entry.value),
   };
 
   /// 获取指定风格的主题
@@ -383,12 +208,11 @@ class AppTheme {
 }
 
 class _ThemeBuilder {
-  _ThemeBuilder(this._buildLight, this._buildDark);
+  _ThemeBuilder(this._spec);
 
-  final ThemeData Function() _buildLight;
-  final ThemeData Function() _buildDark;
+  final ThemePresetSpec _spec;
 
   // Only the selected preset and brightness should initialize fonts and styles.
-  late final ThemeData light = _buildLight();
-  late final ThemeData dark = _buildDark();
+  late final ThemeData light = _spec.buildTheme(Brightness.light);
+  late final ThemeData dark = _spec.buildTheme(Brightness.dark);
 }

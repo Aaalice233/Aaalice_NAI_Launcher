@@ -45,6 +45,7 @@ class ResumableSnapshotUploader {
       snapshotId: current.snapshotId,
       now: now,
       token: token,
+      expectedManifestSha256: current.manifestSha256,
     );
     final uniquePayloads = plan.payloads;
     final manifestBytes = plan.manifestBytes;
@@ -131,19 +132,37 @@ class ResumableSnapshotUploader {
     const checkpointBatchSize = 128;
     var checkpointTail = Future<void>.value();
     var checkpointedCount = completedIds.length;
+    Object? checkpointFailure;
+    StackTrace? checkpointFailureStack;
 
-    Future<void> flushCompleted() {
-      if (completedIds.length == checkpointedCount) return checkpointTail;
-      checkpointedCount = completedIds.length;
-      final canonicalIds = completedIds.toList()..sort();
-      current = current.copyWith(
-        phase: JournalPhase.uploadingObjects,
-        completedObjectIds: canonicalIds,
-        now: now(),
-      );
-      final checkpointValue = current;
-      checkpointTail = checkpointTail.then((_) => checkpoint(checkpointValue));
-      return checkpointTail;
+    Future<void> flushCompleted({bool swallowCheckpointError = false}) async {
+      if (completedIds.length > checkpointedCount &&
+          checkpointFailure == null) {
+        checkpointedCount = completedIds.length;
+        final canonicalIds = completedIds.toList()..sort();
+        current = current.copyWith(
+          phase: JournalPhase.uploadingObjects,
+          completedObjectIds: canonicalIds,
+          now: now(),
+        );
+        final checkpointValue = current;
+        checkpointTail = checkpointTail.then((_) async {
+          if (checkpointFailure != null) return;
+          try {
+            await checkpoint(checkpointValue);
+          } catch (error, stackTrace) {
+            checkpointFailure ??= error;
+            checkpointFailureStack ??= stackTrace;
+          }
+        });
+      }
+      await checkpointTail;
+      if (!swallowCheckpointError && checkpointFailure != null) {
+        Error.throwWithStackTrace(
+          checkpointFailure!,
+          checkpointFailureStack ?? StackTrace.current,
+        );
+      }
     }
 
     Future<void> recordCompleted(String objectId) {
@@ -162,6 +181,7 @@ class ResumableSnapshotUploader {
       maxConcurrentItems: _uploadConcurrency,
       maxBytesInFlight: _transferLimits.maxBytesInFlight,
     );
+    var uploadFailed = false;
     try {
       await scheduler.run<String, void>(
         items: [
@@ -192,8 +212,11 @@ class ResumableSnapshotUploader {
           await recordCompleted(objectId);
         },
       );
+    } catch (_) {
+      uploadFailed = true;
+      rethrow;
     } finally {
-      await flushCompleted();
+      await flushCompleted(swallowCheckpointError: uploadFailed);
     }
     if (inventoryBackend != null) {
       await verificationDataSource?.writeVerifiedCloudObjects({
@@ -234,14 +257,23 @@ class ResumableSnapshotUploader {
       current.operationId,
       'head.json',
     );
+    final hadPersistedHead = headBytes != null;
     headBytes ??= SnapshotHead(
-      version: plan.manifest.version,
+      version: plan.manifestVersion,
       snapshotId: current.snapshotId,
       manifestSha256: manifestSha,
       updatedAt: now().toUtc(),
     ).encode();
-    if (await dataSource.readUploadArtifact(current.operationId, 'head.json') ==
-        null) {
+    await _validateProposedHeadAndPages(
+      headBytes: headBytes,
+      manifestBytes: manifestBytes,
+      manifestSha: manifestSha,
+      snapshotId: current.snapshotId,
+      plan: plan,
+      completedIds: completedIds,
+      token: token,
+    );
+    if (!hadPersistedHead) {
       await dataSource.writeUploadArtifact(
         current.operationId,
         'head.json',
@@ -390,6 +422,65 @@ class ResumableSnapshotUploader {
     await checkpoint(committed);
     await token.checkpoint();
     return committed;
+  }
+
+  Future<void> _validateProposedHeadAndPages({
+    required List<int> headBytes,
+    required List<int> manifestBytes,
+    required String manifestSha,
+    required String snapshotId,
+    required SnapshotUploadPlan plan,
+    required Set<String> completedIds,
+    required OperationToken token,
+  }) async {
+    final proposedHead = SnapshotHead.decode(headBytes);
+    if (proposedHead.snapshotId != snapshotId ||
+        proposedHead.manifestSha256 != manifestSha ||
+        proposedHead.version != plan.manifestVersion) {
+      throw const CloudFormatException('proposed HEAD does not match manifest');
+    }
+    proposedHead.verifyManifest(manifestBytes);
+    final decodedRoot = SnapshotManifest.decode(manifestBytes);
+    if (decodedRoot.snapshotId != proposedHead.snapshotId ||
+        decodedRoot.version != proposedHead.version) {
+      throw const CloudFormatException(
+        'proposed manifest does not match HEAD metadata',
+      );
+    }
+    if (!decodedRoot.isPaged) {
+      if (decodedRoot.liveRecordCount != plan.manifest.liveRecordCount ||
+          decodedRoot.records.length != plan.manifest.records.length) {
+        throw const CloudFormatException(
+          'proposed inline manifest does not match staged plan',
+        );
+      }
+      return;
+    }
+    final assembled = await PagedSnapshotManifestCodec.assembleFromPages(
+      root: decodedRoot,
+      token: token,
+      loadPage: (ref) async {
+        if (!completedIds.contains(ref.objectId)) {
+          throw CloudFormatException(
+            'referenced manifest page ${ref.objectId} was not uploaded',
+          );
+        }
+        final pageBytes = plan.manifestPages[ref.objectId];
+        if (pageBytes == null) {
+          throw CloudFormatException(
+            'referenced manifest page ${ref.objectId} is missing from plan',
+          );
+        }
+        return pageBytes;
+      },
+    );
+    if (assembled.liveRecordCount != plan.manifest.liveRecordCount ||
+        assembled.records.length != plan.manifest.records.length ||
+        assembled.packs.length != plan.manifest.packs.length) {
+      throw const CloudFormatException(
+        'proposed paged manifest does not match staged plan',
+      );
+    }
   }
 
   void _validateCompletedSet(SyncJournal journal, List<String> objectIds) {

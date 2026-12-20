@@ -4,16 +4,13 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-import '../platform/platform_capabilities.dart';
 import '../utils/app_logger.dart';
 import 'asset_database_manager.dart';
-import 'connection_health_monitor.dart' as health_monitor;
+import 'connection_pool_holder.dart';
 import 'data_source.dart' show HealthStatus;
 import 'data_source_types.dart' show HealthCheckResult;
-import 'connection_pool_holder.dart';
 import 'datasources/danbooru_tag_data_source.dart';
 import 'datasources/gallery_data_source.dart';
-import 'metrics/metrics_reporter.dart' as metrics_reporter;
 
 /// 数据库初始化状态
 enum DatabaseInitState { uninitialized, initializing, initialized, error }
@@ -97,8 +94,9 @@ class DatabaseManager {
     }
   }
 
-  static int get _defaultMaxConnections =>
-      PlatformCapabilities.operatingSystem.isMobile ? 4 : 20;
+  // Wave 2B: 可变应用数据库默认单 WAL 句柄，避免多句柄共享单 FFI isolate 造成的
+  // 页缓存重复占用和跨句柄 SQLITE_BUSY 风险；只读资产库仍由 AssetDatabaseManager 独立持有。
+  static const int _defaultMaxConnections = 1;
   static const String _danbooruDbName = 'danbooru.db';
 
   int _maxConnections = _defaultMaxConnections;
@@ -109,12 +107,6 @@ class DatabaseManager {
   // 数据源
   DanbooruTagDataSource? _danbooruTagDataSource;
   GalleryDataSource? _galleryDataSource;
-
-  // 健康监控器
-  health_monitor.ConnectionHealthMonitor? _healthMonitor;
-
-  // 指标报告器
-  metrics_reporter.MetricsReporter? _metricsReporter;
 
   /// Danbooru 标签数据源
   DanbooruTagDataSource? get danbooruTagDataSource => _danbooruTagDataSource;
@@ -172,8 +164,6 @@ class DatabaseManager {
       );
 
       await _registerRuntimeDataSources();
-      _startHealthMonitoring();
-      _startMetricsReporting();
 
       _state = DatabaseInitState.initialized;
 
@@ -216,13 +206,12 @@ class DatabaseManager {
   Future<Map<String, dynamic>> getStatistics() async {
     final pool = ConnectionPoolHolder.instance;
     final db = await pool.acquire();
+    pool.beginOperation();
 
     try {
-      // 获取数据库文件大小
       final dbFile = File(_dbPath!);
       final fileSize = await dbFile.exists() ? await dbFile.length() : 0;
 
-      // 获取表统计
       final tables = await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type='table'",
       );
@@ -243,20 +232,26 @@ class DatabaseManager {
         'tableCount': tables.length,
         'connectionPool': {
           'maxConnections': _maxConnections,
+          'openConnections': pool.openConnectionCount,
           'available': pool.availableCount,
           'inUse': pool.inUseCount,
+          'inFlightOperations': pool.inFlightOperationCount,
+          'poolVersion': ConnectionPoolHolder.version,
+          'resetCount': ConnectionPoolHolder.resetCount,
         },
       };
     } finally {
+      pool.endOperation();
       await pool.release(db);
     }
   }
 
-  Future<void> recover() async {
+  Future<void> recover({Duration? drainTimeout}) async {
     try {
       await ConnectionPoolHolder.reset(
         dbPath: _dbPath!,
         maxConnections: _maxConnections,
+        drainTimeout: drainTimeout,
       );
       AppLogger.i('Database recovery completed', 'DatabaseManager');
     } catch (e, stack) {
@@ -265,10 +260,9 @@ class DatabaseManager {
     }
   }
 
-  /// 快速健康检查
+  /// 快速健康检查（按需探测资产库与可变应用库）
   Future<HealthCheckResult> quickHealthCheck() async {
     try {
-      // 检查资产数据库
       final assetHealth = await AssetDatabaseManager.instance
           .checkDatabasesExist();
       if (!assetHealth) {
@@ -279,9 +273,9 @@ class DatabaseManager {
         );
       }
 
-      // 检查 Danbooru 数据库
       final pool = ConnectionPoolHolder.instance;
       final db = await pool.acquire();
+      pool.beginOperation();
 
       try {
         final result = await db.rawQuery(
@@ -291,7 +285,11 @@ class DatabaseManager {
         return HealthCheckResult(
           status: HealthStatus.healthy,
           message: 'Database is healthy',
-          details: {'tableCount': result.length},
+          details: {
+            'tableCount': result.length,
+            'openConnections': pool.openConnectionCount,
+            'poolVersion': ConnectionPoolHolder.version,
+          },
           timestamp: DateTime.now(),
         );
       } catch (e) {
@@ -301,6 +299,7 @@ class DatabaseManager {
           timestamp: DateTime.now(),
         );
       } finally {
+        pool.endOperation();
         await pool.release(db);
       }
     } catch (e) {
@@ -312,15 +311,8 @@ class DatabaseManager {
     }
   }
 
-  /// 关闭数据库管理器
-  Future<void> dispose() async {
-    _healthMonitor?.stop();
-    _healthMonitor?.dispose();
-    _healthMonitor = null;
-
-    _metricsReporter?.stopReporting();
-    _metricsReporter = null;
-
+  /// 关闭数据库管理器（先停止数据源后台任务，再排空并关闭单 WAL 句柄）
+  Future<void> dispose({Duration? drainTimeout}) async {
     try {
       await _danbooruTagDataSource?.dispose();
     } catch (e) {
@@ -339,7 +331,7 @@ class DatabaseManager {
       );
     }
 
-    await ConnectionPoolHolder.dispose();
+    await ConnectionPoolHolder.dispose(drainTimeout: drainTimeout);
 
     _state = DatabaseInitState.uninitialized;
     if (identical(_instance, this)) {
@@ -355,90 +347,5 @@ class DatabaseManager {
 
     _galleryDataSource = GalleryDataSource();
     await _galleryDataSource!.initialize();
-
-    await _warmupConnectionPool();
-  }
-
-  Future<void> _warmupConnectionPool() async {
-    try {
-      final result = await ConnectionPoolHolder.warmup(
-        connections: _maxConnections,
-        timeout: const Duration(seconds: 5),
-      );
-
-      if (result.success) {
-        AppLogger.i(
-          'Connection pool warmed up: ${result.validatedConnections} connections in ${result.duration.inMilliseconds}ms',
-          'DatabaseManager',
-        );
-      } else {
-        AppLogger.w(
-          'Connection pool warmup incomplete: ${result.validatedConnections} connections. Error: ${result.error}',
-          'DatabaseManager',
-        );
-      }
-    } catch (e, stack) {
-      AppLogger.e(
-        'Failed to warmup connection pool',
-        e,
-        stack,
-        'DatabaseManager',
-      );
-    }
-  }
-
-  void _startHealthMonitoring() {
-    try {
-      _healthMonitor = health_monitor.ConnectionHealthMonitor(
-        config: health_monitor.HealthCheckConfig(),
-        onStatusChange: (oldStatus, newStatus, result) {
-          AppLogger.w(
-            'Database health changed: $oldStatus -> $newStatus '
-                '(latency: ${result.connectionAcquireLatency.inMilliseconds}ms, '
-                'failureRate: ${result.failureRate.toStringAsFixed(2)}%)',
-            'DatabaseManager',
-          );
-        },
-        onAlert: (alertType, message, result) {
-          AppLogger.e(
-            'Database health alert [$alertType]: $message',
-            null,
-            null,
-            'DatabaseManager',
-          );
-        },
-      );
-      _healthMonitor!.start();
-    } catch (e, stack) {
-      AppLogger.e(
-        'Failed to start health monitoring',
-        e,
-        stack,
-        'DatabaseManager',
-      );
-    }
-  }
-
-  void _startMetricsReporting() {
-    try {
-      _metricsReporter = metrics_reporter.MetricsReporter();
-
-      const isProduction = bool.fromEnvironment(
-        'dart.vm.product',
-        defaultValue: false,
-      );
-      const reportInterval = isProduction
-          ? Duration(minutes: 5)
-          : Duration(minutes: 10);
-
-      _metricsReporter!.startReporting(interval: reportInterval);
-    } catch (e, stack) {
-      AppLogger.e(
-        'Failed to start metrics reporting',
-        e,
-        stack,
-        'DatabaseManager',
-      );
-    }
   }
 }

@@ -4,6 +4,14 @@ import 'package:crypto/crypto.dart';
 
 import 'data_source.dart';
 import 'merge.dart';
+import 'models.dart';
+
+final RegExp _canonicalResourceChunkId = RegExp(r'^(.+)\.c(0|[1-9]\d*)$');
+
+/// Extracts the owning metadata record ID for a canonical resource chunk ID
+/// (`<owner>.c<index>` with no leading zeros), or `null` otherwise.
+String? canonicalResourceChunkOwner(String recordId) =>
+    _canonicalResourceChunkId.firstMatch(recordId)?.group(1);
 
 class CloudRecordMergeResult {
   const CloudRecordMergeResult(this.snapshot, this.conflicts);
@@ -21,6 +29,11 @@ class CloudRecordMerger {
     ConflictResolver<CloudSyncRecord>? resolve,
     CloudSyncConflictRecordCopier? conflictCopier,
   }) async {
+    _validateRecordKindsAcrossSnapshots(
+      base: base,
+      local: local,
+      remote: remote,
+    );
     Map<String, SyncRecord<CloudSyncRecord>> convert(
       CloudSyncSnapshotData source,
     ) => {
@@ -33,8 +46,9 @@ class CloudRecordMerger {
     };
     final metadataChoices = <String, ConflictChoice>{};
     ConflictChoice effectiveResolver(MergeConflict<CloudSyncRecord> conflict) {
-      final owner = conflict.id.contains('.c')
-          ? conflict.id.substring(0, conflict.id.lastIndexOf('.c'))
+      final kind = _validatedConflictKind(conflict);
+      final owner = kind == 'resource'
+          ? canonicalResourceChunkOwner(conflict.id)
           : null;
       if (owner != null && metadataChoices.containsKey(owner)) {
         final choice = metadataChoices[owner]!;
@@ -50,9 +64,14 @@ class CloudRecordMerger {
           (conflict.binary && !deletion
               ? ConflictChoice.keepBoth
               : ConflictChoice.defer);
-      if (conflict.local?.value?.kind == 'metadata' ||
-          conflict.remote?.value?.kind == 'metadata') {
-        metadataChoices[conflict.id] = choice;
+      if (kind == 'metadata') {
+        final effectiveChoice =
+            choice == ConflictChoice.keepBoth &&
+                (deletion || conflict.local == null || conflict.remote == null)
+            ? ConflictChoice.defer
+            : choice;
+        metadataChoices[conflict.id] = effectiveChoice;
+        return effectiveChoice;
       }
       return choice;
     }
@@ -81,9 +100,8 @@ class CloudRecordMerger {
     for (final entry in result.records.entries) {
       final value = entry.value.value;
       if (value != null) {
-        final resourceOwner =
-            value.kind == 'resource' && value.id.contains('.c')
-            ? value.id.substring(0, value.id.lastIndexOf('.c'))
+        final resourceOwner = value.kind == 'resource'
+            ? canonicalResourceChunkOwner(value.id)
             : null;
         if (resourceOwner != null &&
             metadataChoices[resourceOwner] == ConflictChoice.defer) {
@@ -127,15 +145,23 @@ class CloudRecordMerger {
             local.records[entry.key] ??
             remote.records[entry.key] ??
             base.records[entry.key];
+        final resourceOwner = previous?.kind == 'resource'
+            ? canonicalResourceChunkOwner(entry.key)
+            : null;
+        if (resourceOwner != null &&
+            metadataChoices[resourceOwner] == ConflictChoice.defer) {
+          continue;
+        }
         // Resource chunks are owned by portable metadata. Their metadata
         // tombstone removes the complete graph; independent chunk tombstones
         // have no stable portable identity.
         if (conflictCopier != null && previous?.kind == 'resource') continue;
+        final kind = previous?.kind ?? 'record';
         records.add(
           CloudSyncRecord(
             id: entry.key,
-            kind: previous?.kind ?? 'record',
-            binary: previous?.binary ?? false,
+            kind: kind,
+            binary: kind == 'metadata' ? false : (previous?.binary ?? false),
             deleted: true,
           ),
         );
@@ -146,6 +172,59 @@ class CloudRecordMerger {
       snapshot = await conflictCopier.finalizeMergedSnapshot(snapshot);
     }
     return CloudRecordMergeResult(snapshot, result.conflicts);
+  }
+
+  static void _validateRecordKindsAcrossSnapshots({
+    required CloudSyncSnapshotData base,
+    required CloudSyncSnapshotData local,
+    required CloudSyncSnapshotData remote,
+  }) {
+    final ids = <String>{
+      ...base.records.keys,
+      ...local.records.keys,
+      ...remote.records.keys,
+    };
+    for (final id in ids) {
+      _assertConsistentKind(
+        id,
+        base.records[id],
+        local.records[id],
+        remote.records[id],
+      );
+    }
+  }
+
+  static String? _validatedConflictKind(
+    MergeConflict<CloudSyncRecord> conflict,
+  ) => _assertConsistentKind(
+    conflict.id,
+    conflict.base?.value,
+    conflict.local?.value,
+    conflict.remote?.value,
+  );
+
+  static String? _assertConsistentKind(
+    String id,
+    CloudSyncRecord? base,
+    CloudSyncRecord? local,
+    CloudSyncRecord? remote,
+  ) {
+    String? seenKind;
+    for (final record in [base, local, remote]) {
+      if (record == null) continue;
+      if (seenKind == null) {
+        seenKind = record.kind;
+      } else if (seenKind != record.kind &&
+          (seenKind == 'metadata' ||
+              seenKind == 'resource' ||
+              record.kind == 'metadata' ||
+              record.kind == 'resource')) {
+        throw CloudFormatException(
+          'conflicting record kinds for $id: $seenKind vs ${record.kind}',
+        );
+      }
+    }
+    return seenKind;
   }
 }
 

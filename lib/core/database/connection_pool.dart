@@ -1,75 +1,89 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../utils/app_logger.dart';
 
-/// 数据库连接池
+/// Single-WAL-handle manager for the mutable application SQLite database.
 ///
-/// 关键改进：
-/// 1. 不再是单例，支持创建新实例替换旧实例
-/// 2. 提供全局实例持有者，支持热重启时替换
-/// 3. 彻底关闭所有连接后才释放文件
-/// 4. 使用条件变量通知机制替代忙等待
-/// 5. dispose 时添加强制关闭超时机制
+/// `sqflite_common_ffi` funnels all handles through a single worker isolate, so
+/// opening 20 handles creates zero real query parallelism while multiplying
+/// SQLite page-cache RAM and cross-handle `SQLITE_BUSY` risk. This class opens
+/// **one** physical WAL handle per instance while preserving lease permits,
+/// asynchronous closed-handle replacement, and real in-flight operation drain
+/// on close/reset.
 class ConnectionPool {
   final String dbPath;
   final int maxConnections;
   final Future<Database> Function()? _connectionFactory;
 
-  final Queue<Database> _availableConnections = Queue<Database>();
-  final Set<Database> _inUseConnections = <Database>{};
-  final Set<Database> _evictingConnections = <Database>{}; // 即将失效的连接
-  final Map<Database, DateTime> _evictingStartTimes =
-      {}; // 记录连接被标记为 evicting 的时间
+  Database? _connection;
+  int _activeLeases = 0;
+  int _activeOperations = 0;
+  final Map<Database, int> _evictingLeaseCounts = <Database, int>{};
+  final Map<Database, DateTime> _evictingStartTimes = <Database, DateTime>{};
   final _lock = Mutex();
 
-  // 条件变量通知机制 - 当连接被释放时通知等待者
-  final List<Completer<void>> _waiters = [];
+  final List<Completer<void>> _waiters = <Completer<void>>[];
+  final List<Completer<void>> _drainWaiters = <Completer<void>>[];
 
-  // dispose 超时配置
   static const Duration _evictionTimeout = Duration(seconds: 30);
+  static const Duration _defaultOperationDrainTimeout = Duration(seconds: 5);
+  static const Duration _defaultIdleLeaseDrainTimeout = Duration(
+    milliseconds: 250,
+  );
   Timer? _evictionTimer;
 
   bool _initialized = false;
+  bool _draining = false;
   bool _disposed = false;
+  bool _replenishing = false;
+  Future<void>? _disposeFuture;
 
   /// 是否已初始化
   bool get isInitialized => _initialized;
 
+  /// 是否正在排空等待关闭
+  bool get isDraining => _draining;
+
   /// 是否已释放
   bool get isDisposed => _disposed;
 
+  /// 当前打开的物理 SQLite 句柄数（单 WAL 句柄模式下稳态最多为 1）。
+  int get openConnectionCount {
+    var count = (_connection != null && _connection!.isOpen) ? 1 : 0;
+    for (final db in _evictingLeaseCounts.keys) {
+      if (db.isOpen) count++;
+    }
+    return count;
+  }
+
+  /// 当前正在执行的真实在途操作数（通过 [beginOperation]/[endOperation] 追踪）。
+  int get inFlightOperationCount => _activeOperations;
+
   ConnectionPool({
     required this.dbPath,
-    this.maxConnections = 10,
+    int maxConnections = 1,
     Future<Database> Function()? connectionFactory,
-  }) : _connectionFactory = connectionFactory;
+  }) : maxConnections = maxConnections < 1 ? 1 : maxConnections,
+       _connectionFactory = connectionFactory;
 
-  /// 初始化连接池
+  /// 初始化单 WAL 句柄
   Future<void> initialize() async {
     if (_initialized) return;
-    if (_disposed) {
+    if (_disposed || _draining) {
       throw StateError('ConnectionPool has been disposed');
     }
 
-    for (var i = 0; i < maxConnections; i++) {
-      final db = await _createConnection();
-      _availableConnections.add(db);
-    }
-
+    _connection = await _createConnection();
     _initialized = true;
     AppLogger.i(
-      'Created $maxConnections database connections',
+      'Initialized single WAL database handle (permits: $maxConnections)',
       'ConnectionPool',
     );
   }
 
-  /// 创建新连接
-  ///
-  /// 使用 singleInstance: false 确保每个连接是独立的实例，
-  /// 避免当底层数据库被关闭时影响所有连接。
+  /// 创建单个独立的 WAL SQLite 句柄
   Future<Database> _createConnection() async {
     final connectionFactory = _connectionFactory;
     if (connectionFactory != null) {
@@ -80,9 +94,8 @@ class ConnectionPool {
       dbPath,
       options: OpenDatabaseOptions(
         version: 1,
-        singleInstance: false, // 重要：每个连接独立
+        singleInstance: false,
         onConfigure: (db) async {
-          // 启用外键和 WAL 模式
           await db.execute('PRAGMA foreign_keys = ON');
           await db.execute('PRAGMA journal_mode = WAL');
           await db.execute('PRAGMA busy_timeout = 5000');
@@ -91,11 +104,22 @@ class ConnectionPool {
     );
   }
 
-  /// 获取数据库连接
-  ///
-  /// 从池中获取连接，如果连接已失效则自动创建新连接替代
-  Future<Database> acquire() async {
-    if (_disposed) {
+  /// 标记一个真实在途数据库操作开始（由租约执行边界或直连统计/健康检查调用）。
+  void beginOperation() {
+    _activeOperations++;
+  }
+
+  /// 标记一个真实在途数据库操作结束，并在排空归零时唤醒关闭等待者。
+  void endOperation() {
+    if (_activeOperations > 0) {
+      _activeOperations--;
+    }
+    _notifyDrainWaitersIfIdle();
+  }
+
+  /// 获取共享 WAL 数据库句柄的租借许可
+  Future<Database> acquire({Duration? timeout}) async {
+    if (_disposed || _draining) {
       throw StateError('ConnectionPool has been disposed');
     }
     if (!_initialized) {
@@ -103,195 +127,223 @@ class ConnectionPool {
     }
 
     final stopwatch = Stopwatch()..start();
-    final availableBefore = _availableConnections.length;
-    final inUseBefore = _inUseConnections.length;
 
     await _lock.acquire();
     try {
-      // 使用条件变量通知机制替代忙等待
-      while (_availableConnections.isEmpty &&
-          _inUseConnections.length >= maxConnections) {
-        // 创建一个 completer 来等待连接可用通知
+      while (!_disposed &&
+          !_draining &&
+          (_activeLeases >= maxConnections ||
+              (_connection == null && _replenishing))) {
         final completer = Completer<void>();
         _waiters.add(completer);
         _lock.release();
 
         try {
-          await completer.future;
+          if (timeout != null) {
+            final remaining = timeout - stopwatch.elapsed;
+            if (remaining <= Duration.zero) {
+              throw TimeoutException(
+                'Timed out waiting for database handle',
+                timeout,
+              );
+            }
+            await completer.future.timeout(remaining);
+          } else {
+            await completer.future;
+          }
         } finally {
           _waiters.remove(completer);
           await _lock.acquire();
         }
       }
 
-      if (_availableConnections.isNotEmpty) {
-        var db = _availableConnections.removeFirst();
+      if (_disposed || _draining) {
+        throw StateError('ConnectionPool has been disposed');
+      }
 
-        // 验证连接是否仍然有效
-        if (!db.isOpen) {
-          AppLogger.d(
-            'Connection from pool is closed, creating new one',
-            'ConnectionPool',
-          );
+      var db = _connection;
+      if (db != null && !db.isOpen) {
+        AppLogger.d(
+          'Database handle is closed, reopening single WAL handle',
+          'ConnectionPool',
+        );
+        if (_activeLeases == 0) {
+          _connection = null;
+          _lock.release();
           try {
             await db.close();
           } catch (_) {
             // 忽略关闭错误
+          } finally {
+            await _lock.acquire();
           }
-          db = await _createConnection();
         }
-
-        _inUseConnections.add(db);
-
-        // Log metrics after acquiring connection
-        stopwatch.stop();
-        _logMetrics(
-          availableBefore: availableBefore,
-          inUseBefore: inUseBefore,
-          acquisitionTimeMs: stopwatch.elapsedMilliseconds,
-        );
-
-        return db;
+        db = _connection;
       }
 
-      // 创建临时连接（超出池大小）
-      final db = await _createConnection();
+      if (db == null) {
+        if (_disposed || _draining) {
+          throw StateError('ConnectionPool has been disposed');
+        }
+        db = await _reopenSingleHandleLocked();
+      }
 
-      // Log metrics for temporary connection
+      _activeLeases++;
       stopwatch.stop();
-      _logMetrics(
-        availableBefore: availableBefore,
-        inUseBefore: inUseBefore,
-        acquisitionTimeMs: stopwatch.elapsedMilliseconds,
-        isTemporary: true,
-      );
-
+      _logSlowAcquisition(stopwatch.elapsedMilliseconds);
       return db;
     } finally {
       _lock.release();
     }
   }
 
-  /// 记录连接池指标日志
-  void _logMetrics({
-    required int availableBefore,
-    required int inUseBefore,
-    required int acquisitionTimeMs,
-    bool isTemporary = false,
-  }) {
-    final availableNow = _availableConnections.length;
-    final inUseNow = _inUseConnections.length;
-
-    // Low availability without wait time is normal during startup bursts; keep
-    // the warning level for cases that actually delay acquisition.
-    if (availableNow < 2) {
-      final message =
-          'Low available connections: $availableNow (in-use: $inUseNow, acquisition: ${acquisitionTimeMs}ms)';
-      if (acquisitionTimeMs > 100) {
-        AppLogger.w(message, 'ConnectionPool');
-      } else {
-        AppLogger.d(message, 'ConnectionPool');
-      }
+  Future<Database> _reopenSingleHandleLocked() async {
+    _replenishing = true;
+    _lock.release();
+    Database created;
+    try {
+      created = await _createConnection();
+    } catch (_) {
+      await _lock.acquire();
+      _replenishing = false;
+      _notifyWaiters();
+      rethrow;
     }
 
-    // Log warning if acquisition time is high
+    await _lock.acquire();
+    _replenishing = false;
+    if (_disposed || _draining) {
+      _lock.release();
+      try {
+        if (created.isOpen) {
+          await created.close();
+        }
+      } catch (_) {}
+      await _lock.acquire();
+      throw StateError('ConnectionPool has been disposed');
+    }
+
+    if (_connection != null && _connection!.isOpen) {
+      final existing = _connection!;
+      _lock.release();
+      try {
+        if (created.isOpen) {
+          await created.close();
+        }
+      } catch (_) {}
+      await _lock.acquire();
+      _notifyWaiters();
+      return existing;
+    }
+
+    _connection = created;
+    _notifyWaiters();
+    return created;
+  }
+
+  void _logSlowAcquisition(int acquisitionTimeMs) {
     if (acquisitionTimeMs > 1000) {
       AppLogger.w(
-        'Slow connection acquisition: ${acquisitionTimeMs}ms (available: $availableNow, in-use: $inUseNow)',
-        'ConnectionPool',
-      );
-    }
-
-    // Log info for temporary connections
-    if (isTemporary) {
-      AppLogger.i(
-        'Created temporary connection (pool exhausted: $inUseBefore/$maxConnections, acquisition: ${acquisitionTimeMs}ms)',
+        'Slow connection acquisition: ${acquisitionTimeMs}ms '
+        '(available: $availableCount, in-use: $inUseCount, '
+        'in-flight: $_activeOperations)',
         'ConnectionPool',
       );
     }
   }
 
-  /// 释放连接
-  ///
-  /// 关键改进：检查连接是否是"即将失效"的连接（来自旧连接池）。
-  /// 如果是，则关闭它而不是放回池中。
+  /// 释放句柄许可
   Future<void> release(Database db) async {
     var shouldReplenishClosedConnection = false;
+    Database? dbToClose;
 
     await _lock.acquire();
     try {
-      // 检查是否是即将失效的连接（来自正在关闭的连接池）
-      if (_evictingConnections.contains(db)) {
-        _evictingConnections.remove(db);
-        _evictingStartTimes.remove(db);
-        _inUseConnections.remove(db);
-        if (db.isOpen) {
-          await db.close();
-          AppLogger.d(
-            'Evicted connection closed during release',
-            'ConnectionPool',
-          );
-        }
-        return;
-      }
-
-      // 如果连接池已完全 disposed，直接关闭连接
-      if (_disposed) {
-        _inUseConnections.remove(db);
-        if (db.isOpen) {
-          await db.close();
-        }
-        return;
-      }
-
-      if (_inUseConnections.contains(db)) {
-        _inUseConnections.remove(db);
-
-        // 检查连接是否仍然有效
-        if (db.isOpen) {
-          // 如果池已满，关闭此连接
-          if (_availableConnections.length >= maxConnections) {
-            await db.close();
-          } else {
-            _availableConnections.add(db);
+      final evictingCount = _evictingLeaseCounts[db];
+      if (evictingCount != null) {
+        final nextCount = evictingCount - 1;
+        if (nextCount <= 0) {
+          _evictingLeaseCounts.remove(db);
+          _evictingStartTimes.remove(db);
+          if (_evictingLeaseCounts.isEmpty) {
+            _evictionTimer?.cancel();
+            _evictionTimer = null;
+          }
+          if (db.isOpen) {
+            dbToClose = db;
           }
         } else {
-          shouldReplenishClosedConnection = _needsAvailableConnectionLocked();
+          _evictingLeaseCounts[db] = nextCount;
+        }
+        _notifyDrainWaitersIfIdle();
+      } else if (identical(db, _connection)) {
+        if (_activeLeases > 0) {
+          _activeLeases--;
+        }
+
+        if (_disposed) {
+          if (_activeLeases == 0) {
+            _connection = null;
+            if (db.isOpen) {
+              dbToClose = db;
+            }
+          }
+          _notifyDrainWaitersIfIdle();
+        } else if (_draining) {
+          _notifyDrainWaitersIfIdle();
+        } else if (!db.isOpen) {
+          if (_activeLeases == 0) {
+            _connection = null;
+            if (!_replenishing) {
+              _replenishing = true;
+              shouldReplenishClosedConnection = true;
+            }
+          }
+        } else {
+          _notifyWaiters();
         }
       } else {
-        // 临时连接直接关闭
         if (db.isOpen) {
-          await db.close();
+          dbToClose = db;
         }
       }
-
-      // 通知等待的获取者连接已可用
-      _notifyWaiters();
     } finally {
       _lock.release();
+    }
+
+    if (dbToClose != null) {
+      try {
+        await dbToClose.close();
+        AppLogger.d('Closed detached database handle on release', 'ConnectionPool');
+      } catch (e) {
+        AppLogger.w(
+          'Failed to close detached database handle: $e',
+          'ConnectionPool',
+        );
+      }
     }
 
     if (shouldReplenishClosedConnection) {
       scheduleMicrotask(() {
-        unawaited(_replenishAvailableConnectionIfNeeded());
+        unawaited(_replenishClosedConnection());
       });
     }
   }
 
-  Future<void> _replenishAvailableConnectionIfNeeded() async {
-    await _lock.acquire();
-    try {
-      if (!_needsAvailableConnectionLocked()) return;
-    } finally {
-      _lock.release();
-    }
-
+  Future<void> _replenishClosedConnection() async {
     Database replacement;
     try {
       replacement = await _createConnection();
     } catch (e) {
+      await _lock.acquire();
+      try {
+        _replenishing = false;
+        _notifyWaiters();
+      } finally {
+        _lock.release();
+      }
       AppLogger.w(
-        'Failed to replenish closed pooled connection: $e',
+        'Failed to replenish closed database handle: $e',
         'ConnectionPool',
       );
       return;
@@ -300,10 +352,11 @@ class ConnectionPool {
     var closeReplacement = false;
     await _lock.acquire();
     try {
-      if (_needsAvailableConnectionLocked()) {
-        _availableConnections.add(replacement);
+      _replenishing = false;
+      if (!_disposed && !_draining && _connection == null) {
+        _connection = replacement;
         AppLogger.d(
-          'Replenished closed pooled connection (available: ${_availableConnections.length}, in-use: ${_inUseConnections.length})',
+          'Replenished closed database handle (available: $availableCount, in-use: $inUseCount)',
           'ConnectionPool',
         );
         _notifyWaiters();
@@ -326,17 +379,48 @@ class ConnectionPool {
     }
   }
 
-  bool _needsAvailableConnectionLocked() {
-    if (_disposed) return false;
-
-    final currentPoolSize =
-        _availableConnections.length + _inUseConnections.length;
-    return currentPoolSize < maxConnections;
+  /// 等待所有真实在途操作和活动租借排空，超时返回 `false`。
+  Future<bool> drain({Duration timeout = _defaultOperationDrainTimeout}) {
+    return _waitForDrain(timeout);
   }
 
-  /// 通知等待的获取者有连接可用
+  Future<bool> _waitForDrain(Duration timeout) async {
+    if (_isIdleForClose) return true;
+    final stopwatch = Stopwatch()..start();
+    while (!_isIdleForClose) {
+      final remaining = timeout - stopwatch.elapsed;
+      if (remaining <= Duration.zero) {
+        return false;
+      }
+      final completer = Completer<void>();
+      _drainWaiters.add(completer);
+      try {
+        await completer.future.timeout(remaining);
+      } on TimeoutException {
+        return _isIdleForClose;
+      } finally {
+        _drainWaiters.remove(completer);
+      }
+    }
+    return true;
+  }
+
+  bool get _isIdleForClose =>
+      _activeOperations == 0 &&
+      _activeLeases == 0 &&
+      _evictingLeaseCounts.isEmpty;
+
+  void _notifyDrainWaitersIfIdle() {
+    if (!_isIdleForClose) return;
+    for (final completer in _drainWaiters.toList()) {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
+    _drainWaiters.clear();
+  }
+
   void _notifyWaiters() {
-    // 唤醒所有等待者，让它们重新检查条件
     for (final completer in _waiters.toList()) {
       if (!completer.isCompleted) {
         completer.complete();
@@ -345,107 +429,144 @@ class ConnectionPool {
     _waiters.clear();
   }
 
-  /// 优雅关闭连接池
+  /// 优雅关闭单 WAL 句柄：先阻止新获取并真实排空在途操作，再关闭底层句柄。
   ///
-  /// 关键改进：
-  /// 1. 不再强制关闭正在使用的连接，而是标记它们为"即将失效"
-  /// 2. 添加超时机制，强制关闭长时间未释放的连接
-  /// 3. 通知所有等待的获取者连接池已关闭
-  Future<void> dispose() async {
-    if (_disposed) return;
-    _disposed = true;
+  /// 若在 [drainTimeout] 后仍有未归还的泄漏/长驻租借，将其移入驱逐表并由
+  /// [release] 或兜底超时定时器收尾关闭，避免阻塞调用方或丢失释放追踪。
+  Future<void> dispose({Duration? drainTimeout}) {
+    if (_disposed) return Future.value();
+    final existing = _disposeFuture;
+    if (existing != null) return existing;
 
-    await _lock.acquire();
-    try {
-      // 关闭所有可用连接
-      for (final db in _availableConnections) {
-        if (db.isOpen) {
-          await db.close();
-        }
-      }
-      _availableConnections.clear();
-
-      // 将使用中的连接标记为即将失效，而不是强制关闭
-      // 这样正在进行的操作可以继续，但在 release 时会关闭这些连接
-      final now = DateTime.now();
-      for (final db in _inUseConnections) {
-        _evictingConnections.add(db);
-        _evictingStartTimes[db] = now;
-      }
-
-      final evictingCount = _evictingConnections.length;
-      if (evictingCount > 0) {
-        AppLogger.w(
-          'ConnectionPool graceful shutdown: $evictingCount connections still in use, marked for eviction (timeout: ${_evictionTimeout.inSeconds}s)',
-          'ConnectionPool',
-        );
-
-        // 启动定时器检查超时连接
-        _startEvictionTimer();
-      }
-
-      // 通知所有等待者连接池已关闭
-      _notifyWaitersWithError(StateError('ConnectionPool has been disposed'));
-
-      AppLogger.i('ConnectionPool disposed (graceful)', 'ConnectionPool');
-    } finally {
-      _lock.release();
-    }
-  }
-
-  /// 启动驱逐定时器，强制关闭超时连接
-  void _startEvictionTimer() {
-    _evictionTimer?.cancel();
-    _evictionTimer = Timer.periodic(const Duration(seconds: 5), (timer) async {
-      if (_evictingConnections.isEmpty) {
-        timer.cancel();
-        return;
-      }
-
-      await _lock.acquire();
-      try {
-        final now = DateTime.now();
-        final toForceClose = <Database>[];
-
-        for (final db in _evictingConnections) {
-          final startTime = _evictingStartTimes[db];
-          if (startTime != null &&
-              now.difference(startTime) > _evictionTimeout) {
-            toForceClose.add(db);
-          }
-        }
-
-        for (final db in toForceClose) {
-          _evictingConnections.remove(db);
-          _evictingStartTimes.remove(db);
-          _inUseConnections.remove(db);
-
-          if (db.isOpen) {
-            try {
-              await db.close();
-              AppLogger.w(
-                'Force-closed connection after timeout',
-                'ConnectionPool',
-              );
-            } catch (e) {
-              AppLogger.w(
-                'Error force-closing connection: $e',
-                'ConnectionPool',
-              );
-            }
-          }
-        }
-
-        if (_evictingConnections.isEmpty) {
-          timer.cancel();
-        }
-      } finally {
-        _lock.release();
+    final future = _doDispose(drainTimeout: drainTimeout);
+    _disposeFuture = future;
+    return future.whenComplete(() {
+      if (identical(_disposeFuture, future)) {
+        _disposeFuture = null;
       }
     });
   }
 
-  /// 通知所有等待者连接池已关闭
+  Future<void> _doDispose({Duration? drainTimeout}) async {
+    _draining = true;
+
+    if (_activeOperations > 0 || _activeLeases > 0) {
+      final initialTimeout =
+          drainTimeout ??
+          (_activeOperations > 0
+              ? _defaultOperationDrainTimeout
+              : _defaultIdleLeaseDrainTimeout);
+      await _waitForDrain(initialTimeout);
+
+      // 若在短宽限窗口期间有已借出句柄真正启动了操作，给予完整操作排空窗口
+      if (drainTimeout == null && _activeOperations > 0) {
+        await _waitForDrain(_defaultOperationDrainTimeout);
+      }
+    }
+
+    Database? handleToClose;
+    await _lock.acquire();
+    try {
+      _disposed = true;
+
+      final current = _connection;
+      _connection = null;
+
+      if (current != null) {
+        if (_activeLeases == 0) {
+          if (current.isOpen) {
+            handleToClose = current;
+          }
+        } else {
+          _evictingLeaseCounts[current] = _activeLeases;
+          _evictingStartTimes[current] = DateTime.now();
+          _activeLeases = 0;
+
+          AppLogger.w(
+            'ConnectionPool graceful shutdown: $inUseCount lease(s) still in use '
+            '(in-flight ops: $_activeOperations), marked for eviction '
+            '(timeout: ${_evictionTimeout.inSeconds}s)',
+            'ConnectionPool',
+          );
+          _startEvictionTimer();
+        }
+      }
+    } finally {
+      _lock.release();
+    }
+
+    if (handleToClose != null) {
+      try {
+        await handleToClose.close();
+      } catch (e) {
+        AppLogger.w(
+          'Error closing database handle during dispose: $e',
+          'ConnectionPool',
+        );
+      }
+    }
+
+    // 在排空与关闭之后再通知排队的 acquire() 失败，避免调用方尚未挂接错误监听时
+    // 在排空 await 期间触发未处理异步异常。
+    _notifyWaitersWithError(StateError('ConnectionPool has been disposed'));
+    _notifyDrainWaitersIfIdle();
+
+    AppLogger.i('ConnectionPool disposed (graceful)', 'ConnectionPool');
+  }
+
+  void _startEvictionTimer() {
+    _evictionTimer?.cancel();
+    _evictionTimer = Timer.periodic(const Duration(seconds: 5), (timer) async {
+      if (_evictingLeaseCounts.isEmpty) {
+        timer.cancel();
+        _evictionTimer = null;
+        return;
+      }
+
+      final toForceClose = <Database>[];
+      await _lock.acquire();
+      try {
+        final now = DateTime.now();
+        for (final entry in _evictingStartTimes.entries) {
+          if (now.difference(entry.value) > _evictionTimeout) {
+            toForceClose.add(entry.key);
+          }
+        }
+
+        for (final db in toForceClose) {
+          _evictingLeaseCounts.remove(db);
+          _evictingStartTimes.remove(db);
+        }
+
+        if (_evictingLeaseCounts.isEmpty) {
+          timer.cancel();
+          _evictionTimer = null;
+        }
+      } finally {
+        _lock.release();
+      }
+
+      for (final db in toForceClose) {
+        if (db.isOpen) {
+          try {
+            await db.close();
+            AppLogger.w(
+              'Force-closed evicted database handle after timeout',
+              'ConnectionPool',
+            );
+          } catch (e) {
+            AppLogger.w(
+              'Error force-closing evicted database handle: $e',
+              'ConnectionPool',
+            );
+          }
+        }
+      }
+
+      _notifyDrainWaitersIfIdle();
+    });
+  }
+
   void _notifyWaitersWithError(Error error) {
     for (final completer in _waiters.toList()) {
       if (!completer.isCompleted) {
@@ -455,11 +576,21 @@ class ConnectionPool {
     _waiters.clear();
   }
 
-  /// 获取可用连接数
-  int get availableCount => _availableConnections.length;
+  /// 获取可用租借许可数
+  int get availableCount {
+    if (_disposed || _draining || _connection == null) return 0;
+    final remaining = maxConnections - _activeLeases;
+    return remaining > 0 ? remaining : 0;
+  }
 
-  /// 获取使用中连接数
-  int get inUseCount => _inUseConnections.length;
+  /// 获取当前已借出（含驱逐中）许可数
+  int get inUseCount {
+    var evicting = 0;
+    for (final count in _evictingLeaseCounts.values) {
+      evicting += count;
+    }
+    return _activeLeases + evicting;
+  }
 }
 
 /// 简单的互斥锁实现
@@ -470,11 +601,9 @@ class Mutex {
     while (true) {
       final current = _completer;
       if (current == null) {
-        // 锁空闲，尝试获取
         _completer = Completer<void>();
         return;
       }
-      // 锁被占用，等待
       await current.future;
     }
   }

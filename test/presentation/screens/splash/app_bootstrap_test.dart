@@ -332,12 +332,13 @@ void main() {
     await _pumpAsync(tester);
 
     expect(_splashOverlayOpacity(tester), 0);
+    expect(find.byType(SplashScreen), findsNothing);
     expect(initCount, 1);
     expect(buildCount, 1);
     expect(disposeCount, 0);
   });
 
-  testWidgets('完成回调发生在主页首帧后，主页不被额外 Splash 覆盖', (tester) async {
+  testWidgets('完成回调发生在主页首帧后，主页不被额外 Splash 覆盖且重复 MaterialApp 已卸载', (tester) async {
     var mainAppBuilt = false;
     var completionSawBuiltMainApp = false;
     var tapCount = 0;
@@ -366,6 +367,8 @@ void main() {
 
     expect(completionSawBuiltMainApp, isTrue);
     expect(_splashOverlayOpacity(tester), 0);
+    expect(find.byType(SplashScreen), findsNothing);
+    expect(find.byType(MaterialApp), findsOneWidget);
     expect(
       find.byKey(const ValueKey('ready_action'), skipOffstage: false),
       findsOneWidget,

@@ -1,6 +1,8 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
@@ -30,16 +32,57 @@ class QwenPromptTokenEncoder implements PromptTokenEncoder {
   final RegExp? _specialPattern;
   final bool _normalizeNfc;
 
-  final Map<String, int> _pieceCountCache = <String, int>{};
+  static const int maxPieceCountCacheEntries = 1024;
+
+  final LinkedHashMap<String, int> _pieceCountCache =
+      LinkedHashMap<String, int>();
 
   static final Map<String, Future<QwenPromptTokenEncoder>> _instances =
       <String, Future<QwenPromptTokenEncoder>>{};
+  static final Map<String, QwenPromptTokenEncoder> _loadedInstances =
+      <String, QwenPromptTokenEncoder>{};
 
   static final List<String> _byteEncoder = _buildByteEncoder();
 
   /// 按资产路径缓存实例，词表解析只做一次。
   static Future<QwenPromptTokenEncoder> load({required String assetPath}) {
-    return _instances.putIfAbsent(assetPath, () => _loadFromAsset(assetPath));
+    final existing = _instances[assetPath];
+    if (existing != null) return existing;
+
+    final future = _loadFromAsset(assetPath).then(
+      (encoder) {
+        _loadedInstances[assetPath] = encoder;
+        return encoder;
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        _instances.remove(assetPath);
+        Error.throwWithStackTrace(error, stackTrace);
+      },
+    );
+    _instances[assetPath] = future;
+    return future;
+  }
+
+  /// 清空当前实例的分段计数缓存。
+  void clearPieceCountCache() {
+    _pieceCountCache.clear();
+  }
+
+  @visibleForTesting
+  int get pieceCountCacheSize => _pieceCountCache.length;
+
+  /// 清空所有已加载实例的分段计数缓存，不触发未加载词表的初始化。
+  static void clearActivePieceCaches() {
+    for (final encoder in _loadedInstances.values) {
+      encoder.clearPieceCountCache();
+    }
+  }
+
+  /// 释放已缓存的分词器实例及其分段缓存，用于生命周期清理或测试隔离。
+  static void releaseCachedInstances() {
+    clearActivePieceCaches();
+    _loadedInstances.clear();
+    _instances.clear();
   }
 
   static Future<QwenPromptTokenEncoder> _loadFromAsset(String assetPath) async {
@@ -108,10 +151,16 @@ class QwenPromptTokenEncoder implements PromptTokenEncoder {
   }
 
   int _countPiece(String piece) {
-    final cached = _pieceCountCache[piece];
-    if (cached != null) return cached;
+    final cached = _pieceCountCache.remove(piece);
+    if (cached != null) {
+      _pieceCountCache[piece] = cached;
+      return cached;
+    }
 
     final count = _mergeCount(_toByteLevel(piece));
+    if (_pieceCountCache.length >= maxPieceCountCacheEntries) {
+      _pieceCountCache.remove(_pieceCountCache.keys.first);
+    }
     _pieceCountCache[piece] = count;
     return count;
   }

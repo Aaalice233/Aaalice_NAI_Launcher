@@ -8,6 +8,7 @@ import '../../../core/network/web_access/web_access_models.dart';
 import '../../../core/network/web_access/web_access_service.dart';
 import '../../../core/utils/app_logger.dart';
 import 'defined_agent_tool.dart';
+import 'toolbox_json.dart';
 
 class WebAccessToolbox {
   WebAccessToolbox({
@@ -32,39 +33,32 @@ class WebAccessToolbox {
             '(default from settings). Optional recency is day/week/month/year. '
             'Use include_domains and exclude_domains only when the user or '
             'task requires domain filtering.',
-        parameters: const {
-          'type': 'object',
-          'properties': {
+        parameters: toolboxObject(
+          properties: {
             'query': {
               'type': 'string',
               'description': 'Specific web search query.',
             },
-            'count': {
-              'type': 'integer',
-              'minimum': WebAccessConfig.minResultCount,
-              'maximum': WebAccessConfig.maxResultCount,
-              'description': 'Number of results, 1-10.',
-            },
-            'recency': {
-              'type': 'string',
-              'enum': ['any', 'day', 'week', 'month', 'year'],
-              'description': 'Optional publication recency filter.',
-            },
-            'include_domains': {
-              'type': 'array',
-              'items': {'type': 'string'},
-              'maxItems': 10,
-              'description': 'Optional domains to include.',
-            },
-            'exclude_domains': {
-              'type': 'array',
-              'items': {'type': 'string'},
-              'maxItems': 10,
-              'description': 'Optional domains to exclude.',
-            },
+            'count': toolboxInt(
+              minimum: WebAccessConfig.minResultCount,
+              maximum: WebAccessConfig.maxResultCount,
+              description: 'Number of results, 1-10.',
+            ),
+            'recency': toolboxEnum(
+              const ['any', 'day', 'week', 'month', 'year'],
+              description: 'Optional publication recency filter.',
+            ),
+            'include_domains': toolboxStringArray(
+              maxItems: 10,
+              description: 'Optional domains to include.',
+            ),
+            'exclude_domains': toolboxStringArray(
+              maxItems: 10,
+              description: 'Optional domains to exclude.',
+            ),
           },
-          'required': ['query'],
-        },
+          required: const ['query'],
+        ),
         executeWithControl: (_, params, signal, _) => _search(params, signal),
       ),
       DefinedAgentTool(
@@ -77,22 +71,20 @@ class WebAccessToolbox {
             'networks are blocked; an enabled app proxy resolves hostnames. '
             'Do not call this for every search result. max_chars is 500-30000 '
             '(default 12000).',
-        parameters: const {
-          'type': 'object',
-          'properties': {
+        parameters: toolboxObject(
+          properties: {
             'url': {
               'type': 'string',
               'description': 'One public HTTP(S) URL to read.',
             },
-            'max_chars': {
-              'type': 'integer',
-              'minimum': SafeWebReader.minContentCharacters,
-              'maximum': SafeWebReader.maxContentCharacters,
-              'description': 'Maximum extracted characters, default 12000.',
-            },
+            'max_chars': toolboxInt(
+              minimum: SafeWebReader.minContentCharacters,
+              maximum: SafeWebReader.maxContentCharacters,
+              description: 'Maximum extracted characters, default 12000.',
+            ),
           },
-          'required': ['url'],
-        },
+          required: const ['url'],
+        ),
         executeWithControl: (_, params, signal, _) => _read(params, signal),
       ),
     ];
@@ -102,7 +94,7 @@ class WebAccessToolbox {
     Map<String, dynamic> params,
     AbortSignal? signal,
   ) async {
-    final query = (params['query'] as String?)?.trim() ?? '';
+    final query = toolboxTrimmedString(params, 'query');
     if (query.isEmpty) return _error('Parameter "query" is required.');
     final recencyName = (params['recency'] as String?)?.trim();
     if (recencyName != null &&
@@ -110,12 +102,13 @@ class WebAccessToolbox {
         !const ['any', 'day', 'week', 'month', 'year'].contains(recencyName)) {
       return _error('Unknown recency "$recencyName".');
     }
-    final count =
-        ((params['count'] as num?)?.toInt() ?? _config.defaultResultCount)
-            .clamp(
-              WebAccessConfig.minResultCount,
-              WebAccessConfig.maxResultCount,
-            );
+    final count = toolboxClampedInt(
+      params,
+      'count',
+      fallback: _config.defaultResultCount,
+      min: WebAccessConfig.minResultCount,
+      max: WebAccessConfig.maxResultCount,
+    );
     final cancel = _cancelTokenFor(signal);
     try {
       final response = await _loadGateway().search(
@@ -129,7 +122,7 @@ class WebAccessToolbox {
         ),
         cancelToken: cancel.token,
       );
-      return _json(response.toJson());
+      return agentToolJsonResult(response.toJson());
     } on WebAccessException catch (error) {
       return _error(error.message, kind: error.kind.name);
     } catch (error) {
@@ -144,13 +137,15 @@ class WebAccessToolbox {
     Map<String, dynamic> params,
     AbortSignal? signal,
   ) async {
-    final url = (params['url'] as String?)?.trim() ?? '';
+    final url = toolboxTrimmedString(params, 'url');
     if (url.isEmpty) return _error('Parameter "url" is required.');
-    final maxCharacters = ((params['max_chars'] as num?)?.toInt() ?? 12000)
-        .clamp(
-          SafeWebReader.minContentCharacters,
-          SafeWebReader.maxContentCharacters,
-        );
+    final maxCharacters = toolboxClampedInt(
+      params,
+      'max_chars',
+      fallback: 12000,
+      min: SafeWebReader.minContentCharacters,
+      max: SafeWebReader.maxContentCharacters,
+    );
     final cancel = _cancelTokenFor(signal);
     try {
       final page = await _loadGateway().read(
@@ -159,7 +154,7 @@ class WebAccessToolbox {
         maxCharacters: maxCharacters,
         cancelToken: cancel.token,
       );
-      return _json(page.toJson());
+      return agentToolJsonResult(page.toJson());
     } on WebAccessException catch (error) {
       return _error(error.message, kind: error.kind.name);
     } catch (error) {
@@ -178,13 +173,6 @@ class WebAccessToolbox {
         .where((item) => item.isNotEmpty)
         .take(10)
         .toList(growable: false);
-  }
-
-  static AgentToolResult _json(Map<String, dynamic> value) {
-    return AgentToolResult(
-      content: [ToolResultTextContent(jsonEncode(value))],
-      details: value,
-    );
   }
 
   static AgentToolResult _error(String message, {String? kind}) {

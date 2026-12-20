@@ -55,24 +55,200 @@ void main() {
       expect(encoded['thinking'], ['new thought']);
     });
 
-    test('skips a damaged middle line and an incomplete tail', () async {
-      final directory = await Directory.systemTemp.createTemp('session-jsonl-');
-      addTearDown(() => directory.delete(recursive: true));
-      final file = File('${directory.path}${Platform.pathSeparator}s.jsonl');
-      final lines = [
-        jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
-        jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'before'}),
-        '{damaged middle',
-        jsonEncode({'op': 'fact', 'seq': 2, 'fact': 'name', 'name': 'after'}),
-      ];
-      file.writeAsStringSync('${lines.join('\n')}\n{"op":"fact"');
+    test(
+      'rejects corrupt middle mutation and real seq gaps without mutating file',
+      () async {
+        final directory = await Directory.systemTemp.createTemp('session-gap-');
+        addTearDown(() => directory.delete(recursive: true));
+        final file = File('${directory.path}${Platform.pathSeparator}s.jsonl');
+        final raw = [
+          jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+          jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'one'}),
+          jsonEncode({'op': 'fact', 'seq': 3, 'fact': 'name', 'name': 'three'}),
+        ].join('\n');
+        file.writeAsStringSync('$raw\n');
+        final originalBytes = file.readAsBytesSync();
 
-      final storage = JsonlSessionStorage(
-        file,
-        const SessionMetadata(id: 's', createdAt: 1),
-      );
-      expect(await storage.getName(), 'after');
-    });
+        expect(
+          () => JsonlSessionStorage(
+            file,
+            const SessionMetadata(id: 's', createdAt: 1),
+          ),
+          throwsA(
+            isA<SessionError>().having(
+              (error) => error.code,
+              'code',
+              SessionErrorCode.invalidEntry,
+            ),
+          ),
+        );
+        expect(file.readAsBytesSync(), originalBytes);
+      },
+    );
+
+    test(
+      'rejects unknown op, invalid entry type, and ambiguous suffixes without truncating or appending',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'session-ambiguous-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+
+        final cases = <String, String>{
+          'unknown_op.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'one'}),
+                jsonEncode({'op': 'future_op', 'seq': 2}),
+                jsonEncode({'op': 'fact', 'seq': 3, 'fact': 'name', 'name': 'three'}),
+              ].join('\n')}\n',
+          'unknown_entry_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'one'}),
+                jsonEncode({
+                  'op': 'entry',
+                  'entry': {
+                    'type': 'mystery',
+                    'id': 'e2',
+                    'seq': 2,
+                    'parentId': null,
+                    'timestamp': 2,
+                  },
+                }),
+                jsonEncode({'op': 'fact', 'seq': 3, 'fact': 'name', 'name': 'three'}),
+              ].join('\n')}\n',
+          'terminated_corrupt_tail.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'one'}),
+                '{"op":"fact","seq":2',
+              ].join('\n')}\n',
+          'unterminated_valid_json_gap.jsonl': [
+            jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+            jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'one'}),
+            jsonEncode({'op': 'fact', 'seq': 9, 'fact': 'name', 'name': 'gap'}),
+          ].join('\n'),
+          'unterminated_non_object_json.jsonl': [
+            jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+            jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'one'}),
+            '123',
+          ].join('\n'),
+          'malformed_user_images_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({
+                  'op': 'entry',
+                  'lane': 'main',
+                  'entry': {
+                    'type': 'message',
+                    'id': 'm1',
+                    'seq': 1,
+                    'parentId': null,
+                    'timestamp': 1,
+                    'message': {'role': 'user', 'images': 123},
+                  },
+                }),
+              ].join('\n')}\n',
+          'malformed_usage_field_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({
+                  'op': 'record',
+                  'record': {
+                    'type': 'usage',
+                    'id': 'u1',
+                    'lane': 'main',
+                    'seq': 1,
+                    'timestamp': 1,
+                    'cause': 'assistant',
+                    'usage': {'input': 'bad'},
+                  },
+                }),
+              ].join('\n')}\n',
+          'malformed_assistant_usage_cost_type.jsonl':
+              '${[
+                jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+                jsonEncode({
+                  'op': 'entry',
+                  'lane': 'main',
+                  'entry': {
+                    'type': 'message',
+                    'id': 'm1',
+                    'seq': 1,
+                    'parentId': null,
+                    'timestamp': 1,
+                    'message': {
+                      'role': 'assistant',
+                      'text': 'hi',
+                      'stopReason': 'stop',
+                      'usage': {'cost': {'total': 'bad'}},
+                    },
+                  },
+                }),
+              ].join('\n')}\n',
+        };
+
+        for (final entry in cases.entries) {
+          final file = File(
+            '${directory.path}${Platform.pathSeparator}${entry.key}',
+          )..writeAsStringSync(entry.value);
+          final originalBytes = file.readAsBytesSync();
+
+          expect(
+            () => JsonlSessionStorage(
+              file,
+              const SessionMetadata(id: 's', createdAt: 1),
+            ),
+            throwsA(
+              isA<SessionError>().having(
+                (error) => error.code,
+                'code',
+                SessionErrorCode.invalidEntry,
+              ),
+            ),
+            reason: 'Expected strict rejection for ${entry.key}',
+          );
+          expect(
+            file.readAsBytesSync(),
+            originalBytes,
+            reason: 'Original file must remain untouched for ${entry.key}',
+          );
+        }
+      },
+    );
+
+    test(
+      'rejects legacy middle junk line inside Harness and preserves file intact',
+      () async {
+        final directory = await Directory.systemTemp.createTemp('session-jsonl-');
+        addTearDown(() => directory.delete(recursive: true));
+        final file = File('${directory.path}${Platform.pathSeparator}s.jsonl');
+        final lines = [
+          jsonEncode({'op': 'header', 'id': 's', 'createdAt': 1}),
+          jsonEncode({'op': 'fact', 'seq': 1, 'fact': 'name', 'name': 'before'}),
+          '{damaged middle',
+          jsonEncode({'op': 'fact', 'seq': 2, 'fact': 'name', 'name': 'after'}),
+        ];
+        file.writeAsStringSync('${lines.join('\n')}\n{"op":"fact"');
+        final originalBytes = file.readAsBytesSync();
+
+        expect(
+          () => JsonlSessionStorage(
+            file,
+            const SessionMetadata(id: 's', createdAt: 1),
+          ),
+          throwsA(
+            isA<SessionError>().having(
+              (error) => error.code,
+              'code',
+              SessionErrorCode.invalidEntry,
+            ),
+          ),
+        );
+        expect(file.readAsBytesSync(), originalBytes);
+      },
+    );
 
     test('replays a complete final JSON record without a newline', () async {
       final directory = await Directory.systemTemp.createTemp('session-jsonl-');
@@ -298,6 +474,45 @@ void main() {
           entries: ['root', 'main-2', 'alternate-2', 'main-3'],
           lanes: {'main': 'main-3', 'alternate': 'alternate-2'},
         );
+      },
+    );
+
+    test(
+      'concurrent appends serialize cleanly with contiguous sequences and valid replay',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'session-concurrent-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final file = File('${directory.path}${Platform.pathSeparator}s.jsonl');
+        final storage = await JsonlSessionStorage.create(
+          file.path,
+          const SessionMetadata(id: 's', createdAt: 1),
+        );
+
+        await Future.wait([
+          for (var i = 0; i < 20; i++)
+            storage.appendEntry(
+              MessageEntry(id: 'm-$i', message: UserMessage.text('msg $i')),
+              'main',
+            ),
+        ]);
+
+        final reopened = JsonlSessionStorage(
+          file,
+          const SessionMetadata(id: 's', createdAt: 1),
+        );
+        final entries = await reopened.findEntries(
+          const EntryQuery(order: EntryOrder.oldestFirst),
+        );
+        expect(entries, hasLength(20));
+        expect(entries.map((e) => e.seq).toList(), [
+          for (var i = 1; i <= 20; i++) i,
+        ]);
+        expect(entries.first.parentId, isNull);
+        for (var i = 1; i < entries.length; i++) {
+          expect(entries[i].parentId, entries[i - 1].id);
+        }
       },
     );
   });

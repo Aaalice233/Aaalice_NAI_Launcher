@@ -122,6 +122,58 @@ void main() {
       expect(SessionJsonlLineStorage(file).readCompleteLinesSync(maxLines: 1), [
         '{"a":1}',
       ]);
+      // CRLF split across chunk boundary (chunkSize=8 splits right between \r and \n).
+      expect(
+        SessionJsonlLineStorage(file, chunkSize: 8).readCompleteLinesSync(),
+        ['{"a":1}', '{"a":2}'],
+      );
     });
+
+    test(
+      'forEachCompleteLineSync streams early-stop and closes file handle on callback throw',
+      () {
+        final file = write('stream.jsonl', '{"a":1}\n{"a":2}\n{"a":3}\n');
+        final seen = <(int, String)>[];
+        final early = SessionJsonlLineStorage(file, chunkSize: 5)
+            .forEachCompleteLineSync((line, lineNumber) {
+              seen.add((lineNumber, line));
+              return lineNumber < 2;
+            });
+        expect(early.lineCount, 2);
+        expect(early.droppedIncompleteTail, isFalse);
+        expect(seen, [(1, '{"a":1}'), (2, '{"a":2}')]);
+
+        expect(
+          () => SessionJsonlLineStorage(file, chunkSize: 5)
+              .forEachCompleteLineSync((line, lineNumber) {
+                if (lineNumber == 2) throw StateError('stop on line 2');
+                return true;
+              }),
+          throwsStateError,
+        );
+        // Deleting the file immediately proves no open handle leaked (especially on Windows).
+        file.deleteSync();
+        expect(file.existsSync(), isFalse);
+      },
+    );
+
+    test(
+      'appendJsonBatchSync repairs torn tail and writes batch with closed handle',
+      () {
+        final file = write('batch.jsonl', '{"a":1}\n{"torn":');
+        SessionJsonlLineStorage(file).appendJsonBatchSync([
+          {'a': 2},
+          {'a': 3},
+        ]);
+        expect(SessionJsonlLineStorage(file).readCompleteLinesSync(), [
+          '{"a":1}',
+          '{"a":2}',
+          '{"a":3}',
+        ]);
+        // File handle must be closed after batch write.
+        file.deleteSync();
+        expect(file.existsSync(), isFalse);
+      },
+    );
   });
 }

@@ -13,6 +13,7 @@ import '../../../widgets/common/decoded_memory_image.dart';
 import '../../../widgets/common/editable_double_field.dart';
 import '../../../../data/services/auth_provider.dart';
 import '../../../providers/generation/generation_params_notifier.dart';
+import '../../../utils/asset_protection_guard.dart';
 import '../../../widgets/common/hover_image_preview.dart';
 import '../../../widgets/common/themed_slider.dart';
 import '../handlers/vibe_import_handler.dart';
@@ -447,60 +448,89 @@ class _VibeCardState extends ConsumerState<VibeCard> {
   /// 显示编码确认对话框
   Future<void> _showEncodingDialog() async {
     final context = this.context;
-    final l10n = context.l10n;
+    final rawImage = widget.vibe.rawImageData;
+    if (rawImage == null || rawImage.isEmpty) return;
 
-    final confirmed = await showDialog<bool>(
+    final paramsNotifier = ref.read(generationParamsNotifierProvider.notifier);
+    final model = ref.read(generationParamsNotifierProvider).model;
+    final infoExtracted = widget.vibe.infoExtracted;
+
+    // 手动编码按钮的确认框本身就是这个操作的说明，需要扣费时照常弹出，不按阈值放行。
+    final authorization = await AssetProtectionGuard.confirmPaidDispatch(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.vibe_encodeDialogTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n.vibe_encodeDialogMessage),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.tertiaryContainer,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.warning_amber,
-                    color: Colors.orange,
-                    size: 20,
+      ref: ref,
+      operation: PaidOperationKind.vibeEncoding,
+      applyHighCostThreshold: false,
+      fingerprint: () {
+        final liveModel = ref.read(generationParamsNotifierProvider).model;
+        return 'vibe|$liveModel|${widget.vibe.infoExtracted}|${rawImage.length}';
+      },
+      estimate: (_) async {
+        final isCached = paramsNotifier.hasCachedVibeEncoding(
+          rawImage,
+          model: model,
+          informationExtracted: infoExtracted,
+        );
+        if (isCached) return const KnownPaidCostEstimate.free();
+        return const KnownPaidCostEstimate(knownCost: kVibeEncodingAnlasCost);
+      },
+      showDialogOverride: (dialogContext, _) async {
+        final l10n = dialogContext.l10n;
+        final confirmed = await showDialog<bool>(
+          context: dialogContext,
+          builder: (context) => AlertDialog(
+            title: Text(l10n.vibe_encodeDialogTitle),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.vibe_encodeDialogMessage),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      l10n.vibe_encodeCostWarning,
-                      style: TextStyle(
-                        color: Colors.orange.shade700,
-                        fontWeight: FontWeight.w500,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.warning_amber,
+                        color: Colors.orange,
+                        size: 20,
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.vibe_encodeCostWarning,
+                          style: TextStyle(
+                            color: Colors.orange.shade700,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(l10n.common_cancel),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(l10n.common_cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: Text(l10n.vibe_encodeButton),
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l10n.vibe_encodeButton),
-          ),
-        ],
-      ),
+        );
+        return confirmed == true;
+      },
     );
 
-    if (confirmed == true && mounted) {
+    if (authorization != null && mounted) {
       await _encodeVibe();
     }
   }

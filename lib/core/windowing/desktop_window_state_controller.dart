@@ -62,10 +62,15 @@ class DesktopWindowStateController {
     required WindowStateSnapshot initialState,
     required Future<void> Function(WindowStateSnapshot snapshot) persist,
     this.platform = const WindowManagerStatePlatform(),
-  }) : _state = initialState,
+    this.maxReadRetries = defaultMaxReadRetries,
+  }) : assert(maxReadRetries >= 0),
+       _state = initialState,
        _persist = persist;
 
+  static const int defaultMaxReadRetries = 5;
+
   final DesktopWindowStatePlatform platform;
+  final int maxReadRetries;
   final Future<void> Function(WindowStateSnapshot snapshot) _persist;
 
   WindowStateSnapshot _state;
@@ -89,9 +94,15 @@ class DesktopWindowStateController {
   }
 
   Future<void> recordUnmaximized() async {
-    _stateRevision++;
+    final unmaximizedRevision = ++_stateRevision;
     _state = _state.copyWith(maximized: false);
     await captureCurrentState();
+    // If capture returned without persisting (e.g. window immediately minimized
+    // or bounds were transiently invalid) and no newer transition superseded
+    // this state, persist maximized=false with the preserved normal bounds.
+    if (_stateRevision == unmaximizedRevision && _persisted != _state) {
+      await _queuePersist(_state);
+    }
   }
 
   Future<void> flush() async {
@@ -105,13 +116,18 @@ class DesktopWindowStateController {
   }
 
   Future<void> _drainCaptureRequests() async {
+    var consecutiveReadRetries = 0;
     try {
       while (_captureRequested) {
         _captureRequested = false;
         try {
           await _captureOnce();
+          consecutiveReadRetries = 0;
         } on WindowStateChangedDuringRead {
-          _captureRequested = true;
+          if (consecutiveReadRetries < maxReadRetries) {
+            consecutiveReadRetries++;
+            _captureRequested = true;
+          }
         }
       }
     } finally {

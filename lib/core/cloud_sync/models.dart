@@ -3,16 +3,68 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
 
+export 'manifest_pages.dart';
+
 const cloudSyncSchemaVersion = 3;
+const cloudSyncPagedSchemaVersion = 4;
 
 /// Hard limit for each object sent to or received from a backend.
 const maxCloudObjectBytes = 4 * 1024 * 1024;
+
+/// Hard limit for each encoded manifest or manifest page.
+const maxCloudManifestBytes = 1024 * 1024;
+
+/// Hard limit for each encoded HEAD pointer.
+const maxCloudHeadBytes = 64 * 1024;
 
 class CloudFormatException implements Exception {
   const CloudFormatException(this.message);
   final String message;
   @override
   String toString() => 'CloudFormatException: $message';
+}
+
+class SnapshotManifestPageRef {
+  SnapshotManifestPageRef({required this.objectId, required this.size}) {
+    _requireSha(objectId);
+    if (size <= 0 || size > maxCloudManifestBytes) {
+      throw const CloudFormatException('manifest page size is invalid');
+    }
+  }
+
+  final String objectId;
+  final int size;
+
+  factory SnapshotManifestPageRef.fromJson(Object? value) {
+    final json = _strictMap(value, const {'objectId', 'size'});
+    return SnapshotManifestPageRef(
+      objectId: _string(json, 'objectId'),
+      size: _integer(json, 'size'),
+    );
+  }
+
+  Map<String, Object> toJson() => {'objectId': objectId, 'size': size};
+
+  void verifyBytes(List<int> bytes) {
+    if (bytes.length != size) {
+      throw CloudFormatException(
+        'manifest page $objectId size mismatch: '
+        'expected $size, got ${bytes.length}',
+      );
+    }
+    if (crypto.sha256.convert(bytes).toString() != objectId) {
+      throw CloudFormatException('manifest page $objectId SHA-256 mismatch');
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SnapshotManifestPageRef &&
+      objectId == other.objectId &&
+      size == other.size;
+
+  @override
+  int get hashCode => Object.hash(objectId, size);
 }
 
 class SnapshotRecordRef {
@@ -128,33 +180,76 @@ class SnapshotManifest {
   SnapshotManifest({
     required this.snapshotId,
     required this.createdAt,
-    required List<SnapshotRecordRef> records,
+    List<SnapshotRecordRef> records = const [],
     Map<String, List<String>> packs = const {},
+    List<SnapshotManifestPageRef> pages = const [],
+    int? liveRecordCount,
     this.version = cloudSyncSchemaVersion,
   }) : records = UnmodifiableListView(List.of(records)),
        packs = Map.unmodifiable(
          packs.map(
            (id, entries) => MapEntry(id, List<String>.unmodifiable(entries)),
          ),
-       ) {
-    if (version != 2 && version != cloudSyncSchemaVersion) {
+       ),
+       pages = UnmodifiableListView(List.of(pages)),
+       liveRecordCount = version == cloudSyncPagedSchemaVersion
+           ? (liveRecordCount ?? -1)
+           : records.where((record) => !record.deleted).length {
+    if (version != 2 &&
+        version != cloudSyncSchemaVersion &&
+        version != cloudSyncPagedSchemaVersion) {
       throw const CloudFormatException('unsupported manifest version');
     }
     _requireIdentity(snapshotId, 'snapshotId');
-    if (records.map((record) => record.recordId).toSet().length !=
-        records.length) {
+    if (version == cloudSyncPagedSchemaVersion) {
+      if (this.records.isNotEmpty || this.packs.isNotEmpty) {
+        throw const CloudFormatException(
+          'paged manifest cannot contain inline records or packs',
+        );
+      }
+      if (this.liveRecordCount < 0) {
+        throw const CloudFormatException(
+          'paged manifest requires a non-negative liveRecordCount',
+        );
+      }
+      if (this.liveRecordCount > 0 && this.pages.isEmpty) {
+        throw const CloudFormatException(
+          'paged manifest with live records must reference pages',
+        );
+      }
+      final seenPages = <String>{};
+      for (final page in this.pages) {
+        if (!seenPages.add(page.objectId)) {
+          throw const CloudFormatException('duplicate manifest page reference');
+        }
+      }
+      return;
+    }
+    if (this.pages.isNotEmpty) {
+      throw const CloudFormatException(
+        'inline manifest cannot contain page references',
+      );
+    }
+    if (liveRecordCount != null && liveRecordCount != this.liveRecordCount) {
+      throw const CloudFormatException('manifest live record count mismatch');
+    }
+    if (this.records.map((record) => record.recordId).toSet().length !=
+        this.records.length) {
       throw const CloudFormatException('duplicate record id');
     }
-    for (var index = 1; index < records.length; index++) {
-      if (records[index - 1].recordId.compareTo(records[index].recordId) >= 0) {
+    for (var index = 1; index < this.records.length; index++) {
+      if (this.records[index - 1].recordId.compareTo(
+            this.records[index].recordId,
+          ) >=
+          0) {
         throw const CloudFormatException('manifest records are not canonical');
       }
     }
-    if (version == 2 && packs.isNotEmpty) {
+    if (version == 2 && this.packs.isNotEmpty) {
       throw const CloudFormatException('legacy manifest cannot contain packs');
     }
     final sizes = <String, int>{};
-    for (final record in records) {
+    for (final record in this.records) {
       if (record.deleted) continue;
       final previous = sizes[record.objectId];
       if (previous != null && previous != record.size) {
@@ -163,7 +258,7 @@ class SnapshotManifest {
       sizes[record.objectId!] = record.size!;
     }
     final packed = <String>{};
-    for (final pack in packs.entries) {
+    for (final pack in this.packs.entries) {
       _requireSha(pack.key);
       if (pack.value.length < 2 || sizes.containsKey(pack.key)) {
         throw const CloudFormatException('invalid packed object identity');
@@ -188,9 +283,15 @@ class SnapshotManifest {
   final DateTime createdAt;
   final List<SnapshotRecordRef> records;
   final Map<String, List<String>> packs;
+  final List<SnapshotManifestPageRef> pages;
+  final int liveRecordCount;
+
+  bool get isPaged => version == cloudSyncPagedSchemaVersion;
+
+  static const _maxLegacyMigrationManifestBytes = 64 * 1024 * 1024;
 
   factory SnapshotManifest.decode(List<int> bytes) {
-    if (bytes.length > 1024 * 1024) {
+    if (bytes.length > maxCloudManifestBytes) {
       throw const CloudFormatException('manifest is too large');
     }
     try {
@@ -202,16 +303,59 @@ class SnapshotManifest {
     }
   }
 
+  /// Decodes an already-staged oversized legacy v2/v3 manifest artifact during
+  /// local recovery migration so it can be re-encoded into bounded v4 pages.
+  /// Never used for remote manifest downloads or HEAD publication.
+  factory SnapshotManifest.decodeLegacyOversized(List<int> bytes) {
+    if (bytes.length > _maxLegacyMigrationManifestBytes) {
+      throw const CloudFormatException('manifest is too large');
+    }
+    try {
+      final manifest = SnapshotManifest.fromJson(
+        jsonDecode(utf8.decode(bytes)),
+      );
+      if (manifest.isPaged) {
+        throw const CloudFormatException('paged manifest exceeds size limit');
+      }
+      return manifest;
+    } on CloudFormatException {
+      rethrow;
+    } catch (error) {
+      throw CloudFormatException('invalid manifest JSON: $error');
+    }
+  }
+
   factory SnapshotManifest.fromJson(Object? value) {
     if (value is! Map<String, dynamic>) {
       throw const CloudFormatException('expected JSON object');
+    }
+    final rawVersion = value['version'];
+    if (rawVersion == cloudSyncPagedSchemaVersion) {
+      final json = _strictMap(value, const {
+        'version',
+        'snapshotId',
+        'createdAt',
+        'liveRecordCount',
+        'pages',
+      });
+      final rawPages = json['pages'];
+      if (rawPages is! List) {
+        throw const CloudFormatException('pages must be an array');
+      }
+      return SnapshotManifest(
+        version: _integer(json, 'version'),
+        snapshotId: _string(json, 'snapshotId'),
+        createdAt: _date(json, 'createdAt'),
+        liveRecordCount: _integer(json, 'liveRecordCount'),
+        pages: rawPages.map(SnapshotManifestPageRef.fromJson).toList(),
+      );
     }
     final json = _strictMap(value, {
       'version',
       'snapshotId',
       'createdAt',
       'records',
-      if (value['version'] == cloudSyncSchemaVersion) 'packs',
+      if (rawVersion == cloudSyncSchemaVersion) 'packs',
     });
     final rawRecords = json['records'];
     if (rawRecords is! List) {
@@ -222,19 +366,36 @@ class SnapshotManifest {
       snapshotId: _string(json, 'snapshotId'),
       createdAt: _date(json, 'createdAt'),
       records: rawRecords.map(SnapshotRecordRef.fromJson).toList(),
-      packs: value['version'] == 2 ? const {} : _decodePacks(json['packs']),
+      packs: rawVersion == 2 ? const {} : _decodePacks(json['packs']),
     );
   }
 
-  Map<String, Object> toJson() => {
-    'version': version,
-    'snapshotId': snapshotId,
-    'createdAt': createdAt.toUtc().toIso8601String(),
-    'records': records.map((record) => record.toJson()).toList(),
-    if (version != 2) 'packs': packs,
-  };
+  Map<String, Object> toJson() {
+    if (isPaged) {
+      return {
+        'version': version,
+        'snapshotId': snapshotId,
+        'createdAt': createdAt.toUtc().toIso8601String(),
+        'liveRecordCount': liveRecordCount,
+        'pages': pages.map((page) => page.toJson()).toList(),
+      };
+    }
+    return {
+      'version': version,
+      'snapshotId': snapshotId,
+      'createdAt': createdAt.toUtc().toIso8601String(),
+      'records': records.map((record) => record.toJson()).toList(),
+      if (version != 2) 'packs': packs,
+    };
+  }
 
-  List<int> encode() => utf8.encode(jsonEncode(toJson()));
+  List<int> encode() {
+    final bytes = utf8.encode(jsonEncode(toJson()));
+    if (bytes.length > maxCloudManifestBytes) {
+      throw const CloudFormatException('manifest is too large');
+    }
+    return bytes;
+  }
 }
 
 class SnapshotHead {
@@ -244,7 +405,9 @@ class SnapshotHead {
     required this.updatedAt,
     this.version = cloudSyncSchemaVersion,
   }) {
-    if (version != 2 && version != cloudSyncSchemaVersion) {
+    if (version != 2 &&
+        version != cloudSyncSchemaVersion &&
+        version != cloudSyncPagedSchemaVersion) {
       throw const CloudFormatException('unsupported head version');
     }
     _requireIdentity(snapshotId, 'snapshotId');
@@ -257,7 +420,7 @@ class SnapshotHead {
   final DateTime updatedAt;
 
   factory SnapshotHead.decode(List<int> bytes) {
-    if (bytes.length > 64 * 1024) {
+    if (bytes.length > maxCloudHeadBytes) {
       throw const CloudFormatException('head is too large');
     }
     try {
@@ -294,7 +457,13 @@ class SnapshotHead {
     'updatedAt': updatedAt.toUtc().toIso8601String(),
   };
 
-  List<int> encode() => utf8.encode(jsonEncode(toJson()));
+  List<int> encode() {
+    final bytes = utf8.encode(jsonEncode(toJson()));
+    if (bytes.length > maxCloudHeadBytes) {
+      throw const CloudFormatException('head is too large');
+    }
+    return bytes;
+  }
 
   void verifyManifest(List<int> bytes) {
     if (crypto.sha256.convert(bytes).toString() != manifestSha256) {

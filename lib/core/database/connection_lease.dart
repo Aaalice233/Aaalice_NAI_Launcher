@@ -4,7 +4,6 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../utils/app_logger.dart';
 import 'connection_pool_holder.dart';
-import 'metrics/metrics_collector.dart';
 
 /// 连接租借异常
 class ConnectionLeaseException implements Exception {
@@ -41,10 +40,10 @@ class ConnectionVersionMismatchException extends ConnectionLeaseException {
 /// 连接租借令牌
 ///
 /// 封装数据库连接及其生命周期管理，确保：
-/// 1. 连接在有效期内使用
-/// 2. 连接版本与连接池一致
-/// 3. 自动检测连接健康状态
-/// 4. 使用时长监控
+/// 1. 连接在有效期内且处于打开状态
+/// 2. 连接版本与 [ConnectionPoolHolder] 一致
+/// 3. 真实追踪在途操作，避免超时或重置期间提前释放/关闭句柄
+/// 4. 稳态读写不发额外 `SELECT 1` 探活查询，保留失败自动识别与恢复路径
 class ConnectionLease {
   final Database connection;
   final int poolVersion;
@@ -52,18 +51,19 @@ class ConnectionLease {
   final DateTime issuedAt;
   final Stopwatch _usageTimer;
   final Future<void> Function(Database db) _releaseConnection;
+  final void Function()? _onOperationStart;
+  final void Function()? _onOperationEnd;
   final void Function(ConnectionLease)? onExpired;
   final void Function(ConnectionLease, Duration)? onLongUsage;
 
   bool _isValid = true;
   bool _isDisposed = false;
+  bool _released = false;
+  int _inFlightOperations = 0;
   int _validationCount = 0;
 
   /// 最大有效期
   static const maxAge = Duration(minutes: 5);
-
-  /// 健康检查间隔（验证次数）
-  static const validationInterval = 10;
 
   /// 长时间使用阈值
   static const longUsageThreshold = Duration(seconds: 5);
@@ -73,13 +73,17 @@ class ConnectionLease {
     required this.poolVersion,
     this.operationId,
     Future<void> Function(Database db)? releaseConnection,
+    void Function()? onOperationStart,
+    void Function()? onOperationEnd,
     this.onExpired,
     this.onLongUsage,
   }) : issuedAt = DateTime.now(),
        _usageTimer = Stopwatch()..start(),
        _releaseConnection =
            releaseConnection ??
-           ((db) => ConnectionPoolHolder.instance.release(db));
+           ((db) => ConnectionPoolHolder.instance.release(db)),
+       _onOperationStart = onOperationStart,
+       _onOperationEnd = onOperationEnd;
 
   /// 检查租借是否有效
   bool get isValid => _isValid && !_isDisposed;
@@ -93,13 +97,7 @@ class ConnectionLease {
   /// 获取租借年龄
   Duration get age => DateTime.now().difference(issuedAt);
 
-  /// 验证连接是否仍然有效
-  ///
-  /// 执行以下检查：
-  /// 1. 租借状态检查
-  /// 2. 年龄检查
-  /// 3. 版本一致性检查
-  /// 4. 连接健康检查（每隔一定次数执行一次）
+  /// 验证租借和句柄是否仍然有效（纯本地检查，不向 SQLite 发 `SELECT 1` 往返）。
   Future<bool> validate() async {
     if (!_isValid || _isDisposed) {
       AppLogger.d(
@@ -109,7 +107,6 @@ class ConnectionLease {
       return false;
     }
 
-    // 检查年龄
     if (age > maxAge) {
       AppLogger.w(
         'Connection lease expired after ${age.inSeconds}s',
@@ -119,7 +116,6 @@ class ConnectionLease {
       return false;
     }
 
-    // 检查版本是否变化
     final currentVersion = ConnectionPoolHolder.version;
     if (currentVersion != poolVersion) {
       AppLogger.w(
@@ -134,22 +130,17 @@ class ConnectionLease {
       );
     }
 
-    // 定期执行健康检查
     _validationCount++;
-    if (_validationCount % validationInterval == 0) {
-      try {
-        await connection.rawQuery('SELECT 1');
-      } catch (e) {
-        AppLogger.w('Connection health check failed: $e', 'ConnectionLease');
-        _isValid = false;
-        return false;
-      }
+    if (!connection.isOpen) {
+      AppLogger.w('Connection handle is closed', 'ConnectionLease');
+      _isValid = false;
+      return false;
     }
 
     return true;
   }
 
-  /// 快速验证（不执行健康检查）
+  /// 快速同步验证
   bool validateFast() {
     if (!_isValid || _isDisposed) return false;
     if (age > maxAge) {
@@ -160,14 +151,14 @@ class ConnectionLease {
       _isValid = false;
       return false;
     }
+    if (!connection.isOpen) {
+      _isValid = false;
+      return false;
+    }
     return true;
   }
 
-  /// 使用连接执行操作
-  ///
-  /// [operation] 数据库操作
-  /// [validateBefore] 操作前是否验证连接
-  /// [autoRetry] 连接失效时是否自动重试一次
+  /// 使用连接执行操作，并在真实执行期间向所属池上报在途操作计数。
   Future<T> execute<T>(
     Future<T> Function(Database db) operation, {
     bool validateBefore = true,
@@ -180,7 +171,6 @@ class ConnectionLease {
       );
     }
 
-    // 验证连接
     if (validateBefore) {
       final isValid = await validate();
       if (!isValid) {
@@ -189,59 +179,67 @@ class ConnectionLease {
             'Connection invalid, requesting retry',
             'ConnectionLease',
           );
-          throw ConnectionInvalidException(operationId: operationId);
         }
         throw ConnectionInvalidException(operationId: operationId);
       }
     }
 
+    _inFlightOperations++;
+    _onOperationStart?.call();
     try {
       return await operation(connection);
     } on ConnectionVersionMismatchException {
       _isValid = false;
       rethrow;
     } catch (e) {
-      // 检查是否是连接相关错误
       final errorStr = e.toString().toLowerCase();
       if (errorStr.contains('database_closed') ||
-          errorStr.contains('database is closed')) {
+          errorStr.contains('database is closed') ||
+          errorStr.contains('database has already been closed')) {
         _isValid = false;
         throw ConnectionInvalidException(operationId: operationId);
       }
       rethrow;
+    } finally {
+      _inFlightOperations--;
+      _onOperationEnd?.call();
+      if (_isDisposed && _inFlightOperations == 0 && !_released) {
+        unawaited(_releaseHandleSafely());
+      }
     }
   }
 
-  /// 强制释放连接
-  ///
-  /// 释放连接回连接池，并触发回调
+  /// 释放连接租借回所属池；若有已超时但仍在底层执行的在途操作，延后至其结束时归还。
   Future<void> dispose() async {
     if (_isDisposed) return;
 
     _isDisposed = true;
     _usageTimer.stop();
 
-    // 记录连接使用时长
-    MetricsCollector().recordConnectionReleased(_usageTimer.elapsed);
-
-    // 检查长时间使用
     if (_usageTimer.elapsed > longUsageThreshold && onLongUsage != null) {
       onLongUsage!(this, _usageTimer.elapsed);
     }
 
-    // 触发过期回调
     if (!_isValid && onExpired != null) {
       onExpired!(this);
     }
 
-    // 释放连接回连接池
+    if (_inFlightOperations == 0) {
+      await _releaseHandleSafely();
+    }
+  }
+
+  Future<void> _releaseHandleSafely() async {
+    if (_released) return;
+    _released = true;
+
     try {
       await _releaseConnection(connection);
     } catch (e) {
-      // 如果连接池已被重置，释放可能会失败，这是正常的
       final errorStr = e.toString().toLowerCase();
       if (errorStr.contains('not initialized') ||
-          errorStr.contains('database_closed')) {
+          errorStr.contains('database_closed') ||
+          errorStr.contains('disposed')) {
         AppLogger.d(
           'Ignoring release error during pool reset: $e',
           'ConnectionLease',
@@ -259,6 +257,7 @@ class ConnectionLease {
     'currentVersion': ConnectionPoolHolder.version,
     'isValid': _isValid,
     'isDisposed': _isDisposed,
+    'inFlightOperations': _inFlightOperations,
     'ageMs': age.inMilliseconds,
     'usageTimeMs': usageTime.inMilliseconds,
     'validationCount': _validationCount,
@@ -269,10 +268,7 @@ class ConnectionLease {
       'ConnectionLease(operationId: $operationId, version: $poolVersion, age: ${age.inSeconds}s)';
 }
 
-/// 便捷函数：获取连接租借
-///
-/// [operationId] 操作标识，用于诊断
-/// [timeout] 获取连接的超时时间
+/// 获取连接租借（稳态路径不执行 `SELECT 1` 探活查询）。
 Future<ConnectionLease> acquireLease({
   String? operationId,
   Duration timeout = const Duration(seconds: 5),
@@ -282,57 +278,55 @@ Future<ConnectionLease> acquireLease({
 
   while (stopwatch.elapsed < timeout) {
     try {
-      // 检查连接池是否已初始化
       if (!ConnectionPoolHolder.isInitialized) {
-        await Future.delayed(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
         continue;
       }
 
       final poolVersion = ConnectionPoolHolder.version;
       final pool = ConnectionPoolHolder.instance;
-      final connection = await pool.acquire();
+      final remaining = timeout - stopwatch.elapsed;
+      if (remaining <= Duration.zero) break;
 
-      // 验证连接
-      try {
-        await connection.rawQuery('SELECT 1');
-      } catch (e) {
-        // 连接无效，释放并继续
+      final connection = await pool.acquire(timeout: remaining);
+
+      if (!connection.isOpen ||
+          !ConnectionPoolHolder.isVersionValid(poolVersion)) {
         try {
           await pool.release(connection);
-        } catch (e) {
+        } catch (releaseError) {
           AppLogger.w(
-            'Failed to release connection during retry',
+            'Failed to release stale connection during lease acquire: $releaseError',
             'ConnectionLease',
           );
         }
-        await Future.delayed(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
         continue;
       }
-
-      // 记录连接获取
-      MetricsCollector().recordConnectionAcquired(
-        stopwatch.elapsed,
-        dataSource,
-      );
 
       return ConnectionLease(
         connection: connection,
         poolVersion: poolVersion,
         operationId: operationId,
         releaseConnection: pool.release,
+        onOperationStart: pool.beginOperation,
+        onOperationEnd: pool.endOperation,
         onLongUsage: (lease, duration) {
           AppLogger.w(
             'Long connection usage detected: ${duration.inSeconds}s '
-                'for operation ${lease.operationId}',
+            'for operation ${lease.operationId}',
             'ConnectionLease',
           );
         },
       );
+    } on TimeoutException {
+      break;
     } catch (e) {
       final errorStr = e.toString().toLowerCase();
       if (errorStr.contains('database_closed') ||
-          errorStr.contains('not initialized')) {
-        await Future.delayed(const Duration(milliseconds: 100));
+          errorStr.contains('not initialized') ||
+          errorStr.contains('disposed')) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
         continue;
       }
       rethrow;

@@ -10,22 +10,13 @@ import '../../../core/utils/localization_extension.dart';
 import '../../adaptive/interaction_policy.dart';
 import '../../../data/models/gallery/gallery_category.dart';
 import '../../../data/models/gallery/gallery_tree_drop_slot.dart';
+import '../common/category_tree_row.dart';
 import '../common/context_menu_anchor.dart';
-import '../common/inline_rename_field.dart';
 import '../common/menu_action_label.dart';
-import '../common/surface_ink_well.dart';
 import '../common/themed_divider.dart';
 import 'gallery_scan_progress_panel.dart';
 import 'library_sidebar_drag_item.dart';
 import '../../utils/library_sidebar_sort.dart';
-
-enum _GalleryCategoryAction {
-  rename,
-  addSubCategory,
-  moveUp,
-  moveToRoot,
-  delete,
-}
 
 /// Gallery category tree view with drag-drop support
 class GalleryCategoryTreeView extends StatefulWidget {
@@ -117,15 +108,16 @@ class _GalleryCategoryTreeViewState extends State<GalleryCategoryTreeView> {
         if (widget.includeRootNodes) ...[
           _buildImageDropTarget(
             categoryId: null,
-            child: _CategoryItem(
+            child: CategoryTreeRow(
               icon: Icons.photo_library_outlined,
               label: context.l10n.localGallery_allImages,
               count: widget.totalImageCount,
               isSelected: widget.selectedCategoryId == null,
+              showTouchMenu: context.interactionPolicy.touchAvailable,
               onTap: () => widget.onCategorySelected(null),
             ),
           ),
-          _CategoryItem(
+          CategoryTreeRow(
             icon: widget.selectedCategoryId == 'favorites'
                 ? Icons.favorite
                 : Icons.favorite_border,
@@ -133,6 +125,7 @@ class _GalleryCategoryTreeViewState extends State<GalleryCategoryTreeView> {
             label: context.l10n.common_favorite,
             count: widget.favoriteCount,
             isSelected: widget.selectedCategoryId == 'favorites',
+            showTouchMenu: context.interactionPolicy.touchAvailable,
             onTap: () => widget.onCategorySelected('favorites'),
           ),
         ],
@@ -197,7 +190,8 @@ class _GalleryCategoryTreeViewState extends State<GalleryCategoryTreeView> {
     final hasChildren = children.isNotEmpty;
     final isExpanded = _expandedIds.contains(category.id);
 
-    Widget categoryItem = _CategoryItem(
+    final l10n = context.l10n;
+    Widget categoryItem = CategoryTreeRow(
       icon: hasChildren
           ? (isExpanded ? Icons.folder_open : Icons.folder)
           : Icons.folder_outlined,
@@ -207,6 +201,8 @@ class _GalleryCategoryTreeViewState extends State<GalleryCategoryTreeView> {
       depth: depth,
       hasChildren: hasChildren,
       isExpanded: isExpanded,
+      showTouchMenu: context.interactionPolicy.touchAvailable,
+      allowContextMenuWithoutRename: false,
       onTap: () => widget.onCategorySelected(category.id),
       onExpand: hasChildren
           ? () => setState(() {
@@ -220,24 +216,39 @@ class _GalleryCategoryTreeViewState extends State<GalleryCategoryTreeView> {
       onRename: widget.onCategoryRename != null
           ? (newName) => widget.onCategoryRename!(category.id, newName)
           : null,
-      onDelete: widget.onCategoryDelete != null
-          ? () => widget.onCategoryDelete!(category.id)
-          : null,
-      onAddSubCategory: widget.onAddSubCategory != null
-          ? () => widget.onAddSubCategory!(category.id)
-          : null,
-      onMoveUp:
-          category.parentId != null &&
-              _depthOf(category) >= 2 &&
-              widget.onCategoryMove != null
-          ? () {
+      actions: [
+        if (widget.onAddSubCategory != null)
+          CategoryTreeRowAction(
+            icon: Icons.create_new_folder,
+            label: l10n.localGallery_createSubCategoryTitle,
+            onSelected: () => widget.onAddSubCategory!(category.id),
+          ),
+        if (category.parentId != null &&
+            _depthOf(category) >= 2 &&
+            widget.onCategoryMove != null)
+          CategoryTreeRowAction(
+            icon: Icons.arrow_upward,
+            label: l10n.localGallery_moveCategoryUp,
+            onSelected: () {
               final parent = widget.categories.findById(category.parentId!);
               widget.onCategoryMove!(category.id, parent?.parentId);
-            }
-          : null,
-      onMoveToRoot: category.parentId != null && widget.onCategoryMove != null
-          ? () => widget.onCategoryMove!(category.id, null)
-          : null,
+            },
+          ),
+        if (category.parentId != null && widget.onCategoryMove != null)
+          CategoryTreeRowAction(
+            icon: Icons.drive_file_move_outline,
+            label: l10n.localGallery_moveToRoot,
+            onSelected: () => widget.onCategoryMove!(category.id, null),
+          ),
+        if (widget.onCategoryDelete != null)
+          CategoryTreeRowAction(
+            icon: Icons.delete,
+            touchIcon: Icons.delete_outline,
+            label: l10n.common_delete,
+            destructive: true,
+            onSelected: () => widget.onCategoryDelete!(category.id),
+          ),
+      ],
     );
 
     if (widget.onCategoryMoveToSlot != null) {
@@ -364,312 +375,6 @@ class _GalleryCategoryTreeViewState extends State<GalleryCategoryTreeView> {
         );
       },
       child: dragTarget,
-    );
-  }
-}
-
-class _CategoryItem extends StatefulWidget {
-  final IconData icon;
-  final Color? iconColor;
-  final String label;
-  final int count;
-  final bool isSelected;
-  final int depth;
-  final bool hasChildren;
-  final bool isExpanded;
-  final VoidCallback onTap;
-  final VoidCallback? onExpand;
-  final void Function(String)? onRename;
-  final VoidCallback? onDelete;
-  final VoidCallback? onAddSubCategory;
-  final VoidCallback? onMoveUp;
-  final VoidCallback? onMoveToRoot;
-
-  const _CategoryItem({
-    required this.icon,
-    this.iconColor,
-    required this.label,
-    required this.count,
-    required this.isSelected,
-    this.depth = 0,
-    this.hasChildren = false,
-    this.isExpanded = false,
-    required this.onTap,
-    this.onExpand,
-    this.onRename,
-    this.onDelete,
-    this.onAddSubCategory,
-    this.onMoveUp,
-    this.onMoveToRoot,
-  });
-
-  @override
-  State<_CategoryItem> createState() => _CategoryItemState();
-}
-
-class _CategoryItemState extends State<_CategoryItem> {
-  bool _isHovering = false;
-  bool _isEditing = false;
-
-  void _submitRename(String name) {
-    widget.onRename?.call(name);
-    _stopEditing();
-  }
-
-  void _stopEditing() => setState(() => _isEditing = false);
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final interactionPolicy = context.interactionPolicy;
-    final isTouch = interactionPolicy.touchAvailable;
-    const controlExtent = 48.0;
-    final indent = (12.0 + widget.depth * 16.0).clamp(12.0, 44.0).toDouble();
-
-    return MouseRegion(
-      onEnter: (_) => setState(() => _isHovering = true),
-      onExit: (_) => setState(() => _isHovering = false),
-      child: GestureDetector(
-        onSecondaryTapUp: widget.onRename != null
-            ? (details) => _showContextMenu(context, details.globalPosition)
-            : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-          child: SurfaceInkWell(
-            borderRadius: BorderRadius.circular(8),
-            color: widget.isSelected
-                ? theme.colorScheme.primaryContainer
-                : (_isHovering
-                      ? theme.colorScheme.onSurface.withValues(alpha: 0.07)
-                      : Colors.transparent),
-            // 未选中时悬停由底色表达
-            hoverColor: widget.isSelected ? null : Colors.transparent,
-            duration: const Duration(milliseconds: 150),
-            onTap: widget.onTap,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: controlExtent),
-              child: Padding(
-                padding: EdgeInsets.only(left: indent, right: isTouch ? 0 : 8),
-                child: Row(
-                  children: [
-                    if (widget.hasChildren)
-                      IconButton(
-                        onPressed: widget.onExpand,
-                        tooltip: widget.isExpanded
-                            ? context.l10n.common_collapse
-                            : context.l10n.common_expand,
-                        icon: Icon(
-                          widget.isExpanded
-                              ? Icons.expand_more
-                              : Icons.chevron_right,
-                          size: 18,
-                          color: theme.colorScheme.outline,
-                        ),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: controlExtent,
-                          height: controlExtent,
-                        ),
-                      )
-                    else
-                      const SizedBox.square(dimension: controlExtent),
-                    Icon(
-                      widget.icon,
-                      size: 18,
-                      color:
-                          widget.iconColor ??
-                          (widget.isSelected
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _isEditing
-                          ? InlineRenameField(
-                              name: widget.label,
-                              style: const TextStyle(fontSize: 13),
-                              decoration: const InputDecoration(
-                                isDense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                              onSubmit: _submitRename,
-                              onCancel: _stopEditing,
-                            )
-                          : Text(
-                              widget.label,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: widget.isSelected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: widget.isSelected
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurface,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                    ),
-                    if (_isHovering && widget.onRename != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: Icon(
-                          Icons.drag_indicator,
-                          size: 14,
-                          color: theme.colorScheme.outline.withValues(
-                            alpha: 0.5,
-                          ),
-                        ),
-                      ),
-                    Text(
-                      widget.count.toString(),
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: theme.colorScheme.onSurfaceVariant.withValues(
-                          alpha: 0.72,
-                        ),
-                      ),
-                    ),
-                    if (isTouch &&
-                        (widget.onRename != null ||
-                            widget.onAddSubCategory != null ||
-                            widget.onMoveToRoot != null ||
-                            widget.onDelete != null))
-                      PopupMenuButton<_GalleryCategoryAction>(
-                        tooltip: context.l10n.common_moreActions,
-                        onSelected: (action) {
-                          switch (action) {
-                            case _GalleryCategoryAction.rename:
-                              setState(() => _isEditing = true);
-                            case _GalleryCategoryAction.addSubCategory:
-                              widget.onAddSubCategory?.call();
-                            case _GalleryCategoryAction.moveUp:
-                              widget.onMoveUp?.call();
-                            case _GalleryCategoryAction.moveToRoot:
-                              widget.onMoveToRoot?.call();
-                            case _GalleryCategoryAction.delete:
-                              widget.onDelete?.call();
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          if (widget.onRename != null)
-                            PopupMenuItem(
-                              value: _GalleryCategoryAction.rename,
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.edit),
-                                title: Text(context.l10n.common_rename),
-                              ),
-                            ),
-                          if (widget.onAddSubCategory != null)
-                            PopupMenuItem(
-                              value: _GalleryCategoryAction.addSubCategory,
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.create_new_folder),
-                                title: Text(
-                                  context
-                                      .l10n
-                                      .localGallery_createSubCategoryTitle,
-                                ),
-                              ),
-                            ),
-                          if (widget.onMoveUp != null)
-                            PopupMenuItem(
-                              value: _GalleryCategoryAction.moveUp,
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.arrow_upward),
-                                title: Text(
-                                  context.l10n.localGallery_moveCategoryUp,
-                                ),
-                              ),
-                            ),
-                          if (widget.onMoveToRoot != null)
-                            PopupMenuItem(
-                              value: _GalleryCategoryAction.moveToRoot,
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(
-                                  Icons.drive_file_move_outline,
-                                ),
-                                title: Text(
-                                  context.l10n.localGallery_moveToRoot,
-                                ),
-                              ),
-                            ),
-                          if (widget.onDelete != null)
-                            PopupMenuItem(
-                              value: _GalleryCategoryAction.delete,
-                              child: ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(
-                                  Icons.delete_outline,
-                                  color: theme.colorScheme.error,
-                                ),
-                                title: Text(context.l10n.common_delete),
-                              ),
-                            ),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _showContextMenu(BuildContext context, Offset position) {
-    showMenu(
-      context: context,
-      position: contextMenuAnchorAt(context, position),
-      items: [
-        if (widget.onRename != null)
-          PopupMenuItem(
-            onTap: () => Future.delayed(const Duration(milliseconds: 100), () {
-              if (mounted) setState(() => _isEditing = true);
-            }),
-            child: MenuActionLabel(
-              leading: const Icon(Icons.edit),
-              label: context.l10n.common_rename,
-            ),
-          ),
-        if (widget.onAddSubCategory != null)
-          PopupMenuItem(
-            onTap: widget.onAddSubCategory,
-            child: MenuActionLabel(
-              leading: const Icon(Icons.create_new_folder),
-              label: context.l10n.localGallery_createSubCategoryTitle,
-            ),
-          ),
-        if (widget.onMoveUp != null)
-          PopupMenuItem(
-            onTap: widget.onMoveUp,
-            child: MenuActionLabel(
-              leading: const Icon(Icons.arrow_upward),
-              label: context.l10n.localGallery_moveCategoryUp,
-            ),
-          ),
-        if (widget.onMoveToRoot != null)
-          PopupMenuItem(
-            onTap: widget.onMoveToRoot,
-            child: MenuActionLabel(
-              leading: const Icon(Icons.drive_file_move_outline),
-              label: context.l10n.localGallery_moveToRoot,
-            ),
-          ),
-        if (widget.onDelete != null)
-          PopupMenuItem(
-            onTap: widget.onDelete,
-            child: MenuActionLabel(
-              leading: const Icon(Icons.delete),
-              label: context.l10n.common_delete,
-              destructive: true,
-            ),
-          ),
-      ],
     );
   }
 }

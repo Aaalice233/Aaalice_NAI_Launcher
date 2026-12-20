@@ -34,7 +34,13 @@ class CloudSnapshotTransfer {
       throw const CloudFormatException('snapshot manifest is missing');
     }
     head.verifyManifest(read.bytes);
-    return _decodeAndDownload(head.snapshotId, read.bytes, token, onProgress);
+    return _decodeAndDownload(
+      head.snapshotId,
+      read.bytes,
+      token,
+      onProgress,
+      expectedVersion: head.version,
+    );
   }
 
   Future<CloudSyncSnapshotData> downloadId(
@@ -241,13 +247,32 @@ class CloudSnapshotTransfer {
     String snapshotId,
     List<int> encodedManifest,
     OperationToken token,
-    SyncProgressCallback? onProgress,
-  ) async {
-    final manifest = SnapshotManifest.decode(encodedManifest);
-    if (manifest.snapshotId != snapshotId) {
+    SyncProgressCallback? onProgress, {
+    int? expectedVersion,
+  }) async {
+    final root = SnapshotManifest.decode(encodedManifest);
+    if (root.snapshotId != snapshotId) {
       throw const CloudFormatException('snapshot manifest identity mismatch');
     }
+    if (expectedVersion != null && root.version != expectedVersion) {
+      throw const CloudFormatException('snapshot manifest version mismatch');
+    }
+    final manifest = root.isPaged
+        ? await PagedSnapshotManifestCodec.assembleFromPages(
+            root: root,
+            token: token,
+            loadPage: _readManifestPage,
+          )
+        : root;
     return downloadManifest(manifest, token, onProgress);
+  }
+
+  Future<Uint8List> _readManifestPage(SnapshotManifestPageRef ref) async {
+    final read = await backend.readObject(ref.objectId);
+    if (read == null) {
+      throw CloudFormatException('manifest page ${ref.objectId} is missing');
+    }
+    return read.bytes;
   }
 
   int get _transferConcurrency {

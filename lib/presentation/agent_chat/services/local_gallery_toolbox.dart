@@ -28,30 +28,22 @@ class LocalGalleryToolbox {
     parameters: toolboxObject(
       properties: {
         'query': {'type': 'string', 'maxLength': 1000},
-        'tags': {
-          'type': 'array',
-          'items': {'type': 'string'},
-          'maxItems': 50,
-        },
+        'tags': toolboxStringArray(maxItems: 50),
         'favorites_only': {'type': 'boolean'},
         'date_start': {'type': 'string'},
         'date_end': {'type': 'string'},
         'model': {'type': 'string'},
         'sampler': {'type': 'string'},
-        'min_steps': {'type': 'integer', 'minimum': 1},
-        'max_steps': {'type': 'integer', 'minimum': 1},
-        'min_width': {'type': 'integer', 'minimum': 1},
-        'min_height': {'type': 'integer', 'minimum': 1},
-        'max_width': {'type': 'integer', 'minimum': 1},
-        'max_height': {'type': 'integer', 'minimum': 1},
-        'min_file_size': {'type': 'integer', 'minimum': 0},
-        'max_file_size': {'type': 'integer', 'minimum': 0},
-        'metadata_statuses': {
-          'type': 'array',
-          'items': {'type': 'string'},
-          'maxItems': 8,
-        },
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
+        'min_steps': toolboxInt(minimum: 1),
+        'max_steps': toolboxInt(minimum: 1),
+        'min_width': toolboxInt(minimum: 1),
+        'min_height': toolboxInt(minimum: 1),
+        'max_width': toolboxInt(minimum: 1),
+        'max_height': toolboxInt(minimum: 1),
+        'min_file_size': toolboxInt(minimum: 0),
+        'max_file_size': toolboxInt(minimum: 0),
+        'metadata_statuses': toolboxStringArray(maxItems: 8),
+        'limit': toolboxInt(minimum: 1, maximum: 100),
       },
     ),
     executeFn: (_, params) async {
@@ -60,9 +52,15 @@ class LocalGalleryToolbox {
           .read(galleryServiceProvider)
           .queryPage(
             page: 0,
-            pageSize: (params['limit'] as int? ?? 50).clamp(1, 100),
+            pageSize: toolboxClampedInt(
+              params,
+              'limit',
+              fallback: 50,
+              min: 1,
+              max: 100,
+            ),
             criteria: FilterCriteria(
-              searchQuery: (params['query'] as String? ?? '').trim(),
+              searchQuery: toolboxTrimmedString(params, 'query'),
               selectedTags: toolboxStrings(params['tags']),
               showFavoritesOnly: params['favorites_only'] == true,
               dateStart: _date(params['date_start']),
@@ -90,8 +88,7 @@ class LocalGalleryToolbox {
       final ids = await dataSource.getImageIdsByPaths([
         for (final record in records) record.path,
       ]);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'total': page.totalCount,
         'page': page.page,
         'page_size': page.pageSize,
@@ -132,8 +129,7 @@ class LocalGalleryToolbox {
       if (data.error != null) return data.error!;
       final metadata = await data.source!.getMetadataByImageId(data.id);
       final tags = await data.source!.getImageTags(data.id);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'image_id': data.id,
         'resource_ref': AgentChatResourceReferenceCodec.encodeJsonMap(
           AgentChatResourceReference(
@@ -180,11 +176,7 @@ class LocalGalleryToolbox {
       final favorite = await _ref
           .read(localGalleryNotifierProvider.notifier)
           .toggleFavorite(data.record!.filePath);
-      return agentToolJsonResult({
-        'ok': true,
-        'image_id': data.id,
-        'favorite': favorite,
-      });
+      return agentToolOk({'image_id': data.id, 'favorite': favorite});
     },
   );
 
@@ -226,11 +218,9 @@ class _LoadedLocalImage {
 DateTime? _date(dynamic value) =>
     value is String && value.isNotEmpty ? DateTime.tryParse(value) : null;
 
-final _identitySchema = toolboxObject(
-  properties: {
-    'image_id': {'type': 'integer', 'minimum': 1},
-  },
-  required: const ['image_id'],
+final _identitySchema = toolboxSingleKeyObject(
+  'image_id',
+  schema: toolboxInt(minimum: 1),
 );
 
 String _basename(String path) => path.split(RegExp(r'[/\\]')).last;

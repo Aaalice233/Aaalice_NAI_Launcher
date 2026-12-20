@@ -1,3 +1,6 @@
+import '../../agent_types.dart';
+import '../compaction/compaction.dart';
+import '../harness_messages.dart';
 import 'session_types.dart';
 
 sealed class SessionMutation {
@@ -383,8 +386,9 @@ class SessionState {
     final mutations = <SessionMutation>[];
     var sequence = 1;
     for (final sourceEntry in copiedEntries) {
-      sourceEntry.seq = sequence++;
-      mutations.add(EntryMutation(entry: sourceEntry));
+      mutations.add(
+        EntryMutation(entry: _cloneEntryWithSeq(sourceEntry, sequence++)),
+      );
     }
     for (final pointer in forkLanes) {
       mutations.add(
@@ -489,4 +493,149 @@ class SessionState {
             : record.seq < query.cursor!.afterSeq);
     return laneOk && typeOk && runIdOk && opKindOk && afterSeqOk && cursorOk;
   }
+}
+
+SessionEntry _cloneEntryWithSeq(SessionEntry entry, int seq) => switch (entry) {
+  MessageEntry() => MessageEntry(
+    id: entry.id,
+    message: _cloneMessage(entry.message),
+    terminate: entry.terminate,
+    seq: seq,
+    parentId: entry.parentId,
+    timestamp: entry.timestamp,
+  ),
+  ModelChangeEntry() => ModelChangeEntry(
+    id: entry.id,
+    provider: entry.provider,
+    modelId: entry.modelId,
+    seq: seq,
+    parentId: entry.parentId,
+    timestamp: entry.timestamp,
+  ),
+  ThinkingLevelEntry() => ThinkingLevelEntry(
+    id: entry.id,
+    thinkingLevel: entry.thinkingLevel,
+    seq: seq,
+    parentId: entry.parentId,
+    timestamp: entry.timestamp,
+  ),
+  ActiveToolsEntry() => ActiveToolsEntry(
+    id: entry.id,
+    activeToolNames: List<String>.of(entry.activeToolNames),
+    seq: seq,
+    parentId: entry.parentId,
+    timestamp: entry.timestamp,
+  ),
+  CompactionEntry() => CompactionEntry(
+    id: entry.id,
+    summary: entry.summary,
+    retainedTail: [
+      for (final message in entry.retainedTail) _cloneMessage(message),
+    ],
+    tokensBefore: entry.tokensBefore,
+    details: _cloneDynamic(entry.details),
+    usage: entry.usage,
+    seq: seq,
+    parentId: entry.parentId,
+    timestamp: entry.timestamp,
+  ),
+  BranchSummaryEntry() => BranchSummaryEntry(
+    id: entry.id,
+    fromId: entry.fromId,
+    summary: entry.summary,
+    details: _cloneDynamic(entry.details),
+    usage: entry.usage,
+    seq: seq,
+    parentId: entry.parentId,
+    timestamp: entry.timestamp,
+  ),
+  CustomEntry() => CustomEntry(
+    id: entry.id,
+    customType: entry.customType,
+    data: _cloneDynamic(entry.data),
+    seq: seq,
+    parentId: entry.parentId,
+    timestamp: entry.timestamp,
+  ),
+};
+
+AgentMessage _cloneMessage(AgentMessage message) => switch (message) {
+  UserMessage() => UserMessage(
+    content: List<UserContent>.of(message.content),
+    timestamp: message.timestamp,
+  ),
+  AssistantMessage() => AssistantMessage(
+    content: [
+      for (final block in message.content)
+        if (block is ToolCallContent)
+          ToolCallContent(
+            id: block.id,
+            name: block.name,
+            arguments: _cloneMap(block.arguments),
+            thoughtSignature: block.thoughtSignature,
+          )
+        else
+          block,
+    ],
+    stopReason: message.stopReason,
+    errorMessage: message.errorMessage,
+    usage: message.usage,
+    provider: message.provider,
+    model: message.model,
+    thinkingLevel: message.thinkingLevel,
+    timestamp: message.timestamp,
+  ),
+  ToolResultMessage() => ToolResultMessage(
+    toolCallId: message.toolCallId,
+    toolName: message.toolName,
+    content: List<ToolResultContent>.of(message.content),
+    details: _cloneDynamic(message.details),
+    usage: message.usage,
+    addedToolNames: message.addedToolNames == null
+        ? null
+        : List<String>.of(message.addedToolNames!),
+    isError: message.isError,
+    durationMs: message.durationMs,
+    timestamp: message.timestamp,
+  ),
+  HarnessCustomMessage() => HarnessCustomMessage(
+    customType: message.customType,
+    display: message.display,
+    timestamp: message.timestamp,
+    textContent: message.textContent,
+    blockContent: message.blockContent == null
+        ? null
+        : List<UserContent>.of(message.blockContent!),
+    details: _cloneDynamic(message.details),
+  ),
+  CustomMessage() => message,
+};
+
+Map<String, dynamic> _cloneMap(Map<String, dynamic> map) => {
+  for (final entry in map.entries) entry.key: _cloneDynamic(entry.value),
+};
+
+dynamic _cloneDynamic(dynamic value) {
+  if (value is CompactionDetails) {
+    return CompactionDetails(
+      readFiles: List<String>.of(value.readFiles),
+      modifiedFiles: List<String>.of(value.modifiedFiles),
+    );
+  }
+  if (value is Map<String, dynamic>) {
+    return _cloneMap(value);
+  }
+  if (value is Map) {
+    return {
+      for (final entry in value.entries)
+        _cloneDynamic(entry.key): _cloneDynamic(entry.value),
+    };
+  }
+  if (value is List<String>) {
+    return List<String>.of(value);
+  }
+  if (value is List) {
+    return [for (final item in value) _cloneDynamic(item)];
+  }
+  return value;
 }

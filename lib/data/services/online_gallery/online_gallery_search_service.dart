@@ -1,5 +1,4 @@
 import 'dart:collection';
-import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
@@ -16,21 +15,15 @@ typedef OnlineGalleryDetailLoader =
     Future<GalleryDetail> Function(GalleryItem item, CancelToken cancelToken);
 
 class OnlineGallerySearchService {
-  final LinkedHashMap<String, Set<String>> _normalizedTagSets =
-      LinkedHashMap<String, Set<String>>();
   final LinkedHashMap<String, GalleryTagQueryPlan> _plans =
       LinkedHashMap<String, GalleryTagQueryPlan>();
 
   void clear() {
-    _normalizedTagSets.clear();
     _plans.clear();
   }
 
   void clearSource(GallerySourceId sourceId) {
     _plans.removeWhere((key, _) => key.startsWith('${sourceId.key}|'));
-    _normalizedTagSets.removeWhere(
-      (key, _) => key.startsWith('${sourceId.key}:'),
-    );
   }
 
   Future<GalleryTagQueryPlan> buildPlan({
@@ -189,7 +182,7 @@ class OnlineGallerySearchService {
     var searchTerms = <String>{...item.tags, ...item.searchTerms};
     var normalized = normalizeGalleryTagSet(searchTerms);
     if (item.tagsComplete) {
-      return (item: item, tags: _cacheNormalizedTagSet(item, normalized));
+      return (item: item, tags: Set<String>.unmodifiable(normalized));
     }
     if (plan.matchesAnyNegativeClause(normalized) ||
         (!plan.hasNegativeClauses && plan.matchesPositiveClauses(normalized))) {
@@ -210,25 +203,6 @@ class OnlineGallerySearchService {
         (plan.hasNegativeClauses || !plan.matchesPositiveClauses(normalized))) {
       return null;
     }
-    return (
-      item: resolvedItem,
-      tags: _cacheNormalizedTagSet(resolvedItem, normalized),
-    );
-  }
-
-  Set<String> _cacheNormalizedTagSet(GalleryItem item, Set<String> normalized) {
-    final sourceFingerprint = jsonEncode([item.tags, item.searchTerms]);
-    final cacheKey = '${item.detailStableKey}|$sourceFingerprint';
-    final cached = _normalizedTagSets.remove(cacheKey);
-    if (cached != null) {
-      _normalizedTagSets[cacheKey] = cached;
-      return cached;
-    }
-    final immutable = Set<String>.unmodifiable(normalized);
-    _normalizedTagSets[cacheKey] = immutable;
-    while (_normalizedTagSets.length > 5000) {
-      _normalizedTagSets.remove(_normalizedTagSets.keys.first);
-    }
-    return immutable;
+    return (item: resolvedItem, tags: Set<String>.unmodifiable(normalized));
   }
 }

@@ -38,7 +38,7 @@ class VibeLibraryToolbox {
         'query': {'type': 'string'},
         'category_id': {'type': 'string'},
         'favorites_only': {'type': 'boolean'},
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200},
+        'limit': toolboxInt(minimum: 1, maximum: 200),
       },
     ),
     executeFn: (_, params) async {
@@ -51,12 +51,11 @@ class VibeLibraryToolbox {
       }
       await notifier.setFavoritesOnly(params['favorites_only'] == true);
       final state = _ref.read(vibeLibraryNotifierProvider);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'total': state.filteredEntries.length,
         'entries': [
           for (final entry in state.filteredEntries.take(
-            (params['limit'] as int? ?? 50).clamp(1, 200),
+            toolboxClampedInt(params, 'limit', fallback: 50, min: 1, max: 200),
           ))
             _entryJson(entry),
         ],
@@ -68,13 +67,13 @@ class VibeLibraryToolbox {
     name: 'get_vibe_library_entry',
     label: 'Get Vibe Library Entry',
     description: 'Read complete safe metadata for one Vibe entry.',
-    parameters: _idSchema,
+    parameters: toolboxSingleKeyObject('entry_id'),
     executeFn: (_, params) async {
       final entry = await _entry(params['entry_id'] as String);
       if (entry == null) {
         return agentToolError('not_found', 'Vibe entry not found.');
       }
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(entry)});
+      return agentToolOk({'entry': _entryJson(entry)});
     },
   );
 
@@ -90,11 +89,7 @@ class VibeLibraryToolbox {
         'strength': {'type': 'number'},
         'information_extracted': {'type': 'number'},
         'category_id': {'type': 'string'},
-        'tags': {
-          'type': 'array',
-          'items': {'type': 'string'},
-          'maxItems': 100,
-        },
+        'tags': toolboxStringArray(maxItems: 100),
       },
       required: const ['resource_ref', 'name'],
     ),
@@ -120,9 +115,9 @@ class VibeLibraryToolbox {
         }
         vibe = source.toVibeReference().copyWith(
           displayName: params['name'] as String,
-          strength: (params['strength'] as num?)?.toDouble() ?? source.strength,
+          strength: toolboxDouble(params, 'strength') ?? source.strength,
           infoExtracted:
-              (params['information_extracted'] as num?)?.toDouble() ??
+              toolboxDouble(params, 'information_extracted') ??
               source.infoExtracted,
         );
       } else {
@@ -135,9 +130,9 @@ class VibeLibraryToolbox {
           vibeEncoding: '',
           thumbnail: await DisplayThumbnailUtils.normalize(bytes),
           rawImageData: bytes,
-          strength: (params['strength'] as num?)?.toDouble() ?? 0.6,
+          strength: toolboxDouble(params, 'strength') ?? 0.6,
           infoExtracted:
-              (params['information_extracted'] as num?)?.toDouble() ?? 0.7,
+              toolboxDouble(params, 'information_extracted') ?? 0.7,
         );
       }
       final created = await notifier.saveEntry(
@@ -152,7 +147,7 @@ class VibeLibraryToolbox {
       if (created == null) {
         return agentToolError('write_failed', 'Could not save Vibe entry.');
       }
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(created)});
+      return agentToolOk({'entry': _entryJson(created)});
     },
   );
 
@@ -169,11 +164,7 @@ class VibeLibraryToolbox {
         'category_id': {
           'type': ['string', 'null'],
         },
-        'tags': {
-          'type': 'array',
-          'items': {'type': 'string'},
-          'maxItems': 100,
-        },
+        'tags': toolboxStringArray(maxItems: 100),
         'favorite': {'type': 'boolean'},
       },
       required: const ['entry_id'],
@@ -193,10 +184,9 @@ class VibeLibraryToolbox {
           params.containsKey('information_extracted')) {
         await notifier.saveEntryParams(
           id,
-          strength:
-              (params['strength'] as num?)?.toDouble() ?? current.strength,
+          strength: toolboxDouble(params, 'strength') ?? current.strength,
           infoExtracted:
-              (params['information_extracted'] as num?)?.toDouble() ??
+              toolboxDouble(params, 'information_extracted') ??
               current.infoExtracted,
         );
       }
@@ -207,10 +197,7 @@ class VibeLibraryToolbox {
         );
       }
       if (params['tags'] case final List values) {
-        await notifier.updateEntryTags(
-          id,
-          values.map((value) => value.toString()).toList(),
-        );
+        await notifier.updateEntryTags(id, toolboxStrings(values));
       }
       current = await _entry(id);
       if (params['favorite'] case final bool desired
@@ -218,20 +205,24 @@ class VibeLibraryToolbox {
         await notifier.toggleFavorite(id);
       }
       final updated = await _entry(id);
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(updated!)});
+      return agentToolOk({'entry': _entryJson(updated!)});
     },
   );
 
-  DefinedAgentTool _apply() => _idAction(
+  DefinedAgentTool _apply() => toolboxIdTool(
     name: 'apply_vibe_library_entry',
     label: 'Apply Vibe Library Entry',
     description: 'Add a Vibe entry to current generation parameters.',
-    action: (id) => _ref
+    idKey: 'entry_id',
+    requireNonEmpty: false,
+    errorCode: 'not_found_or_limit',
+    errorMessage: 'Apply Vibe Library Entry could not be completed.',
+    execute: (id) => _ref
         .read(generationParamsNotifierProvider.notifier)
         .addVibeFromLibrary(id),
   );
 
-  DefinedAgentTool _removeActive() => _indexAction(
+  DefinedAgentTool _removeActive() => toolboxIndexTool(
     name: 'remove_active_vibe',
     label: 'Remove Active Vibe',
     description: 'Remove a Vibe from generation parameters by index.',
@@ -242,11 +233,15 @@ class VibeLibraryToolbox {
         .removeVibeReference(index),
   );
 
-  DefinedAgentTool _delete() => _idAction(
+  DefinedAgentTool _delete() => toolboxIdTool(
     name: 'delete_vibe_library_entry',
     label: 'Delete Vibe Library Entry',
     description: 'Permanently delete a Vibe entry and its managed files.',
-    action: (id) =>
+    idKey: 'entry_id',
+    requireNonEmpty: false,
+    errorCode: 'not_found_or_limit',
+    errorMessage: 'Delete Vibe Library Entry could not be completed.',
+    execute: (id) =>
         _ref.read(vibeLibraryNotifierProvider.notifier).deleteEntry(id),
   );
 
@@ -279,57 +274,3 @@ Map<String, dynamic> _entryJson(VibeLibraryEntry entry) => {
   'used_count': entry.usedCount,
   'bundle_count': entry.bundledVibeCount,
 };
-
-final _idSchema = toolboxObject(
-  properties: {
-    'entry_id': {'type': 'string'},
-  },
-  required: const ['entry_id'],
-);
-
-DefinedAgentTool _idAction({
-  required String name,
-  required String label,
-  required String description,
-  required Future<bool> Function(String) action,
-}) => DefinedAgentTool(
-  name: name,
-  label: label,
-  description: description,
-  parameters: _idSchema,
-  executeFn: (_, params) async {
-    final id = params['entry_id'] as String;
-    return await action(id)
-        ? agentToolJsonResult({'ok': true, 'entry_id': id})
-        : agentToolError(
-            'not_found_or_limit',
-            '$label could not be completed.',
-          );
-  },
-);
-
-DefinedAgentTool _indexAction({
-  required String name,
-  required String label,
-  required String description,
-  required int Function() max,
-  required void Function(int) action,
-}) => DefinedAgentTool(
-  name: name,
-  label: label,
-  description: description,
-  parameters: toolboxObject(
-    properties: {
-      'index': {'type': 'integer', 'minimum': 0},
-    },
-    required: const ['index'],
-  ),
-  executeFn: (_, params) async {
-    final index = params['index'] as int;
-    if (index >= max()) {
-      return agentToolError('invalid_index', 'Index out of range.');
-    }
-    action(index);
-    return agentToolJsonResult({'ok': true, 'index': index});
-  },
-);

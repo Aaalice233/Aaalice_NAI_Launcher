@@ -25,6 +25,7 @@ import '../../../core/watermark/watermark_derivative_registry.dart';
 import '../../../data/models/gallery/local_image_record.dart';
 import '../../../data/models/gallery/nai_image_metadata.dart';
 import '../../../data/models/image/image_params.dart';
+import '../../../data/services/gallery/gallery_path_utils.dart';
 import '../../providers/bulk_operation_provider.dart';
 import '../../agent_chat/providers/agent_chat_notifier.dart';
 import '../../providers/fixed_tags_provider.dart';
@@ -179,18 +180,32 @@ class LocalGalleryActionCoordinator {
     final selectedIds =
         (targets ??
                 _ref.read(localGallerySelectionNotifierProvider).selectedIds)
-            .toList();
+            .toList(growable: false);
     if (selectedIds.isEmpty) return const [];
     final service = await _ref
         .read(localGalleryNotifierProvider.notifier)
         .getService();
     final records = await service.getRecordsByPaths(selectedIds);
-    final byPath = {for (final record in records) record.path: record};
-    final missing = selectedIds.where((id) => !byPath.containsKey(id)).toList();
+    final byPath = <String, LocalImageRecord>{};
+    final byKey = <String, LocalImageRecord>{};
+    for (final record in records) {
+      byPath[record.path] = record;
+      byKey.putIfAbsent(galleryFilePathKey(record.path), () => record);
+    }
+    final resolved = <LocalImageRecord>[];
+    final missing = <String>[];
+    for (final id in selectedIds) {
+      final record = byPath[id] ?? byKey[galleryFilePathKey(id)];
+      if (record == null) {
+        missing.add(id);
+      } else {
+        resolved.add(record);
+      }
+    }
     if (missing.isNotEmpty) {
       throw StateError('Local images are unavailable: ${missing.join(', ')}');
     }
-    return [for (final id in selectedIds) byPath[id]!];
+    return resolved;
   }
 
   Future<void> undo() async {

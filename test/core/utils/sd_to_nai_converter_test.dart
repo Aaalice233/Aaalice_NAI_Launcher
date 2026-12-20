@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/utils/sd_to_nai_converter.dart';
 
@@ -130,6 +132,87 @@ void main() {
         SdToNaiConverter.convert('[bad anatomy:0.8]'),
         equals('0.8::bad anatomy::'),
       );
+    });
+
+    test('rejects NaN, Infinity, and exponential weights instead of emitting invalid NAI weights', () {
+      for (final input in const [
+        '(cat:NaN)',
+        '(cat:Infinity)',
+        '(cat:-Infinity)',
+        '(cat:+Infinity)',
+        '[cat:NaN]',
+        '[cat:Infinity]',
+        '(cat:1e25)',
+        '(cat:1e309)',
+        '(cat:9999999999999999999999)',
+      ]) {
+        expect(
+          SdToNaiConverter.hasSDWeightSyntax(input),
+          isFalse,
+          reason: 'input=$input',
+        );
+        final converted = SdToNaiConverter.convert(input);
+        expect(converted, equals(input), reason: 'input=$input');
+        expect(converted, isNot(contains('NaN::')), reason: 'input=$input');
+        expect(converted, isNot(contains('Infinity::')), reason: 'input=$input');
+      }
+
+      expect(
+        SdToNaiConverter.convert('(cat:NaN), (dog:1.2), (bird:Infinity)'),
+        equals('(cat:NaN), 1.2::dog::, (bird:Infinity)'),
+      );
+    });
+
+    test('unescapes literal backslashes only once when converting SD weights', () {
+      expect(
+        SdToNaiConverter.convert(r'a\\\(b\), (c:1.5)'),
+        equals(r'a\(b), 1.5::c::'),
+      );
+      expect(
+        SdToNaiConverter.convert(r'(foo\\\\bar:1.5)'),
+        equals(r'1.5::foo\\bar::'),
+      );
+    });
+
+    test('seeded property: convert never emits non-finite or scientific weight prefixes', () {
+      const seed = 20260404;
+      final random = Random(seed);
+      final invalidWeightPrefix = RegExp(
+        r'(?:NaN|Infinity|[+-]?\d+(?:\.\d+)?[eE][+-]?\d+)::',
+      );
+      const weights = [
+        'NaN',
+        'Infinity',
+        '-Infinity',
+        '+Infinity',
+        '1e25',
+        '1e-3',
+        '9999999999999999999999',
+        '1.2',
+        '0.85',
+        '.5',
+        '-.5',
+        '2',
+        'abc',
+      ];
+      const subjects = ['cat', '1girl', 'blue eyes', r'a\\b', r'foo\(bar\)'];
+
+      for (var trial = 0; trial < 250; trial++) {
+        final parts = List.generate(1 + random.nextInt(4), (_) {
+          final open = random.nextBool() ? '(' : '[';
+          final close = open == '(' ? ')' : ']';
+          final subj = subjects[random.nextInt(subjects.length)];
+          final w = weights[random.nextInt(weights.length)];
+          return '$open$subj:$w$close';
+        });
+        final input = parts.join(', ');
+        final converted = SdToNaiConverter.convert(input);
+        expect(
+          invalidWeightPrefix.hasMatch(converted),
+          isFalse,
+          reason: 'seed=$seed trial=$trial input=$input converted=$converted',
+        );
+      }
     });
   });
 }

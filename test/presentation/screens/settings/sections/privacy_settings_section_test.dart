@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
-import 'package:nai_launcher/core/services/danbooru_tags_lazy_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/share_image_settings_provider.dart';
 import 'package:nai_launcher/presentation/screens/settings/sections/privacy_settings_section.dart';
@@ -50,9 +48,6 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          danbooruTagsLazyServiceProvider.overrideWith(
-            (ref) => Completer<DanbooruTagsLazyService>().future,
-          ),
           shareImageSettingsProvider.overrideWith(
             _TestShareImageSettingsNotifier.new,
           ),

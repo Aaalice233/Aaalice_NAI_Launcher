@@ -181,38 +181,75 @@ class _AddCharacterMenu extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     _CharacterAddAction action,
-  ) async {
-    final notifier = ref.read(characterPromptNotifierProvider.notifier);
-    final gender = action.gender;
+  ) => addCharacterFromMenuAction(
+    context: context,
+    ref: ref,
+    gender: action.gender,
+  );
+}
 
-    if (gender != null) {
-      notifier.addCharacter(gender);
-      _selectLast(ref);
-      return;
-    }
+/// Adds a character from a gender option or the tag library picker.
+///
+/// Guards post-`await` provider mutations against unmounted widget owners and
+/// stale destinations (for example when the picker host unmounts or the
+/// character limit is reached while the dialog is open).
+Future<void> addCharacterFromMenuAction({
+  required BuildContext context,
+  required WidgetRef ref,
+  required CharacterGender? gender,
+  bool Function()? canApplySelection,
+}) async {
+  if (!context.mounted || !ref.context.mounted) return;
 
-    final entry = await TagLibraryPickerDialog.show(context);
-    if (entry != null) {
-      final parsed = CharacterPromptBlockParser.parse(entry.content);
-      ref.read(tagLibraryPageNotifierProvider.notifier).recordUsage(entry.id);
-      notifier.addCharacter(
+  if (gender != null) {
+    if (canApplySelection != null && !canApplySelection()) return;
+    final beforeIds = ref
+        .read(characterPromptNotifierProvider)
+        .characters
+        .map((character) => character.id)
+        .toSet();
+    ref.read(characterPromptNotifierProvider.notifier).addCharacter(gender);
+    _selectAddedCharacter(ref, beforeIds);
+    return;
+  }
+
+  final entry = await TagLibraryPickerDialog.show(context);
+  if (entry == null) return;
+  if (!context.mounted || !ref.context.mounted) return;
+  if (canApplySelection != null && !canApplySelection()) return;
+
+  final beforeIds = ref
+      .read(characterPromptNotifierProvider)
+      .characters
+      .map((character) => character.id)
+      .toSet();
+  final parsed = CharacterPromptBlockParser.parse(entry.content);
+  ref
+      .read(characterPromptNotifierProvider.notifier)
+      .addCharacter(
         CharacterGender.female,
         name: entry.displayName,
         prompt: parsed.positivePrompt,
         negativePrompt: parsed.hasNegativeBlock ? parsed.negativePrompt : null,
         thumbnailPath: entry.thumbnail,
       );
-      _selectLast(ref);
-    }
+  final addedId = _selectAddedCharacter(ref, beforeIds);
+  if (addedId != null) {
+    ref.read(tagLibraryPageNotifierProvider.notifier).recordUsage(entry.id);
   }
+}
 
-  /// 新增后直接选中进入编辑，省一次点击
-  void _selectLast(WidgetRef ref) {
-    final characters = ref.read(characterPromptNotifierProvider).characters;
-    if (characters.isNotEmpty) {
-      ref.read(selectedCharacterIdProvider.notifier).select(characters.last.id);
+/// 新增后直接选中刚加入的角色进入编辑，省一次点击
+String? _selectAddedCharacter(WidgetRef ref, Set<String> previousIds) {
+  final characters = ref.read(characterPromptNotifierProvider).characters;
+  for (var i = characters.length - 1; i >= 0; i--) {
+    final id = characters[i].id;
+    if (!previousIds.contains(id)) {
+      ref.read(selectedCharacterIdProvider.notifier).select(id);
+      return id;
     }
   }
+  return null;
 }
 
 /// 角色数量角标

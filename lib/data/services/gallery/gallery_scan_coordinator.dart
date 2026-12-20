@@ -13,17 +13,21 @@ import 'gallery_image_files.dart';
 import 'gallery_stream_scanner.dart';
 import 'scan_state_manager.dart';
 
-enum GalleryStartupIndexAction { none, fullScan }
+enum GalleryStartupIndexAction { none, reconcile, fullScan }
 
 GalleryStartupIndexAction chooseStartupIndexAction({
   required int databaseImageCount,
   required int fileSystemImageCount,
   int? unparsedImageCount = 0,
+  bool? pathsMatch,
 }) {
-  if (databaseImageCount == fileSystemImageCount && unparsedImageCount == 0) {
-    return GalleryStartupIndexAction.none;
+  if (databaseImageCount != fileSystemImageCount || unparsedImageCount != 0) {
+    return GalleryStartupIndexAction.fullScan;
   }
-  return GalleryStartupIndexAction.fullScan;
+  if (pathsMatch == false) {
+    return GalleryStartupIndexAction.reconcile;
+  }
+  return GalleryStartupIndexAction.none;
 }
 
 bool shouldRunRefreshIndexScan({
@@ -72,9 +76,11 @@ class GalleryScanCoordinator {
       'Found ${files.length} image files in file system',
       'LocalGalleryService',
     );
-    unawaited(
-      _initializeIndexInBackground(rootPath!, List<File>.unmodifiable(files)),
-    );
+    if (rootPath != null && rootPath.isNotEmpty) {
+      unawaited(
+        _initializeIndexInBackground(rootPath, List<File>.unmodifiable(files)),
+      );
+    }
     return files;
   }
 
@@ -140,11 +146,14 @@ class GalleryScanCoordinator {
     await _rebindAlbumPendingPaths();
   }
 
+  static const int _pathCheckBatchSize = 900;
+
   @visibleForTesting
   Future<GalleryStartupIndexAction> startupIndexAction(
     String rootPath,
-    int fileCount,
-  ) async {
+    int fileCount, {
+    List<File>? files,
+  }) async {
     final existingCount = await _dataSource.countImages();
     AppLogger.i(
       'Database has $existingCount images, file system has $fileCount images',
@@ -157,16 +166,37 @@ class GalleryScanCoordinator {
         fileSystemImageCount: fileCount,
         unparsedImageCount: metadataCounts['none'],
       );
-      if (action == GalleryStartupIndexAction.none) return action;
+      if (action == GalleryStartupIndexAction.none) {
+        if (files == null || files.isEmpty) return action;
+        final hasUnindexed = await _hasUnindexedFiles(files);
+        return chooseStartupIndexAction(
+          databaseImageCount: existingCount,
+          fileSystemImageCount: fileCount,
+          unparsedImageCount: metadataCounts['none'],
+          pathsMatch: !hasUnindexed,
+        );
+      }
 
       final counts = await _dataSource.countImagesForPaths(
         (path) => GalleryImageFiles.accepts(rootPath, path),
       );
-      return chooseStartupIndexAction(
+      final scopedAction = chooseStartupIndexAction(
         databaseImageCount: counts.total,
         fileSystemImageCount: fileCount,
         unparsedImageCount: counts.unparsed,
       );
+      if (scopedAction == GalleryStartupIndexAction.none &&
+          files != null &&
+          files.isNotEmpty) {
+        final hasUnindexed = await _hasUnindexedFiles(files);
+        return chooseStartupIndexAction(
+          databaseImageCount: counts.total,
+          fileSystemImageCount: fileCount,
+          unparsedImageCount: counts.unparsed,
+          pathsMatch: !hasUnindexed,
+        );
+      }
+      return scopedAction;
     } on DataSourceOperationException catch (error) {
       AppLogger.w(
         'Metadata status count unavailable; running startup scan: $error',
@@ -175,6 +205,40 @@ class GalleryScanCoordinator {
       return GalleryStartupIndexAction.fullScan;
     }
   }
+
+  Future<bool> _hasUnindexedFiles(List<File> files) async {
+    for (var start = 0; start < files.length; start += _pathCheckBatchSize) {
+      final end = (start + _pathCheckBatchSize).clamp(0, files.length);
+      final batchPaths = [
+        for (var i = start; i < end; i++) files[i].path,
+      ];
+      final idMap = await _dataSource.getImageIdsByPaths(batchPaths);
+      for (final path in batchPaths) {
+        if (idMap[path] == null) return true;
+      }
+    }
+    return false;
+  }
+
+  Future<List<File>> _findUnindexedFiles(List<File> files) async {
+    final unindexed = <File>[];
+    for (var start = 0; start < files.length; start += _pathCheckBatchSize) {
+      final end = (start + _pathCheckBatchSize).clamp(0, files.length);
+      final batchFiles = files.sublist(start, end);
+      final batchPaths = [for (final file in batchFiles) file.path];
+      final idMap = await _dataSource.getImageIdsByPaths(batchPaths);
+      for (final file in batchFiles) {
+        if (idMap[file.path] == null) {
+          unindexed.add(file);
+        }
+      }
+    }
+    return unindexed;
+  }
+
+  @visibleForTesting
+  Future<void> runStartupIndexCheck(String rootPath, List<File> files) =>
+      _initializeIndexInBackground(rootPath, files);
 
   Future<void> _initializeIndexInBackground(
     String rootPath,
@@ -193,18 +257,37 @@ class GalleryScanCoordinator {
       'LocalGalleryService',
     );
     try {
-      final action = await startupIndexAction(rootPath, files.length);
-      if (action == GalleryStartupIndexAction.none) {
-        AppLogger.i(
-          'Skipping startup metadata scan: database and file system counts match',
-          'LocalGalleryService',
-        );
-      } else {
-        AppLogger.i(
-          'Performing startup file index scan (${files.length} files)',
-          'LocalGalleryService',
-        );
-        await _performScan(files, full: true, rootPath: rootPath);
+      final action = await startupIndexAction(
+        rootPath,
+        files.length,
+        files: files,
+      );
+      switch (action) {
+        case GalleryStartupIndexAction.none:
+          AppLogger.i(
+            'Skipping startup metadata scan: database and file system match',
+            'LocalGalleryService',
+          );
+        case GalleryStartupIndexAction.reconcile:
+          final unindexedFiles = await _findUnindexedFiles(files);
+          if (unindexedFiles.isNotEmpty) {
+            AppLogger.i(
+              'Reconciling ${unindexedFiles.length} unindexed files '
+              '(equal counts with path mismatch)',
+              'LocalGalleryService',
+            );
+            await _performScan(
+              unindexedFiles,
+              full: false,
+              rootPath: rootPath,
+            );
+          }
+        case GalleryStartupIndexAction.fullScan:
+          AppLogger.i(
+            'Performing startup file index scan (${files.length} files)',
+            'LocalGalleryService',
+          );
+          await _performScan(files, full: true, rootPath: rootPath);
       }
       AppLogger.i(
         'Background index initialization completed',

@@ -146,4 +146,298 @@ void main() {
       'https://example/image',
     );
   });
+
+  test('round-trips UserMessage with URL and base64 images losslessly', () {
+    final message = UserMessage(
+      content: const [
+        UserTextContent('Compare these references'),
+        UserImageContent(
+          ImageContent(
+            source: ImageSource.url(url: 'https://example.com/ref.png'),
+          ),
+        ),
+        UserImageContent(
+          ImageContent(
+            source: ImageSource.base64(
+              mimeType: 'image/png',
+              base64Data: 'AQID',
+            ),
+          ),
+        ),
+      ],
+      timestamp: 456,
+    );
+
+    final encoded = SessionJsonlCodec.encode(message);
+    final restored = SessionJsonlCodec.decode(encoded);
+
+    expect(restored, isA<UserMessage>());
+    final user = restored as UserMessage;
+    expect(user.timestamp, 456);
+    expect(user.text, 'Compare these references');
+    expect(user.images, hasLength(2));
+    expect(user.images[0].source.url, 'https://example.com/ref.png');
+    expect(user.images[0].source.base64Data, isNull);
+    expect(user.images[1].source.mimeType, 'image/png');
+    expect(user.images[1].source.base64Data, 'AQID');
+    expect(user.images[1].source.url, isNull);
+  });
+
+  test(
+    'property: round-trips all AgentMessage variants with valid JSON output',
+    () {
+      final samples = <AgentMessage>[
+        UserMessage(content: const [], timestamp: 1),
+        UserMessage.text('plain unicode 日本語 🎨', timestamp: 2),
+        UserMessage(
+          content: const [
+            UserImageContent(
+              ImageContent(source: ImageSource.url(url: 'https://cdn/1.webp')),
+            ),
+          ],
+          timestamp: 3,
+        ),
+        UserMessage(
+          content: const [
+            UserTextContent('dual images'),
+            UserImageContent(
+              ImageContent(
+                source: ImageSource.base64(
+                  mimeType: 'image/jpeg',
+                  base64Data: '/9j/4AAQ',
+                ),
+              ),
+            ),
+            UserImageContent(
+              ImageContent(source: ImageSource.url(url: 'https://cdn/2.png')),
+            ),
+          ],
+          timestamp: 4,
+        ),
+        for (final stopReason in StopReason.values)
+          AssistantMessage(
+            content: [
+              const AssistantThinkingContent('plan', signature: 'sig-t'),
+              AssistantTextContent('body-${stopReason.name}', signature: 'sig'),
+              ToolCallContent(
+                id: 'tc-${stopReason.name}',
+                name: 'read',
+                arguments: {'path': 'a.txt', 'line': stopReason.index},
+                thoughtSignature: 'thought-${stopReason.name}',
+              ),
+            ],
+            stopReason: stopReason,
+            errorMessage: stopReason == StopReason.error ? 'boom' : null,
+            usage: const Usage(
+              input: 10,
+              output: 5,
+              cacheRead: 2,
+              cacheWrite: 1,
+              totalTokens: 18,
+              cost: Cost(
+                input: 0.01,
+                output: 0.02,
+                cacheRead: 0.001,
+                cacheWrite: 0.002,
+                total: 0.033,
+              ),
+            ),
+            provider: 'openai',
+            model: 'gpt-5',
+            thinkingLevel: 'high',
+            timestamp: 100 + stopReason.index,
+          ),
+        ToolResultMessage(
+          toolCallId: 'call-url',
+          toolName: 'fetch',
+          content: const [
+            ToolResultTextContent('ok'),
+            ToolResultImageContent(
+              ImageContent(source: ImageSource.url(url: 'https://cdn/out.png')),
+            ),
+            ToolResultImageContent(
+              ImageContent(
+                source: ImageSource.base64(
+                  mimeType: 'image/png',
+                  base64Data: 'AAAA',
+                ),
+              ),
+            ),
+          ],
+          details: const {'nested': [1, true, 'x']},
+          usage: const Usage(totalTokens: 7),
+          addedToolNames: const ['extra_tool'],
+          isError: true,
+          durationMs: 321,
+          timestamp: 200,
+        ),
+        const HarnessCustomMessage(
+          customType: 'promptEnvelope',
+          display: true,
+          blockContent: [
+            UserTextContent('caption'),
+            UserImageContent(
+              ImageContent(source: ImageSource.url(url: 'https://cdn/c.png')),
+            ),
+          ],
+          details: {'k': 'v'},
+          timestamp: 300,
+        ),
+        const HarnessCustomMessage(
+          customType: 'statusNote',
+          display: false,
+          textContent: 'compact note',
+          timestamp: 301,
+        ),
+      ];
+
+      for (final original in samples) {
+        final encoded = SessionJsonlCodec.encode(original);
+        final restored = SessionJsonlCodec.decode(encoded);
+        expect(restored, isNotNull);
+        expect(restored!.role, original.role);
+        expect(restored.timestamp, original.timestamp);
+        // Re-encoding a decoded message must be idempotent.
+        expect(SessionJsonlCodec.encode(restored), equals(encoded));
+      }
+    },
+  );
+
+  test(
+    'returns null without throwing TypeError on malformed field types across all roles and usage',
+    () {
+      final malformedPayloads = <String, Map<String, dynamic>>{
+        'user_timestamp': {'role': 'user', 'text': 'hi', 'timestamp': 'bad'},
+        'user_text': {'role': 'user', 'text': 42},
+        'user_images_not_list': {'role': 'user', 'images': 123},
+        'user_images_item_not_map': {
+          'role': 'user',
+          'images': ['not-a-map'],
+        },
+        'user_images_url_type': {
+          'role': 'user',
+          'images': [
+            {'url': 123},
+          ],
+        },
+        'user_images_empty': {
+          'role': 'user',
+          'images': [<String, dynamic>{}],
+        },
+        'assistant_content_not_list': {
+          'role': 'assistant',
+          'content': 'not-a-list',
+        },
+        'assistant_content_item_type': {
+          'role': 'assistant',
+          'content': [
+            {'type': 123},
+          ],
+        },
+        'assistant_tool_call_args': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'toolCall', 'id': 'c1', 'name': 't', 'arguments': 123},
+          ],
+        },
+        'assistant_legacy_thinking': {
+          'role': 'assistant',
+          'thinking': 'not-a-list',
+        },
+        'assistant_legacy_tool_calls': {
+          'role': 'assistant',
+          'toolCalls': 99,
+        },
+        'assistant_stop_reason_type': {
+          'role': 'assistant',
+          'stopReason': 404,
+        },
+        'assistant_error_message_type': {
+          'role': 'assistant',
+          'errorMessage': 404,
+        },
+        'assistant_provider_type': {'role': 'assistant', 'provider': true},
+        'assistant_usage_not_map': {'role': 'assistant', 'usage': 'bad'},
+        'assistant_usage_input_type': {
+          'role': 'assistant',
+          'usage': {'input': 'bad'},
+        },
+        'assistant_usage_cost_type': {
+          'role': 'assistant',
+          'usage': {
+            'cost': {'total': 'free'},
+          },
+        },
+        'tool_result_id_type': {'role': 'toolResult', 'toolCallId': 1},
+        'tool_result_blocks_type': {
+          'role': 'toolResult',
+          'contentBlocks': 'not-a-list',
+        },
+        'tool_result_legacy_content_type': {
+          'role': 'toolResult',
+          'content': 123,
+        },
+        'tool_result_added_tools_type': {
+          'role': 'toolResult',
+          'addedToolNames': 'not-a-list',
+        },
+        'tool_result_added_tools_item': {
+          'role': 'toolResult',
+          'addedToolNames': [1],
+        },
+        'tool_result_is_error_type': {
+          'role': 'toolResult',
+          'isError': 'yes',
+        },
+        'tool_result_duration_type': {
+          'role': 'toolResult',
+          'durationMs': '10ms',
+        },
+        'tool_result_usage_type': {
+          'role': 'toolResult',
+          'usage': {'output': 'bad'},
+        },
+        'custom_display_type': {
+          'role': 'custom',
+          'customType': 'note',
+          'display': 'yes',
+        },
+        'custom_text_type': {
+          'role': 'custom',
+          'customType': 'note',
+          'textContent': 123,
+        },
+        'custom_blocks_type': {
+          'role': 'custom',
+          'customType': 'note',
+          'contentBlocks': 'not-a-list',
+        },
+      };
+
+      for (final entry in malformedPayloads.entries) {
+        expect(
+          SessionJsonlCodec.decode(entry.value),
+          isNull,
+          reason: 'Expected null for malformed payload ${entry.key}',
+        );
+      }
+
+      expect(SessionJsonlCodec.decodeUsage('bad'), isNull);
+      expect(SessionJsonlCodec.decodeUsage({'input': 'bad'}), isNull);
+      expect(
+        SessionJsonlCodec.decodeUsage({'input': double.nan}),
+        isNull,
+      );
+      expect(
+        SessionJsonlCodec.decodeUsage({'cost': 'bad'}),
+        isNull,
+      );
+      expect(
+        SessionJsonlCodec.decodeUsage({
+          'cost': {'total': 'bad'},
+        }),
+        isNull,
+      );
+    },
+  );
 }

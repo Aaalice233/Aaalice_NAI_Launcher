@@ -95,72 +95,41 @@ class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
 
   @override
   void validateRecord(PortableSyncRecord record) {
-    final albumId = record.data['albumId'];
-    if (albumId is! String || albumId.isEmpty) {
-      throw const CloudSyncPreflightException('Album record lacks albumId');
-    }
-    if (record.id != _portableId(albumId)) {
-      throw const CloudSyncPreflightException('Album identity mismatch');
-    }
-    if (record.deleted) return;
-    if (record.data['name'] is! String) {
-      throw const CloudSyncPreflightException('Album record lacks name');
-    }
-    if (record.data['images'] is! List) {
-      throw const CloudSyncPreflightException('Album record lacks images');
-    }
-    final images = (record.data['images']! as List).whereType<String>();
-    for (final imagePath in images) {
-      if (!GalleryAlbumSidecarService.isValidRelativeMemberPath(imagePath)) {
-        throw CloudSyncPreflightException(
-          'Album member path is not a normalized relative path: $imagePath',
-        );
-      }
-    }
-    final coverPath = record.data['coverPath'];
-    if (coverPath is String &&
-        !GalleryAlbumSidecarService.isValidRelativeMemberPath(coverPath)) {
-      throw const CloudSyncPreflightException(
-        'Album cover path is not a normalized relative path',
-      );
-    }
+    _decodeRecord(record);
   }
 
   @override
   Future<void> preflight(List<PortableSyncRecord> records) async {
-    await super.preflight(records);
-
-    final activeAlbums = <String, String?>{};
+    final seen = <String>{};
+    final decoded = <_DecodedPortableAlbum>[];
     for (final record in records) {
-      if (record.deleted) continue;
-      final albumId = record.data['albumId']! as String;
-      final parentId = record.data['parentId'];
-      if (parentId != null && parentId is! String) {
-        throw const CloudSyncPreflightException(
-          'Album parentId must be a string',
-        );
+      if (record.adapterId != id || !allowedKinds.contains(record.kind)) {
+        throw CloudSyncPreflightException('Record is not allowed by $id');
       }
-      activeAlbums[albumId] = parentId as String?;
+      if (!seen.add(record.id)) {
+        throw CloudSyncPreflightException('Duplicate record ${record.id}');
+      }
+      ValidatingCloudSyncDataAdapter.rejectSecrets(record.data);
+      decoded.add(_decodeRecord(record));
     }
 
-    for (final entry in activeAlbums.entries) {
-      final parentId = entry.value;
-      if (parentId != null && !activeAlbums.containsKey(parentId)) {
-        throw CloudSyncPreflightException(
-          'Album parent does not exist: $parentId',
-        );
-      }
-      final seen = <String>{};
-      String? current = entry.key;
-      while (current != null) {
-        if (!seen.add(current)) {
-          throw CloudSyncPreflightException(
-            'Album parent graph contains a cycle at ${entry.key}',
-          );
-        }
-        current = activeAlbums[current];
+    // Validate against the projected target graph: existing local albums
+    // patched with incoming live upserts and deletions, so delta updates to a
+    // child album whose parent is unchanged succeed while orphan deletions and
+    // cross-delta cycles are caught.
+    final parentById = <String, String?>{
+      for (final existing in await readAlbums()) existing.id: existing.parentId,
+    };
+    for (final entry in decoded) {
+      switch (entry) {
+        case _DeletedPortableAlbum(:final albumId):
+          parentById.remove(albumId);
+        case _LivePortableAlbum(:final album):
+          parentById[album.id] = album.parentId;
       }
     }
+
+    _validateAcyclicParentGraph(parentById);
   }
 
   @override
@@ -168,41 +137,176 @@ class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
     final imports = <GalleryAlbumCloudImport>[];
     final deletedAlbumIds = <String>{};
     for (final record in records) {
-      final albumId = record.data['albumId']! as String;
-      if (record.deleted) {
-        deletedAlbumIds.add(albumId);
-        continue;
+      if (record.adapterId != id || !allowedKinds.contains(record.kind)) {
+        throw CloudSyncPreflightException('Record is not allowed by $id');
       }
-
-      imports.add(
-        GalleryAlbumCloudImport(
-          album: GalleryAlbum(
-            id: albumId,
-            name: record.data['name']! as String,
-            description: record.data['description'] as String?,
-            parentId: record.data['parentId'] as String?,
-            sortOrder: (record.data['sortOrder'] as num?)?.toInt() ?? 0,
-            coverPath: record.data['coverPath'] as String?,
-            createdAt: DateTime.fromMillisecondsSinceEpoch(
-              (record.data['createdAt'] as num?)?.toInt() ??
-                  DateTime.now().millisecondsSinceEpoch,
-            ),
-            updatedAt: DateTime.fromMillisecondsSinceEpoch(
-              (record.data['updatedAt'] as num?)?.toInt() ??
-                  DateTime.now().millisecondsSinceEpoch,
-            ),
-          ),
-          imagePaths: (record.data['images']! as List)
-              .whereType<String>()
-              .toList(growable: false),
-        ),
-      );
+      ValidatingCloudSyncDataAdapter.rejectSecrets(record.data);
+      switch (_decodeRecord(record)) {
+        case _DeletedPortableAlbum(:final albumId):
+          deletedAlbumIds.add(albumId);
+        case _LivePortableAlbum(:final album, :final imagePaths):
+          imports.add(
+            GalleryAlbumCloudImport(album: album, imagePaths: imagePaths),
+          );
+      }
     }
 
     await applyAlbums(imports, deletedAlbumIds);
   }
 
+  _DecodedPortableAlbum _decodeRecord(PortableSyncRecord record) {
+    if (record.resource != null) {
+      throw const CloudSyncPreflightException(
+        'Album record must not carry binary resources',
+      );
+    }
+    final albumId = record.data['albumId'];
+    if (albumId is! String || albumId.isEmpty) {
+      throw const CloudSyncPreflightException('Album record lacks albumId');
+    }
+    if (record.id != _portableId(albumId)) {
+      throw const CloudSyncPreflightException('Album identity mismatch');
+    }
+    if (record.deleted) {
+      return _DeletedPortableAlbum(albumId);
+    }
+
+    final name = record.data['name'];
+    if (name is! String) {
+      throw const CloudSyncPreflightException('Album record lacks name');
+    }
+    final description = record.data['description'];
+    if (description != null && description is! String) {
+      throw const CloudSyncPreflightException(
+        'Album description must be a string',
+      );
+    }
+    final parentId = record.data['parentId'];
+    if (parentId != null && (parentId is! String || parentId.isEmpty)) {
+      throw const CloudSyncPreflightException(
+        'Album parentId must be a non-empty string',
+      );
+    }
+    final rawSortOrder = record.data['sortOrder'];
+    if (rawSortOrder != null && rawSortOrder is! int) {
+      throw const CloudSyncPreflightException(
+        'Album sortOrder must be an integer',
+      );
+    }
+    final coverPath = record.data['coverPath'];
+    if (coverPath != null) {
+      if (coverPath is! String) {
+        throw const CloudSyncPreflightException(
+          'Album coverPath must be a string',
+        );
+      }
+      if (!GalleryAlbumSidecarService.isValidRelativeMemberPath(coverPath)) {
+        throw const CloudSyncPreflightException(
+          'Album cover path is not a normalized relative path',
+        );
+      }
+    }
+    final createdAt = _decodeTimestamp(record.data['createdAt'], 'createdAt');
+    final updatedAt = _decodeTimestamp(record.data['updatedAt'], 'updatedAt');
+
+    final rawImages = record.data['images'];
+    if (rawImages is! List) {
+      throw const CloudSyncPreflightException('Album record lacks images');
+    }
+    final imagePaths = <String>[];
+    for (final item in rawImages) {
+      if (item is! String) {
+        throw const CloudSyncPreflightException(
+          'Album member path must be a string',
+        );
+      }
+      if (!GalleryAlbumSidecarService.isValidRelativeMemberPath(item)) {
+        throw CloudSyncPreflightException(
+          'Album member path is not a normalized relative path: $item',
+        );
+      }
+      imagePaths.add(item);
+    }
+
+    return _LivePortableAlbum(
+      album: GalleryAlbum(
+        id: albumId,
+        name: name,
+        description: description as String?,
+        parentId: parentId as String?,
+        sortOrder: rawSortOrder as int? ?? 0,
+        coverPath: coverPath as String?,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+      ),
+      imagePaths: List<String>.unmodifiable(imagePaths),
+    );
+  }
+
+  static DateTime _decodeTimestamp(Object? value, String field) {
+    if (value == null) return DateTime.now();
+    if (value is! int ||
+        value < -_maxDateTimeEpochMs ||
+        value > _maxDateTimeEpochMs) {
+      throw CloudSyncPreflightException(
+        'Album $field must be a valid millisecond epoch integer',
+      );
+    }
+    return DateTime.fromMillisecondsSinceEpoch(value);
+  }
+
+  /// Linear O(A) parent existence and cycle check using iterative 3-color DFS.
+  static void _validateAcyclicParentGraph(Map<String, String?> parentById) {
+    // 0 / absent = unvisited, 1 = visiting (on current chain), 2 = verified acyclic.
+    final state = <String, int>{};
+    for (final albumId in parentById.keys) {
+      if (state[albumId] == 2) continue;
+      final path = <String>[];
+      String? current = albumId;
+      while (current != null) {
+        final nodeState = state[current];
+        if (nodeState == 2) break;
+        if (nodeState == 1) {
+          throw CloudSyncPreflightException(
+            'Album parent graph contains a cycle at $albumId',
+          );
+        }
+        state[current] = 1;
+        path.add(current);
+        final parentId = parentById[current];
+        if (parentId != null && !parentById.containsKey(parentId)) {
+          throw CloudSyncPreflightException(
+            'Album parent does not exist: $parentId',
+          );
+        }
+        current = parentId;
+      }
+      for (final node in path) {
+        state[node] = 2;
+      }
+    }
+  }
+
+  static const int _maxDateTimeEpochMs = 8640000000000000;
+
   String _portableId(String albumId) {
     return 'album-${sha256.convert(utf8.encode(albumId)).toString()}';
   }
+}
+
+sealed class _DecodedPortableAlbum {
+  const _DecodedPortableAlbum();
+}
+
+final class _DeletedPortableAlbum extends _DecodedPortableAlbum {
+  const _DeletedPortableAlbum(this.albumId);
+
+  final String albumId;
+}
+
+final class _LivePortableAlbum extends _DecodedPortableAlbum {
+  const _LivePortableAlbum({required this.album, required this.imagePaths});
+
+  final GalleryAlbum album;
+  final List<String> imagePaths;
 }

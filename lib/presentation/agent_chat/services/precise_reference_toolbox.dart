@@ -39,7 +39,7 @@ class PreciseReferenceToolbox {
         'query': {'type': 'string'},
         'type': _typeSchema,
         'favorites_only': {'type': 'boolean'},
-        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200},
+        'limit': toolboxInt(minimum: 1, maximum: 200),
       },
     ),
     executeFn: (_, params) async {
@@ -54,12 +54,11 @@ class PreciseReferenceToolbox {
       }
       if (params['favorites_only'] == true) notifier.toggleFavoritesOnly();
       final state = _ref.read(preciseRefLibraryNotifierProvider);
-      return agentToolJsonResult({
-        'ok': true,
+      return agentToolOk({
         'total': state.filteredEntries.length,
         'entries': [
           for (final entry in state.filteredEntries.take(
-            (params['limit'] as int? ?? 50).clamp(1, 200),
+            toolboxClampedInt(params, 'limit', fallback: 50, min: 1, max: 200),
           ))
             _entryJson(entry),
         ],
@@ -71,7 +70,7 @@ class PreciseReferenceToolbox {
     name: 'get_precise_reference_entry',
     label: 'Get Precise Reference Entry',
     description: 'Read complete safe metadata for one precise reference.',
-    parameters: _idSchema,
+    parameters: toolboxSingleKeyObject('entry_id'),
     executeFn: (_, params) async {
       final entry = await _entry(params['entry_id'] as String);
       if (entry == null) {
@@ -80,7 +79,7 @@ class PreciseReferenceToolbox {
           'Precise-reference entry not found.',
         );
       }
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(entry)});
+      return agentToolOk({'entry': _entryJson(entry)});
     },
   );
 
@@ -123,10 +122,10 @@ class PreciseReferenceToolbox {
             name: params['name'] as String,
             type: type,
             preferSameOutfit: preferSameOutfit,
-            strength: (params['strength'] as num?)?.toDouble() ?? 1,
-            fidelity: (params['fidelity'] as num?)?.toDouble() ?? 1,
+            strength: toolboxDouble(params, 'strength') ?? 1,
+            fidelity: toolboxDouble(params, 'fidelity') ?? 1,
           );
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(entry)});
+      return agentToolOk({'entry': _entryJson(entry)});
     },
   );
 
@@ -171,8 +170,8 @@ class PreciseReferenceToolbox {
         name: params['name'] as String?,
         type: type,
         preferSameOutfit: preferSameOutfit,
-        strength: (params['strength'] as num?)?.toDouble(),
-        fidelity: (params['fidelity'] as num?)?.toDouble(),
+        strength: toolboxDouble(params, 'strength'),
+        fidelity: toolboxDouble(params, 'fidelity'),
       );
       if (updated == null) {
         return agentToolError('write_failed', 'Update failed.');
@@ -182,10 +181,7 @@ class PreciseReferenceToolbox {
           when current.isFavorite != desired) {
         await notifier.toggleFavorite(id);
       }
-      return agentToolJsonResult({
-        'ok': true,
-        'entry': _entryJson((await _entry(id))!),
-      });
+      return agentToolOk({'entry': _entryJson((await _entry(id))!)});
     },
   );
 
@@ -193,7 +189,7 @@ class PreciseReferenceToolbox {
     name: 'apply_precise_reference_entry',
     label: 'Apply Precise Reference Entry',
     description: 'Add an existing precise reference to generation parameters.',
-    parameters: _idSchema,
+    parameters: toolboxSingleKeyObject('entry_id'),
     executeFn: (_, params) async {
       final id = params['entry_id'] as String;
       final entry = await _entry(id);
@@ -217,50 +213,31 @@ class PreciseReferenceToolbox {
       await _ref
           .read(preciseRefLibraryNotifierProvider.notifier)
           .recordUsage(id);
-      return agentToolJsonResult({'ok': true, 'entry_id': id});
+      return agentToolOk({'entry_id': id});
     },
   );
 
-  DefinedAgentTool _removeActive() => DefinedAgentTool(
+  DefinedAgentTool _removeActive() => toolboxIndexTool(
     name: 'remove_active_precise_reference',
     label: 'Remove Active Precise Reference',
     description: 'Remove a precise reference from generation by index.',
-    parameters: toolboxObject(
-      properties: {
-        'index': {'type': 'integer', 'minimum': 0},
-      },
-      required: const ['index'],
-    ),
-    executeFn: (_, params) async {
-      final index = params['index'] as int;
-      if (index >=
-          _ref
-              .read(generationParamsNotifierProvider)
-              .preciseReferences
-              .length) {
-        return agentToolError('invalid_index', 'Index out of range.');
-      }
-      _ref
-          .read(generationParamsNotifierProvider.notifier)
-          .removePreciseReference(index);
-      return agentToolJsonResult({'ok': true, 'index': index});
-    },
+    max: () =>
+        _ref.read(generationParamsNotifierProvider).preciseReferences.length,
+    action: (index) => _ref
+        .read(generationParamsNotifierProvider.notifier)
+        .removePreciseReference(index),
   );
 
-  DefinedAgentTool _delete() => DefinedAgentTool(
+  DefinedAgentTool _delete() => toolboxIdTool(
     name: 'delete_precise_reference_entry',
     label: 'Delete Precise Reference Entry',
     description:
         'Permanently delete a precise-reference entry and managed image.',
-    parameters: _idSchema,
-    executeFn: (_, params) async {
-      final id = params['entry_id'] as String;
-      return await _ref
-              .read(preciseRefLibraryNotifierProvider.notifier)
-              .deleteEntry(id)
-          ? agentToolJsonResult({'ok': true, 'entry_id': id})
-          : agentToolError('not_found', 'Precise-reference entry not found.');
-    },
+    idKey: 'entry_id',
+    requireNonEmpty: false,
+    errorMessage: 'Precise-reference entry not found.',
+    execute: (id) =>
+        _ref.read(preciseRefLibraryNotifierProvider.notifier).deleteEntry(id),
   );
 
   Future<PreciseRefLibraryEntry?> _entry(String id) async {
@@ -297,20 +274,12 @@ Map<String, dynamic> _entryJson(PreciseRefLibraryEntry entry) => {
   'created_at': entry.createdAt.toIso8601String(),
 };
 
-final _idSchema = toolboxObject(
-  properties: {
-    'entry_id': {'type': 'string'},
-  },
-  required: const ['entry_id'],
-);
-
-final _typeSchema = <String, dynamic>{
-  'type': 'string',
-  'enum': PreciseRefType.values.map((value) => value.name).toList(),
-  'description':
+final _typeSchema = toolboxEnum(
+  PreciseRefType.values.map((value) => value.name).toList(),
+  description:
       'costume (outfit reference) is used by V5 models only; V4.5 skips '
       'costume entries when generating.',
-};
+);
 
 const _preferSameOutfitSchema = <String, dynamic>{
   'type': 'boolean',

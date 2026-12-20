@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../database/asset_database_manager.dart';
@@ -29,6 +30,12 @@ class TagCatalogRepository implements CompletionSource {
 
   Database? _database;
   Future<Database>? _opening;
+
+  @visibleForTesting
+  int debugLastAliasHydratedCount = 0;
+
+  @visibleForTesting
+  int debugLastCandidateRowCount = 0;
 
   static final RegExp _whitespace = RegExp(r'\s+');
   static final RegExp _nonAlphanumeric = RegExp(r'[^a-z0-9]+');
@@ -89,46 +96,59 @@ class TagCatalogRepository implements CompletionSource {
       );
     }
 
-    final byId = <int, Map<String, Object?>>{};
+    final byId = <int, _RankedCatalogRow>{};
     for (final row in rows) {
+      final category = TagCategory.fromCatalog(row['category'] as int);
+      if (category == null) continue;
       final id = row['id'] as int;
+      final term = row['term'] as String;
+      final kind = row['kind'] as int;
+      final matchKind = _matchKind(term, kind, normalized);
       final current = byId[id];
-      if (current == null ||
-          _rowMatchPriority(row, normalized) <
-              _rowMatchPriority(current, normalized)) {
-        byId[id] = row;
+      if (current == null || matchKind.index < current.matchKind.index) {
+        byId[id] = _RankedCatalogRow(
+          id: id,
+          canonicalTag: row['name'] as String,
+          category: category,
+          postCount: row['post_count'] as int,
+          matchedAlias: kind == 1 ? term : null,
+          matchKind: matchKind,
+        );
       }
     }
-    if (byId.isEmpty) return const [];
+    debugLastCandidateRowCount = byId.length;
+    if (byId.isEmpty) {
+      debugLastAliasHydratedCount = 0;
+      return const [];
+    }
 
-    final aliasesById = await _loadAliases(byId.keys.toList());
-    final candidates = byId.values
-        .map((row) {
-          final category = TagCategory.fromCatalog(row['category'] as int);
-          if (category == null) return null;
-          final term = row['term'] as String;
-          final kind = row['kind'] as int;
-          final matchKind = _matchKind(term, kind, normalized);
-          return CompletionCandidate(
-            canonicalTag: row['name'] as String,
-            category: category,
-            postCount: row['post_count'] as int,
-            aliases: aliasesById[row['id'] as int] ?? const [],
-            matchedAlias: kind == 1 ? term : null,
-            matchKind: matchKind,
-            sources: const {CompletionSourceKind.base},
-          );
-        })
-        .whereType<CompletionCandidate>()
-        .toList();
-    candidates.sort((a, b) {
-      final match = a.matchKind.index.compareTo(b.matchKind.index);
-      if (match != 0) return match;
-      final count = b.postCount.compareTo(a.postCount);
-      if (count != 0) return count;
-      return a.canonicalTag.compareTo(b.canonicalTag);
-    });
-    return candidates.take(requestedLimit).toList(growable: false);
+    final ranked = byId.values.toList(growable: false)
+      ..sort((a, b) {
+        final match = a.matchKind.index.compareTo(b.matchKind.index);
+        if (match != 0) return match;
+        final count = b.postCount.compareTo(a.postCount);
+        if (count != 0) return count;
+        return a.canonicalTag.compareTo(b.canonicalTag);
+      });
+    final winners = ranked.length <= requestedLimit
+        ? ranked
+        : ranked.sublist(0, requestedLimit);
+
+    final winnerIds = [for (final winner in winners) winner.id];
+    debugLastAliasHydratedCount = winnerIds.length;
+    final aliasesById = await _loadAliases(winnerIds);
+    return List<CompletionCandidate>.generate(winners.length, (index) {
+      final winner = winners[index];
+      return CompletionCandidate(
+        canonicalTag: winner.canonicalTag,
+        category: winner.category,
+        postCount: winner.postCount,
+        aliases: aliasesById[winner.id] ?? const [],
+        matchedAlias: winner.matchedAlias,
+        matchKind: winner.matchKind,
+        sources: const {CompletionSourceKind.base},
+      );
+    }, growable: false);
   }
 
   Future<Map<int, List<String>>> _loadAliases(List<int> ids) async {
@@ -400,10 +420,6 @@ class TagCatalogRepository implements CompletionSource {
         : CompletionMatchKind.fullText;
   }
 
-  static int _rowMatchPriority(Map<String, Object?> row, String query) {
-    return _matchKind(row['term'] as String, row['kind'] as int, query).index;
-  }
-
   static List<int> _catalogCategoryValues(TagCategory? category) =>
       switch (category) {
         TagCategory.general => const [0, 7],
@@ -416,4 +432,22 @@ class TagCatalogRepository implements CompletionSource {
         TagCategory.lore => const [15],
         TagCategory.library || null => const [],
       };
+}
+
+class _RankedCatalogRow {
+  const _RankedCatalogRow({
+    required this.id,
+    required this.canonicalTag,
+    required this.category,
+    required this.postCount,
+    required this.matchedAlias,
+    required this.matchKind,
+  });
+
+  final int id;
+  final String canonicalTag;
+  final TagCategory category;
+  final int postCount;
+  final String? matchedAlias;
+  final CompletionMatchKind matchKind;
 }

@@ -9,6 +9,7 @@ import '../../../data/models/character/character_prompt.dart';
 import '../../providers/character_prompt_provider.dart';
 import '../../providers/generation/generation_params_notifier.dart';
 import 'defined_agent_tool.dart';
+import 'toolbox_json.dart';
 import '../../../core/agent/harness/skills.dart';
 import '../../../core/agent/private_data_guard.dart';
 import '../../../core/constants/model_capabilities.dart';
@@ -44,11 +45,7 @@ class PromptToolbox {
             'position mode and continuous x/y centers, global AI/custom '
             'layout mode, current model, and its effective character limit. '
             'Call this before editing anything.',
-        parameters: const {
-          'type': 'object',
-          'properties': <String, dynamic>{},
-          'required': <String>[],
-        },
+        parameters: toolboxObject(),
         executeFn: (_, __) async {
           final params = _ref.read(generationParamsNotifierProvider);
           final config = _ref.read(characterPromptNotifierProvider);
@@ -79,21 +76,19 @@ class PromptToolbox {
             'separated by commas. Use NovelAI emphasis syntax — {tag} / '
             '[tag] on every model, 1.3::tag :: numeric on V4+ — never '
             '(tag:1.2) which is Stable Diffusion syntax.',
-        parameters: const {
-          'type': 'object',
-          'properties': {
+        parameters: toolboxObject(
+          properties: {
             'text': {
               'type': 'string',
               'description': 'The prompt text or tags to write.',
             },
-            'mode': {
-              'type': 'string',
-              'enum': ['replace', 'append', 'prepend'],
-              'description': 'How to apply the text. Default: replace.',
-            },
+            'mode': toolboxEnum(
+              const ['replace', 'append', 'prepend'],
+              description: 'How to apply the text. Default: replace.',
+            ),
           },
-          'required': ['text'],
-        },
+          required: const ['text'],
+        ),
         executeFn: (_, params) async =>
             _setPrompt(positive: true, args: params),
       ),
@@ -103,21 +98,19 @@ class PromptToolbox {
         description:
             'Write the negative prompt (Undesired Content). mode: '
             '"replace" (default), "append", or "prepend".',
-        parameters: const {
-          'type': 'object',
-          'properties': {
+        parameters: toolboxObject(
+          properties: {
             'text': {
               'type': 'string',
               'description': 'The negative prompt text or tags to write.',
             },
-            'mode': {
-              'type': 'string',
-              'enum': ['replace', 'append', 'prepend'],
-              'description': 'How to apply the text. Default: replace.',
-            },
+            'mode': toolboxEnum(
+              const ['replace', 'append', 'prepend'],
+              description: 'How to apply the text. Default: replace.',
+            ),
           },
-          'required': ['text'],
-        },
+          required: const ['text'],
+        ),
         executeFn: (_, params) async =>
             _setPrompt(positive: false, args: params),
       ),
@@ -217,16 +210,10 @@ class PromptToolbox {
             'only when the user explicitly requests manual placement; it '
             'assigns stable defaults only where needed. Switching to AI '
             'preserves every saved custom point for later restoration.',
-        parameters: const {
-          'type': 'object',
-          'properties': {
-            'mode': {
-              'type': 'string',
-              'enum': ['ai_choice', 'custom'],
-            },
-          },
-          'required': ['mode'],
-        },
+        parameters: toolboxSingleKeyObject(
+          'mode',
+          schema: toolboxEnum(const ['ai_choice', 'custom']),
+        ),
         executeFn: (_, params) => _setCharacterLayoutMode(params),
       ),
       DefinedAgentTool(
@@ -235,41 +222,29 @@ class PromptToolbox {
         description:
             'Set the exact character order using stable IDs. ordered_ids must '
             'contain every current character ID exactly once.',
-        parameters: const {
-          'type': 'object',
-          'properties': {
-            'ordered_ids': {
-              'type': 'array',
-              'items': {'type': 'string'},
-            },
-          },
-          'required': ['ordered_ids'],
-        },
+        parameters: toolboxSingleKeyObject(
+          'ordered_ids',
+          schema: toolboxStringArray(),
+        ),
         executeFn: (_, params) => _reorderCharacters(params),
       ),
       DefinedAgentTool(
         name: 'remove_character',
         label: 'Remove Character',
         description: 'Remove a character prompt entry matched by id or name.',
-        parameters: const {
-          'type': 'object',
-          'properties': {
+        parameters: toolboxObject(
+          properties: {
             'id': {'type': 'string'},
             'name': {'type': 'string'},
           },
-          'required': <String>[],
-        },
+        ),
         executeFn: (_, params) => _removeCharacter(params),
       ),
       DefinedAgentTool(
         name: 'clear_characters',
         label: 'Clear Characters',
         description: 'Remove every character from the current scene.',
-        parameters: const {
-          'type': 'object',
-          'properties': <String, dynamic>{},
-          'required': <String>[],
-        },
+        parameters: toolboxObject(),
         executeFn: (_, params) => _clearCharacters(),
       ),
       if (_skills.isNotEmpty)
@@ -279,13 +254,10 @@ class PromptToolbox {
           description:
               'Read the full instructions of an available skill '
               'listed in the system prompt. Returns the SKILL.md content.',
-          parameters: const {
-            'type': 'object',
-            'properties': {
-              'name': {'type': 'string', 'description': 'Skill name.'},
-            },
-            'required': ['name'],
-          },
+          parameters: toolboxSingleKeyObject(
+            'name',
+            schema: const {'type': 'string', 'description': 'Skill name.'},
+          ),
           executeFn: (_, params) => _readSkill(params),
         ),
       if (_skills.isNotEmpty)
@@ -296,28 +268,25 @@ class PromptToolbox {
               'Read a text reference, template, or script belonging to an '
               'available skill. The relative path is strictly confined to '
               'that skill directory. Use offset and limit for long files.',
-          parameters: const {
-            'type': 'object',
-            'properties': {
+          parameters: toolboxObject(
+            properties: {
               'name': {'type': 'string', 'description': 'Skill name.'},
               'path': {
                 'type': 'string',
                 'description': 'Path relative to the skill directory.',
               },
-              'offset': {
-                'type': 'integer',
-                'minimum': 0,
-                'description': 'Zero-based starting line. Default 0.',
-              },
-              'limit': {
-                'type': 'integer',
-                'minimum': 1,
-                'maximum': 1000,
-                'description': 'Maximum lines to return, 1-1000. Default 200.',
-              },
+              'offset': toolboxInt(
+                minimum: 0,
+                description: 'Zero-based starting line. Default 0.',
+              ),
+              'limit': toolboxInt(
+                minimum: 1,
+                maximum: 1000,
+                description: 'Maximum lines to return, 1-1000. Default 200.',
+              ),
             },
-            'required': ['name', 'path'],
-          },
+            required: const ['name', 'path'],
+          ),
           executeFn: (_, params) => _readSkillResource(params),
         ),
       DefinedAgentTool(
@@ -326,11 +295,7 @@ class PromptToolbox {
         description:
             'List warnings from the latest skill discovery pass, including '
             'invalid metadata and unreadable files.',
-        parameters: const {
-          'type': 'object',
-          'properties': <String, dynamic>{},
-          'required': <String>[],
-        },
+        parameters: toolboxObject(),
         executeFn: (_, __) async => agentToolJsonResult({
           'count': _skillDiagnostics.length,
           'diagnostics': [
@@ -353,16 +318,11 @@ class PromptToolbox {
               'Rediscover skills from workspace and user-global directories. '
               'The refreshed inventory and tools apply to subsequent model '
               'turns.',
-          parameters: const {
-            'type': 'object',
-            'properties': <String, dynamic>{},
-            'required': <String>[],
-          },
+          parameters: toolboxObject(),
           executeFn: (_, __) async {
             final count = await _reloadSkills();
             final available = _skills.keys.toList()..sort();
-            return agentToolJsonResult({
-              'ok': true,
+            return agentToolOk({
               'count': count,
               'skills': available,
               'diagnostic_count': _skillDiagnostics.length,
@@ -376,7 +336,7 @@ class PromptToolbox {
     required bool positive,
     required Map<String, dynamic> args,
   }) async {
-    final text = (args['text'] as String?)?.trim() ?? '';
+    final text = toolboxTrimmedString(args, 'text');
     if (text.isEmpty) {
       return agentToolError(
         'invalid_prompt_text',
@@ -398,8 +358,7 @@ class PromptToolbox {
     // 再回读，保证返回给模型的是已生效的值。
     await Future<void>.delayed(Duration.zero);
     final applied = _ref.read(generationParamsNotifierProvider);
-    return agentToolJsonResult({
-      'ok': true,
+    return agentToolOk({
       positive ? 'positive_prompt' : 'negative_prompt': positive
           ? applied.prompt
           : applied.negativePrompt,
@@ -804,7 +763,7 @@ class PromptToolbox {
   };
 
   Future<AgentToolResult> _readSkill(Map<String, dynamic> args) async {
-    final name = (args['name'] as String?)?.trim() ?? '';
+    final name = toolboxTrimmedString(args, 'name');
     final skill = _skills[name];
     if (skill == null) {
       final available = _skills.keys.toList()..sort();
@@ -819,8 +778,8 @@ class PromptToolbox {
   }
 
   Future<AgentToolResult> _readSkillResource(Map<String, dynamic> args) async {
-    final name = (args['name'] as String?)?.trim() ?? '';
-    final relativePath = (args['path'] as String?)?.trim() ?? '';
+    final name = toolboxTrimmedString(args, 'name');
+    final relativePath = toolboxTrimmedString(args, 'path');
     final skill = _skills[name];
     if (skill == null) {
       return agentToolError('skill_not_found', 'Skill "$name" not found.');

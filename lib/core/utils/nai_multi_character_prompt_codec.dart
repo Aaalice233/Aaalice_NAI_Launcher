@@ -11,7 +11,7 @@ class NaiMultiCharacterPromptCodec {
 
   static NaiMultiCharacterPrompt? tryDecode(String source) {
     var text = source.trim();
-    if (text.startsWith('```') && text.endsWith('```')) {
+    if (text.length >= 6 && text.startsWith('```') && text.endsWith('```')) {
       final closingFence = text.length - 3;
       final openingLineBreak = text.indexOf('\n');
       text = openingLineBreak >= 0 && openingLineBreak < closingFence
@@ -41,7 +41,8 @@ class NaiMultiCharacterPromptCodec {
     maxCharacters: maxCharacterCount,
   );
 
-  /// Keeps the same importable pipe contract on one line for clipboard export.
+  /// Joins base and character prompts on one line using pipe separators without
+  /// truncating extra roles (used by gallery metadata exports).
   static String encodeInline({
     required String basePrompt,
     required Iterable<String> characterPrompts,

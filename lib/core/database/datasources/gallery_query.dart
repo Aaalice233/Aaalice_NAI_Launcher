@@ -9,6 +9,7 @@ import '../../../data/models/gallery/local_image_record.dart'
 import '../../utils/app_logger.dart';
 import '../../utils/tag_normalizer.dart';
 import '../single_message_transaction.dart';
+import 'gallery_data_source.dart' show GalleryDataSource;
 import 'gallery_database_gateway.dart';
 import 'gallery_fts_index.dart';
 import 'gallery_records.dart';
@@ -22,6 +23,14 @@ abstract interface class GalleryQuery {
   Future<List<int>> searchByDelimitedTextSegments(
     List<String> segments, {
     int limit = 100,
+    List<String>? candidatePaths,
+  });
+  Future<Set<String>> searchFilePathsByDelimitedTextSegments(
+    List<String> segments, {
+    List<String>? candidatePaths,
+  });
+  Future<Set<String>> filterFilePathsByTags(
+    List<String> tags, {
     List<String>? candidatePaths,
   });
   Future<List<int>> advancedSearch({
@@ -275,17 +284,30 @@ class SqliteGalleryQuery implements GalleryQuery {
     }, details: 'query="$query"');
   }
 
+  static const String _tenFieldSearchableTextExpression = '''
+    LOWER(
+      COALESCE(i.file_name, '') || ' ' ||
+      COALESCE(i.file_path, '') || ' ' ||
+      COALESCE(m.full_prompt_text, '') || ' ' ||
+      COALESCE(m.prompt, '') || ' ' ||
+      COALESCE(m.negative_prompt, '') || ' ' ||
+      COALESCE(m.model, '') || ' ' ||
+      COALESCE(m.sampler, '') || ' ' ||
+      COALESCE(m.software, '') || ' ' ||
+      COALESCE(m.source, '') || ' ' ||
+      COALESCE(m.version, '')
+    )
+  ''';
+
+  static const int _candidatePathChunkSize = 800;
+
   @override
   Future<List<int>> searchByDelimitedTextSegments(
     List<String> segments, {
     int limit = 100,
     List<String>? candidatePaths,
   }) async {
-    final searchSegments = segments
-        .map(_normalizeDelimitedSearchSegment)
-        .where((segment) => segment.isNotEmpty)
-        .toSet()
-        .toList(growable: false);
+    final searchSegments = _normalizeDelimitedSegments(segments);
     if (searchSegments.isEmpty) return [];
 
     final candidatePathList = candidatePaths
@@ -311,40 +333,9 @@ class SqliteGalleryQuery implements GalleryQuery {
       'searchByDelimitedTextSegments',
       () async {
         try {
-          const searchableTextExpression = '''
-            LOWER(
-              COALESCE(i.file_name, '') || ' ' ||
-              COALESCE(i.file_path, '') || ' ' ||
-              COALESCE(m.full_prompt_text, '') || ' ' ||
-              COALESCE(m.prompt, '') || ' ' ||
-              COALESCE(m.negative_prompt, '') || ' ' ||
-              COALESCE(m.model, '') || ' ' ||
-              COALESCE(m.sampler, '') || ' ' ||
-              COALESCE(m.software, '') || ' ' ||
-              COALESCE(m.source, '') || ' ' ||
-              COALESCE(m.version, '')
-            )
-          ''';
-
-          final segmentConditions = <String>[];
-          final args = <String>[];
-
-          for (final segment in searchSegments) {
-            final variants = _buildDelimitedSearchVariants(segment);
-            final variantConditions = <String>[];
-
-            for (final variant in variants) {
-              final pattern = '%${_escapeLikePattern(variant)}%';
-              variantConditions.add(
-                "$searchableTextExpression LIKE ? ESCAPE '\\'",
-              );
-              args.add(pattern);
-            }
-
-            segmentConditions.add('(${variantConditions.join(' OR ')})');
-          }
-
-          final whereClause = segmentConditions.join(' AND ');
+          final (:whereClause, :args) = _buildDelimitedWhereClause(
+            searchSegments,
+          );
 
           final results = await gateway.execute(
             'searchByDelimitedTextSegments',
@@ -366,13 +357,15 @@ class SqliteGalleryQuery implements GalleryQuery {
                   ),
                 );
               } else {
-                const pathChunkSize = 800;
                 for (
                   var i = 0;
                   i < candidatePathList.length;
-                  i += pathChunkSize
+                  i += _candidatePathChunkSize
                 ) {
-                  final end = min(i + pathChunkSize, candidatePathList.length);
+                  final end = min(
+                    i + _candidatePathChunkSize,
+                    candidatePathList.length,
+                  );
                   final pathChunk = candidatePathList.sublist(i, end);
                   final pathPlaceholders = List.filled(
                     pathChunk.length,
@@ -427,12 +420,422 @@ class SqliteGalleryQuery implements GalleryQuery {
     );
   }
 
-  String _normalizeDelimitedSearchSegment(String value) {
-    return TagNormalizer.normalizeDelimitedSearchSegment(value);
+  /// Dedicated path-membership delimited search for [GalleryFilterService].
+  ///
+  /// Preserves the exact 10-field literal infix semantics (no `CASE` shortcut)
+  /// while returning `i.file_path` directly without SQL `ORDER BY`, Dart sort,
+  /// or a second `getImagesByIds` round-trip. Omits chunked `IN (?x800)` only
+  /// when scanning active rows and intersecting with [candidatePaths] is
+  /// provably equivalent and cheaper.
+  @override
+  Future<Set<String>> searchFilePathsByDelimitedTextSegments(
+    List<String> segments, {
+    List<String>? candidatePaths,
+  }) async {
+    final searchSegments = _normalizeDelimitedSegments(segments);
+    if (searchSegments.isEmpty) return const <String>{};
+
+    final candidatePathSet = candidatePaths
+        ?.where((path) => path.isNotEmpty)
+        .toSet();
+    if (candidatePaths != null && candidatePathSet!.isEmpty) {
+      return const <String>{};
+    }
+
+    final cacheKey = GalleryQueryCacheKey(
+      'searchFilePathsByDelimitedTextSegments',
+      {
+        'segments': searchSegments.join(','),
+        if (candidatePathSet != null)
+          'candidateCount': candidatePathSet.length,
+        if (candidatePathSet != null)
+          'candidateHash': Object.hashAllUnordered(candidatePathSet),
+      },
+    );
+
+    final cached = context.getQuery<dynamic>(cacheKey);
+    if (cached != null) {
+      return cached.cast<String>().toSet();
+    }
+
+    return context.trackQuery(
+      'searchFilePathsByDelimitedTextSegments',
+      () async {
+        final matched = await executeSearchFilePathsByDelimitedTextSegments(
+          gateway,
+          searchSegments,
+          candidatePaths: candidatePathSet,
+        );
+        context.putQuery(cacheKey, matched.toList(growable: false));
+        return matched;
+      },
+      details: 'segments="${searchSegments.join(",")}"',
+    );
   }
 
-  Set<String> _buildDelimitedSearchVariants(String segment) {
-    final normalized = _normalizeDelimitedSearchSegment(segment);
+  /// SQL tag pushdown preserving exact normalized explicit tags OR exact
+  /// space-delimited token matches in `full_prompt_text` for every requested
+  /// tag without hydrating non-matching rows or `raw_json`.
+  @override
+  Future<Set<String>> filterFilePathsByTags(
+    List<String> tags, {
+    List<String>? candidatePaths,
+  }) async {
+    final requiredTags = _normalizeRequiredTags(tags);
+    if (requiredTags.isEmpty) return const <String>{};
+
+    final candidatePathSet = candidatePaths
+        ?.where((path) => path.isNotEmpty)
+        .toSet();
+    if (candidatePaths != null && candidatePathSet!.isEmpty) {
+      return const <String>{};
+    }
+
+    final cacheKey = GalleryQueryCacheKey('filterFilePathsByTags', {
+      'tags': requiredTags.join(','),
+      if (candidatePathSet != null) 'candidateCount': candidatePathSet.length,
+      if (candidatePathSet != null)
+        'candidateHash': Object.hashAllUnordered(candidatePathSet),
+    });
+
+    final cached = context.getQuery<dynamic>(cacheKey);
+    if (cached != null) {
+      return cached.cast<String>().toSet();
+    }
+
+    return context.trackQuery(
+      'filterFilePathsByTags',
+      () async {
+        final matched = await executeFilterFilePathsByTags(
+          gateway,
+          requiredTags,
+          candidatePaths: candidatePathSet,
+        );
+        context.putQuery(cacheKey, matched.toList(growable: false));
+        return matched;
+      },
+      details: 'tags="${requiredTags.join(",")}"',
+    );
+  }
+
+  static Future<Set<String>> executeSearchFilePathsByDelimitedTextSegments(
+    GalleryDatabaseGateway gateway,
+    List<String> segments, {
+    Iterable<String>? candidatePaths,
+  }) async {
+    final searchSegments = _normalizeDelimitedSegments(segments);
+    if (searchSegments.isEmpty) return const <String>{};
+
+    final candidatePathSet = candidatePaths == null
+        ? null
+        : {
+            for (final path in candidatePaths)
+              if (path.isNotEmpty) path,
+          };
+    if (candidatePaths != null && candidatePathSet!.isEmpty) {
+      return const <String>{};
+    }
+
+    final (:whereClause, :args) = _buildDelimitedWhereClause(searchSegments);
+
+    return gateway.execute(
+      'searchFilePathsByDelimitedTextSegments',
+      (db) async {
+        final matchedPaths = <String>{};
+
+        Future<void> runSingleScan({Set<String>? allowedPaths}) async {
+          final rows = await db.rawQuery('''
+            SELECT i.file_path
+            FROM ${GalleryTables.images} i
+            LEFT JOIN ${GalleryTables.metadata} m ON m.image_id = i.id
+            WHERE i.is_deleted = 0 AND $whereClause
+          ''', args);
+          for (final row in rows) {
+            final path = row['file_path'] as String?;
+            if (path != null &&
+                (allowedPaths == null || allowedPaths.contains(path))) {
+              matchedPaths.add(path);
+            }
+          }
+        }
+
+        if (candidatePathSet == null) {
+          await runSingleScan();
+          return matchedPaths;
+        }
+
+        if (candidatePathSet.length > _candidatePathChunkSize) {
+          final countRows = await db.rawQuery(
+            'SELECT COUNT(*) AS cnt FROM ${GalleryTables.images} WHERE is_deleted = 0',
+          );
+          final activeCount = (countRows.first['cnt'] as num?)?.toInt() ?? 0;
+          if (activeCount <= candidatePathSet.length * 2) {
+            // Active table scan + exact candidate set intersection avoids
+            // N/800 chunked IN round-trips while keeping membership 100%
+            // identical even if unrelated/stale roots exist in SQLite.
+            await runSingleScan(allowedPaths: candidatePathSet);
+            return matchedPaths;
+          }
+        }
+
+        final candidateList = candidatePathSet.toList(growable: false);
+        for (
+          var i = 0;
+          i < candidateList.length;
+          i += _candidatePathChunkSize
+        ) {
+          final end = min(i + _candidatePathChunkSize, candidateList.length);
+          final chunk = candidateList.sublist(i, end);
+          final placeholders = List.filled(chunk.length, '?').join(',');
+          final rows = await db.rawQuery(
+            '''
+            SELECT i.file_path
+            FROM ${GalleryTables.images} i
+            LEFT JOIN ${GalleryTables.metadata} m ON m.image_id = i.id
+            WHERE i.is_deleted = 0
+              AND i.file_path IN ($placeholders)
+              AND $whereClause
+            ''',
+            [...chunk, ...args],
+          );
+          for (final row in rows) {
+            final path = row['file_path'] as String?;
+            if (path != null) matchedPaths.add(path);
+          }
+        }
+
+        return matchedPaths;
+      },
+      timeout: const Duration(seconds: 10),
+      maxRetries: 3,
+    );
+  }
+
+  static Future<Set<String>> executeFilterFilePathsByTags(
+    GalleryDatabaseGateway gateway,
+    List<String> tags, {
+    Iterable<String>? candidatePaths,
+  }) async {
+    final requiredTags = _normalizeRequiredTags(tags);
+    if (requiredTags.isEmpty) return const <String>{};
+
+    final candidatePathSet = candidatePaths == null
+        ? null
+        : {
+            for (final path in candidatePaths)
+              if (path.isNotEmpty) path,
+          };
+    if (candidatePaths != null && candidatePathSet!.isEmpty) {
+      return const <String>{};
+    }
+
+    return gateway.execute(
+      'filterFilePathsByTags',
+      (db) async {
+        // 1. Resolve all tag IDs whose normalized name matches a requested tag.
+        final tagRows = await db.rawQuery(
+          'SELECT id, name FROM ${GalleryTables.tags}',
+        );
+        final tagIdsByRequired = <String, List<String>>{
+          for (final tag in requiredTags) tag: <String>[],
+        };
+        for (final row in tagRows) {
+          final id = row['id'] as String?;
+          final name = row['name'] as String?;
+          if (id == null || name == null) continue;
+          final normalized = TagNormalizer.normalizeTagForMatch(name);
+          tagIdsByRequired[normalized]?.add(id);
+        }
+
+        // 2. Build per-tag explicit EXISTS + sound SQL word prefilter.
+        final explicitExprs = <String>[];
+        final explicitArgGroups = <List<Object?>>[];
+        final combinedConditions = <String>[];
+        final whereArgs = <Object?>[];
+
+        for (var j = 0; j < requiredTags.length; j++) {
+          final tag = requiredTags[j];
+          final matchingIds = tagIdsByRequired[tag]!;
+          final String explicitExpr;
+          final List<Object?> explicitArgs;
+          if (matchingIds.isNotEmpty) {
+            final placeholders = List.filled(matchingIds.length, '?').join(',');
+            explicitExpr =
+                'EXISTS (SELECT 1 FROM ${GalleryTables.imageTags} it '
+                'WHERE it.image_id = i.id AND it.tag_id IN ($placeholders))';
+            explicitArgs = List<Object?>.unmodifiable(matchingIds);
+          } else {
+            explicitExpr = '0';
+            explicitArgs = const [];
+          }
+          explicitExprs.add(explicitExpr);
+          explicitArgGroups.add(explicitArgs);
+
+          final textChecks = <String>[
+            "m.full_prompt_text IS NOT NULL AND m.full_prompt_text != ''",
+          ];
+          final textArgs = <Object?>[];
+          for (final word in tag.split(' ')) {
+            if (word.isEmpty) continue;
+            if (_isPureAscii(word)) {
+              textChecks.add('INSTR(LOWER(m.full_prompt_text), ?) > 0');
+              textArgs.add(word);
+            } else if (_isCaseInvariantUnicode(word)) {
+              textChecks.add('INSTR(m.full_prompt_text, ?) > 0');
+              textArgs.add(word);
+            }
+            // Cased non-ASCII words intentionally omit SQL prefiltering so
+            // SQLite's ASCII-only LOWER() can never cause false negatives.
+          }
+
+          combinedConditions.add(
+            '(($explicitExpr) OR (${textChecks.join(' AND ')}))',
+          );
+          whereArgs
+            ..addAll(explicitArgs)
+            ..addAll(textArgs);
+        }
+
+        // Select explicit flags + full_prompt_text ONLY when at least one tag
+        // was not already satisfied explicitly.
+        final selectColumns = <String>['i.file_path'];
+        final selectArgs = <Object?>[];
+        for (var j = 0; j < requiredTags.length; j++) {
+          selectColumns.add('(${explicitExprs[j]}) AS _exp_$j');
+          selectArgs.addAll(explicitArgGroups[j]);
+        }
+        final allExplicitExpr = explicitExprs.map((e) => '($e)').join(' AND ');
+        selectColumns.add(
+          'CASE WHEN $allExplicitExpr THEN NULL ELSE m.full_prompt_text END AS full_prompt_text',
+        );
+        for (final argGroup in explicitArgGroups) {
+          selectArgs.addAll(argGroup);
+        }
+
+        final selectClause = selectColumns.join(', ');
+        final tagWhereClause = combinedConditions.join(' AND ');
+        final matchedPaths = <String>{};
+
+        void collectVerified(
+          List<Map<String, Object?>> rows, {
+          Set<String>? allowedPaths,
+        }) {
+          for (final row in rows) {
+            final path = row['file_path'] as String?;
+            if (path == null) continue;
+            if (allowedPaths != null && !allowedPaths.contains(path)) continue;
+
+            var allMatched = true;
+            String? normalizedPrompt;
+            for (var j = 0; j < requiredTags.length; j++) {
+              final isExplicit = (row['_exp_$j'] as num?)?.toInt() == 1;
+              if (isExplicit) continue;
+              normalizedPrompt ??= TagNormalizer.normalizeTagForMatch(
+                row['full_prompt_text'] as String? ?? '',
+              );
+              if (normalizedPrompt.isEmpty ||
+                  !' $normalizedPrompt '.contains(' ${requiredTags[j]} ')) {
+                allMatched = false;
+                break;
+              }
+            }
+            if (allMatched) matchedPaths.add(path);
+          }
+        }
+
+        var useSingleScan = candidatePathSet == null;
+        if (!useSingleScan &&
+            candidatePathSet.length > _candidatePathChunkSize) {
+          final countRows = await db.rawQuery(
+            'SELECT COUNT(*) AS cnt FROM ${GalleryTables.images} WHERE is_deleted = 0',
+          );
+          final activeCount = (countRows.first['cnt'] as num?)?.toInt() ?? 0;
+          useSingleScan = activeCount <= candidatePathSet.length * 2;
+        }
+
+        if (useSingleScan) {
+          final rows = await db.rawQuery(
+            '''
+            SELECT $selectClause
+            FROM ${GalleryTables.images} i
+            LEFT JOIN ${GalleryTables.metadata} m ON m.image_id = i.id
+            WHERE i.is_deleted = 0 AND $tagWhereClause
+            ''',
+            [...selectArgs, ...whereArgs],
+          );
+          collectVerified(rows, allowedPaths: candidatePathSet);
+          return matchedPaths;
+        }
+
+        final candidateList = candidatePathSet!.toList(growable: false);
+        for (
+          var i = 0;
+          i < candidateList.length;
+          i += _candidatePathChunkSize
+        ) {
+          final end = min(i + _candidatePathChunkSize, candidateList.length);
+          final chunk = candidateList.sublist(i, end);
+          final placeholders = List.filled(chunk.length, '?').join(',');
+          final rows = await db.rawQuery(
+            '''
+            SELECT $selectClause
+            FROM ${GalleryTables.images} i
+            LEFT JOIN ${GalleryTables.metadata} m ON m.image_id = i.id
+            WHERE i.is_deleted = 0
+              AND i.file_path IN ($placeholders)
+              AND $tagWhereClause
+            ''',
+            [...selectArgs, ...chunk, ...whereArgs],
+          );
+          collectVerified(rows);
+        }
+
+        return matchedPaths;
+      },
+      timeout: const Duration(seconds: 10),
+      maxRetries: 3,
+    );
+  }
+
+  static List<String> _normalizeDelimitedSegments(List<String> segments) {
+    return segments
+        .map(TagNormalizer.normalizeDelimitedSearchSegment)
+        .where((segment) => segment.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+  }
+
+  static List<String> _normalizeRequiredTags(List<String> tags) {
+    return tags
+        .map(TagNormalizer.normalizeTagForMatch)
+        .where((tag) => tag.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+  }
+
+  static ({String whereClause, List<String> args}) _buildDelimitedWhereClause(
+    List<String> searchSegments,
+  ) {
+    final segmentConditions = <String>[];
+    final args = <String>[];
+
+    for (final segment in searchSegments) {
+      final variants = _buildDelimitedSearchVariantsStatic(segment);
+      final variantConditions = <String>[];
+
+      for (final variant in variants) {
+        variantConditions.add('INSTR($_tenFieldSearchableTextExpression, ?) > 0');
+        args.add(variant);
+      }
+
+      segmentConditions.add('(${variantConditions.join(' OR ')})');
+    }
+
+    return (whereClause: segmentConditions.join(' AND '), args: args);
+  }
+
+  static Set<String> _buildDelimitedSearchVariantsStatic(String segment) {
+    final normalized = TagNormalizer.normalizeDelimitedSearchSegment(segment);
     final variants = <String>{};
 
     final original = segment.toLowerCase().trim();
@@ -447,6 +850,16 @@ class SqliteGalleryQuery implements GalleryQuery {
 
     return variants.where((variant) => variant.isNotEmpty).toSet();
   }
+
+  static bool _isPureAscii(String value) {
+    for (final unit in value.codeUnits) {
+      if (unit >= 0x80) return false;
+    }
+    return true;
+  }
+
+  static bool _isCaseInvariantUnicode(String value) =>
+      value.toUpperCase() == value && value.toLowerCase() == value;
 
   /// 高级搜索 - 支持多条件组合查询
   @override
@@ -1229,4 +1642,27 @@ class _AdvancedSearchStatement {
 
   final String sql;
   final List<Object?> arguments;
+}
+
+/// Exposes path-membership SQL pushdown queries directly on [GalleryDataSource]
+/// so [GalleryFilterService] can omit SQL sorting and second `getImagesByIds`
+/// round-trips while keeping the facade surface backward-compatible.
+extension GalleryDataSourceQueryPushdown on GalleryDataSource {
+  Future<Set<String>> searchFilePathsByDelimitedTextSegments(
+    List<String> segments, {
+    List<String>? candidatePaths,
+  }) => SqliteGalleryQuery.executeSearchFilePathsByDelimitedTextSegments(
+    EnhancedGalleryDatabaseGateway(this),
+    segments,
+    candidatePaths: candidatePaths,
+  );
+
+  Future<Set<String>> filterFilePathsByTags(
+    List<String> tags, {
+    List<String>? candidatePaths,
+  }) => SqliteGalleryQuery.executeFilterFilePathsByTags(
+    EnhancedGalleryDatabaseGateway(this),
+    tags,
+    candidatePaths: candidatePaths,
+  );
 }
