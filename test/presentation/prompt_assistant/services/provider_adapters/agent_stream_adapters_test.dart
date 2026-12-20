@@ -777,6 +777,50 @@ void main() {
     });
   });
 
+  test('OpenAI Responses declares every tool as non-strict', () async {
+    final capture = _CaptureAdapter();
+    final dio = Dio()..httpClientAdapter = capture;
+    addTearDown(dio.close);
+
+    await const OpenAiResponsesAdapter()
+        .completeAgent(
+          dio: dio,
+          request: _request(
+            ProviderProtocol.openaiResponses,
+            tools: const [
+              Tool(
+                name: 'update_character',
+                description: 'Update a character',
+                parameters: {
+                  'type': 'object',
+                  'properties': {
+                    'position_x': {'type': 'number'},
+                  },
+                },
+              ),
+              Tool(
+                name: 'exact_tool',
+                description: 'Structured tool definition',
+                parameters: {
+                  'type': 'object',
+                  'properties': <String, dynamic>{},
+                },
+              ),
+            ],
+          ),
+          cancelToken: CancelToken(),
+        )
+        .toList();
+
+    final payload = capture.options!.data as Map<String, dynamic>;
+    final tools = (payload['tools'] as List).cast<Map<String, dynamic>>();
+    expect(tools, hasLength(2));
+    for (final tool in tools) {
+      expect(tool['strict'], isFalse, reason: tool['name'] as String);
+    }
+    expect((tools.first['parameters'] as Map)['required'], isNull);
+  });
+
   test('OpenAI Responses rejects a truncated stream', () async {
     final dio = Dio()
       ..httpClientAdapter = _SseAdapter(
