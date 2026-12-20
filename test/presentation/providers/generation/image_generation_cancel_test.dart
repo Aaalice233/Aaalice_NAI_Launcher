@@ -9,6 +9,8 @@ import 'package:image/image.dart' as img;
 import 'package:mocktail/mocktail.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/core/network/dio_client.dart';
+import 'package:nai_launcher/core/network/nai_api_endpoint_service.dart';
+import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_generation_api_service.dart';
 import 'package:nai_launcher/data/models/character/character_prompt.dart'
     as ui_character;
@@ -1283,13 +1285,23 @@ void main() {
   );
 
   test('cancel must abort the in-flight HTTP request', () async {
-    // Keep the real naiImageGenerationApiServiceProvider: production reads the
-    // service separately in generate() and cancel().
+    // Keep one provider-owned service: production reads it separately in
+    // generate() and cancel().
     final adapter = _RecordingHttpAdapter();
     final container = _createAuthenticatedContainer(
       overrides: [
         dioClientProvider.overrideWithValue(
           Dio()..httpClientAdapter = adapter,
+        ),
+        naiImageGenerationApiServiceProvider.overrideWith(
+          (ref) => NAIImageGenerationApiService(
+            ref.watch(dioClientProvider),
+            ref.watch(naiImageEnhancementApiServiceProvider),
+            ref.watch(naiApiEndpointServiceProvider),
+            null,
+            null,
+            const Duration(milliseconds: 20),
+          ),
         ),
       ],
     );

@@ -34,7 +34,13 @@ class NAIImageGenerationApiService {
     NaiApiEndpointService endpointService, [
     CriticalNetworkActivityCoordinator? networkActivity,
     NaiImageUploadCache? uploadCache,
-  ]) : _transport = NaiGenerationTransport(dio, endpointService, uploadCache),
+    Duration orphanQuietPeriod = NaiGenerationTransport.orphanQuietPeriod,
+  ]) : _transport = NaiGenerationTransport(
+         dio,
+         endpointService,
+         uploadCache,
+         orphanQuietPeriod,
+       ),
        _responseProcessor = NaiGenerationResponseProcessor(),
        _networkActivity =
            networkActivity ?? CriticalNetworkActivityCoordinator.instance;
