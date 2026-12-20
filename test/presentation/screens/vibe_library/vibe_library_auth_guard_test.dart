@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/constants/api_constants.dart';
+import 'package:nai_launcher/core/constants/storage_keys.dart';
+import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart';
 import 'package:nai_launcher/data/models/user/user_subscription.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_library_entry.dart';
@@ -21,6 +23,8 @@ import 'package:nai_launcher/presentation/providers/vibe_library_provider.dart';
 import 'package:nai_launcher/presentation/screens/vibe_library/vibe_library_screen.dart';
 import 'package:nai_launcher/presentation/screens/vibe_library/widgets/vibe_image_encode_dialog.dart';
 import 'package:nai_launcher/presentation/widgets/common/themed_confirm_dialog.dart';
+
+import '../../../helpers/memory_local_storage.dart';
 
 void main() {
   for (final status in [AuthStatus.unauthenticated, AuthStatus.loading]) {
@@ -88,17 +92,10 @@ void main() {
     await _pumpLibrary(tester, container);
     await _startRawImageImport(tester);
     await _tapEncodeConfirm(tester);
-    await _pumpDialogTransition(tester);
-
-    // OD-1 扣费维持：未确认付费 Anlas 弹窗前不得触发编码或保存
-    expect(find.byType(VibeImageEncodeDialog), findsNothing);
-    expect(find.byType(ThemedConfirmDialog), findsOneWidget);
-    expect(paramsNotifier.encodeCalls, 0);
-    expect(storage.saveCalls, 0);
-
-    await _tapPaidDispatchConfirm(tester);
     await tester.pumpAndSettle();
 
+    // 未开启高消耗提醒：编码对话框确认后直接编码保存，不再叠加付费确认。
+    expect(find.byType(VibeImageEncodeDialog), findsNothing);
     expect(paramsNotifier.encodeCalls, 1);
     expect(storage.saveCalls, 1);
     expect(container.read(authPromptRequestProvider), isNull);
@@ -107,13 +104,17 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  testWidgets('Vibe Library 取消付费 Anlas 确认弹窗后中止编码且不保存', (tester) async {
+  testWidgets('Vibe Library 达到阈值时取消付费 Anlas 确认后中止编码且不保存', (tester) async {
     final paramsNotifier = _RecordingGenerationParamsNotifier();
     final storage = _RecordingVibeLibraryStorageService();
     final container = _createContainer(
       status: AuthStatus.authenticated,
       paramsNotifier: paramsNotifier,
       storage: storage,
+      settings: const {
+        StorageKeys.protectionMode: true,
+        StorageKeys.protectionHighAnlasCostThreshold: 1,
+      },
     );
     addTearDown(container.dispose);
 
@@ -138,9 +139,14 @@ ProviderContainer _createContainer({
   required AuthStatus status,
   required _RecordingGenerationParamsNotifier paramsNotifier,
   required _RecordingVibeLibraryStorageService storage,
+  Map<String, Object?> settings = const {},
 }) {
   return ProviderContainer(
     overrides: [
+      if (settings.isNotEmpty)
+        localStorageServiceProvider.overrideWithValue(
+          MemoryLocalStorage()..values.addAll(settings),
+        ),
       shortcutConfigNotifierProvider.overrideWith(
         _DefaultShortcutConfigNotifier.new,
       ),
@@ -190,16 +196,6 @@ Future<void> _pumpLibrary(
 Future<void> _tapEncodeConfirm(WidgetTester tester) async {
   final confirm = find.descendant(
     of: find.byType(VibeImageEncodeDialog),
-    matching: find.byType(FilledButton),
-  );
-  await tester.ensureVisible(confirm);
-  await tester.pump();
-  await tester.tap(confirm);
-}
-
-Future<void> _tapPaidDispatchConfirm(WidgetTester tester) async {
-  final confirm = find.descendant(
-    of: find.byType(ThemedConfirmDialog),
     matching: find.byType(FilledButton),
   );
   await tester.ensureVisible(confirm);

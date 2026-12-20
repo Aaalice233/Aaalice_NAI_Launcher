@@ -82,9 +82,12 @@ class AssetProtectionGuard {
     );
   }
 
-  /// 所有可能消耗 Anlas 的 UI 操作共用的统一扣费授权边界（OD-1）。
+  /// 所有可能消耗 Anlas 的 UI 操作共用的统一扣费授权边界。
   ///
-  /// - 永远先调用 [estimate]，绝不因保护模式关闭或低于阈值而跳过估价与确认；
+  /// - 永远先调用 [estimate]，授权上限取自估价结果；
+  /// - 已知估价的最高消耗低于保护模式的高消耗阈值，或该提醒未开启时，直接授权不弹窗；
+  ///   [applyHighCostThreshold] 为 false 时只有免费才直接授权，[confirmEvenWhenFree]
+  ///   为 true 时任何估价都要确认；
   /// - 未知或不可算的估算（[UnknownPaidCostEstimate]）绝不按 0 放行；
   /// - 将授权绑定到账号、端点、订阅计费视图与请求指纹，确认前后任一项变化均中止派发。
   static Future<PaidDispatchAuthorization?> confirmPaidDispatch({
@@ -96,6 +99,7 @@ class AssetProtectionGuard {
     estimate,
     Future<SubscriptionBillingView> Function()? resolveBilling,
     bool confirmEvenWhenFree = false,
+    bool applyHighCostThreshold = true,
     bool allowUnknownConfirmation = false,
     String? title,
     String? confirmText,
@@ -178,7 +182,13 @@ class AssetProtectionGuard {
         case UnknownPaidCostEstimate():
           if (!allowUnknownConfirmation) return null;
         case KnownPaidCostEstimate(:final isFree, :final confirmationCost):
-          if (isFree && !confirmEvenWhenFree) {
+          final threshold = container
+              .read(shareImageSettingsProvider)
+              .effectiveHighAnlasCostThreshold;
+          final belowHighCostThreshold =
+              applyHighCostThreshold &&
+              (threshold == null || confirmationCost < threshold);
+          if (!confirmEvenWhenFree && (isFree || belowHighCostThreshold)) {
             return PaidDispatchAuthorization(
               identity: identityBefore,
               operation: operation,
@@ -308,7 +318,7 @@ class AssetProtectionGuard {
 
   /// 生成页与兼容调用方使用的付费确认入口。
   ///
-  /// 遵循 OD-1：不再按保护模式开关或阈值静默放行任何 `confirmationCost > 0` 的请求；
+  /// 最高消耗达到保护模式的高消耗阈值才弹确认，低于阈值或未开启该提醒时直接放行；
   /// `estimateCost` 返回 `null` 或负数时一律拒绝派发。
   static Future<bool> confirmHighAnlasCost({
     required BuildContext context,

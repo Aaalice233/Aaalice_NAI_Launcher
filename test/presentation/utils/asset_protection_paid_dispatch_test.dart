@@ -188,17 +188,25 @@ const _opusSubscription = UserSubscription(
   trainingStepsLeft: TrainingStepsInfo(fixedTrainingStepsLeft: 10000),
 );
 
+/// 保护模式开、阈值 1：任何正数估价都会弹确认，用于验证确认流程本身。
+const _confirmAnyPaidCost = <String, Object?>{
+  StorageKeys.protectionMode: true,
+  StorageKeys.protectionHighAnlasCostThreshold: 1,
+};
+
 Uint8List _png(int w, int h) =>
     Uint8List.fromList(img.encodePng(img.Image(width: w, height: h)));
 
 void main() {
   group('OD-1 Paid-Dispatch Anlas Authorization Witnesses', () {
     testWidgets(
-      'confirmHighAnlasCost calls estimator and prompts even when protectionMode is false or cost < threshold',
+      'confirmHighAnlasCost always estimates but only prompts once the worst case reaches the threshold',
       (tester) async {
-        for (final (label, protectionMode, threshold, cost) in [
-          ('protectionMode off', false, 50, 20),
-          ('protectionMode on, cost below threshold', true, 50, 20),
+        for (final (label, protectionMode, threshold, known, cost, prompts) in [
+          ('protectionMode off', false, 50, 80, 80, false),
+          ('cost below threshold', true, 50, 49, 49, false),
+          ('cost equals threshold', true, 50, 50, 50, true),
+          ('unverified ceiling reaches threshold', true, 50, 20, 60, true),
         ]) {
           var estimatorCalls = 0;
           bool? result;
@@ -234,7 +242,7 @@ void main() {
                           ref: ref,
                           estimateCost: () async {
                             estimatorCalls++;
-                            return (knownCost: cost, confirmationCost: cost);
+                            return (knownCost: known, confirmationCost: cost);
                           },
                         );
                       },
@@ -250,6 +258,11 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(estimatorCalls, 1, reason: '$label must call estimator');
+          if (!prompts) {
+            expect(result, isTrue, reason: '$label must dispatch directly');
+            expect(find.text('Cancel'), findsNothing);
+            continue;
+          }
           expect(
             result,
             isNull,
@@ -265,6 +278,82 @@ void main() {
           await tester.tap(find.text('Cancel'));
           await tester.pumpAndSettle();
           expect(result, isFalse, reason: '$label cancel must return false');
+        }
+      },
+    );
+
+    testWidgets(
+      'confirmPaidDispatch below the threshold dispatches directly unless the caller opts out',
+      (tester) async {
+        for (final (label, confirmEvenWhenFree, applyThreshold, cost, prompts)
+            in [
+              ('default policy', false, true, 2, false),
+              ('threshold opt-out, paid', false, false, 2, true),
+              ('threshold opt-out, free', false, false, 0, false),
+              ('confirm even when free', true, true, 0, true),
+            ]) {
+          PaidDispatchAuthorization? result;
+          var settled = false;
+          final container = ProviderContainer(
+            overrides: [
+              localStorageServiceProvider.overrideWithValue(
+                _MemorySettingsStorage({
+                  StorageKeys.protectionMode: true,
+                  StorageKeys.protectionHighAnlasCostThreshold: 50,
+                }),
+              ),
+              authNotifierProvider.overrideWith(_SwitchableAuth.new),
+              subscriptionNotifierProvider.overrideWith(
+                () => _SwitchableSubscription(_paidSubscription),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                locale: const Locale('en'),
+                supportedLocales: AppLocalizations.supportedLocales,
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                home: Scaffold(
+                  body: Consumer(
+                    builder: (context, ref, _) => FilledButton(
+                      onPressed: () async {
+                        result = await AssetProtectionGuard.confirmPaidDispatch(
+                          context: context,
+                          ref: ref,
+                          operation: PaidOperationKind.vibeEncoding,
+                          confirmEvenWhenFree: confirmEvenWhenFree,
+                          applyHighCostThreshold: applyThreshold,
+                          fingerprint: () => 'req',
+                          estimate: (_) async =>
+                              KnownPaidCostEstimate(knownCost: cost),
+                        );
+                        settled = true;
+                      },
+                      child: const Text('Trigger'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          await tester.tap(find.text('Trigger'));
+          await tester.pumpAndSettle();
+
+          if (!prompts) {
+            expect(settled, isTrue, reason: '$label must not open a dialog');
+            expect(result?.authorizedCostCeiling, cost, reason: label);
+            continue;
+          }
+          expect(settled, isFalse, reason: '$label must wait for the dialog');
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(settled, isTrue, reason: label);
+          expect(result, isNull, reason: '$label cancel must not authorize');
         }
       },
     );
@@ -312,7 +401,7 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             localStorageServiceProvider.overrideWithValue(
-              _MemorySettingsStorage(),
+              _MemorySettingsStorage(_confirmAnyPaidCost),
             ),
             authNotifierProvider.overrideWith(_SwitchableAuth.new),
             subscriptionNotifierProvider.overrideWith(
@@ -393,7 +482,7 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             localStorageServiceProvider.overrideWithValue(
-              _MemorySettingsStorage(),
+              _MemorySettingsStorage(_confirmAnyPaidCost),
             ),
             authNotifierProvider.overrideWith(_SwitchableAuth.new),
             subscriptionNotifierProvider.overrideWith(
@@ -608,7 +697,7 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               localStorageServiceProvider.overrideWithValue(
-                _MemorySettingsStorage(),
+                _MemorySettingsStorage(_confirmAnyPaidCost),
               ),
               authNotifierProvider.overrideWith(_SwitchableAuth.new),
               naiApiEndpointServiceProvider.overrideWithValue(endpointService),
@@ -1024,7 +1113,7 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             localStorageServiceProvider.overrideWithValue(
-              _MemorySettingsStorage(),
+              _MemorySettingsStorage(_confirmAnyPaidCost),
             ),
             authNotifierProvider.overrideWith(_SwitchableAuth.new),
             subscriptionNotifierProvider.overrideWith(
@@ -1108,7 +1197,7 @@ void main() {
               MemoryQueueStateStorage(),
             ),
             localStorageServiceProvider.overrideWithValue(
-              _MemorySettingsStorage(),
+              _MemorySettingsStorage(_confirmAnyPaidCost),
             ),
             notificationSettingsNotifierProvider.overrideWith(
               DisabledNotificationSettingsNotifier.new,

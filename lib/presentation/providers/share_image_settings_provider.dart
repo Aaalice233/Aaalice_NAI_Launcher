@@ -39,12 +39,9 @@ class ShareImageSettings {
 
   bool get effectivePreventOverwrite => protectionMode && preventOverwrite;
 
-  /// 控制保护模式下的“高额扣费”加重提示文案与阈值，不用于跳过可能消耗 Anlas 的基础确认。
   bool get effectiveWarnHighAnlasCost =>
       protectionMode && warnHighAnlasCost && highAnlasCostThreshold > 0;
 
-  /// 高额扣费加重提示阈值（未开启保护模式时返回 `null`，基础扣费确认仍由
-  /// `AssetProtectionGuard.confirmPaidDispatch` 统一强制执行）。
   int? get effectiveHighAnlasCostThreshold =>
       effectiveWarnHighAnlasCost ? highAnlasCostThreshold : null;
 

@@ -862,14 +862,6 @@ void main() {
   for (final (label, usage, steps, threshold, warning, expectsThresholdWarning)
       in [
         ('worst case reaches threshold', low, 28, 30, 'costs up to 30 Anlas', true),
-        (
-          'worst case below threshold still confirms estimated cost',
-          low,
-          28,
-          31,
-          'Estimated cost: 30 Anlas',
-          false,
-        ),
         ('both estimates equal', low, 29, 30, 'estimated to cost 30 Anlas', true),
         ('overdrawn quota', overdrawn, 28, 30, 'estimated to cost 30 Anlas', true),
       ]) {
@@ -900,6 +892,25 @@ void main() {
       expect(generation.submitted, hasLength(1));
     });
   }
+
+  testWidgets(
+    'generation dispatches directly when worst case stays below threshold',
+    (tester) async {
+      final generation = _RecordingGeneration();
+      await _pumpBillingControls(
+        tester,
+        clicked: const ImageParams(prompt: 'quota warning', steps: 28),
+        generation: generation,
+        subscription: _opusSubscription.copyWith(usage: low),
+        threshold: 31,
+      );
+      await tester.tap(find.text('Generate'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Continue Generation'), findsNothing);
+      expect(generation.submitted, hasLength(1));
+    },
+  );
 }
 
 Future<ProviderContainer> _pumpBillingControls(

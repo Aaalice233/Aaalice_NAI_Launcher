@@ -455,10 +455,12 @@ class _VibeCardState extends ConsumerState<VibeCard> {
     final model = ref.read(generationParamsNotifierProvider).model;
     final infoExtracted = widget.vibe.infoExtracted;
 
+    // 手动编码按钮的确认框本身就是这个操作的说明，需要扣费时照常弹出，不按阈值放行。
     final authorization = await AssetProtectionGuard.confirmPaidDispatch(
       context: context,
       ref: ref,
       operation: PaidOperationKind.vibeEncoding,
+      applyHighCostThreshold: false,
       fingerprint: () {
         final liveModel = ref.read(generationParamsNotifierProvider).model;
         return 'vibe|$liveModel|${widget.vibe.infoExtracted}|${rawImage.length}';
