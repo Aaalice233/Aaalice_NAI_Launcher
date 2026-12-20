@@ -89,6 +89,9 @@ class NaiModelSourceFingerprints {
     ImageModels.furry: 'Stable Diffusion 4CC42576',
   };
 
+  /// 全部已知指纹及其模型 ID（只读）。
+  static Map<String, String> get knownSources => _modelBySource;
+
   /// [source] 是已知指纹时返回对应模型 ID。
   static String? modelOf(String source) => _modelBySource[source.trim()];
 
