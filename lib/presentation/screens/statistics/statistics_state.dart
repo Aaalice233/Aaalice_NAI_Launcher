@@ -187,6 +187,9 @@ class StatisticsNotifier extends _$StatisticsNotifier {
 
       // Yield after publishing state so cache serialization cannot delay paint.
       await Future<void>.delayed(Duration.zero);
+      // A write after the query began (e.g. a model backfill that also cleared
+      // this cache) makes the snapshot stale; the pending reload saves instead.
+      if (revision != _galleryRevision) return;
       await cacheService.saveCache(statistics, statistics.totalImages);
     } catch (e, stack) {
       stopwatch.stop();

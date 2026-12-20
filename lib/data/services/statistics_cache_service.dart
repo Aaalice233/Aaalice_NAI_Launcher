@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
@@ -49,6 +50,29 @@ class StatisticsCacheMetadata {
 class StatisticsCacheService {
   Box get _cacheBox => Hive.box(StorageKeys.statisticsCacheBox);
 
+  // 盒子打开之前就要求作废时记在进程内，下次访问缓存之前补清
+  static bool _invalidationPending = false;
+
+  /// 已入库的数据被就地改写后作废缓存：图片数不变，按数量校验看不出缓存已过期。
+  ///
+  /// 盒子还没打开（启动早期）时先记下，首次读写缓存之前再清。
+  Future<void> invalidate() async {
+    if (!Hive.isBoxOpen(StorageKeys.statisticsCacheBox)) {
+      _invalidationPending = true;
+      return;
+    }
+    await clearCache();
+  }
+
+  void _applyPendingInvalidation() {
+    if (!_invalidationPending ||
+        !Hive.isBoxOpen(StorageKeys.statisticsCacheBox)) {
+      return;
+    }
+    // clearCache 在第一次 await 之前就已同步删掉内存里的键，紧随其后的读写看到的是清除后的状态
+    unawaited(clearCache());
+  }
+
   /// 保存统计数据到缓存
   ///
   /// [statistics] 统计数据
@@ -59,6 +83,7 @@ class StatisticsCacheService {
     int imageCount, {
     String? galleryPath,
   }) async {
+    _applyPendingInvalidation();
     try {
       // 保存统计数据
       final statsJson = _serializeStatistics(statistics);
@@ -93,6 +118,7 @@ class StatisticsCacheService {
   ///
   /// 返回 null 如果缓存不存在或解析失败
   GalleryStatistics? getCache() {
+    _applyPendingInvalidation();
     try {
       final statsJson =
           _cacheBox.get(StorageKeys.statisticsCacheData) as String?;
@@ -112,6 +138,7 @@ class StatisticsCacheService {
 
   /// 获取缓存元信息
   StatisticsCacheMetadata? getCacheMetadata() {
+    _applyPendingInvalidation();
     try {
       final metaJson =
           _cacheBox.get(StorageKeys.statisticsCacheMetadata) as String?;
@@ -216,9 +243,13 @@ class StatisticsCacheService {
 
   /// 清除缓存
   Future<void> clearCache() async {
+    _invalidationPending = false;
     try {
-      await _cacheBox.delete(StorageKeys.statisticsCacheData);
-      await _cacheBox.delete(StorageKeys.statisticsCacheMetadata);
+      // 两个键在同一次调用里同步从内存删除，之后再落盘
+      await _cacheBox.deleteAll(const [
+        StorageKeys.statisticsCacheData,
+        StorageKeys.statisticsCacheMetadata,
+      ]);
       AppLogger.i('Statistics cache cleared', 'StatisticsCacheService');
     } catch (e, stack) {
       AppLogger.e(

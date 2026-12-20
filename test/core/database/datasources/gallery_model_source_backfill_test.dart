@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
+import 'package:nai_launcher/core/constants/nai_model_source_fingerprints.dart';
 import 'package:nai_launcher/core/database/connection_pool_holder.dart';
 import 'package:nai_launcher/core/database/datasources/gallery_data_source.dart';
 import 'package:nai_launcher/core/database/datasources/gallery_fts_index.dart';
@@ -186,9 +188,51 @@ void main() {
   });
 
   Future<List<String>> loggedWrites() => withConnection((db) async {
-    final rows = await db.rawQuery('SELECT target FROM test_write_log');
+    final rows = await db.rawQuery(
+      'SELECT target FROM test_write_log ORDER BY rowid',
+    );
     return [for (final row in rows) row['target']! as String];
   });
+
+  /// 在写入日志里插一条分隔，用来按提交切分日志。
+  Future<void> logMarker(String marker) => withConnection(
+    (db) => db.rawInsert('INSERT INTO test_write_log (target) VALUES (?)', [
+      marker,
+    ]),
+  );
+
+  const metadataUpdate = '${GalleryTables.metadata} UPDATE';
+  const stateUpdate = '${GalleryTables.modelSourceBackfill} UPDATE';
+
+  /// 直接驱动回填：批间不停顿，批大小等参数可调，查询缓存的失效次数记在 [context] 上。
+  ({GalleryModelSourceBackfill backfill, GalleryStoreContext context})
+  directBackfill({
+    int batchSize = 500,
+    int maxCorrectionsPerBatch = 50,
+    int cursorFlushBatches = 20,
+    Future<void> Function()? onRowsCorrected,
+  }) {
+    final gateway = _PoolGateway();
+    final context = GalleryStoreContext();
+    return (
+      backfill: GalleryModelSourceBackfill(
+        gateway: gateway,
+        context: context,
+        ftsIndex: GalleryFtsIndex(gateway: gateway, context: context),
+        onRowsCorrected: onRowsCorrected,
+        batchSize: batchSize,
+        batchPause: Duration.zero,
+        maxCorrectionsPerBatch: maxCorrectionsPerBatch,
+        cursorFlushBatches: cursorFlushBatches,
+      ),
+      context: context,
+    );
+  }
+
+  Future<void> runToEnd(GalleryModelSourceBackfill backfill) async {
+    await backfill.prepare();
+    await backfill.resumePending();
+  }
 
   Map<String, Object?> withoutCorrectedColumns(Map<String, Object?> row) =>
       Map.of(row)
@@ -406,20 +450,13 @@ void main() {
         await addMisreadImage('batch$index', 'prompt $index'),
     ];
     await setBackfillCursor(0);
-    final gateway = _PoolGateway();
-    final context = GalleryStoreContext();
     var notifications = 0;
-    final backfill = GalleryModelSourceBackfill(
-      gateway: gateway,
-      context: context,
-      ftsIndex: GalleryFtsIndex(gateway: gateway, context: context),
-      onRowsCorrected: () async => notifications++,
+    final (:backfill, :context) = directBackfill(
       batchSize: 2,
-      batchPause: Duration.zero,
+      onRowsCorrected: () async => notifications++,
     );
 
-    await backfill.prepare();
-    await backfill.resumePending();
+    await runToEnd(backfill);
 
     final rows = await metadataRows();
     final indexed = await indexedTexts();
@@ -431,6 +468,375 @@ void main() {
     expect(context.dataRevision, 3);
     expect(notifications, 1);
     expect((await backfillState()).nextImageId, isNull);
+  });
+
+  test('Source 不在官网指纹表里的行一律不动，包括文字兜底能认出的', () async {
+    const foreignSources = {
+      'RealVisXL v3': 'realvisxlV30',
+      'Indigo Furry Mix': null,
+      'Stable Diffusion XL custom merge': 'customMerge',
+      // 启动器旧版本写的文字名，文字兜底会认成 V5 Full
+      'NovelAI Diffusion V5 Full': _curatedModel,
+      // EXIF 的相机型号与软件名
+      'Canon EOS R5': null,
+      'Adobe Photoshop 25.0 (Windows)': 'photoshop',
+    };
+    for (final (index, MapEntry(key: source, value: model))
+        in foreignSources.entries.indexed) {
+      await addImage(
+        'foreign$index',
+        NaiImageMetadata(prompt: 'scene $index', model: model, source: source),
+      );
+    }
+    final before = await metadataRows();
+    final indexedBefore = await indexedTexts();
+    // 指纹表变过：下次启动要从头检查全部行
+    await withConnection(
+      (db) => db.rawUpdate(
+        'UPDATE ${GalleryTables.modelSourceBackfill} '
+        "SET fingerprint_digest = 'older fingerprint table'",
+      ),
+    );
+    await recordWrites();
+
+    await relaunch();
+
+    expect(
+      (await loggedWrites()).where((write) => write == metadataUpdate),
+      isEmpty,
+    );
+    expect((await backfillState()).nextImageId, isNull);
+    expect(await metadataRows(), before);
+    expect(await indexedTexts(), indexedBefore);
+  });
+
+  test('没有可改写的行时，状态表只在检查到底时写一次', () async {
+    for (var index = 0; index < 5; index++) {
+      await addImage(
+        'clean$index',
+        _parsed(_curated, _naiComment('clean $index')),
+      );
+    }
+    await setBackfillCursor(0);
+    await recordWrites();
+    final (:backfill, context: _) = directBackfill(batchSize: 2);
+
+    await runToEnd(backfill);
+
+    expect(await loggedWrites(), [stateUpdate]);
+    expect((await backfillState()).nextImageId, isNull);
+  });
+
+  test('连续多批没有改写时按间隔把游标落盘一次', () async {
+    for (var index = 0; index < 5; index++) {
+      await addImage(
+        'clean$index',
+        _parsed(_curated, _naiComment('clean $index')),
+      );
+    }
+    await setBackfillCursor(0);
+    await recordWrites();
+    final (:backfill, context: _) = directBackfill(
+      batchSize: 1,
+      cursorFlushBatches: 2,
+    );
+
+    await runToEnd(backfill);
+
+    // 第 2、4 批之后各落盘一次，检查到底再写一次完成标记
+    expect(await loggedWrites(), [stateUpdate, stateUpdate, stateUpdate]);
+    expect((await backfillState()).nextImageId, isNull);
+  });
+
+  test('一批待改写的行超过上限时分批改完，每次提交不超过上限', () async {
+    final misread = <int>[];
+    for (var index = 0; index < 12; index++) {
+      if (index % 3 == 2) {
+        await addImage(
+          'clean$index',
+          _parsed(_curated, _naiComment('clean $index')),
+        );
+      } else {
+        misread.add(await addMisreadImage('misread$index', 'prompt $index'));
+      }
+    }
+    await setBackfillCursor(0);
+    await recordWrites();
+    final (:backfill, :context) = directBackfill(
+      batchSize: 10,
+      maxCorrectionsPerBatch: 3,
+    );
+    backfill.beforeCommitForTesting = () => logMarker('commit');
+
+    await runToEnd(backfill);
+
+    final commits = <List<String>>[];
+    for (final write in await loggedWrites()) {
+      if (write == 'commit') {
+        commits.add([]);
+      } else if (commits.isNotEmpty) {
+        commits.last.add(write);
+      }
+    }
+    final updatesPerCommit = [
+      for (final commit in commits)
+        commit.where((write) => write == metadataUpdate).length,
+    ];
+    expect(updatesPerCommit, [3, 3, 2]);
+    expect(context.dataRevision, 3);
+    final rows = await metadataRows();
+    final indexed = await indexedTexts();
+    for (final id in misread) {
+      expect(rows[id]!['model'], _fullModel, reason: '$id');
+      expect(indexed[id], rows[id]!['full_prompt_text'], reason: '$id');
+    }
+  });
+
+  test('stop() 停在当前批次之后，再次 prepare() 与 resumePending() 能续完', () async {
+    final ids = [
+      for (var index = 0; index < 6; index++)
+        await addMisreadImage('resume$index', 'prompt $index'),
+    ];
+    await setBackfillCursor(0);
+    final (:backfill, context: _) = directBackfill(batchSize: 2);
+    backfill.beforeCommitForTesting = () async => unawaited(backfill.stop());
+
+    await runToEnd(backfill);
+
+    var rows = await metadataRows();
+    expect([for (final id in ids) rows[id]!['model']], [
+      _fullModel,
+      _fullModel,
+      for (var index = 2; index < 6; index++) _curatedModel,
+    ]);
+    expect((await backfillState()).nextImageId, ids[1]);
+
+    backfill.beforeCommitForTesting = null;
+    await runToEnd(backfill);
+
+    rows = await metadataRows();
+    expect([for (final id in ids) rows[id]!['model']], everyElement(_fullModel));
+    expect((await backfillState()).nextImageId, isNull);
+  });
+
+  test('写事务失败时整批回滚，数据与索引不留半截，下次能重做', () async {
+    final ids = [
+      for (var index = 0; index < 3; index++)
+        await addMisreadImage('atomic$index', 'prompt $index'),
+    ];
+    await setBackfillCursor(0);
+    final before = await metadataRows();
+    final indexedBefore = await indexedTexts();
+    // 只拒绝第二行：第一行的改写已在事务里执行，必须随之回滚
+    await withConnection(
+      (db) => db.execute('''
+        CREATE TRIGGER test_reject_second_update
+        BEFORE UPDATE ON ${GalleryTables.metadata}
+        WHEN OLD.image_id = ${ids[1]}
+        BEGIN
+          SELECT RAISE(ABORT, 'rejected');
+        END
+      '''),
+    );
+    var notifications = 0;
+    final (:backfill, context: _) = directBackfill(
+      onRowsCorrected: () async => notifications++,
+    );
+
+    await runToEnd(backfill);
+
+    expect(await metadataRows(), before);
+    expect(await indexedTexts(), indexedBefore);
+    expect((await backfillState()).nextImageId, 0);
+    expect(notifications, 0);
+
+    await withConnection(
+      (db) => db.execute('DROP TRIGGER test_reject_second_update'),
+    );
+    await runToEnd(backfill);
+
+    final rows = await metadataRows();
+    final indexed = await indexedTexts();
+    for (final id in ids) {
+      expect(rows[id]!['model'], _fullModel);
+      expect(indexed[id], rows[id]!['full_prompt_text']);
+    }
+    expect(notifications, 1);
+  });
+
+  test('读出到提交之间被重新入库的行不被旧文本覆盖，索引是最新文本', () async {
+    final imageId = await addMisreadImage('reingested', 'old words');
+    await setBackfillCursor(0);
+    final fresh = _parsed(_fullWithReference, _naiComment('new words'));
+    var notifications = 0;
+    final (:backfill, context: _) = directBackfill(
+      onRowsCorrected: () async => notifications++,
+    );
+    backfill.beforeCommitForTesting = () =>
+        sandbox.dataSource.upsertMetadata(imageId, fresh);
+
+    await runToEnd(backfill);
+
+    final expectedText = SqliteGalleryMetadataRepository.fullPromptTextOf(
+      fresh,
+    );
+    final row = (await metadataRows())[imageId]!;
+    expect(row['model'], _fullModel);
+    expect(row['prompt'], fresh.prompt);
+    expect(row['full_prompt_text'], expectedText);
+    expect((await indexedTexts())[imageId], expectedText);
+    expect(notifications, 0, reason: '改写条件不成立，这一行没有被回填改写');
+  });
+
+  test('两次查询之间被删除的行不写回，也不留下索引幽灵行', () async {
+    final deleted = await addMisreadImage('deleted', 'gone');
+    final kept = await addMisreadImage('kept', 'stays');
+    await setBackfillCursor(0);
+    final (:backfill, context: _) = directBackfill();
+    backfill.afterScanForTesting = () => withConnection((db) async {
+      await db.rawDelete(
+        'DELETE FROM ${GalleryTables.metadata} WHERE image_id = ?',
+        [deleted],
+      );
+      await db.rawDelete(
+        'DELETE FROM ${GalleryTables.ftsIndex} WHERE rowid = ?',
+        [deleted],
+      );
+    });
+
+    await runToEnd(backfill);
+
+    final rows = await metadataRows();
+    final indexed = await indexedTexts();
+    expect(rows.containsKey(deleted), isFalse);
+    expect(indexed.containsKey(deleted), isFalse);
+    expect(rows[kept]!['model'], _fullModel);
+    expect(indexed[kept], rows[kept]!['full_prompt_text']);
+    expect((await backfillState()).nextImageId, isNull);
+  });
+
+  test('库里 model 为 NULL 的行同样按 Source 改正', () async {
+    final comment = _naiComment('no model', characters: ['red scarf']);
+    final imageId = await addImage(
+      'null_model',
+      _parsed(_fullWithReference, comment).copyWith(model: null),
+    );
+    expect((await metadataRows())[imageId]!['model'], isNull);
+    await setBackfillCursor(0);
+    final (:backfill, context: _) = directBackfill();
+
+    await runToEnd(backfill);
+
+    final row = (await metadataRows())[imageId]!;
+    expect(row['model'], _fullModel);
+    expect(
+      row['full_prompt_text'],
+      SqliteGalleryMetadataRepository.fullPromptTextOf(
+        _parsed(_fullWithReference, comment),
+      ),
+    );
+  });
+
+  test('raw_json 缺失、为空、损坏或是外层信封时都照样改正，文本与入库同一函数一致', () async {
+    const plain = NaiImageMetadata(
+      prompt: 'plain prompt',
+      negativePrompt: 'lowres',
+      sampler: 'k_euler',
+      model: _fullModel,
+      software: 'NovelAI',
+      source: _fullWithReference,
+    );
+    final comment = _naiComment('wrapped', characters: ['blue coat']);
+    final envelope = jsonEncode({
+      'Software': 'NovelAI',
+      'Source': _fullWithReference,
+      'Comment': comment,
+    });
+    final cases = {
+      'raw_null': (stored: plain, expected: plain),
+      'raw_empty': (stored: plain.copyWith(rawJson: ''), expected: plain),
+      'raw_corrupt': (
+        stored: plain.copyWith(rawJson: '{"v4_prompt": '),
+        expected: plain,
+      ),
+      'raw_envelope': (
+        stored: _parsed(_fullWithReference, comment).copyWith(rawJson: envelope),
+        expected: _parsed(_fullWithReference, comment),
+      ),
+    };
+    final ids = <String, int>{};
+    for (final MapEntry(key: name, value: metadata) in cases.entries) {
+      ids[name] = await addImage(
+        name,
+        metadata.stored.copyWith(model: _curatedModel),
+      );
+    }
+    await setBackfillCursor(0);
+    final (:backfill, context: _) = directBackfill();
+
+    await runToEnd(backfill);
+
+    final rows = await metadataRows();
+    final indexed = await indexedTexts();
+    for (final MapEntry(key: name, value: metadata) in cases.entries) {
+      final row = rows[ids[name]]!;
+      expect(row['model'], _fullModel, reason: name);
+      expect(
+        row['full_prompt_text'],
+        SqliteGalleryMetadataRepository.fullPromptTextOf(metadata.expected),
+        reason: name,
+      );
+      expect(indexed[ids[name]], row['full_prompt_text'], reason: name);
+    }
+    expect(rows[ids['raw_envelope']]!['full_prompt_text'], contains('blue coat'));
+  });
+
+  group('GalleryModelSourceBackfill.digestOf', () {
+    const table = {
+      'NovelAI Diffusion V5 81E2A1BD': _fullModel,
+      'NovelAI Diffusion V5 AD5A716B': _curatedModel,
+    };
+
+    test('与条目顺序无关，增删条目或改映射都会变', () {
+      final digest = GalleryModelSourceBackfill.digestOf(table);
+
+      expect(
+        GalleryModelSourceBackfill.digestOf({
+          'NovelAI Diffusion V5 AD5A716B': _curatedModel,
+          'NovelAI Diffusion V5 81E2A1BD': _fullModel,
+        }),
+        digest,
+      );
+      expect(
+        GalleryModelSourceBackfill.digestOf({
+          ...table,
+          'NovelAI Diffusion V5 0ADF9AB7': _fullModel,
+        }),
+        isNot(digest),
+      );
+      expect(
+        GalleryModelSourceBackfill.digestOf({
+          'NovelAI Diffusion V5 81E2A1BD': _fullModel,
+        }),
+        isNot(digest),
+      );
+      expect(
+        GalleryModelSourceBackfill.digestOf({
+          ...table,
+          'NovelAI Diffusion V5 AD5A716B': _fullModel,
+        }),
+        isNot(digest),
+      );
+    });
+
+    test('当前摘要按启动器的指纹表计算', () {
+      expect(
+        GalleryModelSourceBackfill.fingerprintDigest,
+        GalleryModelSourceBackfill.digestOf(
+          NaiModelSourceFingerprints.knownSources,
+        ),
+      );
+    });
   });
 
   group('GalleryMetadataRecord.fromMap', () {
@@ -458,6 +864,16 @@ void main() {
         record(source: _unknownV5, model: _curatedModel).model,
         _curatedModel,
       );
+      // 只有文字兜底能认出的 Source 不算：旧文字名、含 v3 或 furry 的第三方名称
+      expect(
+        record(source: 'NovelAI Diffusion V5 Full', model: _curatedModel).model,
+        _curatedModel,
+      );
+      expect(
+        record(source: 'RealVisXL v3', model: 'realvisxlV30').model,
+        'realvisxlV30',
+      );
+      expect(record(source: 'Indigo Furry Mix').model, isNull);
       expect(
         record(model: 'ponyDiffusionV6XL').model,
         'ponyDiffusionV6XL',
