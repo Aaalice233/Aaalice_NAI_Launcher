@@ -78,6 +78,22 @@ class _PoolGateway implements GalleryDatabaseGateway {
   }
 }
 
+/// 记下经过它的每一次数据库操作名。
+class _RecordingGateway extends _PoolGateway {
+  final operations = <String>[];
+
+  @override
+  Future<T> execute<T>(
+    String operationName,
+    Future<T> Function(Database db) operation, {
+    Duration? timeout,
+    int? maxRetries,
+  }) {
+    operations.add(operationName);
+    return super.execute(operationName, operation);
+  }
+}
+
 void main() {
   final sandbox = useGalleryDatabaseSandbox('gallery_model_backfill_');
 
@@ -211,8 +227,9 @@ void main() {
     int maxCorrectionsPerBatch = 50,
     int cursorFlushBatches = 20,
     Future<void> Function()? onRowsCorrected,
+    GalleryDatabaseGateway? gateway,
   }) {
-    final gateway = _PoolGateway();
+    gateway ??= _PoolGateway();
     final context = GalleryStoreContext();
     return (
       backfill: GalleryModelSourceBackfill(
@@ -590,6 +607,31 @@ void main() {
       expect(rows[id]!['model'], _fullModel, reason: '$id');
       expect(indexed[id], rows[id]!['full_prompt_text'], reason: '$id');
     }
+  });
+
+  test('开始时状态表已记为完成，就不再待回填，再次调用不碰数据库', () async {
+    await addMisreadImage('misread', 'aurora lake');
+    await setBackfillCursor(0);
+    final gateway = _RecordingGateway();
+    final (:backfill, context: _) = directBackfill(gateway: gateway);
+    await backfill.prepare();
+    // 判定之后、开跑之前，回填已由别处跑完
+    await withConnection(
+      (db) => db.rawUpdate(
+        'UPDATE ${GalleryTables.modelSourceBackfill} SET next_image_id = NULL',
+      ),
+    );
+    gateway.operations.clear();
+
+    await backfill.resumePending();
+    await backfill.resumePending();
+
+    expect(gateway.operations, ['readModelSourceBackfillCursor']);
+    expect(
+      (await metadataRows()).values.single['model'],
+      _curatedModel,
+      reason: '状态表说已完成时不检查任何行',
+    );
   });
 
   test('stop() 停在当前批次之后，再次 prepare() 与 resumePending() 能续完', () async {
