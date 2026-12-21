@@ -74,6 +74,7 @@ void main() {
     late Directory hiveDirectory;
 
     setUp(() async {
+      StatisticsCacheService.resetPendingInvalidationForTesting();
       hiveDirectory = await Directory.systemTemp.createTemp(
         'gallery_cache_manager_',
       );
@@ -81,6 +82,7 @@ void main() {
     });
 
     tearDown(() async {
+      StatisticsCacheService.resetPendingInvalidationForTesting();
       await Hive.close();
       // Windows 上 Hive 句柄可能晚一点才释放
       for (var attempt = 0; attempt < 5; attempt++) {

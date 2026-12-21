@@ -166,13 +166,19 @@ class GalleryModelSourceBackfill {
     var scannedRows = 0;
     var correctedRows = 0;
     try {
-      int? cursor = await gateway.execute(
+      final start = await gateway.execute(
         'readModelSourceBackfillCursor',
         _readCursor,
         timeout: const Duration(seconds: 10),
       );
+      // 状态表已记为完成（例如别处刚跑完），这次什么都不用查
+      if (start == null) {
+        _pending = false;
+        return;
+      }
+      var cursor = start;
       var batchesSinceFlush = 0;
-      while (cursor != null && !_stopRequested) {
+      while (!_stopRequested) {
         final from = cursor;
         final flushCursor = batchesSinceFlush + 1 >= cursorFlushBatches;
         final batch = await gateway.execute(
