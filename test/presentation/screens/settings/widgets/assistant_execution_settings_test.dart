@@ -161,7 +161,8 @@ void main() {
               AssistantTaskThinkingField(
                 task: AssistantTaskType.translate,
                 provider: ProviderPreset.moonshot.createConfig(),
-                model: 'kimi-k2.5',
+                // Moonshot's own on/off model; Pi 1.10 dropped kimi-k2.5.
+                model: 'kimi-k2.6',
                 value: AssistantThinkingLevel.high,
                 onChanged: (_) {},
               ),
