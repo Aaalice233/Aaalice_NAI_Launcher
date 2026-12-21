@@ -7,6 +7,7 @@ import 'package:nai_launcher/core/enums/image_model_mode.dart';
 import 'package:nai_launcher/core/enums/precise_ref_type.dart';
 import 'package:nai_launcher/data/models/gallery/local_image_record.dart';
 import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
+import 'package:nai_launcher/data/models/gallery/nai_image_metadata_raw_decoder.dart';
 import 'package:nai_launcher/data/models/metadata/metadata_import_options.dart';
 import 'package:nai_launcher/data/models/online_gallery/danbooru_post.dart';
 import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart';
@@ -1662,6 +1663,73 @@ void main() {
 
       for (final entry in expected.entries) {
         expect(parse(source: entry.key).model, entry.value, reason: entry.key);
+      }
+    });
+
+    test('every text Source the launcher ever wrote keeps its reading', () {
+      // 启动器历代写入过的文字名（6fd6b9815、e85de5aa1、d9ce83534、2f2535237、
+      // 876d18ca1）与测试站写法；没写版本档位的只靠家族默认，文字分支给 null
+      const expected = <String, String?>{
+        'NovelAI Diffusion V4.5 Full': ImageModels.animeDiffusionV45Full,
+        'NovelAI Diffusion V4.5 Curated': ImageModels.animeDiffusionV45Curated,
+        'NovelAI Diffusion V4 Full': ImageModels.animeDiffusionV4Full,
+        'NovelAI Diffusion V4 Curated': ImageModels.animeDiffusionV4Curated,
+        'NovelAI Furry Diffusion V3': ImageModels.furryDiffusionV3,
+        'NovelAI Diffusion V3': ImageModels.animeDiffusionV3,
+        'NovelAI Diffusion V2': ImageModels.animeV2,
+        'NovelAI Furry Diffusion': ImageModels.furryDiffusion,
+        'DiffusionModelMetaName.NAIv5 DE206BDA':
+            ImageModels.animeDiffusionV5Curated,
+        'NovelAI Diffusion V5': null,
+        'NovelAI Diffusion V4.5': null,
+        'NovelAI Diffusion V4': null,
+        'NovelAI Diffusion': null,
+        'NovelAI': null,
+      };
+
+      for (final entry in expected.entries) {
+        expect(
+          NaiImageMetadataRawDecoder.modelIdFromSource(entry.key),
+          entry.value,
+          reason: entry.key,
+        );
+      }
+    });
+
+    test('camera and software names in Source are not read as NAI models', () {
+      // 收紧前除 Canon、Photoshop 两项外都会被文字分支误认成 V3 / Furry / V4 Full 等
+      const thirdParty = [
+        'RealVisXL v3',
+        'Indigo Furry Mix',
+        'Canon EOS R5',
+        'Adobe Photoshop 25.0 (Windows)',
+        'ActionCam Firmware v4 Full HD',
+        'Stable Diffusion v3 Medium',
+        'Juggernaut XL v4 Full (Stable Diffusion)',
+        'Furry Diffusion Mix v3',
+      ];
+
+      for (final source in thirdParty) {
+        expect(
+          NaiImageMetadataRawDecoder.modelIdFromSource(source),
+          isNull,
+          reason: source,
+        );
+
+        final upgraded = NaiImageMetadata(
+          prompt: '1girl',
+          source: source,
+        ).upgradeFromRawJsonIfNeeded();
+        expect(upgraded.model, isNull, reason: source);
+        expect(upgraded.effectiveModel, isNull, reason: source);
+        expect(upgraded.importableModel, isNull, reason: source);
+
+        final ingested = NaiImageMetadata.fromNaiComment({
+          'Comment': jsonEncode({'prompt': '1girl'}),
+          'Source': source,
+        });
+        expect(ingested.model, isNull, reason: source);
+        expect(ingested.effectiveModel, isNull, reason: source);
       }
     });
 
