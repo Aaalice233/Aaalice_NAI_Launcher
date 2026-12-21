@@ -309,15 +309,16 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
     final requiresToolCallId = _requiresToolCallId(request.model);
     final supportsMultimodalFunctionResponse =
         _supportsMultimodalFunctionResponse(request.model);
-    // Gemini 要求 user/model 交替，相邻同角色合并为一个 turn；旧模型的读图图片独占一个 turn。
-    String? mergeableRole;
-    void appendTurn(String role, Map<String, dynamic> part) {
-      if (role == mergeableRole) {
+    // 相邻的同类 part 合并为一个 turn；旧模型的读图图片独占一个 turn。
+    // Vertex 的 Gemini 3.6+ 拒绝 functionResponse 后跟 text 的 turn，工具结果与用户输入须分开。
+    _GeminiTurnKind? mergeableKind;
+    void appendTurn(_GeminiTurnKind kind, Map<String, dynamic> part) {
+      if (kind == mergeableKind) {
         (turns.last['parts'] as List<Map<String, dynamic>>).add(part);
       } else {
-        mergeableRole = role;
+        mergeableKind = kind;
         turns.add({
-          'role': role,
+          'role': kind.role,
           'parts': [part],
         });
       }
@@ -325,9 +326,11 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
 
     for (final message in request.messages) {
       if (message is UserMessage) {
-        appendTurn('user', {'text': _sanitizeSurrogates(message.text)});
+        appendTurn(_GeminiTurnKind.userInput, {
+          'text': _sanitizeSurrogates(message.text),
+        });
         for (final image in inlineImagesOf(message)) {
-          appendTurn('user', {
+          appendTurn(_GeminiTurnKind.userInput, {
             'inlineData': {
               'mimeType': image.mimeType,
               'data': base64Encode(image.bytes),
@@ -344,7 +347,7 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
                 when block.text.isNotEmpty ||
                     (sameProviderAndModel &&
                         block.signature?.isNotEmpty == true):
-              appendTurn('model', {
+              appendTurn(_GeminiTurnKind.model, {
                 'text': _sanitizeSurrogates(block.text),
                 if (sameProviderAndModel && block.signature?.isNotEmpty == true)
                   'thoughtSignature': block.signature,
@@ -353,14 +356,14 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
                 when sameProviderAndModel &&
                     (block.thinking.isNotEmpty ||
                         block.signature?.isNotEmpty == true):
-              appendTurn('model', {
+              appendTurn(_GeminiTurnKind.model, {
                 'thought': true,
                 'text': _sanitizeSurrogates(block.thinking),
                 if (block.signature?.isNotEmpty == true)
                   'thoughtSignature': block.signature,
               });
             case ToolCallContent():
-              appendTurn('model', {
+              appendTurn(_GeminiTurnKind.model, {
                 'functionCall': {
                   'name': block.name,
                   'args': block.arguments,
@@ -386,7 +389,7 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
         final responseText = hasText
             ? message.text
             : (imageParts.isNotEmpty ? '(see attached image)' : '');
-        appendTurn('user', {
+        appendTurn(_GeminiTurnKind.toolResults, {
           'functionResponse': {
             'name': message.toolName,
             'response': message.isError
@@ -406,7 +409,7 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
               ...imageParts,
             ],
           });
-          mergeableRole = null;
+          mergeableKind = null;
         }
       }
     }
@@ -487,6 +490,17 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
     }
     return contentToText(raw);
   }
+}
+
+/// 请求 `contents` 里一个 turn 的种类；只有同类的相邻 part 才会合并。
+enum _GeminiTurnKind {
+  model('model'),
+  userInput('user'),
+  toolResults('user');
+
+  const _GeminiTurnKind(this.role);
+
+  final String role;
 }
 
 bool _requiresToolCallId(String modelId) {
