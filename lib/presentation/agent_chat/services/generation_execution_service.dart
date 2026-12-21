@@ -38,10 +38,10 @@ class GenerationExecutionService {
     final params = prepared.params;
     final count = prepared.count;
 
-    // 用户停止时应连正在进行的 NAI 生成一起取消。
+    // 用户停止时连正在进行的 NAI 生成一起取消，除非设置不允许取消。
     void cancelRunningGeneration() {
       try {
-        _ref.read(imageGenerationNotifierProvider.notifier).cancel();
+        _ref.read(imageGenerationNotifierProvider.notifier).cancelIfAllowed();
       } catch (e) {
         AppLogger.w('cancel generation failed: $e', 'AgentChat');
       }

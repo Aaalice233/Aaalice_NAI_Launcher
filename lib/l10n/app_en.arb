@@ -287,6 +287,8 @@
   "settings_generationFeedbackSection": "Completion Alert",
   "settings_generationStreamPreview": "Streaming preview",
   "settings_generationStreamPreviewSubtitle": "Show intermediate images while generating. Turn this off to wait for the final image instead.",
+  "settings_generationAllowCancel": "Allow cancelling generation",
+  "settings_generationAllowCancelSubtitle": "When on, a running generation can be cancelled, and the next one within 10 seconds waits first. When off, a generation always runs to its end.",
   "settings_alphaModeTitle": "Alpha mode for transparent images",
   "settings_alphaModeStraight": "Straight",
   "settings_alphaModePremultiplied": "Premultiplied",

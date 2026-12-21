@@ -32,6 +32,7 @@ void main() {
     WidgetTester tester, {
     required bool isGenerating,
     required bool showCancel,
+    bool cancelAllowed = true,
     int cooldownRemainingSeconds = 0,
     GenerationButtonViewData batchStatus = _idleBatchStatus,
     VoidCallback? onGenerate,
@@ -54,6 +55,7 @@ void main() {
               child: GenerateButtonWithCost(
                 isGenerating: isGenerating,
                 showCancel: showCancel,
+                cancelAllowed: cancelAllowed,
                 batchStatus: batchStatus,
                 cooldownRemainingSeconds: cooldownRemainingSeconds,
                 onGenerate: onGenerate ?? () {},
@@ -220,6 +222,73 @@ void main() {
 
     expect(generateCalled, isFalse);
     expect(cancelCalled, isFalse);
+  });
+
+  group('cancelling turned off', () {
+    testWidgets('generating shows a disabled spinner with no cancel entry', (
+      tester,
+    ) async {
+      var cancelCalled = false;
+      await pumpButton(
+        tester,
+        isGenerating: true,
+        showCancel: true,
+        cancelAllowed: false,
+        onCancel: () => cancelCalled = true,
+      );
+
+      expect(find.text(l10n.common_cancel).hitTestable(), findsNothing);
+      expect(find.text(l10n.generation_generating), findsOneWidget);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+
+      await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+      expect(cancelCalled, isFalse);
+    });
+
+    testWidgets('preparing offers no cancel entry either', (tester) async {
+      var cancelCalled = false;
+      var generateCalled = false;
+      await pumpButton(
+        tester,
+        isGenerating: false,
+        showCancel: false,
+        cancelAllowed: false,
+        batchStatus: (
+          isGenerating: false,
+          isPreparing: true,
+          currentImage: 0,
+          totalImages: 0,
+        ),
+        onCancel: () => cancelCalled = true,
+        onGenerate: () => generateCalled = true,
+      );
+
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+      await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+      expect(cancelCalled, isFalse);
+      expect(generateCalled, isFalse);
+    });
+
+    testWidgets('a batch can still skip the current image', (tester) async {
+      var skipCalled = false;
+      await pumpButton(
+        tester,
+        isGenerating: true,
+        showCancel: true,
+        cancelAllowed: false,
+        batchStatus: _generatingBatchStatus,
+        onSkipCurrent: () => skipCalled = true,
+      );
+
+      await tester.tap(find.byType(OutlinedButton));
+      expect(skipCalled, isTrue);
+    });
   });
 
   testWidgets('upscale mode owner can hide the regular generate cost badge', (

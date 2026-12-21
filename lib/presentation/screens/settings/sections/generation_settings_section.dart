@@ -9,6 +9,7 @@ import '../../../../core/constants/storage_keys.dart';
 import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/utils/app_logger.dart';
 import '../../../../core/utils/localization_extension.dart';
+import '../../../providers/generation/generation_cancel_setting_provider.dart';
 import '../../../providers/generation/generation_params_notifier.dart';
 import '../../../providers/generation/generation_settings_notifiers.dart';
 import '../../../providers/notification_settings_provider.dart';
@@ -211,6 +212,27 @@ class _GenerationSettingsSectionState
                   try {
                     await ref
                         .read(generationStreamPreviewSettingsProvider.notifier)
+                        .set(value);
+                  } catch (error) {
+                    messenger?.showSnackBar(
+                      SnackBar(
+                        content: Text(l10n.globalSettings_saveFailed('$error')),
+                      ),
+                    );
+                  }
+                },
+              ),
+              SwitchListTile(
+                key: const Key('settings-generation-allow-cancel'),
+                secondary: const Icon(Icons.stop_circle_outlined),
+                title: Text(l10n.settings_generationAllowCancel),
+                subtitle: Text(l10n.settings_generationAllowCancelSubtitle),
+                value: ref.watch(generationCancelAllowedProvider),
+                onChanged: (value) async {
+                  final messenger = ScaffoldMessenger.maybeOf(context);
+                  try {
+                    await ref
+                        .read(generationCancelAllowedProvider.notifier)
                         .set(value);
                   } catch (error) {
                     messenger?.showSnackBar(

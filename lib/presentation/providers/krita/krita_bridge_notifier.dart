@@ -157,6 +157,7 @@ class KritaBridgeNotifier extends Notifier<KritaBridgeState> {
           .toInt(),
       readStreamPreviewEnabled: () =>
           ref.read(generationStreamPreviewSettingsProvider),
+      readCancelAllowed: () => ref.read(generationCancelAllowedProvider),
       send: server.send,
       isUiGenerating: () => ref.read(imageGenerationNotifierProvider).isBusy,
       authGuard: () =>

@@ -738,6 +738,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Show intermediate images while generating. Turn this off to wait for the final image instead.';
 
   @override
+  String get settings_generationAllowCancel => 'Allow cancelling generation';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      'When on, a running generation can be cancelled, and the next one within 10 seconds waits first. When off, a generation always runs to its end.';
+
+  @override
   String get settings_alphaModeTitle => 'Alpha mode for transparent images';
 
   @override

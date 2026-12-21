@@ -281,6 +281,8 @@
   "settings_generationFeedbackSection": "完成提醒",
   "settings_generationStreamPreview": "串流預覽",
   "settings_generationStreamPreviewSubtitle": "生成時顯示中間圖像；關閉後將直接等待最終圖像。",
+  "settings_generationAllowCancel": "允許取消生成",
+  "settings_generationAllowCancelSubtitle": "開啟後生成中可以取消，取消後 10 秒內的下一次生成會先等待；關閉時只能等生成結束。",
   "settings_alphaModeTitle": "透明影象 Alpha 模式",
   "settings_alphaModeStraight": "直通（Straight）",
   "settings_alphaModePremultiplied": "預乘（Premultiplied）",

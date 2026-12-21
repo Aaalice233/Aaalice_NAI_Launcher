@@ -1439,6 +1439,18 @@ abstract class AppLocalizations {
   /// **'Show intermediate images while generating. Turn this off to wait for the final image instead.'**
   String get settings_generationStreamPreviewSubtitle;
 
+  /// No description provided for @settings_generationAllowCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow cancelling generation'**
+  String get settings_generationAllowCancel;
+
+  /// No description provided for @settings_generationAllowCancelSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'When on, a running generation can be cancelled, and the next one within 10 seconds waits first. When off, a generation always runs to its end.'**
+  String get settings_generationAllowCancelSubtitle;
+
   /// No description provided for @settings_alphaModeTitle.
   ///
   /// In en, this message translates to:

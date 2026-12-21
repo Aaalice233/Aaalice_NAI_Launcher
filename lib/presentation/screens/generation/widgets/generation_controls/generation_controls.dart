@@ -102,11 +102,12 @@ class _GenerationControlsState extends ConsumerState<GenerationControls> {
           height: 48,
           isGenerating: isGenerating,
           showCancel: showCancel,
+          cancelAllowed: ref.watch(generationCancelAllowedProvider),
           batchStatus: batchStatus,
           cooldownRemainingSeconds: cooldownState.remainingSeconds,
           onGenerate: () => unawaited(_handleGenerate(context, ref)),
           onCancel: () =>
-              ref.read(imageGenerationNotifierProvider.notifier).cancel(),
+              ref.read(imageGenerationNotifierProvider.notifier).cancelIfAllowed(),
           onSkipCurrent: () => ref
               .read(imageGenerationNotifierProvider.notifier)
               .skipCurrentRequest(),

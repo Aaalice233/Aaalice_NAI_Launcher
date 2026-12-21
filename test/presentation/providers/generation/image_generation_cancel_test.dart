@@ -582,6 +582,68 @@ void main() {
     verify(() => mockApiService.cancelGeneration(any())).called(1);
   });
 
+  test(
+    'cancelIfAllowed leaves the request running until the setting is on',
+    () async {
+      final mockApiService = MockNAIImageGenerationApiService();
+      final stream = StreamController<ImageStreamChunk>();
+      var streamCalls = 0;
+      when(
+        () => mockApiService.generateImageStream(
+          any(),
+          focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
+          minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
+          focusedSelectionRect: any(named: 'focusedSelectionRect'),
+        ),
+      ).thenAnswer((_) {
+        streamCalls++;
+        return stream.stream;
+      });
+      when(() => mockApiService.cancelGeneration(any())).thenReturn(null);
+
+      final container = _createAuthenticatedContainer(
+        overrides: [
+          naiImageGenerationApiServiceProvider.overrideWithValue(
+            mockApiService,
+          ),
+          subscriptionNotifierProvider.overrideWith(
+            TestSubscriptionNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container
+          .read(notificationSettingsNotifierProvider.notifier)
+          .setSoundEnabled(false);
+
+      final notifier = container.read(imageGenerationNotifierProvider.notifier);
+      final params = container
+          .read(generationParamsNotifierProvider)
+          .copyWith(prompt: '1girl', nSamples: 1);
+      final generation = notifier.generate(params);
+      await pollUntil(() => streamCalls == 1);
+
+      expect(container.read(generationCancelAllowedProvider), isFalse);
+      expect(notifier.cancelIfAllowed(), isFalse);
+      expect(
+        container.read(imageGenerationNotifierProvider).status,
+        GenerationStatus.generating,
+      );
+      verifyNever(() => mockApiService.cancelGeneration(any()));
+
+      await container.read(generationCancelAllowedProvider.notifier).set(true);
+      expect(notifier.cancelIfAllowed(), isTrue);
+      await stream.close();
+      await generation;
+
+      expect(
+        container.read(imageGenerationNotifierProvider).status,
+        GenerationStatus.cancelled,
+      );
+      verify(() => mockApiService.cancelGeneration(any())).called(1);
+    },
+  );
+
   test('skip current request continues remaining repeat batches', () async {
     final mockApiService = MockNAIImageGenerationApiService();
     final firstStream = StreamController<ImageStreamChunk>();
@@ -1290,9 +1352,7 @@ void main() {
     final adapter = _RecordingHttpAdapter();
     final container = _createAuthenticatedContainer(
       overrides: [
-        dioClientProvider.overrideWithValue(
-          Dio()..httpClientAdapter = adapter,
-        ),
+        dioClientProvider.overrideWithValue(Dio()..httpClientAdapter = adapter),
         naiImageGenerationApiServiceProvider.overrideWith(
           (ref) => NAIImageGenerationApiService(
             ref.watch(dioClientProvider),
