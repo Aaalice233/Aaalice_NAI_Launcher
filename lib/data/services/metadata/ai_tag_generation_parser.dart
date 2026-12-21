@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/constants/api_constants.dart';
+import '../../../core/constants/nai_model_source_fingerprints.dart';
 import '../../models/gallery/nai_image_metadata.dart';
 import '../../models/online_gallery/ai_tag_generation_info.dart';
 
@@ -417,9 +418,12 @@ class AiTagGenerationParser {
     final comment = _decodeJsonMap(decoded['Comment'] ?? decoded['comment']);
     final normalizedSoftware = software?.toLowerCase();
     final normalizedSource = source?.toLowerCase();
+    // 官网指纹（如 `Stable Diffusion XL C1E1DE52`）本身就说明是 NovelAI 的图
     final isNaiHint =
         normalizedSoftware?.contains('novelai') == true ||
         normalizedSource?.contains('novelai') == true ||
+        (source != null &&
+            NaiModelSourceFingerprints.modelOf(source) != null) ||
         comment != null ||
         _softwareFromImageType(imageType) == 'NovelAI';
     if (!isNaiHint) return null;

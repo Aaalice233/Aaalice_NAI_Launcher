@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/data/models/online_gallery/ai_tag_generation_info.dart';
 import 'package:nai_launcher/data/services/metadata/ai_tag_generation_parser.dart';
 
@@ -164,6 +165,47 @@ void main() {
       expect((info.width, info.height), (640, 960));
       expect(info.prompt, 'cat');
       expect(info.negativePrompt, 'dog');
+    });
+
+    test('a top-level Source fingerprint alone marks a NovelAI record', () {
+      // No Software, no nested Comment and an image type that is not NAI.
+      final raw = jsonEncode({
+        'Source': 'Stable Diffusion XL C1E1DE52',
+        'prompt': '1girl, forest',
+        'steps': 28,
+      });
+
+      final info = AiTagGenerationParser.parse(
+        rawAiJson: raw,
+        promptText: null,
+        imageType: 'Custom',
+      );
+
+      expect(info.software, 'NovelAI');
+      expect(info.model, 'Stable Diffusion XL C1E1DE52');
+      expect(info.fingerprintedModel, ImageModels.animeDiffusionV3);
+      expect(info.prompt, '1girl, forest');
+      expect(info.steps, 28);
+    });
+
+    test('a top-level Source without a fingerprint keeps the generic path', () {
+      final raw = jsonEncode({
+        'Source': 'Stable Diffusion XL custom',
+        'prompt': '1girl, forest',
+        'steps': 28,
+      });
+
+      final info = AiTagGenerationParser.parse(
+        rawAiJson: raw,
+        promptText: null,
+        imageType: 'Custom',
+      );
+
+      expect(info.software, 'Custom');
+      expect(info.model, isNull);
+      expect(info.fingerprintedModel, isNull);
+      expect(info.prompt, '1girl, forest');
+      expect(info.steps, 28);
     });
 
     test('malformed metadata falls back without throwing', () {
