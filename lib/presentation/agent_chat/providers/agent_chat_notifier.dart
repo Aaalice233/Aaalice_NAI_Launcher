@@ -47,7 +47,6 @@ import '../services/agent_chat_auto_retry.dart';
 import '../services/agent_chat_draft_controller.dart';
 import '../services/agent_chat_event_controller.dart';
 import '../services/agent_chat_session_controller.dart';
-import '../services/agent_chat_session_recovery.dart';
 import '../../prompt_assistant/models/assistant_model_capability.dart';
 import '../services/agent_stream_bridge.dart';
 import '../services/agent_system_prompt.dart';
@@ -1332,6 +1331,41 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
       return false;
     }
     await ensureInitialized();
+    var attachedResources = const <AgentChatResourceReference>[];
+    return _dispatchPrompt(
+      compose: () async {
+        if (state.sessionTransitioning) return null;
+        final dispatchSessionId = state.activeSessionId;
+        if (!await validatePendingResourcesForSend()) return null;
+        await _pendingThinking[_sessionController.session];
+        if (state.sessionTransitioning ||
+            state.activeSessionId != dispatchSessionId) {
+          return null;
+        }
+        attachedResources = List.of(state.pendingResources);
+        final invokedSkill = _invokedSkill(message);
+        return attachedResources.isEmpty && invokedSkill == null
+            ? message
+            : _draftController.promptEnvelope(
+                message,
+                references: attachedResources,
+                skill: invokedSkill,
+              );
+      },
+      followUp: followUp,
+      onAccepted: () async {
+        await _draftController.consumePendingResources(attachedResources);
+        await onAccepted?.call();
+      },
+    );
+  }
+
+  /// 逐条派发：前一条启动运行或进入排队后才轮到下一条。
+  Future<bool> _dispatchPrompt({
+    required Future<AgentMessage?> Function() compose,
+    required bool followUp,
+    required Future<void> Function() onAccepted,
+  }) async {
     final previousDispatch = _sendDispatch;
     final dispatchDone = Completer<void>();
     _sendDispatch = dispatchDone.future;
@@ -1342,14 +1376,8 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
 
     try {
       await previousDispatch;
-      if (state.sessionTransitioning) return false;
-      final dispatchSessionId = state.activeSessionId;
-      if (!await validatePendingResourcesForSend()) return false;
-      await _pendingThinking[_sessionController.session];
-      if (state.sessionTransitioning ||
-          state.activeSessionId != dispatchSessionId) {
-        return false;
-      }
+      final promptMessage = await compose();
+      if (promptMessage == null) return false;
       final agent = _sessionController.agent;
       if (agent == null) {
         state = state.copyWith(
@@ -1357,18 +1385,6 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         );
         return false;
       }
-      final attachedResources = List<AgentChatResourceReference>.of(
-        state.pendingResources,
-      );
-      final invokedSkill = _invokedSkill(message);
-      final promptMessage = attachedResources.isEmpty && invokedSkill == null
-          ? message
-          : _draftController.promptEnvelope(
-              message,
-              references: attachedResources,
-              skill: invokedSkill,
-            );
-
       if (_runActive) {
         await _sessionController.acceptQueuedPrompt(
           promptMessage,
@@ -1383,38 +1399,13 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
             }
           },
         );
-        await _draftController.consumePendingResources(attachedResources);
         state = state.copyWith(queuedMessages: _queuedMessages(agent));
-        await onAccepted?.call();
+        await onAccepted();
         return true;
       }
 
       ownsRun = true;
-      _preparingRun = true;
-      _autoRetry.beginRun();
-      state = state.copyWith(
-        status: AgentChatRunStatus.running,
-        error: '',
-        activities: const [],
-        clearStreamingMessage: true,
-        workPhase: AgentChatWorkPhase.preparing,
-      );
-      await _settingsRefresh;
-      if (_settingsApplyPending) await _applyAgentSettings();
-      _refreshRoute();
-      if (!state.routeReady) {
-        state = state.copyWith(
-          error: state.routeError.isNotEmpty
-              ? state.routeError
-              : 'No LLM provider configured. Open Settings to add one.',
-        );
-        _preparingRun = false;
-        state = state.copyWith(
-          status: AgentChatRunStatus.idle,
-          workPhase: AgentChatWorkPhase.idle,
-        );
-        return false;
-      }
+      if (!await _beginRun()) return false;
       final agentSettings = ref.read(agentSettingsProvider).settings;
       final permissionMode = agentSettings.chat.permissionMode;
       _activeAgentSettings = agentSettings;
@@ -1432,46 +1423,11 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
       agent.setSystemPrompt(
         await _buildSystemPrompt(settingsOverride: agentSettings),
       );
-      final resumeSuspendedRun = _sessionController.hasSuspendedRun;
-      AgentChatSuspendedRecovery? recovery;
-      if (resumeSuspendedRun) {
-        recovery = await _sessionController.restoreSuspendedRun();
-        agent.state.messages.addAll(
-          recovery.transcriptEntries.map((entry) => entry.message),
-        );
-        await _sessionController.acceptQueuedPrompt(
-          promptMessage,
-          session_types.QueueKind.steer,
-          enqueue: () {},
-        );
-      } else {
-        _sessionController.prepareRunPrompt(promptMessage);
-        await _sessionController.startTurn();
-      }
-      if (!resumeSuspendedRun) {
-        run = agent.prompt(promptMessage);
-      } else if (agent.state.messages.isEmpty) {
-        for (final queued in recovery!.followUpMessages) {
-          agent.followUp(queued.message);
-        }
-        run = agent.prompt([
-          ...recovery.steeringMessages.map((queued) => queued.message),
-          promptMessage,
-        ]);
-      } else {
-        for (final queued in recovery!.steeringMessages) {
-          agent.steer(queued.message);
-        }
-        for (final queued in recovery.followUpMessages) {
-          agent.followUp(queued.message);
-        }
-        agent.steer(promptMessage);
-        run = agent.continueRun();
-      }
+      final launch = await _openRun(agent, promptMessage);
+      run = launch();
       runAgent = agent;
       _preparingRun = false;
-      await _draftController.consumePendingResources(attachedResources);
-      await onAccepted?.call();
+      await onAccepted();
     } catch (e, stackTrace) {
       _preparingRun = false;
       AppLogger.e('Agent dispatch failed', e, stackTrace, 'AgentChat');
@@ -1494,6 +1450,78 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
     }
 
     if (run == null || runAgent == null) return false;
+    return _superviseRun(runAgent, run, releaseForeground);
+  }
+
+  /// 占住运行状态并应用积压的设置；没有可用模型时退回空闲。
+  Future<bool> _beginRun() async {
+    _preparingRun = true;
+    _autoRetry.beginRun();
+    state = state.copyWith(
+      status: AgentChatRunStatus.running,
+      error: '',
+      activities: const [],
+      clearStreamingMessage: true,
+      workPhase: AgentChatWorkPhase.preparing,
+    );
+    await _settingsRefresh;
+    if (_settingsApplyPending) await _applyAgentSettings();
+    _refreshRoute();
+    if (state.routeReady) return true;
+    _preparingRun = false;
+    state = state.copyWith(
+      status: AgentChatRunStatus.idle,
+      error: state.routeError.isNotEmpty
+          ? state.routeError
+          : 'No LLM provider configured. Open Settings to add one.',
+      workPhase: AgentChatWorkPhase.idle,
+    );
+    return false;
+  }
+
+  /// 把提示写进会话，返回启动循环的方式；中断过的运行接着原来的 operation。
+  Future<Future<void> Function()> _openRun(
+    Agent agent,
+    AgentMessage promptMessage,
+  ) async {
+    if (!_sessionController.hasSuspendedRun) {
+      _sessionController.prepareRunPrompt(promptMessage);
+      await _sessionController.startTurn();
+      return () => agent.prompt(promptMessage);
+    }
+    final recovery = await _sessionController.restoreSuspendedRun();
+    agent.state.messages.addAll(
+      recovery.transcriptEntries.map((entry) => entry.message),
+    );
+    await _sessionController.acceptQueuedPrompt(
+      promptMessage,
+      session_types.QueueKind.steer,
+      enqueue: () {},
+    );
+    if (agent.state.messages.isEmpty) {
+      for (final queued in recovery.followUpMessages) {
+        agent.followUp(queued.message);
+      }
+      return () => agent.prompt([
+        ...recovery.steeringMessages.map((queued) => queued.message),
+        promptMessage,
+      ]);
+    }
+    for (final queued in recovery.steeringMessages) {
+      agent.steer(queued.message);
+    }
+    for (final queued in recovery.followUpMessages) {
+      agent.followUp(queued.message);
+    }
+    agent.steer(promptMessage);
+    return agent.continueRun;
+  }
+
+  Future<bool> _superviseRun(
+    Agent runAgent,
+    Future<void> run,
+    Future<void> Function()? releaseForeground,
+  ) async {
     var succeeded = true;
     Object? runError;
     try {
