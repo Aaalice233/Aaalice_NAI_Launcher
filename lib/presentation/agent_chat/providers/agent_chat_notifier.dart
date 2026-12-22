@@ -1664,7 +1664,7 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
   /// 手动 compaction。
   Future<AgentChatCompactionOutcome> compactNow() async {
     final agent = _sessionController.agent;
-    if (agent == null || state.status == AgentChatRunStatus.running) {
+    if (agent == null || !canManageAgentChatSessions(state)) {
       return const AgentChatCompactionSkipped(
         AgentChatCompactionSkipReason.busy,
       );

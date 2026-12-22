@@ -61,7 +61,7 @@ const _mixedCaseSkill = HarnessSkill(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('session controls lock while running or transitioning', () {
+  test('session controls lock while running, compacting or transitioning', () {
     expect(canManageAgentChatSessions(const AgentChatState()), isTrue);
     expect(
       canManageAgentChatSessions(
@@ -73,6 +73,10 @@ void main() {
       canManageAgentChatSessions(
         const AgentChatState(sessionTransitioning: true),
       ),
+      isFalse,
+    );
+    expect(
+      canManageAgentChatSessions(const AgentChatState(compacting: true)),
       isFalse,
     );
   });
@@ -2049,6 +2053,54 @@ User instructions.
         metadata,
       )).findEntriesOnBranch();
       expect(entries.whereType<CompactionEntry>(), isEmpty);
+    });
+
+    test('a manual compaction holds its session until it is written', () async {
+      final notifier = container.read(provider.notifier);
+      await seedCompactableSession(notifier);
+      final sessionId = container.read(provider).activeSessionId;
+      final summary = Completer<void>();
+      wireCompletion = (request) async* {
+        requests.add(request);
+        await summary.future;
+        yield const AgentWireTextDelta('summary');
+        yield const AgentWireFinish(stopReason: StopReason.stop);
+      };
+
+      final compaction = notifier.compactNow();
+      await notifier.newSession();
+      expect(container.read(provider).activeSessionId, sessionId);
+      await notifier.switchSession(sessionId);
+      final repeated = await notifier.compactNow();
+      expect(
+        repeated,
+        isA<AgentChatCompactionSkipped>().having(
+          (outcome) => outcome.reason,
+          'reason',
+          AgentChatCompactionSkipReason.busy,
+        ),
+      );
+      summary.complete();
+      expect(await compaction, isA<AgentChatCompactionDone>());
+      expect(canManageAgentChatSessions(container.read(provider)), isTrue);
+
+      await notifier.send('after the summary');
+
+      final reopened = await sessionRepo.open(
+        (await sessionRepo.list()).firstWhere((item) => item.id == sessionId),
+      );
+      final branch = await reopened.findEntriesOnBranch(
+        const EntryQuery(order: EntryOrder.oldestFirst),
+      );
+      expect(branch.whereType<CompactionEntry>(), hasLength(1));
+      expect(
+        branch
+            .whereType<MessageEntry>()
+            .map((entry) => entry.message)
+            .whereType<UserMessage>()
+            .map((message) => message.text),
+        ['first', 'second', 'after the summary'],
+      );
     });
 
     test('a manual context window unlocks an unplaceable model', () async {
