@@ -197,6 +197,10 @@ final _nonRetryableProviderLimitErrorPattern = _providerErrorPattern(const [
   'subscription_sharing_workplace_individual_usage_limit_exceeded',
   // 智谱 / Z.ai 套餐用量耗尽错误码 1308 (#11537)。
   r'"code"\s*:\s*"?1308(?![0-9])',
+  // Google AI Ultra 套餐的月度额度与套餐不含的模型（对齐 Pi 1.10.0）。
+  "reached (?:your monthly|today's) .*?(?:allowance|limit)",
+  'Monthly Google AI Ultra allowance reached',
+  'is not available on the Google AI Ultra plan',
 ]);
 
 final _retryableProviderErrorPattern = _providerErrorPattern(const [
@@ -205,20 +209,34 @@ final _retryableProviderErrorPattern = _providerErrorPattern(const [
   'servers are currently busy',
   'currently experiencing high demand',
   'model is at capacity',
+  // 请求在服务商队列里等待超时，例如 “admission ceiling of 60s”。
+  'admission ceiling',
   'rate.?limit',
   'too many requests',
+  // Bedrock ThrottlingException 的前缀，必须位于开头 (#12573)。
+  '^throttling error:',
+  // OpenAI `slow_down` 与阿里 Qwen 的限流文案 (#12240)。
+  'rate increased too quickly',
   // 状态码不能是更长单词或数字的一部分，例如请求 id、字节数。
-  r'(?<![a-z0-9])(?:429|500|502|503|504|520|524)(?![a-z0-9])',
+  // 520、524、525 是 Cloudflare 的未知错误、超时与源站 TLS 握手失败。
+  r'(?<![a-z0-9])(?:429|500|502|503|504|520|524|525)(?![a-z0-9])',
   'service.?(?:is.?)?(?:temporarily.?)?unavailable',
+  // 网关的 “The provider is temporarily unavailable” (#12227)；必须带
+  // temporarily，单纯的 provider unavailable 往往是长期的路由错误。
+  'provider.?(?:is.?)?temporarily.?unavailable',
   'server.?error',
   'internal.?error',
   'provider.?returned.?(?:an.?)?error',
+  // Anthropic 内部错误：开流前是 HTTP 500，开流后是不带状态码的 error 事件。
+  r'"type"\s*:\s*"api_error"',
   'exceeded request buffer limit while retrying upstream',
   'unable to forward upstream',
   'upstream.?request.?failed',
   'upstream_stream_read_error',
   'stream was interrupted',
   'http/?2 stream failed',
+  // 例如 “upstream_error: upstream SSE stream failed” (#12605)。
+  'upstream.?sse.?stream.?failed',
   'network.?error',
   'connection.?error',
   'connection.?refused',
@@ -247,12 +265,26 @@ final _retryableProviderErrorPattern = _providerErrorPattern(const [
   'stream ended before message_stop',
   'stream ended before a terminal response event',
   'http2 request did not get a response',
+  // OpenAI 兼容流以 `finish_reason: "error"` 结束（OpenRouter 的上游中途失败）。
+  'provider finish_reason: error',
+  // Mistral 的瞬时服务端失败 `finish_reason: "error"`。
+  'provider stopped with: error',
+  // Gemini 原生接口的瞬时 `MALFORMED_RESPONSE` 停止 (#12622)。
+  'provider stopped with: malformed_response',
+  // OpenRouter 的空响应与上游放弃。
+  'returned an empty response',
+  'stopped before completing the response',
   'stream disconnected before completion',
+  // 网关以 SSE `event: error` 帧转达的中途失败，不带状态码 (#12227)。
+  'ended the response before it was complete',
+  'connection to the provider was reset',
+  'reported a failure while generating the response',
   'pending stream has been canceled',
   'retry delay',
   'you can retry your request',
   'try your request again',
   'please retry your request',
+  'repeat the request later',
   'ResourceExhausted',
   'subscription_sharing_usage_unavailable',
   'subscription_sharing_user_unavailable',

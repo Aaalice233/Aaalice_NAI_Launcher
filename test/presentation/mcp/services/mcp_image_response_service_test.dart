@@ -495,7 +495,10 @@ void main() {
       'claude-code 0.1.0': McpImageDisplayStyle.link,
       'local-agent-mode-nai-launcher 1.0.0':
           McpImageDisplayStyle.inlineWorkspaceFile,
+      'pi 1.5.2': McpImageDisplayStyle.link,
+      'pi': McpImageDisplayStyle.link,
       'pi-mcp-nai-launcher 1.0.0': McpImageDisplayStyle.link,
+      'copilot 1.0.0': McpImageDisplayStyle.inlineUrl,
       'codex-mcp-client 0.154.0': McpImageDisplayStyle.inlineFile,
       'Cherry Studio 2.0.14': McpImageDisplayStyle.inlineUrl,
       'unknown client': McpImageDisplayStyle.inlineUrl,

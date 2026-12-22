@@ -269,6 +269,8 @@ int estimateTokens(AgentMessage message) {
     return (chars / 4).ceil();
   }
   if (message is BashExecutionMessage) {
+    // !! 输出不进入 LLM 上下文（见 harnessConvertToLlm），不计入估算 (#12513)。
+    if (message.excludeFromContext == true) return 0;
     chars = message.command.length + message.output.length;
     return (chars / 4).ceil();
   }

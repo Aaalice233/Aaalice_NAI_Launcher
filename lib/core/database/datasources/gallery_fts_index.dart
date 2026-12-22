@@ -85,6 +85,21 @@ class GalleryFtsIndex {
     }, noResult: true);
   }
 
+  /// 在 [batch] 里按 rowid 用元数据当前的 full_prompt_text 覆盖这些图片的索引行。
+  ///
+  /// 与改写元数据的语句放进同一个事务时，提交后这些行的索引必然等于元数据，
+  /// 不受并发写入的先后影响。
+  void addRowsFromMetadata(Batch batch, List<int> imageIds) {
+    if (imageIds.isEmpty) return;
+    final placeholders = List.filled(imageIds.length, '?').join(',');
+    batch.rawInsert(
+      'INSERT OR REPLACE INTO ${GalleryTables.ftsIndex} (rowid, prompt_text) '
+      'SELECT image_id, full_prompt_text FROM ${GalleryTables.metadata} '
+      'WHERE image_id IN ($placeholders)',
+      imageIds,
+    );
+  }
+
   /// 按相关度返回匹配 [matchExpression] 的图片 id。
   Future<List<int>> matchImageIds(
     DatabaseExecutor executor,
