@@ -14,6 +14,7 @@ import 'package:timeago/timeago.dart' as timeago;
 
 import 'core/constants/app_version.dart';
 import 'core/constants/storage_keys.dart';
+import 'core/platform/file_picker_setup.dart';
 import 'l10n/app_localizations.dart';
 import 'l10n/app_localizations_en.dart';
 import 'l10n/app_localizations_ja.dart';
@@ -579,6 +580,8 @@ Future<void> _bootstrapApplication() async {
   await _runNonFatalStartupStep('Fatal diagnostics initialization', () async {
     await FatalDiagnostics.initialize();
   });
+
+  await _runNonFatalStartupStep('File picker setup', prepareFilePicker);
 
   // 初始化版本信息（从 pubspec.yaml 读取）
   await _runNonFatalStartupStep('App version initialization', () async {
