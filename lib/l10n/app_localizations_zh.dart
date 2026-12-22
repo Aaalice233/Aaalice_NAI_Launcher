@@ -10429,7 +10429,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_mcpServerAntigravityHint =>
-      '把以下内容合并进 Antigravity 的全局配置 ~/.gemini/config/mcp_config.json；timeoutSeconds 已留足应用内审批时间。';
+      '把以下内容合并进 Antigravity 的全局配置 ~/.gemini/config/mcp_config.json；它通过随包 CLI 以 stdio 方式接入（无需填写令牌），timeoutSeconds 已留足应用内审批时间。';
 
   @override
   String get settings_mcpServerClaudeDesktopHint =>
@@ -26322,7 +26322,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settings_mcpServerAntigravityHint =>
-      '把以下內容合併進 Antigravity 的全域設定 ~/.gemini/config/mcp_config.json；timeoutSeconds 已留足應用內審批時間。';
+      '把以下內容合併進 Antigravity 的全域設定 ~/.gemini/config/mcp_config.json；它透過隨附 CLI 以 stdio 方式連線（無需填寫權杖），timeoutSeconds 已留足應用內審批時間。';
 
   @override
   String get settings_mcpServerClaudeDesktopHint =>
