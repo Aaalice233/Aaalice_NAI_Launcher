@@ -4,6 +4,7 @@ import 'package:image/image.dart' as img;
 
 import 'exif_container.dart';
 import 'exif_orientation.dart';
+import 'image_bytes_decoder.dart';
 import 'isolate_pool.dart';
 
 /// 读取与 [ExifOrientation.decodeUpright] 结果一致的图像宽高，能从编码头确定时不解码像素。
@@ -42,7 +43,7 @@ abstract final class DecodedImageSize {
     }
   }
 
-  /// 编码头读不出时在后台 isolate 完整解码；解码异常与 `img.decodeImage` 一样原样抛出。
+  /// 编码头读不出时在后台 isolate 完整解码；解码异常与 [decodeImageBytes] 一样原样抛出。
   static Future<(int, int)?> read(Uint8List bytes, {ComputeGate? gate}) async {
     return readHeader(bytes) ?? await decode(bytes, gate: gate);
   }
@@ -65,7 +66,7 @@ abstract final class DecodedImageSize {
   }
 
   static (int, int)? _decodeSize(Uint8List bytes) {
-    final decoded = img.decodeImage(bytes);
+    final decoded = decodeImageBytes(bytes);
     return decoded == null ? null : ExifOrientation.uprightSize(bytes, decoded);
   }
 

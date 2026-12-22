@@ -210,6 +210,22 @@ void main() {
       expect(await DecodedImageSize.read(bmp, gate: gate), _decodedSize(bmp));
     });
 
+    // TGA 没有签名，第 17 字节是空格（32）的文本也会被认成 32 位 TGA
+    test('text that passes for a TGA header is not an image', () async {
+      final text = utf8.encode('not an image ' * 20);
+      expect(img.findDecoderForData(text), isA<img.TgaDecoder>());
+
+      expect(await DecodedImageSize.read(text), isNull);
+      expect(ExifOrientation.decodeUpright(text), isNull);
+    });
+
+    test('still reads real TGA images', () async {
+      final tga = img.encodeTga(_image(6, 4));
+
+      expect(await DecodedImageSize.read(tga), (6, 4));
+      expect(ExifOrientation.decodeUpright(tga)!.width, 6);
+    });
+
     test('keeps decodeImage null and error outcomes', () async {
       final unknown = Uint8List.fromList(utf8.encode('not an image at all'));
       expect(_decodedSize(unknown), isNull);
