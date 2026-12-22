@@ -28,12 +28,12 @@ class SecureStorageService {
     : _storage =
           storage ??
           const FlutterSecureStorage(
-            // v10 迁移桥：自动将旧版 EncryptedSharedPreferences 数据迁至 RSA-OAEP + AES-GCM；
-            // 显式关闭 resetOnError 防止瞬时 KeyStore 错误静默清空用户 Token，并开启备份迁移。
+            // 首次访问时把旧版 EncryptedSharedPreferences 的数据迁到新加密方式。
+            // 不能开 migrateWithBackup：旧库键名是加密的，开了会被当成全新安装，老用户全部读到 null
+            // 关闭 resetOnError，避免瞬时 KeyStore 错误清空 Token
             aOptions: AndroidOptions(
               resetOnError: false,
               migrateOnAlgorithmChange: true,
-              migrateWithBackup: true,
             ),
             lOptions: LinuxOptions(),
             // Windows: 使用默认配置

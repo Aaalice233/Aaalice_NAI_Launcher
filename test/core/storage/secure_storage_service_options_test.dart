@@ -14,23 +14,21 @@ void main() {
     });
   });
 
-  test(
-    'SecureStorageService 默认 AndroidOptions 启用 v10 迁移桥且关闭 resetOnError',
-    () async {
-      final platform = _CapturingSecureStoragePlatform();
-      FlutterSecureStoragePlatform.instance = platform;
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+  test('SecureStorageService 默认 AndroidOptions 迁移旧加密库且不清空数据', () async {
+    final platform = _CapturingSecureStoragePlatform();
+    FlutterSecureStoragePlatform.instance = platform;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
 
-      final service = SecureStorageService();
-      await service.read('test_key');
+    final service = SecureStorageService();
+    await service.read('test_key');
 
-      expect(platform.lastReadOptions, isNotNull);
-      expect(platform.lastReadOptions!['encryptedSharedPreferences'], 'false');
-      expect(platform.lastReadOptions!['resetOnError'], 'false');
-      expect(platform.lastReadOptions!['migrateOnAlgorithmChange'], 'true');
-      expect(platform.lastReadOptions!['migrateWithBackup'], 'true');
-    },
-  );
+    expect(platform.lastReadOptions, isNotNull);
+    expect(platform.lastReadOptions!['encryptedSharedPreferences'], 'false');
+    expect(platform.lastReadOptions!['resetOnError'], 'false');
+    expect(platform.lastReadOptions!['migrateOnAlgorithmChange'], 'true');
+    // 开启后插件不再检查旧加密库，老用户升级会读到 null
+    expect(platform.lastReadOptions!['migrateWithBackup'], 'false');
+  });
 
   test(
     'SecureStorageService 默认 MacOsOptions 关闭 Data Protection Keychain',
