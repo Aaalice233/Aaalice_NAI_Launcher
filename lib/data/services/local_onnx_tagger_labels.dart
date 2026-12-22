@@ -369,7 +369,10 @@ abstract final class OnnxTaggerLabelFiles {
   }
 
   static List<OnnxTaggerLabel> _parseCsvLabels(String raw) {
-    final rows = csv.decode(raw).where((row) => row.isNotEmpty).toList();
+    // 自动识别会把单列文件里的 ;d、|_| 等颜文字标签拆开，导致标签与分数错位
+    final rows = const CsvDecoder(
+      fieldDelimiter: ',',
+    ).convert(raw).where((row) => row.isNotEmpty).toList();
     final parsed = _labelsFromCsvRows(rows);
     if (parsed.isNotEmpty) {
       return parsed;
