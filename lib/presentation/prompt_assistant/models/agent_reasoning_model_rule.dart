@@ -17,6 +17,7 @@ class AgentReasoningModelRule {
     this.alwaysIncludeEncryptedReasoning = false,
     this.thinkingBudgets = const {},
     this.disabledEffort,
+    this.thinkingTokenBudgetField,
   });
 
   final AgentReasoningApi api;
@@ -30,6 +31,10 @@ class AgentReasoningModelRule {
   final String? disabledEffort;
   final int contextWindow;
   final int maxOutputTokens;
+
+  /// Chat Completions 顶层思考预算字段（Pi `compat.thinkingTokenBudgetField`，
+  /// 例如 Qwen 的 `thinking_budget`），与 thinkingFormat 无关。
+  final String? thinkingTokenBudgetField;
 
   bool explicitlyDisables(ThinkingLevel level) =>
       levelMap.containsKey(level) && levelMap[level] == null;
@@ -49,5 +54,6 @@ class AgentReasoningModelRule {
         alwaysIncludeEncryptedReasoning: alwaysIncludeEncryptedReasoning,
         thinkingBudgets: thinkingBudgets,
         disabledEffort: disabledEffort,
+        thinkingTokenBudgetField: thinkingTokenBudgetField,
       );
 }

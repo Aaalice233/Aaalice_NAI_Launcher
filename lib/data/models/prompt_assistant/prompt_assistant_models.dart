@@ -427,7 +427,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.xai:
         return const ['grok-4.7'];
       case ProviderPreset.mistral:
-        return const ['devstral-medium-latest'];
+        return const ['mistral-medium-latest'];
       case ProviderPreset.groq:
         return const ['openai/gpt-oss-120b'];
       case ProviderPreset.cerebras:

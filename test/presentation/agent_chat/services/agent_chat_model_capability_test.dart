@@ -164,7 +164,9 @@ void main() {
             baseUrl:
                 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
             model: 'qwen3.8-max',
+            // Pi 1.10 lets thinking-toggle Qwen models turn thinking off (#12996).
             levels: const [
+              ThinkingLevel.off,
               ThinkingLevel.low,
               ThinkingLevel.medium,
               ThinkingLevel.xhigh,
@@ -284,6 +286,7 @@ void main() {
         reason: baseUrl,
       );
       expect(capability.metadata.selectableThinkingLevels, [
+        ThinkingLevel.off,
         ThinkingLevel.low,
         ThinkingLevel.medium,
         ThinkingLevel.xhigh,
@@ -643,12 +646,13 @@ void main() {
     });
 
     test('takes the smallest window when providers disagree', () {
-      // qwen/qwen3.6-27b is 262144 on openrouter and 131072 on groq.
+      // qwen/qwen3.8-27b is 262144 on openrouter and 131072 on groq (Pi 1.10
+      // dropped qwen/qwen3.6-27b from groq).
       // Underestimating only compacts early; overestimating overflows.
       expect(
         AgentChatModelCapability.resolve(
           relay,
-          'qwen/qwen3.6-27b',
+          'qwen/qwen3.8-27b',
         ).model.contextWindow,
         131072,
       );

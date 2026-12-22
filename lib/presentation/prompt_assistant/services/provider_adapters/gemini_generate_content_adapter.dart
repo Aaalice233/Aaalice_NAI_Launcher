@@ -121,6 +121,8 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
     var hasToolCalls = false;
     var generatedToolCallCounter = 0;
     final seenToolCallIds = <String>{};
+    var receivedChunkCount = 0;
+    String? promptBlockError;
 
     String resolveToolCallId(Map<String, dynamic> functionCall) {
       final providedId = functionCall['id'];
@@ -150,6 +152,12 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
           sawError = true;
           pending.add(agentWireErrorFrom(error, request));
           return;
+        }
+        receivedChunkCount++;
+        if (json['promptFeedback'] case final Map feedback
+            when feedback['blockReason'] != null &&
+                feedback['blockReason'] != '') {
+          promptBlockError ??= _promptBlockError('Google', feedback);
         }
         final usageRaw = json['usageMetadata'];
         if (usageRaw is Map<String, dynamic>) {
@@ -295,7 +303,14 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
 
     if (sawError) return;
     if (!sawFinishReason) {
-      yield const AgentWireError('Google stream ended without a finish reason');
+      // 提示词被拦截时报拦截原因，不当作可重试的截断流；真正截断时报收到
+      // 的块数（对齐 Pi 1.10.0 #12330）。
+      final chunkLabel = receivedChunkCount == 1 ? 'chunk' : 'chunks';
+      yield AgentWireError(
+        promptBlockError ??
+            'Google stream ended without a finish reason after receiving '
+                '$receivedChunkCount $chunkLabel',
+      );
       return;
     }
     final effectiveStopReason = stopReason == StopReason.stop && hasToolCalls
@@ -521,12 +536,44 @@ bool _supportsMultimodalFunctionResponse(String modelId) {
   return majorVersion == null || majorVersion >= 3;
 }
 
+// 不锚定开头：有的服务方给 id 加前缀，如 vendor-gemini-4-argon（对齐 Pi 1.10.0 #12321）。
 int? _geminiMajorVersion(String modelId) {
   final match = RegExp(
-    r'^gemini(?:-live)?-(\d+)',
+    r'gemini(?:-live)?-(\d+)',
     caseSensitive: false,
   ).firstMatch(modelId);
   return int.tryParse(match?.group(1) ?? '');
+}
+
+/// Pi `formatGooglePromptBlockError`：没有候选结果、只返回提示词拦截信息时的错误文案。
+String _promptBlockError(String providerName, Map feedback) {
+  final blockReason = feedback['blockReason'];
+  final details = [
+    '$providerName prompt blocked: ${blockReason ?? 'unknown reason'}',
+  ];
+  final blockReasonMessage = feedback['blockReasonMessage'];
+  if (blockReasonMessage is String && blockReasonMessage.isNotEmpty) {
+    details.add(blockReasonMessage);
+  }
+  final safetyRatings = feedback['safetyRatings'];
+  if (safetyRatings is List && safetyRatings.isNotEmpty) {
+    final ratings = [
+      for (final rating in safetyRatings.whereType<Map>())
+        if (rating['category'] case final String category
+            when category.isNotEmpty)
+          switch (rating['probability']) {
+            final String probability when probability.isNotEmpty =>
+              '$category ($probability)',
+            _ => category,
+          },
+    ];
+    if (ratings.isNotEmpty) {
+      details.add(
+        'Safety rating${ratings.length == 1 ? '' : 's'}: ${ratings.join(', ')}',
+      );
+    }
+  }
+  return details.join('. ');
 }
 
 String _normalizeToolCallId(String id) => id

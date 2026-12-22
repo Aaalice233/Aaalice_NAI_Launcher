@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' as io;
 
 import '../harness_types.dart';
 
@@ -15,17 +16,23 @@ _MutationQueueState _getState(ExecutionEnv env) {
   return _states.putIfAbsent(env, () => _MutationQueueState());
 }
 
+// 按平台大小写规则比较：尚不存在的文件没有真实路径，Windows 上 `a.txt` 与
+// `A.txt` 否则会落进同一文件的两条队列（对齐 Pi 1.10.0 getPathComparisonKey，
+// #8116、#13027）。只用于比较，不用于显示或访问文件。
+String _pathComparisonKey(String path) =>
+    io.Platform.isWindows ? path.toLowerCase() : path;
+
 Future<String> _getMutationQueueKey(ExecutionEnv env, String path) async {
   final absolutePath = getOrThrow(await env.absolutePath(path));
   final canonicalPath = await env.canonicalPath(absolutePath);
   final canonical = canonicalPath.valueOrNull;
   if (canonical != null) {
-    return canonical;
+    return _pathComparisonKey(canonical);
   }
   final error = canonicalPath.errorOrNull!;
   if (error.code == FileErrorCode.notFound ||
       error.code == FileErrorCode.notSupported) {
-    return absolutePath;
+    return _pathComparisonKey(absolutePath);
   }
   throw error;
 }

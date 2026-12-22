@@ -1550,6 +1550,324 @@ void main() {
     expect(usage.output, 15);
     expect(capture.requestHeaders?['session-id'], 'sess-123');
   });
+
+  group('Pi 1.10 adapter alignment', () {
+    bool retryable(String? text) => isRetryableAssistantError(
+      AssistantMessage(
+        content: const [],
+        stopReason: StopReason.error,
+        errorMessage: text,
+      ),
+    );
+
+    Future<List<AgentWireEvent>> chat(
+      String body, {
+      ProviderConfig? provider,
+    }) async {
+      final dio = Dio()..httpClientAdapter = _SseAdapter(body);
+      addTearDown(dio.close);
+      final base = _request(ProviderProtocol.openaiChatCompletions);
+      return const OpenAiChatCompletionsAdapter()
+          .completeAgent(
+            dio: dio,
+            request: AgentChatRequest(
+              sessionId: base.sessionId,
+              provider: provider ?? base.provider,
+              model: base.model,
+              systemPrompt: base.systemPrompt,
+              messages: base.messages,
+              tools: const [],
+              apiKey: null,
+            ),
+            cancelToken: CancelToken(),
+          )
+          .toList();
+    }
+
+    String chunk(Map<String, dynamic> choice) =>
+        'data: ${jsonEncode({
+          'choices': [choice],
+        })}\n\n';
+
+    final openRouter = ProviderPreset.openRouter.createConfig();
+
+    test('Anthropic api_error events keep their raw data for retry', () async {
+      // #12206: Anthropic's internal error arrives as an event once streaming
+      // started; only its raw data names the retryable error type.
+      const data =
+          '{"type":"error","error":{"type":"api_error","message":"Unable to '
+          'complete this request right now. Please try again."}}';
+      final dio = Dio()
+        ..httpClientAdapter = _SseAdapter('event: error\ndata: $data\n\n');
+      addTearDown(dio.close);
+
+      final events = await const AnthropicMessagesAdapter()
+          .completeAgent(
+            dio: dio,
+            request: _request(ProviderProtocol.anthropicMessages),
+            cancelToken: CancelToken(),
+          )
+          .toList();
+
+      final error = events.whereType<AgentWireError>().single;
+      expect(error.message, contains('Unable to complete this request'));
+      expect(error.retryMessage, data);
+      expect(retryable(error.retryMessage), isTrue);
+      expect(events.whereType<AgentWireFinish>(), isEmpty);
+    });
+
+    test('Anthropic invalid_request_error events stay non-retryable', () async {
+      const data =
+          '{"type":"error","error":{"type":"invalid_request_error","message":'
+          '"messages: at least one message is required"}}';
+      final dio = Dio()
+        ..httpClientAdapter = _SseAdapter('event: error\ndata: $data\n\n');
+      addTearDown(dio.close);
+
+      final events = await const AnthropicMessagesAdapter()
+          .completeAgent(
+            dio: dio,
+            request: _request(ProviderProtocol.anthropicMessages),
+            cancelToken: CancelToken(),
+          )
+          .toList();
+
+      expect(
+        retryable(events.whereType<AgentWireError>().single.retryMessage),
+        isFalse,
+      );
+    });
+
+    test('OpenAI chat retries a stream that ends with finish_reason error', () async {
+      final events = await chat(
+        '${chunk({'index': 0, 'delta': <String, dynamic>{}, 'finish_reason': 'error'})}'
+        'data: [DONE]\n\n',
+      );
+
+      final error = events.whereType<AgentWireError>().single;
+      expect(error.message, 'Provider finish_reason: error');
+      expect(retryable(error.message), isTrue);
+      expect(events.whereType<AgentWireFinish>(), isEmpty);
+    });
+
+    test('OpenRouter error stops name the native finish reason', () async {
+      final events = await chat(
+        '${chunk({'index': 0, 'delta': <String, dynamic>{}, 'finish_reason': 'error', 'native_finish_reason': 'MALFORMED_FUNCTION_CALL'})}'
+        'data: [DONE]\n\n',
+        provider: openRouter,
+      );
+
+      final error = events.whereType<AgentWireError>().single;
+      expect(
+        error.message,
+        'Provider finish_reason: error '
+        '(native_finish_reason: MALFORMED_FUNCTION_CALL)',
+      );
+      expect(retryable(error.message), isTrue);
+    });
+
+    test('OpenRouter retries a reasoning-only MALFORMED_RESPONSE stop', () async {
+      // #12407: OpenRouter reports Gemini's transient failure as a clean stop.
+      final events = await chat(
+        '${chunk({'index': 0, 'delta': {'reasoning': 'Let me think.'}, 'finish_reason': null})}'
+        '${chunk({'index': 0, 'delta': <String, dynamic>{}, 'finish_reason': 'stop', 'native_finish_reason': 'MALFORMED_RESPONSE'})}'
+        'data: [DONE]\n\n',
+        provider: openRouter,
+      );
+
+      final error = events.whereType<AgentWireError>().single;
+      expect(
+        error.message,
+        'OpenRouter returned an empty response '
+        '(native_finish_reason: MALFORMED_RESPONSE)',
+      );
+      expect(retryable(error.message), isTrue);
+      expect(events.whereType<AgentWireFinish>(), isEmpty);
+    });
+
+    test('OpenRouter matches MALFORMED_RESPONSE on whitespace-only stops', () async {
+      final events = await chat(
+        '${chunk({'index': 0, 'delta': {'content': '  '}, 'finish_reason': null})}'
+        '${chunk({'index': 0, 'delta': <String, dynamic>{}, 'finish_reason': 'stop', 'native_finish_reason': 'malformed_response'})}'
+        'data: [DONE]\n\n',
+        provider: openRouter,
+      );
+
+      expect(events.whereType<AgentWireError>(), hasLength(1));
+    });
+
+    test('a MALFORMED_RESPONSE stop with text, or off OpenRouter, still finishes', () async {
+      for (final (body, provider) in [
+        (
+          '${chunk({'index': 0, 'delta': {'content': 'Done.'}, 'finish_reason': null})}'
+              '${chunk({'index': 0, 'delta': <String, dynamic>{}, 'finish_reason': 'stop', 'native_finish_reason': 'MALFORMED_RESPONSE'})}',
+          openRouter,
+        ),
+        (
+          chunk({'index': 0, 'delta': <String, dynamic>{}, 'finish_reason': 'stop', 'native_finish_reason': 'MALFORMED_RESPONSE'}),
+          null,
+        ),
+        (
+          chunk({'index': 0, 'delta': <String, dynamic>{}, 'finish_reason': 'stop', 'native_finish_reason': 'COMPLETE'}),
+          openRouter,
+        ),
+      ]) {
+        final events = await chat('${body}data: [DONE]\n\n', provider: provider);
+        expect(events.whereType<AgentWireError>(), isEmpty);
+        expect(
+          events.whereType<AgentWireFinish>().single.stopReason,
+          StopReason.stop,
+        );
+      }
+    });
+
+    test('OpenAI Responses replays tool calls with status completed', () async {
+      // #12367: OpenAI returns calls as completed; a replay without the status
+      // no longer matches the history prefix.
+      final adapter = _SseAdapter(
+        'data: {"type":"response.completed","response":{"usage":{}}}\n\n',
+      );
+      final dio = Dio()..httpClientAdapter = adapter;
+      addTearDown(dio.close);
+      final base = _request(ProviderProtocol.openaiResponses);
+
+      await const OpenAiResponsesAdapter()
+          .completeAgent(
+            dio: dio,
+            request: AgentChatRequest(
+              sessionId: base.sessionId,
+              provider: base.provider,
+              model: base.model,
+              systemPrompt: base.systemPrompt,
+              messages: [
+                AssistantMessage(
+                  content: const [
+                    ToolCallContent(
+                      id: 'call-1',
+                      name: 'read',
+                      arguments: {'path': 'a.txt'},
+                    ),
+                  ],
+                  stopReason: StopReason.toolUse,
+                ),
+                ToolResultMessage(
+                  toolCallId: 'call-1',
+                  toolName: 'read',
+                  content: const [ToolResultTextContent('done')],
+                  isError: false,
+                ),
+              ],
+              tools: const [],
+              apiKey: null,
+            ),
+            cancelToken: CancelToken(),
+          )
+          .toList();
+
+      final input = (adapter.requestData as Map)['input'] as List;
+      expect(input.first, {
+        'type': 'function_call',
+        'call_id': 'call-1',
+        'name': 'read',
+        'status': 'completed',
+        'arguments': '{"path":"a.txt"}',
+      });
+    });
+
+    test('Gemini 3+ IDs with a vendor prefix get tool-call ids', () async {
+      // #12321: the version is read anywhere in the ID, not only at its start.
+      Future<Map> functionCallFor(String model) async {
+        final capture = _CaptureAdapter();
+        final dio = Dio()..httpClientAdapter = capture;
+        addTearDown(dio.close);
+        final base = _request(
+          ProviderProtocol.geminiGenerateContent,
+          model: model,
+        );
+        await const GeminiGenerateContentAdapter()
+            .completeAgent(
+              dio: dio,
+              request: AgentChatRequest(
+                sessionId: base.sessionId,
+                provider: base.provider,
+                model: base.model,
+                systemPrompt: base.systemPrompt,
+                messages: [
+                  AssistantMessage(
+                    content: const [
+                      ToolCallContent(id: 'call-1', name: 'read', arguments: {}),
+                    ],
+                    stopReason: StopReason.toolUse,
+                  ),
+                ],
+                tools: const [],
+                apiKey: null,
+              ),
+              cancelToken: CancelToken(),
+            )
+            .toList();
+        final contents =
+            (capture.options!.data as Map<String, dynamic>)['contents'] as List;
+        final part = ((contents.single as Map)['parts'] as List).single as Map;
+        return part['functionCall'] as Map;
+      }
+
+      expect((await functionCallFor('vendor-gemini-4-argon'))['id'], 'call-1');
+      expect((await functionCallFor('vendor-gemini-2.5-flash')), {
+        'name': 'read',
+        'args': <String, dynamic>{},
+      });
+    });
+
+    test('Gemini reports a blocked prompt instead of a truncated stream', () async {
+      // #12330: a block is deterministic and must not be retried.
+      Future<AgentWireError> errorFor(String body) async {
+        final dio = Dio()..httpClientAdapter = _SseAdapter(body);
+        addTearDown(dio.close);
+        final events = await const GeminiGenerateContentAdapter()
+            .completeAgent(
+              dio: dio,
+              request: _request(ProviderProtocol.geminiGenerateContent),
+              cancelToken: CancelToken(),
+            )
+            .toList();
+        return events.whereType<AgentWireError>().single;
+      }
+
+      final blocked = await errorFor(
+        'data: ${jsonEncode({
+          'promptFeedback': {
+            'blockReason': 'PROHIBITED_CONTENT',
+            'blockReasonMessage': 'Blocked by policy',
+            'safetyRatings': [
+              {'category': 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'probability': 'HIGH'},
+            ],
+          },
+        })}\n\n',
+      );
+      expect(
+        blocked.message,
+        'Google prompt blocked: PROHIBITED_CONTENT. Blocked by policy. '
+        'Safety rating: HARM_CATEGORY_SEXUALLY_EXPLICIT (HIGH)',
+      );
+      expect(retryable(blocked.message), isFalse);
+
+      final empty = await errorFor('');
+      expect(
+        empty.message,
+        'Google stream ended without a finish reason after receiving 0 chunks',
+      );
+      expect(retryable(empty.message), isTrue);
+
+      final truncated = await errorFor(
+        'data: {"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}\n\n',
+      );
+      expect(
+        truncated.message,
+        'Google stream ended without a finish reason after receiving 1 chunk',
+      );
+    });
+  });
 }
 
 /// Builds an Anthropic tool_use stream, terminated by message_stop.

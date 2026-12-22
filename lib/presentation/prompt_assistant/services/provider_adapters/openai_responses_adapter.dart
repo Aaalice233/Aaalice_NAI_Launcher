@@ -340,6 +340,10 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
                 'type': 'function_call',
                 'call_id': block.id,
                 'name': block.name,
+                // OpenAI 返回的调用带 status "completed"，回放时保持一致，
+                // 否则历史前缀对不上，GPT-6.2 起会丢掉其后的推理
+                // （对齐 Pi 1.10.0 #12367）。失败的消息不会回放，所以恒为 completed。
+                'status': 'completed',
                 'arguments': jsonEncode(block.arguments),
               });
             default:

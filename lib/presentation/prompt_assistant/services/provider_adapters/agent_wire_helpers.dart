@@ -10,8 +10,9 @@ import 'reasoning_rejection.dart';
 
 /// SSE（Server-Sent Events）增量解析器。
 ///
-/// 以字节块喂入，按 LF 分行（仅 `\n`，符合 SSE 规范；容忍结尾 `\r`），
-/// 空行界定一个事件，聚合 `event:`/`data:` 行后回调。
+/// 以字节块喂入，行尾可以是 LF、CRLF 或单独的 CR（SSE 规范，对齐 Pi 1.10.0
+/// `utils/sse.ts`；块末尾的 CR 与下一块开头的 LF 合成一个 CRLF），
+/// 空行界定一个事件，聚合 `event:`/`data:` 行后回调。只扫描新到的字节，
 /// 字节缓冲保证跨块的 UTF-8 多字节字符不会在行中间被截断解码。
 class AgentSseParser {
   final void Function(String event, String data) onEvent;
@@ -22,19 +23,27 @@ class AgentSseParser {
   String? _pendingEventName;
   final List<String> _dataLines = [];
 
+  /// 上一块以 CR 结尾，下一块开头的 LF 属于同一个 CRLF。
+  var _skipLeadingLf = false;
+
   /// 喂入一个字节块，可能触发零或多个事件回调。
   void push(Uint8List chunk) {
-    var start = 0;
-    for (var i = 0; i < chunk.length; i++) {
-      if (chunk[i] == 0x0A) {
-        var end = i;
-        if (end > start && chunk[end - 1] == 0x0D) {
-          end--;
+    if (chunk.isEmpty) return;
+    var start = _skipLeadingLf && chunk[0] == 0x0A ? 1 : 0;
+    _skipLeadingLf = false;
+    for (var i = start; i < chunk.length; i++) {
+      final byte = chunk[i];
+      if (byte != 0x0A && byte != 0x0D) continue;
+      _bytes.add(Uint8List.sublistView(chunk, start, i));
+      _handleLine(utf8.decode(_bytes.takeBytes(), allowMalformed: true));
+      if (byte == 0x0D) {
+        if (i + 1 == chunk.length) {
+          _skipLeadingLf = true;
+        } else if (chunk[i + 1] == 0x0A) {
+          i++;
         }
-        _bytes.add(Uint8List.sublistView(chunk, start, end));
-        _handleLine(utf8.decode(_bytes.takeBytes(), allowMalformed: true));
-        start = i + 1;
       }
+      start = i + 1;
     }
     if (start < chunk.length) {
       _bytes.add(Uint8List.sublistView(chunk, start));
@@ -43,6 +52,7 @@ class AgentSseParser {
 
   /// 流结束时调用，冲刷缓冲中的最后一行。
   void close() {
+    _skipLeadingLf = false;
     final remaining = _bytes.takeBytes();
     if (remaining.isNotEmpty) {
       _handleLine(utf8.decode(remaining, allowMalformed: true));
@@ -52,10 +62,7 @@ class AgentSseParser {
     }
   }
 
-  void _handleLine(String rawLine) {
-    final line = rawLine.endsWith('\r')
-        ? rawLine.substring(0, rawLine.length - 1)
-        : rawLine;
+  void _handleLine(String line) {
     if (line.isEmpty) {
       _dispatch();
       return;
