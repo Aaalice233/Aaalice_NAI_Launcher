@@ -11,8 +11,9 @@ import 'package:nai_launcher/core/agent/harness/session/session_jsonl.dart';
 import 'package:nai_launcher/core/agent/agent_types.dart' show ThinkingLevel;
 import 'package:nai_launcher/core/agent/harness/harness_types.dart';
 import 'package:nai_launcher/core/agent/harness/llm_helpers.dart';
-import 'package:nai_launcher/core/agent/harness/session/session_types.dart';
+import 'package:nai_launcher/core/agent/harness/session/session.dart';
 import 'package:nai_launcher/core/agent/llm_types.dart';
+import 'package:nai_launcher/core/agent/resources/agent_chat_resource_reference.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/core/storage/secure_storage_service.dart';
@@ -26,6 +27,7 @@ import 'package:nai_launcher/presentation/agent_chat/models/agent_chat_compactio
 import 'package:nai_launcher/presentation/agent_chat/providers/agent_chat_notifier.dart';
 import 'package:nai_launcher/presentation/agent_chat/widgets/agent_chat_model_picker.dart';
 import 'package:nai_launcher/presentation/agent_settings/providers/agent_settings_provider.dart';
+import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
 import 'package:nai_launcher/presentation/prompt_assistant/models/agent_protocol.dart';
 import 'package:nai_launcher/data/models/prompt_assistant/prompt_assistant_models.dart';
 import 'package:nai_launcher/presentation/prompt_assistant/providers/prompt_assistant_config_provider.dart';
@@ -2117,6 +2119,226 @@ User instructions.
             .map((message) => message.text),
         ['first', 'second', 'after the summary'],
       );
+    });
+
+    group('a prompt sent during a manual compaction', () {
+      late AgentChatNotifier notifier;
+      late Completer<void> summary;
+      late Completer<void> reply;
+      late Future<AgentChatCompactionOutcome> compaction;
+
+      // Only chat requests carry tools; the others are summaries.
+      setUp(() async {
+        notifier = container.read(provider.notifier);
+        await seedCompactableSession(notifier);
+        summary = Completer<void>();
+        reply = Completer<void>()..complete();
+        wireCompletion = (request) async* {
+          requests.add(request);
+          await (request.tools.isEmpty ? summary : reply).future;
+          yield const AgentWireTextDelta('reply');
+          yield const AgentWireFinish(stopReason: StopReason.stop);
+        };
+        compaction = notifier.compactNow();
+      });
+
+      List<List<String>> chatPrompts() => [
+        for (final request in requests)
+          if (request.tools.isNotEmpty)
+            [
+              for (final message in request.messages.whereType<UserMessage>())
+                message.text,
+            ],
+      ];
+
+      List<String> queuedTexts() => [
+        for (final queued in container.read(provider).queuedMessages)
+          queued.text,
+      ];
+
+      Future<void> answered(String prompt) => _waitForCondition(
+        () =>
+            chatPrompts().any((texts) => texts.last.endsWith(prompt)) &&
+            container.read(provider).status == AgentChatRunStatus.idle,
+        'The prompt "$prompt" was not answered',
+      );
+
+      Future<Session> reopenSession() async {
+        final sessionId = container.read(provider).activeSessionId;
+        return sessionRepo.open(
+          (await sessionRepo.list()).firstWhere((item) => item.id == sessionId),
+        );
+      }
+
+      Future<List<String>> storedPrompts() async => [
+        for (final entry in await (await reopenSession()).findEntriesOnBranch(
+          const EntryQuery(type: 'message', order: EntryOrder.oldestFirst),
+        ))
+          if ((entry as MessageEntry).message case final UserMessage message)
+            message.text,
+      ];
+
+      test('is queued and remembered after the summary', () async {
+        var accepted = false;
+        final sent = await notifier.sendContent(const [
+          UserTextContent('while compacting'),
+        ], onAccepted: () async => accepted = true);
+        expect(sent, isTrue);
+        expect(accepted, isTrue);
+        expect(queuedTexts(), ['while compacting']);
+        expect(chatPrompts(), isEmpty);
+
+        summary.complete();
+        expect(await compaction, isA<AgentChatCompactionDone>());
+        await answered('while compacting');
+        expect(queuedTexts(), isEmpty);
+        expect(chatPrompts().single, isNot(contains('first')));
+        expect(chatPrompts().single.last, 'while compacting');
+
+        await notifier.send('afterwards');
+        expect(
+          chatPrompts().last,
+          containsAllInOrder(['while compacting', 'afterwards']),
+        );
+        expect(await storedPrompts(), [
+          'first',
+          'second',
+          'while compacting',
+          'afterwards',
+        ]);
+      });
+
+      test('keeps its place among several', () async {
+        await notifier.send('one');
+        await notifier.send('two');
+        await notifier.sendContent(const [
+          UserTextContent('later'),
+        ], followUp: true);
+        expect(queuedTexts(), ['one', 'two', 'later']);
+
+        summary.complete();
+        await compaction;
+        await answered('later');
+
+        expect(await storedPrompts(), [
+          'first',
+          'second',
+          'one',
+          'two',
+          'later',
+        ]);
+        final queued = (await (await reopenSession()).findRecords(
+          const RecordQuery(
+            type: 'queue_enqueued',
+            order: EntryOrder.oldestFirst,
+          ),
+        )).cast<QueueEnqueuedRecord>();
+        expect(queued.map((record) => record.queue), [
+          QueueKind.steer,
+          QueueKind.followUp,
+        ]);
+      });
+
+      test('leaves the queue once the model has it', () async {
+        await notifier.send('one');
+        await notifier.send('two');
+        reply = Completer<void>();
+        summary.complete();
+        await compaction;
+        await _waitForCondition(
+          () => chatPrompts().isNotEmpty,
+          'The held prompts were not sent',
+        );
+        await pumpEventQueue();
+        expect(
+          [...chatPrompts().single.skip(1), ...queuedTexts()],
+          ['one', 'two'],
+        );
+
+        reply.complete();
+        await answered('two');
+      });
+
+      test('takes its attachments out of the composer', () async {
+        final tag = await container
+            .read(fixedTagsNotifierProvider.notifier)
+            .addEntry(name: 'tag', content: 'masterpiece');
+        await notifier.addPendingResource(
+          AgentChatResourceReference(
+            kind: AgentChatResourceKind.fixedTag,
+            source: 'fixed_tags',
+            resourceId: tag.id,
+          ),
+        );
+
+        await notifier.send('with a tag');
+        expect(container.read(provider).pendingResources, isEmpty);
+
+        summary.complete();
+        await compaction;
+        await answered('with a tag');
+        expect(
+          chatPrompts().single.last,
+          allOf(contains(tag.id), endsWith('with a tag')),
+        );
+      });
+
+      test('can be withdrawn', () async {
+        await notifier.send('withdrawn');
+        final withdrawn = await notifier.removeQueuedMessage(
+          container.read(provider).queuedMessages.single,
+        );
+        expect((withdrawn! as UserMessage).text, 'withdrawn');
+        expect(queuedTexts(), isEmpty);
+
+        summary.complete();
+        await compaction;
+        await pumpEventQueue();
+        expect(chatPrompts(), isEmpty);
+        expect(await storedPrompts(), ['first', 'second']);
+      });
+
+      test('goes out with the full history once stopped', () async {
+        await notifier.send('sent anyway');
+        await notifier.abort();
+        summary.complete();
+
+        expect(await compaction, isA<AgentChatCompactionCancelled>());
+        await answered('sent anyway');
+        expect(chatPrompts().single, ['first', 'second', 'sent anyway']);
+      });
+
+      test('stays queued when no run can start', () async {
+        await notifier.send('kept 1');
+        await notifier.send('kept 2');
+        final config = container.read(promptAssistantConfigProvider.notifier);
+        await config.upsertProvider(
+          ProviderPreset.deepseek.createConfig().copyWith(enabled: false),
+        );
+        summary.complete();
+        await compaction;
+        await _waitForCondition(
+          () => container.read(provider).error.isNotEmpty,
+          'The failed start was not reported',
+        );
+        await pumpEventQueue();
+
+        expect(chatPrompts(), isEmpty);
+        expect(queuedTexts(), ['kept 1', 'kept 2']);
+        expect(container.read(provider).status, AgentChatRunStatus.idle);
+
+        await _selectChatModel(container);
+        await notifier.send('next');
+        expect(queuedTexts(), isEmpty);
+        expect(chatPrompts().last, containsAll(['next', 'kept 1', 'kept 2']));
+        expect(await storedPrompts(), [
+          'first',
+          'second',
+          'next',
+          'kept 1',
+          'kept 2',
+        ]);
+      });
     });
 
     test('a manual context window unlocks an unplaceable model', () async {

@@ -1377,21 +1377,8 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         );
         return false;
       }
-      if (_runActive) {
-        await _sessionController.acceptQueuedPrompt(
-          promptMessage,
-          followUp
-              ? session_types.QueueKind.followUp
-              : session_types.QueueKind.steer,
-          enqueue: () {
-            if (followUp) {
-              agent.followUp(promptMessage);
-            } else {
-              agent.steer(promptMessage);
-            }
-          },
-        );
-        state = state.copyWith(queuedMessages: _queuedMessages(agent));
+      if (_runActive || _manualCompaction != null) {
+        await _queuePrompt(agent, promptMessage, followUp: followUp);
         await onAccepted();
         return true;
       }
@@ -1469,6 +1456,64 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
       workPhase: AgentChatWorkPhase.idle,
     );
     return false;
+  }
+
+  /// 排队记录归属于运行中的 operation；手动压缩期间没有运行，只留在内存里。
+  Future<void> _queuePrompt(
+    Agent agent,
+    AgentMessage promptMessage, {
+    required bool followUp,
+  }) async {
+    if (!_runActive) {
+      _holdPrompt(agent, promptMessage, followUp: followUp);
+      return;
+    }
+    await _sessionController.acceptQueuedPrompt(
+      promptMessage,
+      followUp
+          ? session_types.QueueKind.followUp
+          : session_types.QueueKind.steer,
+      enqueue: () => _holdPrompt(agent, promptMessage, followUp: followUp),
+    );
+  }
+
+  void _holdPrompt(
+    Agent agent,
+    AgentMessage promptMessage, {
+    required bool followUp,
+  }) {
+    if (followUp) {
+      agent.followUp(promptMessage);
+    } else {
+      agent.steer(promptMessage);
+    }
+    state = state.copyWith(queuedMessages: _queuedMessages(agent));
+  }
+
+  /// 压缩期间收下的消息已经离开输入框，压缩无论成败都要接着发出。
+  void _sendHeldPrompts(Agent agent) {
+    final held = _queuedMessages(agent);
+    agent.clearAllQueues();
+    for (final queued in held) {
+      unawaited(_sendHeldPrompt(agent, queued));
+    }
+  }
+
+  Future<void> _sendHeldPrompt(Agent agent, AgentQueuedMessage held) async {
+    final followUp = held.kind == AgentQueuedMessageKind.followUp;
+    bool ownsSession() =>
+        ref.mounted && identical(_sessionController.agent, agent);
+    var accepted = false;
+    await _dispatchPrompt(
+      compose: () async =>
+          ownsSession() && !state.sessionTransitioning ? held.message : null,
+      followUp: followUp,
+      onAccepted: () async => accepted = true,
+    );
+    // 没能发出就放回排队区，由用户编辑或重发。
+    if (!accepted && ownsSession()) {
+      _holdPrompt(agent, held.message, followUp: followUp);
+    }
   }
 
   /// 把提示写进会话，返回启动循环的方式；中断过的运行接着原来的 operation。
@@ -1700,6 +1745,7 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
       return result.outcome;
     } finally {
       _manualCompaction = null;
+      if (ref.mounted) _sendHeldPrompts(agent);
     }
   }
 
