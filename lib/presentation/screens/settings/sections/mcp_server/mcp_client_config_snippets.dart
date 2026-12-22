@@ -38,8 +38,14 @@ class _McpClientConfigSnippetsState
   );
 
   Future<void> _copyConfig(McpClientKind kind) async {
-    final token = await readMcpTokenOrNotify(context, ref);
-    if (token == null || !mounted) return;
+    final String token;
+    if (kind.usesStdioProxy) {
+      token = '';
+    } else {
+      final loaded = await readMcpTokenOrNotify(context, ref);
+      if (loaded == null || !mounted) return;
+      token = loaded;
+    }
     await Clipboard.setData(
       ClipboardData(
         text: renderMcpClientConfig(
@@ -98,7 +104,7 @@ class _McpClientConfigSnippetsState
               cliPath: _cliPath,
               viaAppImage: _viaAppImage,
             ),
-            showCliWarning: kind == McpClientKind.claudeDesktop && !_cliExists,
+            showCliWarning: kind.usesStdioProxy && !_cliExists,
             cliPath: _cliPath,
             onCopy: () => _copyConfig(kind),
           ),
