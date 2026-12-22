@@ -55,7 +55,8 @@ class SqliteGalleryMetadataRepository implements GalleryMetadataRepository {
     }
   }
 
-  String _buildFullPromptText(NaiImageMetadata metadata) {
+  /// 入库时写进 full_prompt_text 与全文索引的文本；改写已入库记录时也必须用它重建。
+  static String fullPromptTextOf(NaiImageMetadata metadata) {
     final buffer = StringBuffer();
 
     void append(String? value) {
@@ -125,7 +126,7 @@ class SqliteGalleryMetadataRepository implements GalleryMetadataRepository {
     final promptTexts = <int, String>{};
     await db.applyAtomically((batch) {
       for (final MapEntry(key: imageId, value: metadata) in entries) {
-        final fullPromptText = _buildFullPromptText(metadata);
+        final fullPromptText = fullPromptTextOf(metadata);
         batch.insert(
           GalleryTables.metadata,
           _metadataRow(imageId, metadata, fullPromptText),

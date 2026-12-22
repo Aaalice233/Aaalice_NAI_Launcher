@@ -10425,11 +10425,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_mcpServerPiHint =>
-      'Pi 本体不带 MCP，需先安装 pi-mcp-adapter 包，再把以下内容合并进 ~/.pi/agent/mcp.json。';
+      '把以下内容合并进 Pi 的 ~/.pi/agent/mcp.json；timeout 单位为秒，已留足应用内审批时间。';
 
   @override
   String get settings_mcpServerAntigravityHint =>
-      '把以下内容合并进 Antigravity 的全局配置 ~/.gemini/config/mcp_config.json；timeoutSeconds 已留足应用内审批时间。';
+      '把以下内容合并进 Antigravity 的全局配置 ~/.gemini/config/mcp_config.json；它通过随包 CLI 以 stdio 方式接入（无需填写令牌），timeoutSeconds 已留足应用内审批时间。';
 
   @override
   String get settings_mcpServerClaudeDesktopHint =>
@@ -26318,11 +26318,11 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settings_mcpServerPiHint =>
-      'Pi 本體不帶 MCP，需先安裝 pi-mcp-adapter 套件，再把以下內容合併進 ~/.pi/agent/mcp.json。';
+      '把以下內容合併進 Pi 的 ~/.pi/agent/mcp.json；timeout 單位為秒，已留足應用內審批時間。';
 
   @override
   String get settings_mcpServerAntigravityHint =>
-      '把以下內容合併進 Antigravity 的全域設定 ~/.gemini/config/mcp_config.json；timeoutSeconds 已留足應用內審批時間。';
+      '把以下內容合併進 Antigravity 的全域設定 ~/.gemini/config/mcp_config.json；它透過隨附 CLI 以 stdio 方式連線（無需填寫權杖），timeoutSeconds 已留足應用內審批時間。';
 
   @override
   String get settings_mcpServerClaudeDesktopHint =>

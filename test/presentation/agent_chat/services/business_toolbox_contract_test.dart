@@ -6,6 +6,7 @@ import 'package:nai_launcher/core/agent/agent_types.dart';
 import 'package:nai_launcher/core/agent/permissions/permissions.dart';
 import 'package:nai_launcher/core/agent/resources/agent_chat_resource_reference.dart';
 import 'package:nai_launcher/core/agent/harness/env/dart_io_execution_env.dart';
+import 'package:nai_launcher/core/agent/validate_tool_arguments.dart';
 import 'package:nai_launcher/presentation/agent_chat/services/agent_resource_resolver.dart';
 import 'package:nai_launcher/presentation/agent_chat/services/application_context_toolbox.dart';
 import 'package:nai_launcher/presentation/agent_chat/services/fixed_tags_toolbox.dart';
@@ -50,6 +51,32 @@ void main() {
       ]);
     }
   });
+  test('vibe category_id keeps an explicit null through validation', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final ref = container.read(_refProvider);
+    final update = ReferenceLibraryToolbox(
+      ref,
+      AgentResourceResolver(ref),
+    ).tools().singleWhere((tool) => tool.name == 'update_vibe_library_entry');
+
+    // category_id 声明为可空，显式 null 表示清空分类；strength 不可空，null 视为省略。
+    final args = validateToolArguments(
+      update,
+      const ToolCallContent(
+        id: 'clear-category',
+        name: 'update_vibe_library_entry',
+        arguments: {
+          'entry_id': 'entry',
+          'category_id': null,
+          'strength': null,
+        },
+      ),
+    );
+
+    expect(args, {'entry_id': 'entry', 'category_id': null});
+  });
+
   test('business toolbox exposes complete unique strict tool contracts', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);

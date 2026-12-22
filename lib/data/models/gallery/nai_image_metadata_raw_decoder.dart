@@ -966,8 +966,13 @@ class NaiImageMetadataRawDecoder {
     return ModelCapabilityRegistry.tryOf(model) == null ? null : model;
   }
 
-  // 启动器旧版本写入的 `NovelAI Diffusion V4.5 Full` 等文字名，以及测试站的 `DiffusionModelMetaName.NAIv5 <hash>`
+  // 启动器旧版本写入的 `NovelAI Diffusion V4.5 Full` 等文字名，以及测试站的 `DiffusionModelMetaName.NAIv5 <hash>`。
+  // Source 也会装进 EXIF 的相机/软件名或别家模型名（如 `RealVisXL v3`、`Indigo Furry Mix`），
+  // 整串没有 `NovelAI` 或 `NAIv` 标识时不按版本号猜
   static String? _modelIdFromSourceText(String normalized) {
+    final hasNovelAiMarker =
+        normalized.contains('novelai') || normalized.contains('naiv');
+    if (!hasNovelAiMarker) return null;
     if (normalized.contains('naiv5')) {
       return ImageModels.animeDiffusionV5Curated;
     }

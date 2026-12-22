@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import '../../../core/constants/api_constants.dart';
+import '../../../core/constants/nai_model_source_fingerprints.dart';
+
 /// Structured generation info extracted from aitag.win `ai_json` / `prompt_text`.
 ///
 /// Mirrors what the web site renders per-image (Model, LoRA, Sampler,
@@ -203,8 +206,38 @@ class AiTagGenerationInfo {
     return '';
   }
 
+  /// [model] 里放的是 NovelAI 图片的 Source 原文且命中官网指纹时，对应的模型 ID。
+  ///
+  /// 比 `extra['Model ID']` 可靠：旧缓存里的 Model ID 可能是指纹表补全前认错的值。
+  String? get fingerprintedModel {
+    final source = model;
+    return source == null ? null : NaiModelSourceFingerprints.modelOf(source);
+  }
+
+  // 指纹能认出的全部模型的紧凑标签。ImageModels 只有完整显示名，且不含 V1/V2；
+  // 模型 ID 里的 furry、2 与 V1 系列也读不出版本，所以按 ID 逐个列出
+  static const Map<String, String> _fingerprintBadgeLabels = {
+    ImageModels.animeDiffusionV5Full: 'NAI V5 Full',
+    ImageModels.animeDiffusionV5FullMedium: 'NAI V5 Full Medium',
+    ImageModels.animeDiffusionV5Curated: 'NAI V5 Curated',
+    ImageModels.animeDiffusionV45Full: 'NAI V4.5 Full',
+    ImageModels.animeDiffusionV45Curated: 'NAI V4.5 Curated',
+    ImageModels.animeDiffusionV4Full: 'NAI V4 Full',
+    ImageModels.animeDiffusionV4Curated: 'NAI V4 Curated',
+    ImageModels.animeDiffusionV3: 'NAI V3',
+    ImageModels.furryDiffusionV3: 'NAI Furry V3',
+    ImageModels.animeV2: 'NAI V2',
+    ImageModels.animeFull: 'NAI V1 Full',
+    ImageModels.animeCurated: 'NAI V1 Curated',
+    ImageModels.furry: 'NAI Furry V1',
+  };
+
   /// Compact model label for gallery badges without rewriting raw metadata.
   String modelBadgeLabel({String? fallbackType}) {
+    if (fingerprintedModel case final modelId?) {
+      return _fingerprintBadgeLabels[modelId] ?? _novelAiBadgeLabel(modelId);
+    }
+
     final descriptor = [
       fallbackType,
       software,
@@ -215,22 +248,7 @@ class AiTagGenerationInfo {
 
     if (normalized.contains('novelai') ||
         RegExp(r'\bnai\b').hasMatch(normalized)) {
-      final versionMatch = RegExp(
-        r'(?:novelai(?:\s+diffusion)?|nai(?:[-_\s]+diffusion)?)'
-        r'[-_\s]*v?[-_\s]*(5|4(?:[._-]5)?|4|3)',
-        caseSensitive: false,
-      ).firstMatch(descriptor);
-      final version = versionMatch?.group(1)?.replaceAll(RegExp(r'[_-]'), '.');
-      final variant = normalized.contains('curated')
-          ? 'Curated'
-          : normalized.contains('full')
-          ? 'Full'
-          : null;
-      return [
-        'NAI',
-        if (version != null) 'V$version',
-        ?variant,
-      ].join(' ');
+      return _novelAiBadgeLabel(descriptor);
     }
 
     if (normalized.contains('stable diffusion xl') ||
@@ -251,6 +269,23 @@ class AiTagGenerationInfo {
       return fallbackSoftware;
     }
     return model?.trim() ?? '';
+  }
+
+  /// 从模型 ID 或拼接的描述里读出 NAI 版本与变体，例如 `NAI V5 Full Medium`。
+  static String _novelAiBadgeLabel(String descriptor) {
+    final normalized = descriptor.toLowerCase();
+    final versionMatch = RegExp(
+      r'(?:novelai(?:\s+diffusion)?|nai(?:[-_\s]+diffusion)?)'
+      r'[-_\s]*v?[-_\s]*(5|4(?:[._-]5)?|4|3)',
+      caseSensitive: false,
+    ).firstMatch(descriptor);
+    final version = versionMatch?.group(1)?.replaceAll(RegExp(r'[_-]'), '.');
+    final variant = normalized.contains('curated')
+        ? 'Curated'
+        : normalized.contains('full')
+        ? (normalized.contains('medium') ? 'Full Medium' : 'Full')
+        : null;
+    return ['NAI', if (version != null) 'V$version', ?variant].join(' ');
   }
 
   /// Human-readable sampler label including scheduler when present.

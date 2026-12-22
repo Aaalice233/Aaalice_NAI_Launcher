@@ -92,8 +92,15 @@ class AnthropicMessagesAdapter extends PromptAssistantProviderAdapter {
         switch (event) {
           case 'error':
             sawError = true;
+            // Pi 以事件原始 data 作为错误文本，重试分类靠其中的
+            // "type":"api_error" 识别 Anthropic 内部错误（对齐 Pi 1.10.0 #12206）。
+            final error = ProviderResponseError(json, payload);
             pending.add(
-              agentWireErrorFrom(ProviderResponseError(json, payload), request),
+              AgentWireError(
+                error.describe(request.provider.name, request.model),
+                retryMessage: data.trim(),
+                rejectedReasoningField: error.field,
+              ),
             );
           case 'message_start':
             final message = json['message'];

@@ -10593,11 +10593,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settings_mcpServerPiHint =>
-      'Pi 本体に MCP はありません。先に pi-mcp-adapter パッケージをインストールし、次の内容を ~/.pi/agent/mcp.json に統合してください。';
+      '次の内容を Pi の ~/.pi/agent/mcp.json に統合してください。timeout は秒単位で、アプリ内の承認待ちに十分な余裕があります。';
 
   @override
   String get settings_mcpServerAntigravityHint =>
-      '次の内容を Antigravity のグローバル設定 ~/.gemini/config/mcp_config.json に統合してください。timeoutSeconds にはアプリ内の承認待ちに十分な余裕があります。';
+      '次の内容を Antigravity のグローバル設定 ~/.gemini/config/mcp_config.json に統合してください。同梱 CLI を介して stdio で接続するためトークンは不要で、timeoutSeconds にはアプリ内の承認待ちに十分な余裕があります。';
 
   @override
   String get settings_mcpServerClaudeDesktopHint =>

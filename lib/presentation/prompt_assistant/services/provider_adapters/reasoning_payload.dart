@@ -2,19 +2,45 @@ import 'dart:math' as math;
 
 import '../../models/agent_protocol.dart';
 
-Map<String, dynamic> chatReasoningPayload(AgentReasoningRequest? reasoning) {
+/// [maxTokensCeiling] 是请求的输出上限（`max_tokens`），思考预算要给回答
+/// 留出 1024 token（Pi `clampThinkingBudgetToAnswerRoom`）。
+Map<String, dynamic> chatReasoningPayload(
+  AgentReasoningRequest? reasoning, {
+  int? maxTokensCeiling,
+}) {
   final enabled = reasoning?.enabled;
   if (reasoning == null || enabled == null) return const {};
+  final payload = _chatReasoningFields(reasoning, enabled);
+  final budgetField = reasoning.thinkingTokenBudgetField;
+  final budget = reasoning.budgetTokens;
+  if (!enabled || budgetField == null || budget == null) return payload;
+  // 与 thinkingFormat 无关的顶层预算字段：思考与回答共用 max_tokens，不设上限
+  // 时思考可能吃掉整个回答（对齐 Pi 1.10.0 #13023）。
+  final clamped = maxTokensCeiling == null
+      ? budget
+      : math.min(budget, math.max(0, maxTokensCeiling - _minAnswerTokens));
+  if (clamped <= 0) return payload;
+  return {...payload, budgetField: clamped};
+}
+
+/// Pi `MIN_ANSWER_TOKENS`。
+const _minAnswerTokens = 1024;
+
+Map<String, dynamic> _chatReasoningFields(
+  AgentReasoningRequest reasoning,
+  bool enabled,
+) {
   return switch (reasoning.api) {
     AgentReasoningApi.deepSeek => {
       if (enabled || reasoning.sendWhenDisabled)
         'thinking': {'type': enabled ? 'enabled' : 'disabled'},
-      if (enabled)
-        'reasoning_effort': ?reasoning.effort,
+      if (enabled) 'reasoning_effort': ?reasoning.effort,
     },
+    // Pi 关闭思考时 reasoningEffort 为空，qwen 格式只在启用时发强度；
+    // `off` 映射（如 qwen4-max 的 "none"）不会作为 reasoning_effort 发出。
     AgentReasoningApi.qwen => {
       'enable_thinking': enabled,
-      'reasoning_effort': ?reasoning.effort,
+      if (enabled) 'reasoning_effort': ?reasoning.effort,
     },
     AgentReasoningApi.openRouter => {
       if (enabled || reasoning.sendWhenDisabled)

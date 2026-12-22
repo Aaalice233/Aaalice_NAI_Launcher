@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/agent/agent_types.dart';
 import 'package:nai_launcher/presentation/prompt_assistant/models/agent_protocol.dart';
+import 'package:nai_launcher/presentation/prompt_assistant/models/agent_reasoning_model_rule.dart';
 import 'package:nai_launcher/presentation/prompt_assistant/models/assistant_model_capability.dart';
 import 'package:nai_launcher/data/models/prompt_assistant/prompt_assistant_models.dart';
 import 'package:nai_launcher/presentation/prompt_assistant/services/provider_adapters/anthropic_messages_adapter.dart';
@@ -518,6 +519,98 @@ void main() {
 
       expect(payload['reasoning_effort'], 'none');
       expect(payload.containsKey('prompt_mode'), isFalse);
+    });
+
+    test('Qwen budget models cap thinking with thinking_budget', () async {
+      // Pi 1.10.0 #13023: toggle-only qwen3.6/3.7 models cap reasoning with a
+      // top-level budget that leaves 1024 tokens of max_tokens for the answer.
+      final provider = ProviderPreset.qwenTokenPlan.createConfig();
+      final metadata = AssistantModelCatalog.resolveProvider(
+        provider: provider,
+        model: 'qwen3.6-plus',
+      );
+      expect(metadata.selectableThinkingLevels, [
+        ThinkingLevel.off,
+        ThinkingLevel.minimal,
+        ThinkingLevel.low,
+        ThinkingLevel.medium,
+        ThinkingLevel.high,
+      ]);
+      Future<Map<String, dynamic>> payloadFor(
+        String level, {
+        int? maxOutputTokens,
+      }) => _capture(
+        const OpenAiChatCompletionsAdapter(),
+        _request(
+          provider.protocol,
+          metadata.resolveReasoningRequest(level)!,
+          provider: provider,
+          model: 'qwen3.6-plus',
+          maxOutputTokens: maxOutputTokens,
+          modelMaxOutputTokens: metadata.maxOutputTokens,
+        ),
+      );
+
+      final medium = await payloadFor('medium');
+      expect(medium['enable_thinking'], isTrue);
+      expect(medium['thinking_budget'], 8192);
+      expect(medium.containsKey('reasoning_effort'), isFalse);
+      expect((await payloadFor('minimal'))['thinking_budget'], 1024);
+      expect((await payloadFor('high'))['thinking_budget'], 16384);
+      expect(
+        (await payloadFor('high', maxOutputTokens: 4096))['thinking_budget'],
+        3072,
+      );
+      expect(
+        (await payloadFor('high', maxOutputTokens: 1024)).keys,
+        isNot(contains('thinking_budget')),
+      );
+      final off = await payloadFor('off');
+      expect(off['enable_thinking'], isFalse);
+      expect(off.keys, isNot(contains('thinking_budget')));
+    });
+
+    test('Qwen toggle models can turn thinking off without a mapped effort', () async {
+      // Pi 1.10.0 #12996: qwen3.8 no longer clamps off to low; qwen4-max maps
+      // off to "none", which Pi never sends for the qwen thinking format.
+      final provider = ProviderPreset.qwenTokenPlan.createConfig();
+      for (final model in ['qwen3.8-max', 'qwen4-max']) {
+        final metadata = AssistantModelCatalog.resolveProvider(
+          provider: provider,
+          model: model,
+        );
+        expect(metadata.thinkingLevels, contains(ThinkingLevel.off));
+        final off = await _capture(
+          const OpenAiChatCompletionsAdapter(),
+          _request(
+            provider.protocol,
+            metadata.resolveReasoningRequest('off')!,
+            provider: provider,
+            model: model,
+          ),
+        );
+        expect(off['enable_thinking'], isFalse, reason: model);
+        expect(off.keys, isNot(contains('reasoning_effort')), reason: model);
+      }
+    });
+
+    test('Gemini budget models use the high budget for xhigh', () {
+      // Pi 1.10.0 getGoogleBudget: budgets stop at high.
+      const metadata = AssistantModelMetadata(
+        contextWindow: 1000000,
+        maxOutputTokens: 65536,
+        thinkingLevels: [ThinkingLevel.high, ThinkingLevel.xhigh],
+        reasoningRule: AgentReasoningModelRule(
+          api: AgentReasoningApi.geminiBudget,
+          levels: [ThinkingLevel.high, ThinkingLevel.xhigh],
+          levelMap: {ThinkingLevel.xhigh: 'xhigh'},
+          thinkingBudgets: {ThinkingLevel.high: 24576},
+          contextWindow: 1000000,
+          maxOutputTokens: 65536,
+        ),
+      );
+      expect(metadata.resolveReasoningRequest('xhigh')!.budgetTokens, 24576);
+      expect(metadata.resolveReasoningRequest('high')!.budgetTokens, 24576);
     });
   });
 }
