@@ -40,6 +40,18 @@ void main() {
     );
   });
 
+  test('AppImage resolves to its persistent path instead of the mount', () {
+    const image = '/opt/Aaalice NAI Launcher.AppImage';
+    expect(
+      resolveBundledMcpCliPath(
+        executablePath: '/tmp/.mount_image/usr/lib/nai-launcher/nai_launcher',
+        isWindows: false,
+        appImagePath: image,
+      ),
+      image,
+    );
+  });
+
   test('existence follows the resolved path', () async {
     final directory = await Directory.systemTemp.createTemp('mcp_cli_path_');
     addTearDown(() => directory.delete(recursive: true));

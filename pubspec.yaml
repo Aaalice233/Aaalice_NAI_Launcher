@@ -116,6 +116,7 @@ dependencies:
   # 屏幕信息（读取工作区，避免窗口超出屏幕；window_manager 的传递依赖，此处提为直接依赖）
   screen_retriever: any
   tray_manager: ^0.2.3
+  dbus: 0.7.15
 
   # 音效
   audioplayers: ^6.0.0
@@ -125,6 +126,7 @@ dependencies:
   video_player_media_kit: ^1.0.5
   media_kit_libs_windows_video: any
   media_kit_libs_macos_video: any
+  media_kit_libs_linux: 1.2.1
 
   cached_network_image: ^3.4.1
   url_launcher: ^6.3.1

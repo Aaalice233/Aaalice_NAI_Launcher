@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +30,12 @@ class _McpClientConfigSnippetsState
     extends ConsumerState<McpClientConfigSnippets> {
   late final String _cliPath = resolveBundledMcpCliPath();
   late final bool _cliExists = bundledMcpCliExists();
+  late final bool _viaAppImage =
+      mcpAppImagePath(Platform.environment['APPIMAGE']) != null;
+  late final String _agentPrompt = renderMcpAgentSetupPrompt(
+    cliPath: _cliPath,
+    viaAppImage: _viaAppImage,
+  );
 
   Future<void> _copyConfig(McpClientKind kind) async {
     final token = await readMcpTokenOrNotify(context, ref);
@@ -39,6 +47,7 @@ class _McpClientConfigSnippetsState
           endpoint: widget.endpoint,
           token: token,
           cliPath: _cliPath,
+          viaAppImage: _viaAppImage,
         ),
       ),
     );
@@ -47,9 +56,7 @@ class _McpClientConfigSnippetsState
   }
 
   Future<void> _copyAgentPrompt() async {
-    await Clipboard.setData(
-      ClipboardData(text: renderMcpAgentSetupPrompt(cliPath: _cliPath)),
-    );
+    await Clipboard.setData(ClipboardData(text: _agentPrompt));
     if (!mounted) return;
     AppToast.success(context, context.l10n.common_copied);
   }
@@ -73,7 +80,7 @@ class _McpClientConfigSnippetsState
           id: 'agent-prompt',
           title: l10n.settings_mcpServerAgentPromptTitle,
           instruction: l10n.settings_mcpServerAgentPromptHint,
-          preview: renderMcpAgentSetupPrompt(cliPath: _cliPath),
+          preview: _agentPrompt,
           showCliWarning: !_cliExists,
           cliPath: _cliPath,
           initiallyExpanded: true,
@@ -89,6 +96,7 @@ class _McpClientConfigSnippetsState
               endpoint: widget.endpoint,
               token: _previewTokenMask,
               cliPath: _cliPath,
+              viaAppImage: _viaAppImage,
             ),
             showCliWarning: kind == McpClientKind.claudeDesktop && !_cliExists,
             cliPath: _cliPath,

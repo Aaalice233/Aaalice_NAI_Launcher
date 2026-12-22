@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +9,7 @@ import 'package:nai_launcher/main.dart' show AppTrayListener;
 import 'package:tray_manager/tray_manager.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = _ShutdownTestBinding();
 
   test('退出立即隐藏窗口，等待保存完成且不允许托盘重新打开', () async {
     final events = <String>[];
@@ -24,6 +25,7 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     }
+    binding.onNativeExit = (code) => events.add('native-exit:$code');
     DesktopAppShutdownService.setWindowStateFlushHandler(() async {
       events.add('flush');
       flushStarted.complete();
@@ -34,7 +36,9 @@ void main() {
     await IOOverrides.runZoned(
       () async {
         final shutdown = DesktopAppShutdownService.shutdownAndExit(7);
-        final completed = expectLater(shutdown, throwsA(isA<_ExitRequested>()));
+        final completed = Platform.isLinux
+            ? shutdown
+            : expectLater(shutdown, throwsA(isA<_ExitRequested>()));
         await flushStarted.future;
         expect(events, [
           'window_manager.hide',
@@ -64,9 +68,13 @@ void main() {
           'tray_manager.destroy',
           'flush',
           'flushed',
-          'window_manager.setPreventClose',
-          'window_manager.destroy',
-          'exit:7',
+          if (Platform.isLinux)
+            'native-exit:7'
+          else ...[
+            'window_manager.setPreventClose',
+            'window_manager.destroy',
+            'exit:7',
+          ],
         ]);
       },
       exit: (code) {
@@ -78,3 +86,17 @@ void main() {
 }
 
 class _ExitRequested implements Exception {}
+
+class _ShutdownTestBinding extends AutomatedTestWidgetsFlutterBinding {
+  late void Function(int) onNativeExit;
+
+  @override
+  Future<AppExitResponse> exitApplication(
+    AppExitType type, [
+    int exitCode = 0,
+  ]) async {
+    expect(type, AppExitType.required);
+    onNativeExit(exitCode);
+    return AppExitResponse.exit;
+  }
+}

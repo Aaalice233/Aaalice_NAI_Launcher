@@ -172,7 +172,7 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 | **Windows** | Primary development and release platform | Installer and portable packages are available. Well suited to long sessions, batch work, Krita / ComfyUI integration, and external MCP access. |
 | **macOS** | Available and still being refined | Requires macOS 12 or later. A portable package is available. If macOS blocks an unnotarized build, allow it through the system security prompt. |
 | **Android** | Beta | Supports phones, landscape, tablets, and large screens, with touch access to generation, galleries, libraries, queues, Agent Chat, and settings. |
-| **Linux** | No official release package | No official download is currently provided. |
+| **Linux** | Build from source | Community scripts build x86_64 packages for Arch/CachyOS, DEB, RPM and AppImage. Official Linux packages are still pending. Launching the app again restores the window from the tray. File managers that support `ShowItems` can select the target image. See the [build instructions](AGENTS.md#linux-社区构建). |
 
 ## ⚡ Download and get started
 

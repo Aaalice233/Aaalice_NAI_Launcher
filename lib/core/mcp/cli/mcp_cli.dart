@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
 
+import '../mcp_cli_path.dart';
 import '../mcp_discovery_file.dart';
 import 'mcp_client_config_printer.dart';
 import 'mcp_stdio_proxy.dart';
@@ -288,12 +289,14 @@ class _PrintConfigCommand extends McpCliCommand {
       throw UsageException('Unknown MCP client: ${rest.single}', usage);
     }
     final config = await resolveEndpointConfig();
+    final appImage = mcpAppImagePath(context.environment['APPIMAGE']);
     context.output.writeln(
       renderMcpClientConfig(
         kind,
         endpoint: config.endpoint,
         token: config.token,
-        cliPath: context.executablePath(),
+        cliPath: appImage ?? context.executablePath(),
+        viaAppImage: appImage != null,
       ),
     );
     return McpCliExitCode.success;
