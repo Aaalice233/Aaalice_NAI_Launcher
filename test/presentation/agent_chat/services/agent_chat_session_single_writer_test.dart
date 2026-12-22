@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/agent/agent.dart';
+import 'package:nai_launcher/core/agent/harness/compaction/compaction.dart';
 import 'package:nai_launcher/core/agent/harness/harness_messages.dart';
 import 'package:nai_launcher/core/agent/harness/session/session.dart';
 import 'package:nai_launcher/core/agent/harness/session/session_jsonl.dart';
@@ -203,6 +204,32 @@ void main() {
       expect(restored, [_draftStatus, 'after', 're: after']);
       expect(launcher.agentContext, restored);
       expectContiguousRecords('a');
+    });
+
+    test('outlives a compaction that was already summarizing', () async {
+      final controller = launcher.controller;
+      await launcher.turn('summarized');
+      await launcher.turn('kept');
+      final snapshot = await controller.session!.findEntriesOnBranch();
+      final retainedTail = controller.agent!.state.messages.sublist(2);
+
+      final update = controller.recordManualInpaintDraftUpdate('a', _draft());
+      final compaction = controller.recordCompaction(
+        controller.session!,
+        CompactResult(
+          summary: 'summary',
+          tokensBefore: 1,
+          retainedTail: retainedTail,
+        ),
+        summarizedEntries: snapshot.length,
+      );
+      await Future.wait([update, compaction]);
+
+      final compacted = ['compactionSummary', 'kept', 're: kept', _draftStatus];
+      expect(launcher.agentContext, compacted);
+      final restarted = _Launcher(directory);
+      await restarted.controller.activateSession('a');
+      expect(restarted.agentContext, compacted);
     });
   });
 }

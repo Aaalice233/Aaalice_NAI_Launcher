@@ -590,15 +590,16 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         (error, _) => err(error),
       );
       final compactResult = result.valueOrNull;
-      state = state.copyWith(compacting: false);
       // 摘要已返回也不写入：停止后不能再改动会话。
       if (signal?.aborted == true) {
+        state = state.copyWith(compacting: false);
         return (
           messages: messages,
           outcome: const AgentChatCompactionCancelled(),
         );
       }
       if (compactResult == null) {
+        state = state.copyWith(compacting: false);
         final error = result.errorOrNull;
         return (
           messages: messages,
@@ -608,59 +609,50 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         );
       }
 
-      final entry =
-          await session.appendEntry(
-                session_types.CompactionEntry(
-                  id: session.idGenerator(),
-                  summary: compactResult.summary,
-                  retainedTail: compactResult.retainedTail,
-                  tokensBefore: compactResult.tokensBefore,
-                  details: compactResult.details,
-                  usage: compactResult.usage,
-                ),
-                'main',
-              )
-              as session_types.CompactionEntry;
-      final compressed = <AgentMessage>[
-        createCompactionSummaryMessage(
-          entry.summary,
-          entry.tokensBefore,
-          entry.timestamp,
-          retainedTailLength: compactResult.retainedTail.length,
-        ),
-        ...compactResult.retainedTail,
-      ];
+      final compressed = await _sessionController.recordCompaction(
+        session,
+        compactResult,
+        summarizedEntries: entries.length,
+      );
       messages
         ..clear()
         ..addAll(compressed);
-      _sessionController.agent?.state.messages = List.of(compressed);
-      if (compactResult.usage != null) {
-        _sessionController.totalUsage =
-            _sessionController.totalUsage + compactResult.usage!;
-      }
-      final contextUsage = resolveAgentContextUsage(
-        compressed,
-        contextWindow: contextWindow,
-      );
-      state = state.copyWith(
-        messages: List.of(compressed),
-        totalUsage: _sessionController.totalUsage,
-        lastRequestUsage: compactResult.usage,
-        clearLastRequestUsage: compactResult.usage == null,
-        contextUsage: contextUsage,
-      );
       return (
         messages: messages,
-        outcome: AgentChatCompactionDone(
-          tokensBefore: compactResult.tokensBefore,
-          tokensAfter: contextUsage.tokens ?? compactResult.tokensBefore,
-        ),
+        outcome: _publishCompaction(compressed, compactResult, contextWindow),
       );
     } catch (e) {
       AppLogger.w('agent compaction skipped: $e', 'AgentChat');
       state = state.copyWith(compacting: false);
       return (messages: messages, outcome: AgentChatCompactionFailed('$e'));
     }
+  }
+
+  AgentChatCompactionDone _publishCompaction(
+    List<AgentMessage> compressed,
+    CompactResult result,
+    int contextWindow,
+  ) {
+    if (result.usage != null) {
+      _sessionController.totalUsage =
+          _sessionController.totalUsage + result.usage!;
+    }
+    final contextUsage = resolveAgentContextUsage(
+      compressed,
+      contextWindow: contextWindow,
+    );
+    state = state.copyWith(
+      compacting: false,
+      messages: List.of(compressed),
+      totalUsage: _sessionController.totalUsage,
+      lastRequestUsage: result.usage,
+      clearLastRequestUsage: result.usage == null,
+      contextUsage: contextUsage,
+    );
+    return AgentChatCompactionDone(
+      tokensBefore: result.tokensBefore,
+      tokensAfter: contextUsage.tokens ?? result.tokensBefore,
+    );
   }
 
   RetryCallbacks _compactionRetryCallbacks(String Function() displayError) =>
@@ -1705,10 +1697,6 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         controller.signal,
         force: true,
       );
-      if (result.outcome is AgentChatCompactionDone) {
-        agent.state.messages = List.of(result.messages);
-        state = state.copyWith(messages: List.of(result.messages));
-      }
       return result.outcome;
     } finally {
       _manualCompaction = null;

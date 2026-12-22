@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../core/agent/agent.dart';
 import '../../../core/agent/context_usage.dart';
+import '../../../core/agent/harness/compaction/compaction.dart';
 import '../../../core/agent/harness/harness_messages.dart';
 import '../../../core/agent/harness/session/session.dart';
 import '../../../core/agent/harness/session/session_context.dart';
@@ -21,6 +22,7 @@ import '../models/agent_chat_prompt_envelope.dart';
 import '../providers/agent_chat_session_view.dart';
 import '../providers/agent_chat_state.dart';
 import '../models/agent_chat_turn_timeline.dart';
+import 'agent_chat_compaction_entry.dart';
 import 'agent_chat_draft_controller.dart';
 import 'agent_chat_session_naming.dart';
 import 'agent_chat_session_recovery.dart';
@@ -290,6 +292,23 @@ class AgentChatSessionController {
         _thinkingSelections[route] = selection;
       }
     }
+  });
+
+  Future<List<AgentMessage>> recordCompaction(
+    Session currentSession,
+    CompactResult result, {
+    required int summarizedEntries,
+  }) => _mutateOperation(() async {
+    final entry = await appendChatCompaction(
+      currentSession,
+      result,
+      summarizedEntries: summarizedEntries,
+    );
+    final context = buildSessionContext([entry]).messages;
+    if (identical(session, currentSession)) {
+      agent?.state.messages = List.of(context);
+    }
+    return context;
   });
 
   AgentChatTimelinePage _buildVisibleTimelinePage({

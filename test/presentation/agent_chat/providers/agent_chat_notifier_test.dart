@@ -2067,6 +2067,21 @@ User instructions.
         yield const AgentWireFinish(stopReason: StopReason.stop);
       };
 
+      final sessionFile = File(
+        '${tempDir.path}${Platform.pathSeparator}agent_chat'
+        '${Platform.pathSeparator}sessions'
+        '${Platform.pathSeparator}$sessionId.jsonl',
+      );
+      final writtenWhenReleased = <bool>[];
+      final subscription = container.listen(provider, (previous, next) {
+        if (previous!.compacting && !next.compacting) {
+          writtenWhenReleased.add(
+            sessionFile.readAsStringSync().contains('"compaction"'),
+          );
+        }
+      });
+      addTearDown(subscription.close);
+
       final compaction = notifier.compactNow();
       await notifier.newSession();
       expect(container.read(provider).activeSessionId, sessionId);
@@ -2082,6 +2097,7 @@ User instructions.
       );
       summary.complete();
       expect(await compaction, isA<AgentChatCompactionDone>());
+      expect(writtenWhenReleased, [true]);
       expect(canManageAgentChatSessions(container.read(provider)), isTrue);
 
       await notifier.send('after the summary');
