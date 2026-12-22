@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:nai_launcher/data/services/local_onnx_model_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import '../../helpers/damaged_zip.dart';
 import '../../helpers/shared_compute_gate.dart';
 
 void main() {
@@ -490,6 +492,37 @@ void main() {
     } finally {
       await release();
     }
+  });
+
+  test('a damaged model ZIP leaves the installed model untouched', () async {
+    final managedDirectory = Directory(
+      await service.getManagedTaggerDirectory(),
+    )..createSync(recursive: true);
+    final installed = File(p.join(managedDirectory.path, 'model.onnx'))
+      ..writeAsBytesSync([9, 9]);
+    final archive = Archive()
+      ..addFile(ArchiveFile.noCompress('model.onnx', 4, [1, 2, 3, 4]));
+    final intact = Uint8List.fromList(ZipEncoder().encode(archive));
+
+    for (final (name, bytes) in [
+      ('header.zip', zipWithBrokenLocalHeader(intact, 'model.onnx')),
+      ('content.zip', zipWithFlippedContent(intact, 'model.onnx')),
+    ]) {
+      final zip = File(p.join(tempDirectory.path, name))
+        ..writeAsBytesSync(bytes);
+
+      await expectLater(
+        service.importTaggerSelections([
+          LocalOnnxImportSource(name: name, path: zip.path),
+        ]),
+        throwsFormatException,
+        reason: name,
+      );
+    }
+
+    expect(installed.readAsBytesSync(), [9, 9]);
+    expect(managedDirectory.listSync(), hasLength(1));
+    expect(Directory(p.join(tempDirectory.path, 'cache')).listSync(), isEmpty);
   });
 
   test('rejects duplicate flattened names in a ZIP archive', () async {

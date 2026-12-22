@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/constants/storage_keys.dart';
 import '../../core/storage/local_storage_service.dart';
 import '../../core/utils/app_logger.dart';
+import '../../core/utils/verified_zip_decoder.dart';
 import 'local_onnx_tagger_labels.dart';
 
 enum LocalOnnxModelKind {
@@ -140,7 +141,7 @@ class LocalOnnxModelService {
     final input = InputFileStream(source.path);
     late final Archive archive;
     try {
-      archive = ZipDecoder().decodeStream(input);
+      archive = decodeVerifiedZipStream(input);
     } catch (error) {
       input.closeSync();
       throw FormatException('Invalid ONNX model ZIP: $error');

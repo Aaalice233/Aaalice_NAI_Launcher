@@ -12,6 +12,7 @@ import 'package:nai_launcher/data/services/tag_library_io_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import '../../helpers/damaged_zip.dart';
 import '../../helpers/shared_compute_gate.dart';
 
 const _entryId = '11111111-1111-4111-8111-111111111111';
@@ -200,6 +201,100 @@ void main() {
       final preview = await service.parseImportFile(package);
 
       expect(preview.hasThumbnails, isFalse);
+    });
+  });
+
+  group('归档损坏', () {
+    late File firstThumbnail;
+    late File secondThumbnail;
+    late Uint8List intact;
+
+    // 两个条目都已有本地预览图，包内各带一张新的
+    setUp(() {
+      final root = thumbnailsRoot()..createSync(recursive: true);
+      firstThumbnail = File(p.join(root.path, '$_entryId.png'))
+        ..writeAsBytesSync([1, 1]);
+      secondThumbnail = File(p.join(root.path, '$_otherEntryId.png'))
+        ..writeAsBytesSync([2, 2]);
+      final archive = Archive();
+      for (final (name, bytes) in [
+        ('manifest.json', _manifest(entryCount: 2).content),
+        for (final file in [firstThumbnail, secondThumbnail]) ...[
+          (
+            'entries/${p.basenameWithoutExtension(file.path)}.json',
+            utf8.encode(
+              jsonEncode(
+                _entry(
+                  id: p.basenameWithoutExtension(file.path),
+                  thumbnail: file.path,
+                ).toJson(),
+              ),
+            ),
+          ),
+          ('thumbnails/${p.basename(file.path)}', _pngBytes),
+        ],
+      ]) {
+        archive.addFile(ArchiveFile.noCompress(name, bytes.length, bytes));
+      }
+      intact = Uint8List.fromList(ZipEncoder().encode(archive));
+    });
+
+    File package(Uint8List bytes) =>
+        File(p.join(workspace.path, 'damaged.zip'))..writeAsBytesSync(bytes);
+
+    void expectThumbnailsUntouched() {
+      expect(firstThumbnail.readAsBytesSync(), [1, 1]);
+      expect(secondThumbnail.readAsBytesSync(), [2, 2]);
+      expect(thumbnailNames(), ['$_entryId.png', '$_otherEntryId.png']);
+    }
+
+    test('成员文件头损坏时预览与导入都失败', () async {
+      final preview = await service.parseImportFile(package(intact));
+      final damaged = package(
+        zipWithBrokenLocalHeader(intact, 'thumbnails/$_otherEntryId.png'),
+      );
+
+      await expectLater(
+        service.parseImportFile(damaged),
+        throwsA(isA<Exception>()),
+      );
+      await expectLater(runImport(damaged, preview), throwsFormatException);
+      expectThumbnailsUntouched();
+    });
+
+    test('条目内容损坏时整包失败而不是跳过该条目', () async {
+      await expectLater(
+        service.parseImportFile(
+          package(zipWithFlippedContent(intact, 'entries/$_entryId.json')),
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('任一预览图损坏时不改动任何已有预览图', () async {
+      final damaged = package(
+        zipWithFlippedContent(intact, 'thumbnails/$_otherEntryId.png'),
+      );
+      final preview = await service.parseImportFile(damaged);
+
+      await expectLater(runImport(damaged, preview), throwsFormatException);
+      expectThumbnailsUntouched();
+    });
+
+    test('包内空预览图按未携带处理，保留已有预览图', () async {
+      final entry = _entry(id: _entryId, thumbnail: firstThumbnail.path);
+      final empty = _writePackage(workspace, [
+        _manifest(),
+        _json('entries/$_entryId.json', entry.toJson()),
+        _binary('thumbnails/$_entryId.png', const []),
+      ]);
+
+      final preview = await service.parseImportFile(empty);
+      final result = await runImport(empty, preview);
+
+      expect(preview.hasThumbnails, isFalse);
+      expect(result.updatedEntries[_entryId]!.thumbnail, firstThumbnail.path);
+      expectThumbnailsUntouched();
     });
   });
 

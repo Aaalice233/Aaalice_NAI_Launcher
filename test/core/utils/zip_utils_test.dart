@@ -8,6 +8,7 @@ import 'package:nai_launcher/core/utils/image_share_sanitizer.dart';
 import 'package:nai_launcher/core/utils/zip_utils.dart';
 import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart';
 
+import '../../helpers/damaged_zip.dart';
 import '../../helpers/shared_compute_gate.dart';
 
 void main() {
@@ -157,10 +158,49 @@ void main() {
       expect(images.first, orderedEquals([1, 2, 3]));
     });
 
-    test('returns an empty list for unreadable archives', () async {
+    test('returns an empty list for bytes that are not a zip', () async {
       expect(
         await ZipUtils.extractAllImagesAsync(Uint8List.fromList([0x50, 1, 2])),
         isEmpty,
+      );
+    });
+
+    test('rejects the whole archive when one image is damaged', () async {
+      final archive = Archive()
+        ..addFile(ArchiveFile.noCompress('image_0.png', 3, [1, 2, 3]))
+        ..addFile(ArchiveFile.noCompress('image_1.png', 3, [4, 5, 6]));
+      final intact = Uint8List.fromList(ZipEncoder().encode(archive));
+      expect(ZipUtils.extractAllImages(intact), hasLength(2));
+
+      final damaged = {
+        'local header': zipWithBrokenLocalHeader(intact, 'image_1.png'),
+        'content': zipWithFlippedContent(intact, 'image_1.png'),
+        'truncated': intact.sublist(0, intact.length - 30),
+      };
+      for (final MapEntry(key: name, value: bytes) in damaged.entries) {
+        expect(
+          () => ZipUtils.extractAllImages(bytes),
+          throwsFormatException,
+          reason: name,
+        );
+        await expectLater(
+          ZipUtils.extractAllImagesAsync(bytes),
+          throwsFormatException,
+          reason: name,
+        );
+      }
+    });
+
+    test('rejects zero-byte images', () {
+      final archive = Archive()
+        ..addFile(ArchiveFile('image_0.png', 3, [1, 2, 3]))
+        ..addFile(ArchiveFile('image_1.png', 0, []));
+
+      expect(
+        () => ZipUtils.extractAllImages(
+          Uint8List.fromList(ZipEncoder().encode(archive)),
+        ),
+        throwsFormatException,
       );
     });
   });

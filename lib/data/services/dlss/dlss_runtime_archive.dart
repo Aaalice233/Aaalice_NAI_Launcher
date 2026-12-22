@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/utils/isolate_pool.dart';
+import '../../../core/utils/verified_zip_decoder.dart';
 
 const dlssRuntimeFiles = {
   'nvngx_dlssnr.dll',
@@ -39,7 +40,7 @@ Future<Map<String, String>> extractDlssRuntime(
   Archive? archive;
   final hashes = <String, String>{};
   try {
-    archive = ZipDecoder().decodeStream(input);
+    archive = decodeVerifiedZipStream(input);
     for (final entry in archive.files) {
       final name = p.posix
           .basename(entry.name.replaceAll('\\', '/'))

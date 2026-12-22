@@ -9,6 +9,7 @@ import 'package:path/path.dart' as path;
 
 import 'image_share_sanitizer.dart';
 import 'isolate_pool.dart';
+import 'verified_zip_decoder.dart';
 
 class ZipCreationProgress {
   const ZipCreationProgress({
@@ -66,28 +67,32 @@ class _ZipWorkerRequest {
 class ZipUtils {
   ZipUtils._();
 
-  /// 从 ZIP 中提取所有图片
+  static bool hasZipSignature(Uint8List bytes) =>
+      bytes.length > 4 && bytes[0] == 0x50 && bytes[1] == 0x4b;
+
+  /// 从 ZIP 中提取所有图片；不是 ZIP 时返回空列表。
+  ///
+  /// 任一成员损坏或图片为空时整批抛 [FormatException]，不返回残缺结果。
   static List<Uint8List> extractAllImages(Uint8List zipBytes) {
+    if (!hasZipSignature(zipBytes)) return const [];
+
     final images = <Uint8List>[];
-
-    try {
-      final archive = ZipDecoder().decodeBytes(zipBytes);
-
-      for (final file in archive.files) {
-        if (file.isFile) {
-          final name = file.name.toLowerCase();
-          if (name.endsWith('.png') ||
-              name.endsWith('.jpg') ||
-              name.endsWith('.jpeg')) {
-            images.add(Uint8List.fromList(file.content as List<int>));
-          }
-        }
+    for (final file in decodeVerifiedZip(zipBytes).files) {
+      if (!file.isFile || !_isImageName(file.name)) continue;
+      final bytes = file.content;
+      if (bytes.isEmpty) {
+        throw FormatException('ZIP image is empty: ${file.name}');
       }
-    } catch (e) {
-      // 解压失败返回空列表
+      images.add(Uint8List.fromList(bytes));
     }
-
     return images;
+  }
+
+  static bool _isImageName(String fileName) {
+    final name = fileName.toLowerCase();
+    return name.endsWith('.png') ||
+        name.endsWith('.jpg') ||
+        name.endsWith('.jpeg');
   }
 
   /// [extractAllImages] 的后台 isolate 版本，经 [ComputeGate] 排队。
@@ -317,7 +322,7 @@ Future<void> _createZipWorker(_ZipWorkerRequest request) async {
 
     final input = InputFileStream(temporaryFile.path);
     try {
-      final archive = ZipDecoder().decodeStream(input);
+      final archive = decodeVerifiedZipStream(input);
       if (archive.files.length != exportedCount) {
         throw const FormatException('ZIP entry count verification failed');
       }

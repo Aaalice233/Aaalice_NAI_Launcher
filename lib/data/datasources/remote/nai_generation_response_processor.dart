@@ -164,7 +164,7 @@ class NaiGenerationResponseProcessor {
     if (frames.isNotEmpty) {
       try {
         final bytes = frames.takeRemaining();
-        if (_isZip(bytes)) {
+        if (ZipUtils.hasZipSignature(bytes)) {
           final images = await ZipUtils.extractAllImagesAsync(bytes);
           // 解压在后台进行，期间取消的请求与流式阶段一样以取消收尾
           if (cancelToken.isCancelled) {
@@ -317,10 +317,6 @@ class NaiGenerationResponseProcessor {
       }
     }
     return null;
-  }
-
-  bool _isZip(Uint8List bytes) {
-    return bytes.length > 4 && bytes[0] == 0x50 && bytes[1] == 0x4b;
   }
 
   int? _optionalInt(Object? value) {

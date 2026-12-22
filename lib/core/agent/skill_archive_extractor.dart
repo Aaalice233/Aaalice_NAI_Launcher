@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 
+import '../utils/verified_zip_decoder.dart';
 import '../utils/zip_archive_entry.dart';
 import 'private_data_guard.dart';
 
@@ -45,7 +46,7 @@ class SkillArchiveExtractor {
     _preflightZipHeaders(bytes);
     late Archive archive;
     try {
-      archive = ZipDecoder().decodeStream(InputMemoryStream(bytes));
+      archive = decodeVerifiedZip(bytes);
     } catch (error) {
       throw FormatException('Invalid Skill ZIP: $error');
     }

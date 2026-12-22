@@ -11,6 +11,7 @@ import '../../core/enums/precise_ref_type.dart';
 import '../../core/utils/app_logger.dart';
 import '../../core/utils/file_system_error_summary.dart';
 import '../../core/utils/isolate_pool.dart';
+import '../../core/utils/verified_zip_decoder.dart';
 import '../../core/utils/zip_archive_entry.dart';
 import '../models/precise_ref/precise_ref_library_entry.dart';
 import '../models/precise_ref/precise_ref_type_codec.dart';
@@ -200,7 +201,7 @@ class PreciseRefLibraryArchiveService {
   ) async {
     final input = InputFileStream(request.archivePath);
     try {
-      final archive = ZipDecoder().decodeStream(input);
+      final archive = decodeVerifiedZipStream(input);
       final fileCount = _countSafeFiles(archive);
       final records = _manifestRecords(archive);
       final resources = <String>{};
