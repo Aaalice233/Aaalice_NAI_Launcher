@@ -443,7 +443,7 @@ void main() {
   test('omits explicit off on models whose off mapping is null', () {
     final capability = AgentChatModelCapability.resolve(
       ProviderPreset.openaiResponses.createConfig(id: 'openai'),
-      'gpt-5',
+      'gpt-6-astra',
     );
 
     final request = capability.resolveReasoningRequest('off');
@@ -532,7 +532,7 @@ void main() {
       for (final (name, match) in [
         ('gpt-4o', AssistantModelCatalogMatch.nonReasoning),
         ('gemini-2.5-pro', AssistantModelCatalogMatch.incompatibleProtocol),
-        ('gpt-5', AssistantModelCatalogMatch.reasoning),
+        ('gpt-6-astra', AssistantModelCatalogMatch.reasoning),
       ]) {
         final metadata = AssistantModelCatalog.resolveProvider(
           provider: relay.copyWith(

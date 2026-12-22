@@ -155,6 +155,7 @@ class AssistantModelMetadata {
         allowEmptySignature: rule.allowEmptySignature,
         alwaysIncludeEncryptedReasoning: rule.alwaysIncludeEncryptedReasoning,
         requestReasoningReplay: !configurable,
+        requiresToolCallId: rule.requiresToolCallId,
       );
     }
 
@@ -179,6 +180,7 @@ class AssistantModelMetadata {
       alwaysIncludeEncryptedReasoning: rule.alwaysIncludeEncryptedReasoning,
       requestReasoningReplay: !configurable,
       thinkingTokenBudgetField: rule.thinkingTokenBudgetField,
+      requiresToolCallId: rule.requiresToolCallId,
     );
   }
 

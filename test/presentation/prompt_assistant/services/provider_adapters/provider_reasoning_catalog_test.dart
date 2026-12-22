@@ -181,6 +181,61 @@ void main() {
     },
   );
 
+  test('Gemini IDs without a version take levels and tool-call ids', () {
+    // Pi 1.11 sets both in the catalog; the ID alone used to mean a budget.
+    final provider = ProviderPreset.gemini.createConfig();
+    for (final id in [
+      'gemini-helium',
+      'gemini-pro-latest',
+      'gemini-robotics-er-2-preview',
+      'gemini-flash-latest',
+      'gemini-flash-lite-latest',
+    ]) {
+      final metadata = AssistantModelCatalog.resolveProvider(
+        provider: provider,
+        model: id,
+      );
+      for (final level in [null, 'off', 'high']) {
+        expect(
+          metadata.resolveReasoningRequest(level)?.requiresToolCallId,
+          isTrue,
+          reason: '$id/$level',
+        );
+      }
+      expect(geminiThinkingConfig(metadata.resolveReasoningRequest('high')), {
+        'includeThoughts': true,
+        'thinkingLevel': 'HIGH',
+      }, reason: id);
+    }
+    for (final id in ['gemini-2.5-flash', 'gemma-4-31b-it']) {
+      expect(
+        AssistantModelCatalog.resolveProvider(
+          provider: provider,
+          model: id,
+        ).resolveReasoningRequest('high')?.requiresToolCallId,
+        isFalse,
+        reason: id,
+      );
+    }
+  });
+
+  test('Gemini Flash Latest no longer offers the minimal level', () {
+    // Google rejects it; the alias used to copy the levels of an older model.
+    final metadata = AssistantModelCatalog.resolveProvider(
+      provider: ProviderPreset.gemini.createConfig(),
+      model: 'gemini-flash-latest',
+    );
+    expect(metadata.selectableThinkingLevels, [
+      ThinkingLevel.low,
+      ThinkingLevel.medium,
+      ThinkingLevel.high,
+    ]);
+    expect(
+      geminiThinkingConfig(metadata.resolveReasoningRequest('off')),
+      containsPair('thinkingLevel', 'LOW'),
+    );
+  });
+
   test('Gemini 3.1 Pro maps medium natively and clamps off to LOW', () {
     final metadata = AssistantModelCatalog.resolveProvider(
       provider: ProviderPreset.gemini.createConfig(),
@@ -300,11 +355,11 @@ void main() {
           AssistantModelCatalog.catalogDisplayName(provider: openai, model: id);
 
       expect(name('gpt-4o'), 'GPT-4o');
-      expect(name('o3'), 'o3');
+      expect(name('gpt-6.3-astra'), 'GPT-6.3 Astra');
       expect(
         AssistantModelCatalog.catalogProfile(
           provider: openai,
-          model: 'O3',
+          model: 'GPT-4O',
         )?.imageInput,
         isTrue,
       );

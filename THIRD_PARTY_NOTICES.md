@@ -191,10 +191,10 @@ and `packages/coding-agent` components from
 [pi](https://github.com/earendil-works/pi), formerly published as
 `badlogic/pi-mono`. Agent model reasoning metadata and provider request mapping
 under `lib/presentation/agent_chat/` and `lib/presentation/prompt_assistant/`
-are adapted from `@earendil-works/pi-ai` 1.10.0. The adaptation was reviewed
+are adapted from `@earendil-works/pi-ai` 1.11.0. The adaptation was reviewed
 against `@earendil-works/pi-agent-core`, `@earendil-works/pi-coding-agent`, and
-`@earendil-works/pi-ai` 1.10.0 (repository revision
-`23b38e60d3506a7fefc2b31db65e680f4d7a8350`).
+`@earendil-works/pi-ai` 1.11.0 (repository revision
+`968e93846beaa5c881d32ed95dd8b7be072e323f`).
 
 MIT License
 

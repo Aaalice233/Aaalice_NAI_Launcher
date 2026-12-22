@@ -321,7 +321,11 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
 
   Map<String, dynamic> _buildAgentPayload(AgentChatRequest request) {
     final turns = <Map<String, dynamic>>[];
-    final requiresToolCallId = _requiresToolCallId(request.model);
+    // 目录标志优先：gemini-helium 这类 id 不带版本号，按名字认不出来（对齐
+    // Pi 1.11.0）。
+    final requiresToolCallId =
+        request.reasoningRequest?.requiresToolCallId ??
+        _requiresToolCallId(request.model);
     final supportsMultimodalFunctionResponse =
         _supportsMultimodalFunctionResponse(request.model);
     // 相邻的同类 part 合并为一个 turn；旧模型的读图图片独占一个 turn。

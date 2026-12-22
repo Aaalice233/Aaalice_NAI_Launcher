@@ -1,4 +1,4 @@
-// GENERATED from @earendil-works/pi-ai 1.10.0.
+// GENERATED from @earendil-works/pi-ai 1.11.0.
 // Source: dist/providers/data/*.json. Do not edit by hand.
 
 typedef PiModelProfile = ({String? name, bool imageInput});
@@ -12,10 +12,6 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     'gpt-4o-2024-08-06': (name: 'GPT-4o (2024-08-06)', imageInput: true),
     'gpt-4o-2024-11-20': (name: 'GPT-4o (2024-11-20)', imageInput: true),
     'gpt-4o-mini': (name: 'GPT-4o mini', imageInput: true),
-    'gpt-5': (name: 'GPT-5', imageInput: true),
-    'gpt-5-mini': (name: 'GPT-5 Mini', imageInput: true),
-    'gpt-5-nano': (name: 'GPT-5 Nano', imageInput: true),
-    'gpt-5-pro': (name: 'GPT-5 Pro', imageInput: true),
     'gpt-5.1': (name: 'GPT-5.1', imageInput: true),
     'gpt-5.2': (name: 'GPT-5.2', imageInput: true),
     'gpt-5.2-pro': (name: 'GPT-5.2 Pro', imageInput: true),
@@ -37,6 +33,7 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     ),
     'gpt-6-cyber': (name: 'GPT-6 Cyber', imageInput: true),
     'gpt-6-luna': (name: 'GPT-6 Luna', imageInput: true),
+    'gpt-6-luna-healthcare': (name: 'GPT-6 Luna Healthcare', imageInput: true),
     'gpt-6-sol': (name: 'GPT-6 Sol', imageInput: true),
     'gpt-6.1-sol': (name: 'GPT-6.1 Sol', imageInput: true),
     'gpt-6.1-sol-healthcare': (
@@ -44,6 +41,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       imageInput: true,
     ),
     'gpt-6.1-terra': (name: 'GPT-6.1 Terra', imageInput: true),
+    'gpt-6.1-terra-healthcare': (
+      name: 'GPT-6.1 Terra Healthcare',
+      imageInput: true,
+    ),
     'gpt-6.2-astra': (name: 'GPT-6.2 Astra', imageInput: true),
     'gpt-6.2-astra-healthcare': (
       name: 'GPT-6.2 Astra Healthcare',
@@ -55,10 +56,12 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       imageInput: true,
     ),
     'gpt-6.3-astra': (name: 'GPT-6.3 Astra', imageInput: true),
+    'gpt-6.3-astra-healthcare': (
+      name: 'GPT-6.3 Astra Healthcare',
+      imageInput: true,
+    ),
     'gpt-daybreak-blue-latest': (name: 'Daybreak Blue', imageInput: true),
     'gpt-daybreak-red-latest': (name: 'Daybreak Red', imageInput: true),
-    'o3': (name: 'o3', imageInput: true),
-    'o3-pro': (name: 'o3-pro', imageInput: true),
   },
   'anthropic': {
     'claude-fable-5': (name: 'Claude Fable 5', imageInput: true),
@@ -74,9 +77,11 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     'claude-opus-4-8': (name: 'Claude Opus 4.8', imageInput: true),
     'claude-opus-5': (name: 'Claude Opus 5', imageInput: true),
     'claude-opus-5-5': (name: 'Claude Opus 5.5', imageInput: true),
+    'claude-opus-5-6': (name: 'Claude Opus 5.6', imageInput: true),
     'claude-sonnet-4-6': (name: 'Claude Sonnet 4.6', imageInput: true),
     'claude-sonnet-5': (name: 'Claude Sonnet 5', imageInput: true),
     'claude-sonnet-5-5': (name: 'Claude Sonnet 5.5', imageInput: true),
+    'claude-sonnet-5-6': (name: 'Claude Sonnet 5.6', imageInput: true),
   },
   'google': {
     'deep-research-max-preview-04-2026': (
@@ -117,6 +122,7 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'Gemini Flash-Lite Latest',
       imageInput: true,
     ),
+    'gemini-helium': (name: 'Gemini Helium', imageInput: true),
     'gemini-pro-latest': (name: 'Gemini Pro Latest', imageInput: true),
     'gemini-robotics-er-2-preview': (
       name: 'Gemini Robotics-ER 2 Preview',
@@ -142,6 +148,7 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       imageInput: false,
     ),
     'amazon/ergo-1.0': (name: 'Amazon Ergo', imageInput: false),
+    'amazon/ergo-1.0:batch': (name: 'Amazon Ergo (batch)', imageInput: false),
     'amazon/ergo-1.0:tee': (name: 'Amazon Ergo (TEE)', imageInput: false),
     'amazon/nova-2-lite-v1': (name: 'Amazon: Nova 2 Lite', imageInput: true),
     'amazon/nova-lite-v1': (name: 'Amazon: Nova Lite 1.0', imageInput: true),
@@ -251,6 +258,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'Anthropic: Claude Opus 5.5 (batch)',
       imageInput: true,
     ),
+    'anthropic/claude-opus-5.6': (
+      name: 'Anthropic: Claude Opus 5.6',
+      imageInput: true,
+    ),
     'anthropic/claude-opus-5:batch': (
       name: 'Anthropic: Claude Opus 5 (batch)',
       imageInput: true,
@@ -277,6 +288,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     ),
     'anthropic/claude-sonnet-5.5:batch': (
       name: 'Anthropic: Claude Sonnet 5.5 (batch)',
+      imageInput: true,
+    ),
+    'anthropic/claude-sonnet-5.6': (
+      name: 'Anthropic: Claude Sonnet 5.6',
       imageInput: true,
     ),
     'anthropic/claude-sonnet-5:batch': (
@@ -381,6 +396,18 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     ),
     'deepseek/deepseek-v4.1-flash-1017:tee': (
       name: 'DeepSeek: DeepSeek V4.1 Flash 1017 (TEE)',
+      imageInput: true,
+    ),
+    'deepseek/deepseek-v4.1-flash-1214': (
+      name: 'DeepSeek: DeepSeek V4.1 Flash 1214',
+      imageInput: true,
+    ),
+    'deepseek/deepseek-v4.1-flash-1214:batch': (
+      name: 'DeepSeek: DeepSeek V4.1 Flash 1214 (batch)',
+      imageInput: true,
+    ),
+    'deepseek/deepseek-v4.1-flash-1214:tee': (
+      name: 'DeepSeek: DeepSeek V4.1 Flash 1214 (TEE)',
       imageInput: true,
     ),
     'deepseek/deepseek-v4.1-flash:batch': (
@@ -499,6 +526,11 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'Google: Gemini 4 Neon (batch)',
       imageInput: true,
     ),
+    'google/gemini-helium': (name: 'Google: Gemini Helium', imageInput: true),
+    'google/gemini-helium:batch': (
+      name: 'Google: Gemini Helium (batch)',
+      imageInput: true,
+    ),
     'google/gemini-nano-banana-2.1': (
       name: 'Google: Nano Banana 2.1',
       imageInput: true,
@@ -541,10 +573,6 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     'inclusionai/ling-3.0-flash': (
       name: 'inclusionAI: Ling 3.0 Flash',
       imageInput: false,
-    ),
-    'inclusionai/ling-3.0-flash-vl': (
-      name: 'inclusionAI: Ling 3.0 Flash VL',
-      imageInput: true,
     ),
     'inclusionai/ling-3.1-flash': (
       name: 'inclusionAI: Ling 3.1 Flash',
@@ -590,10 +618,8 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     ),
     'meta-llama/llama-4-scout': (name: 'Meta: Llama 4 Scout', imageInput: true),
     'meta/muse-ember': (name: 'Meta: Muse Ember', imageInput: true),
-    'meta/muse-ember-1.1:free': (
-      name: 'Meta: Muse Ember 1.1 (free)',
-      imageInput: true,
-    ),
+    'meta/muse-ember-1.1': (name: 'Meta: Muse Ember 1.1', imageInput: true),
+    'meta/muse-glimmer-1.5': (name: 'Meta: Muse Glimmer 1.5', imageInput: true),
     'meta/muse-glimmer-30b': (name: 'Meta: Muse Glimmer 30B', imageInput: true),
     'meta/muse-glimmer-30b:batch': (
       name: 'Meta: Muse Glimmer 30B (batch)',
@@ -601,15 +627,7 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     ),
     'meta/muse-spark-1.1': (name: 'Meta: Muse Spark 1.1', imageInput: true),
     'meta/muse-spark-1.2': (name: 'Meta: Muse Spark 1.2', imageInput: true),
-    'meta/muse-spark-1.2-contributor': (
-      name: 'Meta: Muse Spark 1.2 Contributor',
-      imageInput: true,
-    ),
     'meta/muse-spark-1.3': (name: 'Meta: Muse Spark 1.3', imageInput: true),
-    'meta/muse-spark-1.3-contributor': (
-      name: 'Meta: Muse Spark 1.3 Contributor',
-      imageInput: true,
-    ),
     'meta/muse-spark-open': (name: 'Meta: Muse Spark Open', imageInput: true),
     'meta/muse-wonder': (name: 'Meta: Muse Wonder', imageInput: true),
     'minimax/minimax-m2.5': (name: 'MiniMax: MiniMax M2.5', imageInput: false),
@@ -646,6 +664,14 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     ),
     'mistralai/ministral-8b-2512:batch': (
       name: 'Mistral: Ministral 3 8B 2512 (batch)',
+      imageInput: true,
+    ),
+    'mistralai/mistral-5-flash': (
+      name: 'Mistral: Mistral 5 Flash',
+      imageInput: true,
+    ),
+    'mistralai/mistral-5-nano': (
+      name: 'Mistral: Mistral 5 Nano',
       imageInput: true,
     ),
     'mistralai/mistral-large-2512': (
@@ -707,14 +733,23 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'MoonshotAI: Kimi K3.1 Pro (batch)',
       imageInput: true,
     ),
+    'moonshotai/kimi-k3.1-pro:tee': (
+      name: 'MoonshotAI: Kimi K3.1 Pro (TEE)',
+      imageInput: true,
+    ),
     'moonshotai/kimi-k3:batch': (
       name: 'MoonshotAI: Kimi K3 (batch)',
+      imageInput: true,
+    ),
+    'moonshotai/kimi-k3:tee': (
+      name: 'MoonshotAI: Kimi K3 (TEE)',
       imageInput: true,
     ),
     'motif-technologies/motif-3': (
       name: 'Motif Technologies: Motif 3',
       imageInput: false,
     ),
+    'nex-agi/nex-ic': (name: 'Nex AGI: Nex-IC', imageInput: true),
     'nvidia/nemotron-3-nano-30b-a3b': (
       name: 'NVIDIA: Nemotron 3 Nano 30B A3B',
       imageInput: false,
@@ -997,6 +1032,14 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'Perceptron: Perceptron Mk1.5',
       imageInput: true,
     ),
+    'prime-intellect/intellect-4': (
+      name: 'Prime Intellect: INTELLECT-4',
+      imageInput: false,
+    ),
+    'prime-intellect/intellect-4:free': (
+      name: 'Prime Intellect: INTELLECT-4 (free)',
+      imageInput: false,
+    ),
     'prism-ml/ternary-bonsai-2-27b': (
       name: 'PrismML: Ternary Bonsai 2 27B',
       imageInput: true,
@@ -1114,6 +1157,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       imageInput: true,
     ),
     'qwen/qwen4-35b-a3b': (name: 'Qwen: Qwen4 35B A3B', imageInput: true),
+    'qwen/qwen4-35b-a3b:batch': (
+      name: 'Qwen: Qwen4 35B A3B (batch)',
+      imageInput: true,
+    ),
     'qwen/qwen4-35b-a3b:tee': (
       name: 'Qwen: Qwen4 35B A3B (TEE)',
       imageInput: true,
@@ -1137,6 +1184,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     'sakana/fugu-ultra': (name: 'Sakana: Fugu Ultra', imageInput: true),
     'sakana/fugu-ultra-v2': (name: 'Sakana: Fugu Ultra v2', imageInput: true),
     'sakana/sakana-namazu': (name: 'Sakana: Sakana Namazu', imageInput: true),
+    'scaledown/toolcall-fast:free': (
+      name: 'ScaleDown: Toolcall Fast (free)',
+      imageInput: false,
+    ),
     'scaledown/toolcall:free': (
       name: 'ScaleDown: Toolcall (free)',
       imageInput: false,
@@ -1146,6 +1197,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       imageInput: true,
     ),
     'stepfun/step-5': (name: 'StepFun: Step 5', imageInput: true),
+    'subquadratic/subq-savant-1.5': (
+      name: 'Subquadratic: SubQ Savant 1.5',
+      imageInput: true,
+    ),
     'tencent/hy4': (name: 'Tencent: Hy4', imageInput: true),
     'tencent/hy4-flash': (name: 'Tencent: Hy4 flash', imageInput: true),
     'thinkingmachines/inkling': (
@@ -1162,6 +1217,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     ),
     'thinkingmachines/inkling-2-small': (
       name: 'Thinking Machines: Inkling 2 Small',
+      imageInput: true,
+    ),
+    'thinkingmachines/inkling-2-small:tee': (
+      name: 'Thinking Machines: Inkling 2 Small (TEE)',
       imageInput: true,
     ),
     'thinkingmachines/inkling-small': (
@@ -1212,15 +1271,12 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'Xiaomi: MiMo-V2.6-Pro-UltraSpeed',
       imageInput: true,
     ),
-    'z-ai/glm-4.5': (name: 'Z.ai: GLM 4.5', imageInput: false),
     'z-ai/glm-4.5-air': (name: 'Z.ai: GLM 4.5 Air', imageInput: false),
-    'z-ai/glm-4.5v': (name: 'Z.ai: GLM 4.5V', imageInput: true),
     'z-ai/glm-4.6': (name: 'Z.ai: GLM 4.6', imageInput: false),
     'z-ai/glm-4.6v': (name: 'Z.ai: GLM 4.6V', imageInput: true),
     'z-ai/glm-4.7': (name: 'Z.ai: GLM 4.7', imageInput: false),
     'z-ai/glm-4.7-flash': (name: 'Z.ai: GLM 4.7 Flash', imageInput: false),
     'z-ai/glm-5': (name: 'Z.ai: GLM 5', imageInput: false),
-    'z-ai/glm-5-turbo': (name: 'Z.ai: GLM 5 Turbo', imageInput: false),
     'z-ai/glm-5.1': (name: 'Z.ai: GLM 5.1', imageInput: false),
     'z-ai/glm-5.1:tee': (name: 'Z.ai: GLM 5.1 (TEE)', imageInput: false),
     'z-ai/glm-5.2': (name: 'Z.ai: GLM 5.2', imageInput: false),
@@ -1241,6 +1297,8 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     ),
     'z-ai/glm-5.3-prime': (name: 'Z.ai: GLM 5.3 Prime', imageInput: false),
     'z-ai/glm-5.3:batch': (name: 'Z.ai: GLM 5.3 (batch)', imageInput: false),
+    'z-ai/glm-5.3:free': (name: 'Z.ai: GLM 5.3 (free)', imageInput: false),
+    'z-ai/glm-5.3:tee': (name: 'Z.ai: GLM 5.3 (TEE)', imageInput: false),
     'z-ai/glm-5.4': (name: 'Z.ai: GLM 5.4', imageInput: true),
     'z-ai/glm-5v-turbo': (name: 'Z.ai: GLM 5V Turbo', imageInput: true),
     '~anthropic/claude-fable-latest': (
@@ -1283,8 +1341,8 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'Google: Gemini Flash Latest',
       imageInput: true,
     ),
-    '~google/gemini-hydrogen-latest': (
-      name: 'Google: Gemini Hydrogen Latest',
+    '~google/gemini-helium-latest': (
+      name: 'Google: Gemini Helium Latest',
       imageInput: true,
     ),
     '~google/gemini-neon-latest': (
@@ -1299,8 +1357,16 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'MoonshotAI: Kimi Latest',
       imageInput: true,
     ),
+    '~moonshotai/kimi-latest:tee': (
+      name: 'MoonshotAI: Kimi Latest (TEE)',
+      imageInput: true,
+    ),
     '~moonshotai/kimi-pro-latest': (
       name: 'MoonshotAI: Kimi Pro Latest',
+      imageInput: true,
+    ),
+    '~moonshotai/kimi-pro-latest:tee': (
+      name: 'MoonshotAI: Kimi Pro Latest (TEE)',
       imageInput: true,
     ),
     '~openai/gpt-astra-latest': (
@@ -1337,6 +1403,11 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       imageInput: true,
     ),
     '~z-ai/glm-latest': (name: 'Z.ai: GLM Latest', imageInput: true),
+    '~z-ai/glm-latest:free': (
+      name: 'Z.ai: GLM Latest (free)',
+      imageInput: false,
+    ),
+    '~z-ai/glm-latest:tee': (name: 'Z.ai: GLM Latest (TEE)', imageInput: false),
   },
   'xai': {
     'grok-4.3': (name: 'Grok 4.3', imageInput: true),
@@ -1364,6 +1435,8 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     'ministral-3b-latest': (name: 'Ministral 3 3B (latest)', imageInput: true),
     'ministral-8b-2512': (name: 'Ministral 3 8B', imageInput: true),
     'ministral-8b-latest': (name: 'Ministral 3 8B (latest)', imageInput: true),
+    'mistral-5-flash': (name: 'Mistral 5 Flash', imageInput: true),
+    'mistral-5-nano': (name: 'Mistral 5 Nano', imageInput: true),
     'mistral-large-2512': (name: 'Mistral Large 3', imageInput: true),
     'mistral-large-4': (name: 'Mistral Large 4', imageInput: true),
     'mistral-large-latest': (name: 'Mistral Large (latest)', imageInput: true),
@@ -1391,9 +1464,11 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
   },
   'cerebras': {
     'gpt-oss-120b': (name: 'GPT OSS 120B', imageInput: false),
+    'inkling-2-small': (name: 'Inkling 2 Small', imageInput: true),
     'qwen-3.8-27b': (name: 'Qwen3.8 27B', imageInput: true),
   },
   'minimax': {
+    'DeepSeek-Flash': (name: 'DeepSeek V4.1 Flash 1214', imageInput: true),
     'MiniMax-M2.7': (name: 'MiniMax-M2.7', imageInput: false),
     'MiniMax-M2.7-highspeed': (
       name: 'MiniMax-M2.7-highspeed',
@@ -1402,8 +1477,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     'MiniMax-M3': (name: 'MiniMax-M3', imageInput: true),
     'MiniMax-M3.1-Flash': (name: 'MiniMax-M3.1-Flash', imageInput: true),
     'MiniMax-M4': (name: 'MiniMax-M4', imageInput: true),
+    'MiniMax-M4-Highspeed': (name: 'MiniMax-M4-Highspeed', imageInput: true),
   },
   'minimax-cn': {
+    'DeepSeek-Flash': (name: 'DeepSeek V4.1 Flash 1214', imageInput: true),
     'MiniMax-M2.7': (name: 'MiniMax-M2.7', imageInput: false),
     'MiniMax-M2.7-highspeed': (
       name: 'MiniMax-M2.7-highspeed',
@@ -1412,6 +1489,7 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     'MiniMax-M3': (name: 'MiniMax-M3', imageInput: true),
     'MiniMax-M3.1-Flash': (name: 'MiniMax-M3.1-Flash', imageInput: true),
     'MiniMax-M4': (name: 'MiniMax-M4', imageInput: true),
+    'MiniMax-M4-Highspeed': (name: 'MiniMax-M4-Highspeed', imageInput: true),
   },
   'kimi-coding': {
     'k3': (name: 'Kimi K3', imageInput: true),
@@ -1464,6 +1542,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
       name: 'DeepSeek V4.1 Flash 1017',
       imageInput: true,
     ),
+    'deepseek-v4.1-flash-1214': (
+      name: 'DeepSeek V4.1 Flash 1214',
+      imageInput: true,
+    ),
     'glm-5.1': (name: 'GLM-5.1', imageInput: false),
     'glm-5.2': (name: 'GLM-5.2', imageInput: false),
     'glm-5.3': (name: 'GLM-5.3', imageInput: false),
@@ -1489,6 +1571,10 @@ const piModelProfiles = <String, Map<String, PiModelProfile>>{
     'deepseek-v4.1-flash': (name: 'DeepSeek V4.1 Flash', imageInput: true),
     'deepseek-v4.1-flash-1017': (
       name: 'DeepSeek V4.1 Flash 1017',
+      imageInput: true,
+    ),
+    'deepseek-v4.1-flash-1214': (
+      name: 'DeepSeek V4.1 Flash 1214',
       imageInput: true,
     ),
     'glm-5.1': (name: 'GLM-5.1', imageInput: false),
