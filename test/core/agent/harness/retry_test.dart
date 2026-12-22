@@ -116,6 +116,9 @@ void main() {
           'response.',
       'Throttling error: Too many tokens, please wait before trying again.',
       'Throttling error: Too many requests, please wait before trying again.',
+      // Pi 1.11.0: Claude 5.6 output that never matched a strict schema.
+      "Claude's output did not match a strict schema "
+          '(schema_enforcement_failed); the request can be sent again',
     ]) {
       test('retries transient failure: $errorMessage', () {
         expect(_retryable(errorMessage), isTrue);

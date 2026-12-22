@@ -106,6 +106,7 @@ class AgentOptions {
     this.getApiKey,
     this.beforeToolCall,
     this.afterToolCall,
+    this.missingToolError,
     this.finishTurn,
     this.prepareRequest,
     this.shouldStopAfterTurn,
@@ -141,6 +142,7 @@ class AgentOptions {
     AbortSignal? signal,
   )?
   afterToolCall;
+  final String? Function(ToolCallContent toolCall)? missingToolError;
   final Future<AgentTurnDecision?> Function(
     FinishTurnContext context,
     AbortSignal? signal,
@@ -188,6 +190,7 @@ class Agent {
     getApiKey = options.getApiKey;
     beforeToolCall = options.beforeToolCall;
     afterToolCall = options.afterToolCall;
+    missingToolError = options.missingToolError;
     finishTurn = options.finishTurn;
     prepareRequest = options.prepareRequest;
     _shouldStopAfterTurnOption = options.shouldStopAfterTurn;
@@ -230,6 +233,9 @@ class Agent {
     AbortSignal? signal,
   )?
   afterToolCall;
+
+  /// 见 [AgentLoopConfig.missingToolError]。
+  late final String? Function(ToolCallContent toolCall)? missingToolError;
   late final Future<AgentTurnDecision?> Function(
     FinishTurnContext context,
     AbortSignal? signal,
@@ -517,6 +523,7 @@ class Agent {
       toolExecution: toolExecution,
       beforeToolCall: beforeToolCall,
       afterToolCall: afterToolCall,
+      missingToolError: missingToolError,
     );
   }
 
