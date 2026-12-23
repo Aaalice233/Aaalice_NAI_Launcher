@@ -217,7 +217,8 @@ AgentToolPermissionDescriptor describeAgentToolPermission(String toolName) {
     'set_generated_image_favorite' => AgentPermissionDomain.localGallery,
     'save_generated_image' => AgentPermissionDomain.file,
     'copy_generated_image_to_clipboard' ||
-    'send_generated_image_to_krita' => AgentPermissionDomain.externalActions,
+    'send_generated_image_to_krita' ||
+    'cloud_sync_push' => AgentPermissionDomain.externalActions,
     String()
         when toolName.contains('fixed_tag') ||
             toolName.contains('tag_library') =>
@@ -284,7 +285,8 @@ AgentToolPermissionDescriptor describeAgentToolPermission(String toolName) {
     'open_generation_image_workflow' ||
     'load_inpaint_draft_into_panel' ||
     'copy_generated_image_to_clipboard' ||
-    'send_generated_image_to_krita' => AgentPermissionOperation.execute,
+    'send_generated_image_to_krita' ||
+    'cloud_sync_push' => AgentPermissionOperation.execute,
     _ when isDelete => AgentPermissionOperation.delete,
     _ when isRead => AgentPermissionOperation.read,
     _ when toolName.startsWith('create_') || toolName.startsWith('prepare_') =>
