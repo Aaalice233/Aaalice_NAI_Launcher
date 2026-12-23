@@ -185,13 +185,20 @@ class AnthropicMessagesAdapter extends PromptAssistantProviderAdapter {
                 stopReason = switch (reason) {
                   'tool_use' => StopReason.toolUse,
                   'max_tokens' => StopReason.length,
-                  'refusal' || 'sensitive' => StopReason.error,
+                  'refusal' ||
+                  'sensitive' ||
+                  _schemaEnforcementFailed => StopReason.error,
                   _ => StopReason.stop,
                 };
                 if (stopReason == StopReason.error) {
                   sawError = true;
                   pending.add(
-                    AgentWireError('Provider stopped with: $reason'),
+                    AgentWireError(
+                      reason == _schemaEnforcementFailed
+                          ? "Claude's output did not match a strict schema "
+                                '($reason); the request can be sent again'
+                          : 'Provider stopped with: $reason',
+                    ),
                   );
                 }
               }
@@ -542,6 +549,10 @@ class AnthropicMessagesAdapter extends PromptAssistantProviderAdapter {
     return null;
   }
 }
+
+/// Claude 5.6 起，输出无法满足严格工具 schema 时的停止原因。此时回复只有思考、
+/// 失败前的文本或空内容，Anthropic 建议丢弃并重发（对齐 Pi 1.11.0）。
+const _schemaEnforcementFailed = 'schema_enforcement_failed';
 
 class _AnthropicBlock {
   String id = '';

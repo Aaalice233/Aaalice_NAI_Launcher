@@ -55,6 +55,28 @@ void main() {
     expect(result.content.whereType<ToolResultImageContent>(), hasLength(1));
   });
 
+  for (final folder in ['@artist', '会議\u3000メモ']) {
+    test('returned path is readable exactly as given: $folder', () async {
+      final workspace = await Directory.systemTemp.createTemp(
+        'generation-read-spelling-',
+      );
+      addTearDown(() => workspace.delete(recursive: true));
+      final file = File(p.join(workspace.path, folder, 'note.txt'));
+      await file.create(recursive: true);
+      await file.writeAsString('content');
+
+      final path = await GenerationWorkspacePathResolver(
+        workspaceDir: workspace.path,
+      ).readPathForExistingFile(file.path);
+      final result = await ExecutionToolbox(
+        workspace.path,
+      ).tools().single.execute('read-note', {'path': path});
+
+      expect(path, p.join(folder, 'note.txt'));
+      expect((result.content.single as ToolResultTextContent).text, 'content');
+    });
+  }
+
   test(
     'restored history keeps identity and read path without relocation',
     () async {

@@ -257,6 +257,9 @@ final _retryableProviderErrorPattern = _providerErrorPattern(const [
   'timed? out',
   'timeout',
   'terminated',
+  // Claude 5.6 起，输出始终不符合严格 schema 时的停止原因；请求本身有效，
+  // 重发可能成功（对齐 Pi 1.11.0）。
+  'schema_enforcement_failed',
   'websocket.?closed',
   'websocket.?error',
   'websocket.?connection.?limit.?reached',

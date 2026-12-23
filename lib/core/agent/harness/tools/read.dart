@@ -119,7 +119,13 @@ class ReadHarnessTool extends AgentHarnessTool {
       throw StateError('character_offset must be at least 0');
     }
 
-    final absolutePath = await resolveReadToolPath(env, path, signal);
+    // 图片结果写明命中的文件：连续读多张图后，模型只能靠它对应图片与文件
+    // （对齐 Pi 1.11.0 #13298）。
+    final (:spelling, :absolutePath) = await resolveReadToolPath(
+      env,
+      path,
+      signal,
+    );
     final maxFileBytes = options?.maxFileBytes ?? defaultMaxReadFileBytes;
     final info = getOrThrow(await env.fileInfo(absolutePath, signal));
     if (maxFileBytes > 0 && info.size > maxFileBytes) {
@@ -141,7 +147,7 @@ class ReadHarnessTool extends AgentHarnessTool {
           return AgentToolResult(
             content: [
               ToolResultTextContent(
-                'Read image file [$mimeType]\n${processed.message}',
+                'Read image file $spelling [$mimeType]\n${processed.message}',
               ),
             ],
             details: null,
@@ -154,7 +160,7 @@ class ReadHarnessTool extends AgentHarnessTool {
         return AgentToolResult(
           content: [
             ToolResultTextContent(
-              'Read image file [${processed.mimeType}]$hints',
+              'Read image file $spelling [${processed.mimeType}]$hints',
             ),
             ToolResultImageContent(
               ImageContent(
@@ -173,9 +179,9 @@ class ReadHarnessTool extends AgentHarnessTool {
       if (mimeType == 'image/bmp') {
         return AgentToolResult(
           content: [
-            const ToolResultTextContent(
-              'Read image file [image/bmp]\n[Image omitted: configure an '
-              'imageProcessor to convert BMP images.]',
+            ToolResultTextContent(
+              'Read image file $spelling [image/bmp]\n[Image omitted: '
+              'configure an imageProcessor to convert BMP images.]',
             ),
           ],
           details: null,
@@ -184,7 +190,7 @@ class ReadHarnessTool extends AgentHarnessTool {
       }
       return AgentToolResult(
         content: [
-          ToolResultTextContent('Read image file [$mimeType]'),
+          ToolResultTextContent('Read image file $spelling [$mimeType]'),
           ToolResultImageContent(
             ImageContent(
               source: ImageSource.base64(
