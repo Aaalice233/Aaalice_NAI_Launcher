@@ -244,7 +244,7 @@ void main() {
       expect(render(McpClientKind.claudeDesktop), isNot(contains(token)));
     });
 
-    test('AppImage configuration routes to the stdio proxy', () {
+    test('AppImage configurations route to the same stdio proxy', () {
       const image = '/opt/Aaalice NAI Launcher.AppImage';
       final config =
           jsonDecode(
@@ -264,6 +264,21 @@ void main() {
       expect(args.first, '-c');
       expect(args[1], contains('mktemp -d'));
       expect(args.sublist(3), [image, '--appimage-extract-and-run', '--mcp']);
+      final antigravity = jsonDecode(
+        renderMcpClientConfig(
+          McpClientKind.antigravity,
+          endpoint: endpoint,
+          token: token,
+          cliPath: image,
+          viaAppImage: true,
+        ),
+      );
+      expect(antigravity['mcpServers']['nai-launcher'], {
+        ...entry,
+        'timeoutSeconds': serverEntry(
+          McpClientKind.antigravity,
+        )['timeoutSeconds'],
+      });
       expect(
         renderMcpAgentSetupPrompt(cliPath: image, viaAppImage: true),
         contains("'$image' '--appimage-extract-and-run' '--mcp' print-config"),

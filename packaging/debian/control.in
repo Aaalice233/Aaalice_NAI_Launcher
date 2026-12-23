@@ -1,5 +1,5 @@
 Package: nai-launcher
-Version: @VERSION@-5
+Version: @VERSION@-6
 Section: graphics
 Priority: optional
 Architecture: amd64

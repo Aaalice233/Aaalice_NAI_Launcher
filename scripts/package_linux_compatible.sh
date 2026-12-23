@@ -60,7 +60,7 @@ case "$format" in
         installed_size="$(du -sk -- "$stage" | cut -f1)"
         sed -e "s/@VERSION@/$version/g" -e "s/@INSTALLED_SIZE@/$installed_size/g" \
             "$root/packaging/debian/control.in" > "$stage/DEBIAN/control"
-        artifact="nai-launcher_${version}-5_amd64.deb"
+        artifact="nai-launcher_${version}-6_amd64.deb"
         dpkg-deb --root-owner-group --build "$stage" "$workspace/$artifact"
         ;;
     appimage)
@@ -76,7 +76,7 @@ case "$format" in
         install -d "$stage/usr/bin"
         ln -s ../../AppRun "$stage/usr/bin/nai-launcher"
         desktop-file-validate "$stage/nai-launcher.desktop"
-        artifact="NAI_Launcher-${version}-5-x86_64.AppImage"
+        artifact="NAI_Launcher-${version}-6-x86_64.AppImage"
         ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" \
             --no-appstream --runtime-file "$APPIMAGE_RUNTIME" "$stage" "$workspace/$artifact"
         chmod +x -- "$workspace/$artifact"

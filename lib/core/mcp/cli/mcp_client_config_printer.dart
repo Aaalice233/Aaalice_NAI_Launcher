@@ -147,20 +147,14 @@ String renderMcpClientConfig(
         },
       });
     case McpClientKind.antigravity:
-      return _prettyJson.convert({
-        'mcpServers': {
-          name: {
-            'command': cliPath,
-            'timeoutSeconds': _clientCallTimeout.inSeconds,
-          },
-        },
-      });
     case McpClientKind.claudeDesktop:
       return _prettyJson.convert({
         'mcpServers': {
           name: {
             'command': viaAppImage ? _appImageMcpCommand : cliPath,
             if (viaAppImage) 'args': _appImageMcpArgs(cliPath),
+            if (kind == McpClientKind.antigravity)
+              'timeoutSeconds': _clientCallTimeout.inSeconds,
           },
         },
       });

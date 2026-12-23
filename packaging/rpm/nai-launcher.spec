@@ -6,7 +6,7 @@
 
 Name:           nai-launcher
 Version:        %{launcher_version}
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        NovelAI third-party creation client
 License:        MIT
 URL:            https://github.com/Aaalice233/Aaalice_NAI_Launcher
