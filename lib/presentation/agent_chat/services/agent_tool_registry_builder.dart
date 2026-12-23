@@ -17,6 +17,7 @@ import 'agent_attached_image.dart';
 import 'agent_image_source_loader.dart';
 import 'agent_resource_resolver.dart';
 import 'application_context_toolbox.dart';
+import 'cloud_sync_toolbox.dart';
 import 'execution_toolbox.dart';
 import 'fixed_tags_toolbox.dart';
 import 'gallery_toolbox.dart';
@@ -275,6 +276,7 @@ class AgentToolRegistryBuilder {
       ..._imageUpscaleToolbox.tools(),
       ...GenerationImageFavoriteToolbox(_ref).tools(),
       ...ImageResourceActionToolbox(imageActionService).tools(),
+      ...CloudSyncToolbox(_ref).tools(),
       if (webAccessEnabled)
         ...WebAccessToolbox(
           config: _ref

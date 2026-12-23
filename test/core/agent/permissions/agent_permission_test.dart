@@ -75,10 +75,31 @@ void main() {
     for (final toolName in const [
       'copy_generated_image_to_clipboard',
       'send_generated_image_to_krita',
+      'cloud_sync_push',
     ]) {
       expect(
-        describeAgentToolPermission(toolName).domain,
-        AgentPermissionDomain.externalActions,
+        describeAgentToolPermission(toolName),
+        isA<AgentToolPermissionDescriptor>()
+            .having(
+              (value) => value.domain,
+              'domain',
+              AgentPermissionDomain.externalActions,
+            )
+            .having(
+              (value) => value.operation,
+              'operation',
+              AgentPermissionOperation.execute,
+            )
+            .having(
+              (value) => value.mayConsumeAnlas,
+              'mayConsumeAnlas',
+              isFalse,
+            )
+            .having(
+              (value) => value.deletesStoredData,
+              'deletesStoredData',
+              isFalse,
+            ),
       );
     }
   });
@@ -183,6 +204,7 @@ void main() {
       'save_generated_image',
       'copy_generated_image_to_clipboard',
       'send_generated_image_to_krita',
+      'cloud_sync_push',
     ];
     final descriptors = [
       for (final name in toolNames) describeAgentToolPermission(name),

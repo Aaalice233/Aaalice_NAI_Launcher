@@ -200,6 +200,8 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 
 `get_online_gallery_detail` 接受 `source` 和 `work_id`，可直接读取指定作品，找不到时返回 `not_found`。每张图的 `metadata` 只包含已解析的生成参数，未提供生成参数时为空对象。正负提示词分别在 `media[].prompt` 和 `media[].negative_prompt`，角色提示词与可用坐标在 `media[].character_prompts`。需要原始元数据文本时传 `include_raw_metadata: true`，每张图的 `raw_metadata` 最多返回 8000 个 Unicode 码点，`raw_metadata_truncated` 标明是否截断。
 
+`cloud_sync_push` 无参数，把本机当前数据上传为新的云端备份并切换云端当前版本，等同“设置 → 备份与恢复”中的“推送到云端”：等待上传完成后返回后端类型、快照 ID、同步时间及 `content` 同步项布尔映射（不含账号与设备信息），不会下载或合并远端改动，调用中止时会一并取消在途上传。连接与同步内容只能由用户在设置中预先配置，且要求连接已完成恢复、无待确认预览及在途同步任务；安全模式下不进入工具面，询问模式下逐次审批，完全访问与全自动下直接执行。前置拒绝或执行失败时返回 `cloud_sync_restoring`、`cloud_sync_not_connected`、`cloud_sync_preview_pending`、`cloud_sync_busy`、`cloud_sync_cancelled` 或 `cloud_sync_failed`（`reason` 仅含稳定原因码，不拼接原始异常文本）。
+
 排除 8 个只对聊天有意义或外部客户端自带的工具：
 
 | 工具 | 排除原因 |
