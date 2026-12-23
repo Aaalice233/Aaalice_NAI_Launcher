@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
+import 'package:nai_launcher/core/constants/nai_model_source_fingerprints.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/models/character/character_prompt.dart';
@@ -274,6 +275,115 @@ void main() {
     expect(params.scale, 4);
     expect(params.noiseSchedule, NoiseSchedules.karras);
     expect(params.smeaDyn, isFalse);
+  });
+
+  test('a known Source fingerprint decides the model over the Model ID', () {
+    const expected = {
+      'NovelAI Diffusion V5 81E2A1BD': ImageModels.animeDiffusionV5Full,
+      'NovelAI Diffusion V5 AD5A716B': ImageModels.animeDiffusionV5Curated,
+    };
+    for (final MapEntry(key: source, value: model) in expected.entries) {
+      // 没有 Model ID、Model ID 正确、Model ID 是补表前缓存下来的旧值
+      for (final modelId in [
+        null,
+        ImageModels.animeDiffusionV5Full,
+        ImageModels.animeDiffusionV5Curated,
+      ]) {
+        final info = AiTagGenerationInfo(
+          software: 'NovelAI',
+          model: source,
+          extra: {if (modelId != null) 'Model ID': modelId},
+          prettyJson: '{}',
+          rawJson: '{}',
+        );
+
+        expect(
+          GenerationTransferConfiguration.tryFromAiTag(info)?.model,
+          model,
+          reason: '$source / $modelId',
+        );
+      }
+    }
+  });
+
+  test('a known fingerprint marks the image as NovelAI without a software', () {
+    const expected = {
+      'Stable Diffusion XL C1E1DE52': ImageModels.animeDiffusionV3,
+      'DiffusionModelMetaName.NAIv4next 4BDE2A90':
+          ImageModels.animeDiffusionV45Full,
+    };
+    for (final MapEntry(key: source, value: model) in expected.entries) {
+      final info = AiTagGenerationInfo(
+        model: source,
+        width: 832,
+        height: 1216,
+        prettyJson: '{}',
+        rawJson: '{}',
+      );
+
+      final configuration = GenerationTransferConfiguration.tryFromAiTag(info);
+
+      expect(configuration, isNotNull, reason: source);
+      expect(configuration!.model, model, reason: source);
+      expect(configuration.width, 832, reason: source);
+    }
+  });
+
+  test('V1/V2 fingerprints are NovelAI but transfer no model', () {
+    final legacy = {
+      for (final MapEntry(key: source, value: model)
+          in NaiModelSourceFingerprints.knownSources.entries)
+        if (!ImageModels.supportedModels.contains(model)) source: model,
+    };
+    expect(legacy.values.toSet(), {
+      ImageModels.animeCurated,
+      ImageModels.animeFull,
+      ImageModels.animeV2,
+    });
+    for (final source in legacy.keys) {
+      for (final software in [null, 'NovelAI']) {
+        final info = AiTagGenerationInfo(
+          software: software,
+          model: source,
+          steps: 28,
+          prettyJson: '{}',
+          rawJson: '{}',
+        );
+
+        final configuration = GenerationTransferConfiguration.tryFromAiTag(info);
+
+        // Other settings still transfer; the generator has no such model, and
+        // the hash must not be guessed (3B3287AF once read as V3).
+        expect(configuration, isNotNull, reason: '$source / $software');
+        expect(configuration!.model, isNull, reason: '$source / $software');
+        expect(configuration.steps, 28, reason: '$source / $software');
+      }
+    }
+  });
+
+  test('without a known fingerprint the model is resolved as before', () {
+    const textName = AiTagGenerationInfo(
+      software: 'NovelAI',
+      model: 'NovelAI Diffusion V5 Full',
+      prettyJson: '{}',
+      rawJson: '{}',
+    );
+    const unknownHash = AiTagGenerationInfo(
+      software: 'NovelAI',
+      model: 'NovelAI Diffusion V5 00000000',
+      extra: {'Model ID': ImageModels.animeDiffusionV5Curated},
+      prettyJson: '{}',
+      rawJson: '{}',
+    );
+
+    expect(
+      GenerationTransferConfiguration.tryFromAiTag(textName)?.model,
+      ImageModels.animeDiffusionV5Full,
+    );
+    expect(
+      GenerationTransferConfiguration.tryFromAiTag(unknownHash)?.model,
+      ImageModels.animeDiffusionV5Curated,
+    );
   });
 
   test('non-NAI config cannot be transferred', () {

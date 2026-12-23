@@ -696,6 +696,86 @@ void main() {
     ]);
   });
 
+  // Vertex 的 Gemini 3.6+ 对 functionResponse 后跟 text 的 turn 返回 400。
+  test('Gemini keeps user text out of the function response turn', () async {
+    final capture = _CaptureAdapter();
+    final dio = Dio()..httpClientAdapter = capture;
+    addTearDown(dio.close);
+    final base = _request(
+      ProviderProtocol.geminiGenerateContent,
+      model: 'gemini-4-carbon',
+    );
+
+    await const GeminiGenerateContentAdapter()
+        .completeAgent(
+          dio: dio,
+          request: AgentChatRequest(
+            sessionId: base.sessionId,
+            provider: base.provider,
+            model: base.model,
+            systemPrompt: base.systemPrompt,
+            messages: [
+              UserMessage.text('rewrite the prompt'),
+              AssistantMessage(
+                content: const [
+                  ToolCallContent(id: 'a', name: 'read', arguments: {}),
+                  ToolCallContent(id: 'b', name: 'size', arguments: {}),
+                ],
+                stopReason: StopReason.toolUse,
+                provider: base.provider.id,
+                model: base.model,
+              ),
+              ToolResultMessage(
+                toolCallId: 'a',
+                toolName: 'read',
+                content: const [ToolResultTextContent('prompt')],
+              ),
+              ToolResultMessage(
+                toolCallId: 'b',
+                toolName: 'size',
+                content: const [ToolResultTextContent('832x1216')],
+              ),
+              UserMessage.text('shorter'),
+              UserMessage.text('continue'),
+            ],
+            tools: const [],
+            apiKey: null,
+          ),
+          cancelToken: CancelToken(),
+        )
+        .toList();
+
+    final contents = (capture.options!.data as Map)['contents'] as List;
+    expect(contents.skip(2).toList(), [
+      {
+        'role': 'user',
+        'parts': [
+          {
+            'functionResponse': {
+              'name': 'read',
+              'response': {'output': 'prompt'},
+              'id': 'a',
+            },
+          },
+          {
+            'functionResponse': {
+              'name': 'size',
+              'response': {'output': '832x1216'},
+              'id': 'b',
+            },
+          },
+        ],
+      },
+      {
+        'role': 'user',
+        'parts': [
+          {'text': 'shorter'},
+          {'text': 'continue'},
+        ],
+      },
+    ]);
+  });
+
   test('Gemini preserves truncation when the final frame calls a tool', () async {
     for (final (reason, expected) in [
       ('MAX_TOKENS', StopReason.length),
@@ -775,6 +855,50 @@ void main() {
       'effort': 'medium',
       'summary': 'auto',
     });
+  });
+
+  test('OpenAI Responses declares every tool as non-strict', () async {
+    final capture = _CaptureAdapter();
+    final dio = Dio()..httpClientAdapter = capture;
+    addTearDown(dio.close);
+
+    await const OpenAiResponsesAdapter()
+        .completeAgent(
+          dio: dio,
+          request: _request(
+            ProviderProtocol.openaiResponses,
+            tools: const [
+              Tool(
+                name: 'update_character',
+                description: 'Update a character',
+                parameters: {
+                  'type': 'object',
+                  'properties': {
+                    'position_x': {'type': 'number'},
+                  },
+                },
+              ),
+              Tool(
+                name: 'exact_tool',
+                description: 'Structured tool definition',
+                parameters: {
+                  'type': 'object',
+                  'properties': <String, dynamic>{},
+                },
+              ),
+            ],
+          ),
+          cancelToken: CancelToken(),
+        )
+        .toList();
+
+    final payload = capture.options!.data as Map<String, dynamic>;
+    final tools = (payload['tools'] as List).cast<Map<String, dynamic>>();
+    expect(tools, hasLength(2));
+    for (final tool in tools) {
+      expect(tool['strict'], isFalse, reason: tool['name'] as String);
+    }
+    expect((tools.first['parameters'] as Map)['required'], isNull);
   });
 
   test('OpenAI Responses rejects a truncated stream', () async {

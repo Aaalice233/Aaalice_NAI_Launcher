@@ -118,15 +118,16 @@ void main() {
 }''');
     });
 
-    test('pi prints a bearer entry for the mcp adapter', () {
+    test('pi prints a built-in mcpServers entry with Authorization header', () {
       expect(render(McpClientKind.pi), '''
 {
   "mcpServers": {
     "nai-launcher": {
       "url": "http://127.0.0.1:20624/mcp",
-      "auth": "bearer",
-      "bearerToken": "tok_abcdef0123456789",
-      "requestTimeoutMs": 600000
+      "headers": {
+        "Authorization": "Bearer tok_abcdef0123456789"
+      },
+      "timeout": 600
     }
   }
 }''');
@@ -162,8 +163,8 @@ void main() {
         greaterThan(approval.inSeconds),
       );
       expect(
-        serverEntry(McpClientKind.pi)['requestTimeoutMs'] as int,
-        greaterThan(approval.inMilliseconds),
+        serverEntry(McpClientKind.pi)['timeout'] as int,
+        greaterThan(approval.inSeconds),
       );
       expect(
         serverEntry(McpClientKind.antigravity)['timeoutSeconds'] as int,
@@ -171,11 +172,12 @@ void main() {
       );
     });
 
-    test('pi leaves protocol negotiation on the legacy default', () {
+    test('pi omits legacy pi-mcp-adapter fields', () {
       final entry = serverEntry(McpClientKind.pi);
 
-      expect(entry.containsKey('protocolVersion'), isFalse);
-      expect(entry.containsKey('httpTransport'), isFalse);
+      expect(entry.containsKey('auth'), isFalse);
+      expect(entry.containsKey('bearerToken'), isFalse);
+      expect(entry.containsKey('requestTimeoutMs'), isFalse);
     });
 
     test('claude-desktop prints the stdio command with escaped separators', () {

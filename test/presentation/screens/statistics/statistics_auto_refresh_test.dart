@@ -29,6 +29,7 @@ void main() {
   late ProviderContainer container;
   late int queries;
   late int totalImages;
+  late _MockStatisticsCacheService statisticsCache;
   Completer<GalleryDashboardSnapshot>? heldQuery;
 
   setUpAll(() {
@@ -60,7 +61,7 @@ void main() {
     when(
       () => databaseManager.getDataSource<GalleryDataSource>('gallery'),
     ).thenReturn(dataSource);
-    final statisticsCache = _MockStatisticsCacheService();
+    statisticsCache = _MockStatisticsCacheService();
     when(statisticsCache.getCache).thenReturn(null);
     when(() => statisticsCache.isCacheValid(any())).thenReturn(false);
     when(
@@ -118,6 +119,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(queries, 3);
     expect(find.text('42'), findsOneWidget);
+  });
+
+  testWidgets('a snapshot that went stale mid-query is not written to cache', (
+    tester,
+  ) async {
+    await _show(tester, container, visible: true);
+    final slowQuery = Completer<GalleryDashboardSnapshot>();
+    heldQuery = slowQuery;
+
+    unawaited(container.read(statisticsNotifierProvider.notifier).refresh());
+    await tester.pump();
+    totalImages = 42;
+    cacheManager.invalidateStatistics();
+    slowQuery.complete(_snapshot(1234));
+    await tester.pump(StatisticsNotifier.galleryChangeDebounce);
+    await tester.pumpAndSettle();
+
+    final saved = verify(
+      () => statisticsCache.saveCache(captureAny(), any()),
+    ).captured.cast<GalleryStatistics>();
+    // The first load and the follow-up reload are saved; the stale one is not.
+    expect([for (final statistics in saved) statistics.totalImages], [
+      1234,
+      42,
+    ]);
   });
 
   testWidgets('a reload due while a query runs waits for it, then reloads', (
