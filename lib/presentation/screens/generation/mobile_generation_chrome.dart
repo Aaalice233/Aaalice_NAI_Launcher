@@ -220,6 +220,7 @@ class MobileGenerationChrome extends ConsumerWidget {
               _MobileGenerateButton(
                 isGenerating: data.isGenerating,
                 showCancel: data.isLauncherGenerating,
+                cancelAllowed: data.cancelAllowed,
                 batchStatus: data.batchStatus,
                 cooldownRemainingSeconds: data.cooldownRemainingSeconds,
                 onGenerate: () => controller.generate(context),
@@ -280,6 +281,7 @@ class _MobileGenerateButton extends StatelessWidget {
   const _MobileGenerateButton({
     required this.isGenerating,
     required this.showCancel,
+    required this.cancelAllowed,
     required this.batchStatus,
     required this.cooldownRemainingSeconds,
     required this.onGenerate,
@@ -291,6 +293,7 @@ class _MobileGenerateButton extends StatelessWidget {
 
   final bool isGenerating;
   final bool showCancel;
+  final bool cancelAllowed;
   final GenerationButtonViewData batchStatus;
   final int cooldownRemainingSeconds;
   final VoidCallback onGenerate;
@@ -307,7 +310,9 @@ class _MobileGenerateButton extends StatelessWidget {
   /// 已提交但还没开跑，此时按钮必须立刻反馈，否则点击会被静默吞掉。
   bool get _isPreparing => batchStatus.isPreparing;
 
-  bool get _showCancelAction => showCancel || _isPreparing;
+  bool get _showCancelAction => cancelAllowed && (showCancel || _isPreparing);
+
+  bool get _isBusy => isGenerating || _isPreparing;
 
   @override
   Widget build(BuildContext context) {
@@ -321,7 +326,7 @@ class _MobileGenerateButton extends StatelessWidget {
       ),
     );
     // Krita 占用时启动器自身没有可取消的任务，只能转圈禁用等待。
-    final isLoading = isGenerating && !_showCancelAction;
+    final isLoading = _isBusy && !_showCancelAction;
     final primaryButton = AnimatedTheme(
       data: _showCancelAction ? cancelTheme : theme,
       duration: MediaQuery.disableAnimationsOf(context)
@@ -333,7 +338,7 @@ class _MobileGenerateButton extends StatelessWidget {
             ? onCancel
             : requiresLogin
             ? onGenerate
-            : isGenerating || cooldownRemainingSeconds > 0
+            : _isBusy || cooldownRemainingSeconds > 0
             ? null
             : onGenerate,
         isLoading: isLoading,
@@ -356,11 +361,11 @@ class _MobileGenerateButton extends StatelessWidget {
                 ],
                 Flexible(
                   child: Text(
-                    showCancel
+                    showCancel && cancelAllowed
                         ? context.l10n.generation_generate
                         : requiresLogin
                         ? context.l10n.auth_login
-                        : isGenerating
+                        : _isBusy
                         ? context.l10n.generation_generating
                         : cooldownRemainingSeconds > 0
                         ? context.l10n.generation_cooldownRemaining(

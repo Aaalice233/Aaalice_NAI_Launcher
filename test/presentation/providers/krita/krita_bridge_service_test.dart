@@ -1055,6 +1055,51 @@ void main() {
       },
     );
 
+    test(
+      'cancelling turned off lets the request run through cancel and disconnect',
+      () async {
+        final sent = <Map<String, dynamic>>[];
+        var cancelCalled = false;
+        final streamController = StreamController<ImageStreamChunk>();
+        final service = KritaBridgeService(
+          readBaseParams: () => const ImageParams(),
+          send: sent.add,
+          isUiGenerating: () => false,
+          authGuard: () => true,
+          generateStream: (_) => streamController.stream,
+          generateFallback: (_) async => const [],
+          registerExternalImage: (_, {required params, addToDisplay}) async =>
+              null,
+          cancelGeneration: () {
+            cancelCalled = true;
+          },
+          readCancelAllowed: () => false,
+        );
+
+        final generation = service.handle(
+          KritaImg2ImgMessage(
+            id: 'img-kept',
+            image: Uint8List.fromList([1]),
+            prompt: '',
+            negativePrompt: '',
+            strength: 0.5,
+            noise: 0.0,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        await service.handle(const KritaCancelMessage(id: 'img-kept'));
+        service.handleClientDisconnected();
+
+        expect(cancelCalled, isFalse);
+        expect(sent, isEmpty);
+        expect(service.isBridgeGenerating, isTrue);
+
+        await streamController.close();
+        await generation;
+      },
+    );
+
     test('cancels active request when Krita disconnects', () async {
       var cancelCalled = false;
       final streamController = StreamController<ImageStreamChunk>();

@@ -723,6 +723,13 @@ class AppLocalizationsJa extends AppLocalizations {
       '生成中に途中画像を表示します。オフにすると最終画像が完成するまで待機します。';
 
   @override
+  String get settings_generationAllowCancel => '生成のキャンセルを許可';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      'オンにすると生成中にキャンセルでき、その後 10 秒以内の次の生成は待ってから始まります。オフのときは生成の完了を待つしかありません。';
+
+  @override
   String get settings_alphaModeTitle => '透過画像のアルファモード';
 
   @override

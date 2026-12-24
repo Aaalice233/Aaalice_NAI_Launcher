@@ -79,7 +79,7 @@ class _WebStyleGenerationLayoutState
     },
     ShortcutIds.cancelGeneration: () {
       if (ref.read(imageGenerationNotifierProvider).isGenerating) {
-        ref.read(imageGenerationNotifierProvider.notifier).cancel();
+        ref.read(imageGenerationNotifierProvider.notifier).cancelIfAllowed();
       } else if (ref.read(generationPreviewSelectionProvider) != null) {
         ref.read(generationPreviewSelectionProvider.notifier).clear();
       }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -34,12 +35,24 @@ class NaiGenerationRequest {
 
   final CancelToken cancelToken;
   final NaiGenerationCancellationLease? lease;
+  _ServerSide _serverSide = _ServerSide.idle;
 }
 
+enum _ServerSide { idle, generating, orphaned }
+
 class NaiGenerationTransport {
-  NaiGenerationTransport(this._dio, this._endpointService, [this._uploadCache]);
+  NaiGenerationTransport(
+    this._dio,
+    this._endpointService, [
+    this._uploadCache,
+    this._orphanQuietPeriod = orphanQuietPeriod,
+  ]);
+
+  /// NovelAI holds the account's only slot until an orphaned request finishes.
+  static const orphanQuietPeriod = Duration(seconds: 10);
 
   static const int _badRequestStatus = 400;
+  static const int _concurrencyLockedStatus = 429;
 
   final Dio _dio;
   final NaiApiEndpointService _endpointService;
@@ -48,6 +61,11 @@ class NaiGenerationTransport {
   final NaiImageUploadCache? _uploadCache;
   final Set<NaiGenerationRequest> _activeRequests = {};
   NaiGenerationRequest? _currentRequest;
+
+  final Duration _orphanQuietPeriod;
+  final Stopwatch _sinceOrphaned = Stopwatch();
+  Completer<void>? _quietPeriod;
+  Timer? _quietPeriodTimer;
 
   NaiGenerationCancellationLease createCancellationLease() =>
       NaiGenerationCancellationLease();
@@ -88,7 +106,7 @@ class NaiGenerationTransport {
       'ImgGen',
     );
     for (final request in requests) {
-      request.cancelToken.cancel('Generation run cancelled');
+      _abort(request, 'Generation run cancelled');
     }
   }
 
@@ -104,14 +122,14 @@ class NaiGenerationTransport {
     } else if (identical(lease._currentRequest, request)) {
       lease._currentRequest = null;
     }
-    request?.cancelToken.cancel('User cancelled');
+    if (request != null) _abort(request, 'User cancelled');
   }
 
   void releaseLease(NaiGenerationCancellationLease lease) {
     if (lease._isReleased) return;
     lease._isReleased = true;
     for (final request in lease._activeRequests.toList(growable: false)) {
-      request.cancelToken.cancel('Generation run ended');
+      _abort(request, 'Generation run ended');
       completeRequest(request);
     }
     lease._currentRequest = null;
@@ -122,38 +140,144 @@ class NaiGenerationTransport {
     NaiGenerationRequest request, {
     void Function(int, int)? onProgress,
   }) async {
+    await _waitOutQuietPeriod(request.cancelToken);
     final upload = await _prepareUpload(requestData);
-    return _sendRestoringCacheMisses(
+    final response = await _sendRestoringCacheMisses(
       upload,
-      (body) => _dio.post<Uint8List>(
-        _endpointService.imageUrl(ApiConstants.generateImageEndpoint),
-        data: body.bytes,
-        cancelToken: request.cancelToken,
-        onReceiveProgress: onProgress,
-        options: Options(
-          responseType: ResponseType.bytes,
-          contentType: body.contentType,
+      (body) => _post(
+        request,
+        () => _dio.post<Uint8List>(
+          _endpointService.imageUrl(ApiConstants.generateImageEndpoint),
+          data: body.bytes,
+          cancelToken: request.cancelToken,
+          onReceiveProgress: onProgress,
+          options: Options(
+            responseType: ResponseType.bytes,
+            contentType: body.contentType,
+          ),
         ),
       ),
     );
+    request._serverSide = _ServerSide.idle;
+    return response;
   }
 
   Future<Response<ResponseBody>> sendStream(
     Map<String, dynamic> requestData,
     NaiGenerationRequest request,
   ) async {
+    await _waitOutQuietPeriod(request.cancelToken);
     final upload = await _prepareUpload(requestData);
-    return _sendRestoringCacheMisses(
+    final response = await _sendRestoringCacheMisses(
       upload,
-      (body) => _dio.post<ResponseBody>(
-        _endpointService.imageUrl(ApiConstants.generateImageStreamEndpoint),
-        data: body.bytes,
-        cancelToken: request.cancelToken,
-        options: Options(
-          responseType: ResponseType.stream,
-          contentType: body.contentType,
+      (body) => _post(
+        request,
+        () => _dio.post<ResponseBody>(
+          _endpointService.imageUrl(ApiConstants.generateImageStreamEndpoint),
+          data: body.bytes,
+          cancelToken: request.cancelToken,
+          options: Options(
+            responseType: ResponseType.stream,
+            contentType: body.contentType,
+          ),
         ),
       ),
+    );
+    final body = response.data;
+    if (body != null) body.stream = _idleWhenDone(body.stream, request);
+    return response;
+  }
+
+  void _abort(NaiGenerationRequest request, String reason) {
+    _orphan(request);
+    request.cancelToken.cancel(reason);
+  }
+
+  Future<Response<T>> _post<T>(
+    NaiGenerationRequest request,
+    Future<Response<T>> Function() post,
+  ) async {
+    // Cancelled while the upload was prepared: nothing reaches the server.
+    if (request.cancelToken.isCancelled) throw request.cancelToken.cancelError!;
+    request._serverSide = _ServerSide.generating;
+    try {
+      return await post();
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (status == _concurrencyLockedStatus && _sinceOrphaned.isRunning) {
+        AppLogger.w(
+          'Generation request answered 429, '
+              '${_sinceOrphaned.elapsedMilliseconds}ms after an orphaned one',
+          'ImgGen',
+        );
+      }
+      if (status != null || _neverReachedServer(error)) {
+        request._serverSide = _ServerSide.idle;
+      } else {
+        _orphan(request);
+      }
+      rethrow;
+    }
+  }
+
+  static bool _neverReachedServer(DioException error) => switch (error.type) {
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.connectionError ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.badCertificate => true,
+    _ => false,
+  };
+
+  Stream<Uint8List> _idleWhenDone(
+    Stream<Uint8List> body,
+    NaiGenerationRequest request,
+  ) => body.transform(
+    StreamTransformer.fromHandlers(
+      handleError: (error, stackTrace, sink) {
+        _orphan(request);
+        sink.addError(error, stackTrace);
+      },
+      handleDone: (sink) {
+        if (request._serverSide == _ServerSide.generating) {
+          request._serverSide = _ServerSide.idle;
+        }
+        sink.close();
+      },
+    ),
+  );
+
+  void _orphan(NaiGenerationRequest request) {
+    if (request._serverSide != _ServerSide.generating) return;
+    request._serverSide = _ServerSide.orphaned;
+    _sinceOrphaned
+      ..reset()
+      ..start();
+    _quietPeriodTimer?.cancel();
+    final superseded = _quietPeriod;
+    final quietPeriod = _quietPeriod = Completer<void>();
+    _quietPeriodTimer = Timer(_orphanQuietPeriod, () {
+      _quietPeriod = null;
+      quietPeriod.complete();
+    });
+    // Waiters loop onto the restarted period.
+    superseded?.complete();
+  }
+
+  Future<void> _waitOutQuietPeriod(CancelToken cancelToken) async {
+    if (_quietPeriod == null) return;
+    final held = Stopwatch()..start();
+    for (
+      var quietPeriod = _quietPeriod;
+      quietPeriod != null;
+      quietPeriod = _quietPeriod
+    ) {
+      await Future.any<void>([quietPeriod.future, cancelToken.whenCancel]);
+      if (cancelToken.isCancelled) throw cancelToken.cancelError!;
+    }
+    AppLogger.w(
+      'Generation request held ${held.elapsedMilliseconds}ms '
+          'behind an orphaned one',
+      'ImgGen',
     );
   }
 

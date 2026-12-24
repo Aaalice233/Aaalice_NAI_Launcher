@@ -464,6 +464,20 @@ class LocalStorageService {
     await setSetting(StorageKeys.generationStreamPreviewEnabled, value);
   }
 
+  /// 获取生成中是否允许取消（默认关闭）
+  bool getGenerationCancelAllowed() {
+    return getSetting<bool>(
+          StorageKeys.generationCancelAllowed,
+          defaultValue: false,
+        ) ??
+        false;
+  }
+
+  /// 保存生成中是否允许取消
+  Future<void> setGenerationCancelAllowed(bool value) async {
+    await setSetting(StorageKeys.generationCancelAllowed, value);
+  }
+
   /// 获取每次请求生成的图片数量 (默认1，最大4)
   int getImagesPerRequest() {
     return getSetting<int>(StorageKeys.imagesPerRequest, defaultValue: 1) ?? 1;

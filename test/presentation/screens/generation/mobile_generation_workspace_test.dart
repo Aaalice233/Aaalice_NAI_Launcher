@@ -333,6 +333,7 @@ Widget _workspace({
               isSelectionMode: false,
               isFixedTagsOverlayVisible: false,
               keyboardVisible: false,
+              cancelAllowed: true,
               isGenerating: false,
               isLauncherGenerating: false,
               requiresLogin: false,

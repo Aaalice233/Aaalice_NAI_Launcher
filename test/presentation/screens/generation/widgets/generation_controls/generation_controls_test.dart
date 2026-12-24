@@ -253,6 +253,7 @@ void main() {
     final storage = _MemoryLocalStorageService({
       StorageKeys.autoSaveImages: false,
       StorageKeys.showRandomPromptTools: true,
+      StorageKeys.generationCancelAllowed: true,
     });
     late ProviderContainer container;
 
@@ -343,6 +344,7 @@ void main() {
     final storage = _MemoryLocalStorageService({
       StorageKeys.autoSaveImages: false,
       StorageKeys.showRandomPromptTools: true,
+      StorageKeys.generationCancelAllowed: true,
     });
     late ProviderContainer container;
 
@@ -804,9 +806,9 @@ void main() {
           clicked: clicked,
           generation: generation,
           overrides: [
-            focusedMaskExtentByImageProvider(mask).overrideWith(
-              (ref) => extent.future,
-            ),
+            focusedMaskExtentByImageProvider(
+              mask,
+            ).overrideWith((ref) => extent.future),
           ],
         );
         await tester.tap(find.text('Generate'));
@@ -815,8 +817,9 @@ void main() {
         expect(find.text('Continue Generation'), findsNothing);
 
         if (switchAccount) {
-          final auth = container.read(authNotifierProvider.notifier)
-              as _SwitchableBillingAuth;
+          final auth =
+              container.read(authNotifierProvider.notifier)
+                  as _SwitchableBillingAuth;
           auth.switchToSecondAccount();
         } else {
           final params =
@@ -971,6 +974,7 @@ Future<_TestImageGenerationNotifier> _pumpLargeTextBatchControls(
   final storage = _MemoryLocalStorageService({
     StorageKeys.autoSaveImages: false,
     StorageKeys.showRandomPromptTools: true,
+    StorageKeys.generationCancelAllowed: true,
   });
   final container = ProviderContainer(
     overrides: _footerOverrides(

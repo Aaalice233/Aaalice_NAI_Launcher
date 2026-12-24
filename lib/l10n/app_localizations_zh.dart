@@ -706,6 +706,13 @@ class AppLocalizationsZh extends AppLocalizations {
       '生成时显示中间图像；关闭后将直接等待最终图像。';
 
   @override
+  String get settings_generationAllowCancel => '允许取消生成';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      '开启后生成中可以取消，取消后 10 秒内的下一次生成会先等待；关闭时只能等生成结束。';
+
+  @override
   String get settings_alphaModeTitle => '透明图像 Alpha 模式';
 
   @override
@@ -16596,6 +16603,13 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   @override
   String get settings_generationStreamPreviewSubtitle =>
       '生成時顯示中間圖像；關閉後將直接等待最終圖像。';
+
+  @override
+  String get settings_generationAllowCancel => '允許取消生成';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      '開啟後生成中可以取消，取消後 10 秒內的下一次生成會先等待；關閉時只能等生成結束。';
 
   @override
   String get settings_alphaModeTitle => '透明影象 Alpha 模式';

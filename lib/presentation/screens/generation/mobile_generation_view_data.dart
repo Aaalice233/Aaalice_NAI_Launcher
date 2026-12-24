@@ -10,6 +10,7 @@ class MobileGenerationViewData {
     required this.keyboardVisible,
     required this.isGenerating,
     required this.isLauncherGenerating,
+    required this.cancelAllowed,
     required this.requiresLogin,
     required this.showRandomTools,
     required this.isUpscaleMode,
@@ -29,6 +30,7 @@ class MobileGenerationViewData {
   final bool keyboardVisible;
   final bool isGenerating;
   final bool isLauncherGenerating;
+  final bool cancelAllowed;
   final bool requiresLogin;
   final bool showRandomTools;
   final bool isUpscaleMode;
