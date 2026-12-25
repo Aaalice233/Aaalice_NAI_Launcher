@@ -15514,8 +15514,8 @@ abstract class AppLocalizations {
   /// No description provided for @settings_queueRetryIntervalValue.
   ///
   /// In en, this message translates to:
-  /// **'{seconds} seconds'**
-  String settings_queueRetryIntervalValue(Object seconds);
+  /// **'Random {min}–{max} seconds'**
+  String settings_queueRetryIntervalValue(Object min, Object max);
 
   /// No description provided for @settings_decreaseValue.
   ///

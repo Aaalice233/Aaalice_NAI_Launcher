@@ -4191,10 +4191,11 @@
       "count": {}
     }
   },
-  "settings_queueRetryIntervalValue": "{seconds} 秒",
+  "settings_queueRetryIntervalValue": "隨機 {min}–{max} 秒",
   "@settings_queueRetryIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_decreaseValue": "減少{field}",

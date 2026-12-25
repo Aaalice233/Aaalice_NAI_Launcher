@@ -4187,10 +4187,11 @@
       "count": {}
     }
   },
-  "settings_queueRetryIntervalValue": "{seconds} 秒",
+  "settings_queueRetryIntervalValue": "随机 {min}–{max} 秒",
   "@settings_queueRetryIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_decreaseValue": "减少{field}",

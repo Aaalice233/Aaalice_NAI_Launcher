@@ -8622,8 +8622,8 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String settings_queueRetryIntervalValue(Object seconds) {
-    return '$seconds 秒';
+  String settings_queueRetryIntervalValue(Object min, Object max) {
+    return 'ランダム $min～$max 秒';
   }
 
   @override

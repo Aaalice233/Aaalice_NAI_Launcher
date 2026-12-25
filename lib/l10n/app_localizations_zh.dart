@@ -8484,8 +8484,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String settings_queueRetryIntervalValue(Object seconds) {
-    return '$seconds 秒';
+  String settings_queueRetryIntervalValue(Object min, Object max) {
+    return '随机 $min–$max 秒';
   }
 
   @override
@@ -24569,8 +24569,8 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   }
 
   @override
-  String settings_queueRetryIntervalValue(Object seconds) {
-    return '$seconds 秒';
+  String settings_queueRetryIntervalValue(Object min, Object max) {
+    return '隨機 $min–$max 秒';
   }
 
   @override

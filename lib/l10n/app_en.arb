@@ -4175,10 +4175,11 @@
       "count": {}
     }
   },
-  "settings_queueRetryIntervalValue": "{seconds} seconds",
+  "settings_queueRetryIntervalValue": "Random {min}–{max} seconds",
   "@settings_queueRetryIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_decreaseValue": "Decrease {field}",

@@ -13,6 +13,7 @@ import '../../core/storage/queue_state_storage.dart';
 import '../../core/storage/replication_queue_blob_store.dart';
 import '../../core/storage/replication_queue_blob_store_provider.dart';
 import '../../core/utils/app_logger.dart';
+import '../../core/utils/wait_jitter.dart';
 import '../../data/models/image/image_params.dart';
 import '../../data/models/queue/replication_task.dart';
 import '../../data/models/queue/replication_task_generation_snapshot.dart';
@@ -153,6 +154,11 @@ class QueueExecutionState {
   bool get hasFailedTasks => failedTaskIds.isNotEmpty;
 }
 
+/// 重试等待的随机取值，0（含）到 1（不含）。
+final queueRetryJitterProvider = Provider<double Function()>(
+  (ref) => Random().nextDouble,
+);
+
 /// 队列设置
 class QueueSettings {
   final int retryCount;
@@ -169,8 +175,15 @@ class QueueSettings {
     this.failureStrategy = FailureHandlingStrategy.skip,
   });
 
-  Duration get retryInterval =>
-      Duration(milliseconds: (retryIntervalSeconds * 1000).toInt());
+  Duration get _shortestRetryDelay =>
+      Duration(milliseconds: (retryIntervalSeconds * 1000).round());
+
+  double get longestRetrySeconds =>
+      WaitJitter.longest(_shortestRetryDelay).inMilliseconds /
+      Duration.millisecondsPerSecond;
+
+  Duration retryDelay({required double jitter}) =>
+      WaitJitter.lengthen(_shortestRetryDelay, jitter);
 
   Duration get taskInterval =>
       Duration(milliseconds: (taskIntervalSeconds * 1000).toInt());
@@ -1066,7 +1079,8 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
       state = state.copyWith(retryCount: state.retryCount + 1);
 
       // 等待重试间隔
-      await Future.delayed(settings.retryInterval);
+      final jitter = ref.read(queueRetryJitterProvider)();
+      await Future.delayed(settings.retryDelay(jitter: jitter));
       if (revision != _executionRevision) return;
 
       if (state.isPaused && taskId != null && state.currentTaskId == taskId) {
