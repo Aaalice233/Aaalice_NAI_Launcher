@@ -98,9 +98,13 @@ class NaiImageMetadataRawDecoder {
     }
 
     // 安全获取字段值
+    // 有的客户端把 prompt / uc 留空，正文只写在 V4 底稿里
     String rawPrompt = '';
     try {
       rawPrompt = commentData['prompt'] as String? ?? '';
+      if (rawPrompt.isEmpty) {
+        rawPrompt = _baseCaptionOf(commentData['v4_prompt']) ?? '';
+      }
     } catch (e) {
       PortableLogger.d(
         'Failed to parse prompt field: ${metadataErrorSummary(e)}',
@@ -111,6 +115,10 @@ class NaiImageMetadataRawDecoder {
     String negativePrompt = '';
     try {
       negativePrompt = commentData['uc'] as String? ?? '';
+      if (negativePrompt.isEmpty) {
+        negativePrompt =
+            _baseCaptionOf(commentData['v4_negative_prompt']) ?? '';
+      }
     } catch (e) {
       PortableLogger.d(
         'Failed to parse negative prompt field: ${metadataErrorSummary(e)}',
@@ -847,9 +855,12 @@ class NaiImageMetadataRawDecoder {
     if (descriptions is! List || index >= descriptions.length) {
       return null;
     }
-    final description = descriptions[index];
-    if (description is Map<String, dynamic>) {
-      final caption = description['caption'];
+    return _baseCaptionOf(descriptions[index]);
+  }
+
+  static String? _baseCaptionOf(dynamic value) {
+    if (value is Map<String, dynamic>) {
+      final caption = value['caption'];
       if (caption is Map<String, dynamic>) {
         return caption['base_caption'] as String?;
       }
