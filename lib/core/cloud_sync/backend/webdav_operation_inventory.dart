@@ -95,7 +95,7 @@ class WebDavOperationInventory {
 
   /// Finds objects that still have the ETag under which their bytes were last
   /// checked, for servers that may ignore conditions. It downloads nothing, and
-  /// without a readable listing every object is simply checked again.
+  /// on a server that never lists files every object is simply checked again.
   Future<CloudObjectInventoryResult> findUnchanged(
     Map<String, int> expectedObjects, {
     required Map<String, String> trustedRevisions,
@@ -120,6 +120,11 @@ class WebDavOperationInventory {
         onProgress: onProgress,
       );
     } on CloudBackendException catch (error) {
+      // Checking again downloads the whole backup, which an outage does not
+      // call for. Some servers refuse nothing but listings, though.
+      if (error.isOutage && error.kind != CloudBackendErrorKind.authorization) {
+        rethrow;
+      }
       logCloudSyncMetrics(
         'Unable to look for unchanged WebDAV objects: '
         'kind=${error.kind.name}, status=${error.statusCode ?? 'none'}',
@@ -169,12 +174,15 @@ class WebDavOperationInventory {
       add: (inventory, resource) {
         final uri = _resolveSafeHref(resource.href);
         if (_sameResource(uri, objects)) return true;
-        final name = _directChildName(uri);
+        final name = _objectIdOf(uri);
+        if (name == null) return true;
         if (!inventory.seen.add(name)) {
           throw _invalid('WebDAV 对象清单包含重复对象。');
         }
-        final object = _remoteObject(uri, resource, expectedObjects[name]);
-        if (object != null) inventory.found[name] = object;
+        if (expectedObjects[name] case final expectedLength?) {
+          final object = _remoteObject(uri, resource, expectedLength);
+          if (object != null) inventory.found[name] = object;
+        }
         return inventory.seen.length < maxFiles;
       },
     );
@@ -200,19 +208,19 @@ class WebDavOperationInventory {
     }
     final resource = lookup.value.single;
     final uri = _resolveSafeHref(resource.href);
-    if (_directChildName(uri) != objectId) {
+    if (_objectIdOf(uri) != objectId) {
       throw _invalid('WebDAV 返回了其他对象的属性。');
     }
     return _remoteObject(uri, resource, expectedLength);
   }
 
-  /// Null when the file cannot stand in for an upload: it is unknown to this
-  /// backup, a directory, only a part of what an interrupted upload sent, or
-  /// lacks an ETag that pins its content.
+  /// Null when the file cannot stand in for an upload: it is a directory, only
+  /// a part of what an interrupted upload sent, or lacks an ETag that pins its
+  /// content.
   _RemoteObject? _remoteObject(
     Uri uri,
     WebDavResource resource,
-    int? expectedLength,
+    int expectedLength,
   ) {
     final properties = resource.properties;
     if (properties == null) return null;
@@ -247,16 +255,17 @@ class WebDavOperationInventory {
     return resolved;
   }
 
-  String _directChildName(Uri uri) {
-    if (!uri.path.startsWith(objects.path)) {
-      throw _invalid('WebDAV 对象清单包含越界 href。');
-    }
+  /// Null for anything else in the folder, like the conflict copy of a sync
+  /// client.
+  String? _objectIdOf(Uri uri) {
+    final isChild =
+        uri.path.startsWith(objects.path) &&
+        uri.path.lastIndexOf('/', uri.path.length - 2) ==
+            objects.path.length - 1;
+    if (!isChild) throw _invalid('WebDAV 对象清单包含越界 href。');
     // Uri.parse has already decoded every character that an id may contain.
     final name = uri.path.substring(objects.path.length);
-    if (!CloudObjectNaming.isValidId(name)) {
-      throw _invalid('WebDAV 对象清单包含非法 href。');
-    }
-    return name;
+    return CloudObjectNaming.isValidId(name) ? name : null;
   }
 
   static bool _sameResource(Uri first, Uri second) =>

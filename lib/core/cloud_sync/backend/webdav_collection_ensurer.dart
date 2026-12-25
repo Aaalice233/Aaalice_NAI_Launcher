@@ -81,7 +81,11 @@ class WebDavCollectionEnsurer {
         http: http,
         headers: headers,
       ).lookUp(collection, properties: const ['resourcetype']);
-      if (lookup.status != 207) return false;
+      if (lookup.status != 207) {
+        final failure = _failure(lookup.status);
+        if (failure.isOutage) throw failure;
+        return false;
+      }
       return lookup.value.any((resource) {
         final href = Uri.tryParse(resource.href);
         return href != null &&

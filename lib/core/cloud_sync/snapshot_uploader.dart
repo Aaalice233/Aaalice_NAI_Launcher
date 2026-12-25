@@ -145,8 +145,11 @@ class SnapshotUploader {
         transferLimits: transferLimits,
       ).readPublishedManifest(SnapshotHead.decode(head.bytes), token);
       return SnapshotLayout.of(manifest, pageStarts: manifest.pageStarts);
+    } on OperationCancelledException {
+      rethrow;
     } on Exception catch (error) {
-      if (_isOutage(error)) rethrow;
+      // Giving up too early uploads every image again.
+      if (error is CloudBackendException && error.isOutage) rethrow;
       logCloudSyncMetrics(
         'Unable to read how the published backup is divided: '
         'type=${error.runtimeType}',
@@ -154,21 +157,6 @@ class SnapshotUploader {
       return null;
     }
   }
-
-  /// Whether reading may succeed later, as opposed to a file that the service
-  /// cannot hand out. Giving up on it too early uploads every image again.
-  static bool _isOutage(Exception error) => switch (error) {
-    OperationCancelledException() => true,
-    CloudBackendException(statusCode: 503) => true,
-    CloudBackendException(:final kind, :final statusCode) => switch (kind) {
-      CloudBackendErrorKind.authentication ||
-      CloudBackendErrorKind.authorization ||
-      CloudBackendErrorKind.rateLimited => true,
-      CloudBackendErrorKind.network => (statusCode ?? 0) < 500,
-      _ => false,
-    },
-    _ => false,
-  };
 
   Future<Set<String>> _findExistingObjects(
     Map<String, CloudSyncPayload> payloads,

@@ -100,6 +100,18 @@ class CloudBackendException implements Exception {
   /// user-facing messages or [toString].
   final Object? cause;
 
+  /// Whether the service cannot be reached or turns everything away for now, as
+  /// opposed to a file that it cannot hand out. Other requests fail as well.
+  bool get isOutage =>
+      statusCode == 503 ||
+      switch (kind) {
+        CloudBackendErrorKind.authentication ||
+        CloudBackendErrorKind.authorization ||
+        CloudBackendErrorKind.rateLimited => true,
+        CloudBackendErrorKind.network => (statusCode ?? 0) < 500,
+        _ => false,
+      };
+
   @override
   String toString() => 'CloudBackendException($kind): $message';
 }

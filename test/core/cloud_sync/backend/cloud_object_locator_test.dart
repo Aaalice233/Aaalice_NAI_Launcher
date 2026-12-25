@@ -102,6 +102,22 @@ void main() {
           statusCode: 429,
         ),
       ),
+      (
+        'credentials that expire between two pages',
+        CloudUnreadableResponseException(
+          CloudBackendErrorKind.authentication,
+          '',
+          statusCode: 401,
+        ),
+      ),
+      (
+        'a rate limit between two pages',
+        CloudUnreadableResponseException(
+          CloudBackendErrorKind.rateLimited,
+          '',
+          statusCode: 429,
+        ),
+      ),
       ('inconsistent entries', CloudBackendException(invalid, '')),
     ]) {
       test('because of $reason ends the operation', () async {

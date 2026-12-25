@@ -85,9 +85,13 @@ Future<Map<String, T>> locateCloudObjects<T>({
 
 /// Whether a server that failed a whole listing can still answer for a single
 /// object. Rejected credentials and rate limits would fail either way.
-bool affectsOnlyListings(CloudBackendException error) =>
-    error is CloudUnreadableResponseException ||
-    error.kind == CloudBackendErrorKind.network ||
-    error.kind == CloudBackendErrorKind.payloadTooLarge ||
-    // Proxies answer an overlong listing with codes of their own, like 524.
-    (error.statusCode ?? 0) >= 500;
+bool affectsOnlyListings(CloudBackendException error) => switch (error.kind) {
+  CloudBackendErrorKind.authentication ||
+  CloudBackendErrorKind.authorization ||
+  CloudBackendErrorKind.rateLimited => false,
+  CloudBackendErrorKind.network ||
+  CloudBackendErrorKind.payloadTooLarge => true,
+  // Proxies answer an overlong listing with codes of their own, like 524.
+  _ =>
+    error is CloudUnreadableResponseException || (error.statusCode ?? 0) >= 500,
+};

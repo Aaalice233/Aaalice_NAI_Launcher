@@ -159,6 +159,69 @@ void main() {
     expect(sent(adapter, 'PUT'), isEmpty);
   });
 
+  for (final (reason, answer) in const [
+    (
+      'a rate limit',
+      TestHttpResponse(429, '', {
+        'retry-after': ['0'],
+      }),
+    ),
+    (
+      'an unavailable service',
+      TestHttpResponse(503, '', {
+        'retry-after': ['0'],
+      }),
+    ),
+    ('expired credentials', TestHttpResponse(401)),
+    ('a lost connection', null),
+  ]) {
+    test('$reason ends the push instead of repeating every check', () async {
+      final api = FakeWebDavApi.nutstore();
+      var fails = false;
+      final adapter = RecordingAdapter((request) {
+        if (!fails) return api.handle(request);
+        return answer ??
+            (throw DioException.connectionError(
+              requestOptions: request,
+              reason: 'offline',
+            ));
+      });
+      final proofs = await upload(adapter);
+      final backend = await connect(adapter);
+      fails = true;
+
+      await expectLater(
+        backend.findExistingObjects(sizes, trustedRevisions: proofs),
+        throwsA(
+          isA<CloudBackendException>().having(
+            (error) => error.statusCode,
+            'statusCode',
+            answer?.status,
+          ),
+        ),
+      );
+      expect(sent(adapter, 'GET'), isEmpty);
+    });
+  }
+
+  for (final (description, path) in const [
+    ('conflict copy', '/sync/cloud/objects/copy%20(1).bin'),
+    ('subfolder', '/sync/cloud/objects/notes/todo.txt'),
+  ]) {
+    test('a $description between the objects repeats no check', () async {
+      final api = FakeWebDavApi.nutstore();
+      final adapter = RecordingAdapter(api.handle);
+      final proofs = await upload(adapter);
+      api.putFile(path, [1]);
+
+      final existing = await (await connect(
+        adapter,
+      )).findExistingObjects(sizes, trustedRevisions: proofs);
+
+      expect(existing.existingObjectIds, objects.keys.toSet());
+    });
+  }
+
   test('another account or folder does not share the checks', () async {
     final adapter = RecordingAdapter(FakeWebDavApi.nutstore().handle);
     final proofs = await upload(adapter);

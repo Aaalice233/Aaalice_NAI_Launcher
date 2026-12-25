@@ -622,6 +622,26 @@ void main() {
     );
   });
 
+  test('inventory ignores what is no object of this backup', () async {
+    final adapter = RecordingAdapter((request) {
+      if (request.method == 'MKCOL') return const TestHttpResponse(201);
+      if (request.method == 'PROPFIND') {
+        final folder = request.uri.path;
+        return _davResponse([
+          _davFile('${folder}without-size', contentLength: -1),
+          _davFile('${folder}copy%20(1)', contentLength: 3),
+          _davFile('${folder}notes/', collection: true, etag: false),
+        ]);
+      }
+      fail('Unexpected ${request.method}');
+    });
+
+    expect(
+      await _backend(adapter).findExistingObjects(const {'same': 3}),
+      isEmpty,
+    );
+  });
+
   test('inventory rejects duplicates and foreign files', () async {
     Future<void> expectRejected(List<String> entries) async {
       final adapter = RecordingAdapter((request) {
