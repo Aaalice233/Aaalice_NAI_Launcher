@@ -68,26 +68,33 @@ void main() {
       expect(map.zeroCrossing, orderedEquals(reference.zeroCrossing));
     });
 
-    test('uses P99 rather than the maximum gradient and clips outliers', () {
-      final rgba = _grayscaleRow(
-        List.generate(300, (x) {
-          if (x < 100) return 0;
-          if (x < 200) return 40;
-          return x < 299 ? 140 : 255;
-        }),
-      );
-      final map = EdgeCostMap.build(rgba, 300, 1);
+    test('scales by the P99 of all edges and clips outliers', () {
+      final rgba = _grayscaleRow([
+        for (var i = 0; i < 100; i++) ...[0, 0, 0, 40, 40, 40],
+        ...[60, 60, 60, 255, 255, 255],
+      ]);
+      final map = EdgeCostMap.build(rgba, 606, 1);
 
-      expect(map.strength[99], closeTo(0.4, 1e-6));
-      expect(map.strength[199], 1);
-      expect(map.strength[299], 1); // Sobel samples clamp at the image border.
+      expect(map.strength[2], 1); // 0 to 40, like 198 other steps
+      expect(map.strength[599], closeTo(0.5, 1e-6)); // 40 to 60
+      expect(map.strength[602], 1); // 60 to 255
+      expect(map.strength[604], 0);
     });
 
-    test('leaves all strengths zero when P99 itself is zero', () {
+    test('keeps the only edge of an otherwise flat picture', () {
       final rgba = _grayscaleRow(List.generate(400, (x) => x == 200 ? 255 : 0));
       final map = EdgeCostMap.build(rgba, 400, 1);
 
+      for (var x = 0; x < 400; x++) {
+        expect(map.strength[x], x == 199 || x == 201 ? 1 : 0, reason: 'x=$x');
+      }
+    });
+
+    test('leaves all strengths zero without any edge', () {
+      final map = EdgeCostMap.build(_grayscaleRow(List.filled(40, 90)), 20, 2);
+
       expect(map.strength, everyElement(0));
+      expect(map.zeroCrossing, everyElement(0));
     });
 
     test('marks both sides of an equal-magnitude zero crossing', () {

@@ -111,6 +111,26 @@ void main() {
       expect(wire.pathTo(3, 2), orderedEquals(path));
     });
 
+    test('answers in any order as a fresh search would', () {
+      final map = _edgeMap(24, 18, (x, y) => (29 * x * x + 91 * y) % 256);
+      final reused = LiveWire(map, contrast: 20)..setSeed(12, 9, radius: 12);
+
+      for (final target in const [
+        Point(14, 9),
+        Point(0, 0),
+        Point(23, 17),
+        Point(12, 10),
+        Point(0, 17),
+      ]) {
+        final fresh = LiveWire(map, contrast: 20)..setSeed(12, 9, radius: 12);
+        expect(
+          reused.pathTo(target.x, target.y),
+          orderedEquals(fresh.pathTo(target.x, target.y)!),
+          reason: '$target',
+        );
+      }
+    });
+
     test(
       'returns minimum costs throughout the window, with diagonal steps',
       () {
