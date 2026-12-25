@@ -407,6 +407,54 @@ void main() {
     );
   }
 
+  testWidgets('without automatic continuing, a request that finishes while the '
+      'window is hidden is not followed by another one on return', (
+    tester,
+  ) async {
+    final generation = ControlledImageGenerationNotifier();
+    container = await pumpAppBootstrapEffects(
+      tester,
+      queue: TestQueueExecutionNotifier.new,
+      generationParams: QueueTestGenerationParamsNotifier.new,
+      overrides: [
+        ...queueEngineOverrides(
+          [
+            ReplicationTask.create(prompt: 'first'),
+            ReplicationTask.create(prompt: 'second'),
+          ],
+          generation,
+          autoContinue: false,
+        ),
+        subscriptionNotifierProvider.overrideWith(_IdleSubscription.new),
+      ],
+    );
+    addTearDown(
+      () => LocalGalleryThumbnailProvider.setAppLifecycleState(
+        AppLifecycleState.resumed,
+      ),
+    );
+    await container.read(queueExecutionNotifierProvider.notifier).startQueue();
+    await tester.pump(Duration.zero);
+
+    await enter(tester, const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+    ]);
+    generation.complete(0);
+    generation.settle(0);
+    await tester.pump(const Duration(seconds: 2));
+    await enter(tester, const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
+    await tester.pump(const Duration(seconds: 2));
+
+    expect(generation.startedPrompts, ['first']);
+    final queue = container.read(queueExecutionNotifierProvider);
+    expect(queue.completedCount, 1);
+    expect(queue.awaitingContinue, isTrue);
+  });
+
   testWidgets('a queue request still preparing when the window is hidden is '
       'settled as completed, and the next task runs once the window returns', (
     tester,

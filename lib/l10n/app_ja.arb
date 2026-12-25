@@ -274,10 +274,33 @@
   "settings_integrationConnectionSection": "接続と利用状況",
   "settings_generationInputSection": "入力",
   "settings_generationOutputSection": "画像出力",
-  "settings_generationRetrySection": "失敗時リトライ",
+  "settings_generationContinuousSection": "連続生成",
   "settings_generationFeedbackSection": "完了通知",
   "settings_generationStreamPreview": "ストリーミングプレビュー",
   "settings_generationStreamPreviewSubtitle": "生成中に途中画像を表示します。オフにすると最終画像が完成するまで待機します。",
+  "settings_generationAllowCancel": "生成のキャンセルを許可",
+  "settings_generationAllowCancelSubtitle": "オンにすると生成中にキャンセルでき、その後 10 秒以内の次の生成は待ってから始まります。オフのときは生成の完了を待つしかありません。",
+  "settings_generationAutoContinue": "自動連続生成を許可",
+  "settings_generationAutoContinueSubtitle": "オンにするとキューが最後まで自動で進み、×N 枚を続けて生成し、失敗時は自動で再試行します。オフのときは 1 回のクリックで送るリクエストは 1 件だけで、キューは 1 件ごとに止まって操作を待ち、失敗しても自動で再試行しません。",
+  "settings_autoContinueConfirmTitle": "自動連続生成をオンにしますか？",
+  "settings_autoContinueConfirmUnlimited": "NovelAI は、すべての生成を人の操作で開始することを求めており、ループや一括での自動生成を認めていません。オンにすると、キュー、×N 枚、失敗時の再試行が操作なしでリクエストを送り続けるため、アカウントが制限または停止される可能性があります。\n\nそれでもオンにする場合は、画像生成の頻度も制限してリクエストの間隔をあけることをおすすめします。短時間の集中を減らせるだけで、リスクはなくなりません。",
+  "settings_autoContinueConfirmLimited": "NovelAI は、すべての生成を人の操作で開始することを求めており、ループや一括での自動生成を認めていません。オンにすると、キュー、×N 枚、失敗時の再試行が操作なしでリクエストを送り続けるため、アカウントが制限または停止される可能性があります。\n\n画像生成の頻度は制限中です（リクエストの間隔は {seconds} 秒以上）。短時間の集中を減らせるだけで、リスクはなくなりません。",
+  "@settings_autoContinueConfirmLimited": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_autoContinueConfirmLimitOption": "画像生成の頻度も制限する（{seconds} 秒以上あける）",
+  "@settings_autoContinueConfirmLimitOption": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_autoContinueConfirmAction": "それでもオンにする",
   "settings_alphaModeTitle": "透過画像のアルファモード",
   "settings_alphaModeStraight": "ストレート",
   "settings_alphaModePremultiplied": "乗算済み",
@@ -448,6 +471,15 @@
       "seconds": {}
     }
   },
+  "generation_cancelWaiting": "キャンセル（あと {seconds} 秒）",
+  "@generation_cancelWaiting": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "generation_autoContinueOffHint": "自動連続生成がオフのため、1 回のクリックで送るリクエストは 1 件だけです。「設定 > 生成」でオンにできます。",
   "generation_generating": "生成中...",
   "generation_cancelGeneration": "生成のキャンセル",
   "generation_skipCurrentBatch": "現在のバッチをスキップ",
@@ -3973,6 +4005,9 @@
   "queue_startExecution": "キューを開始",
   "queue_pauseExecution": "キューを一時停止",
   "queue_resumeExecution": "キューを再開",
+  "queue_generateNext": "次を生成",
+  "queue_awaitingContinue": "続行待ち",
+  "queue_manualModeHint": "自動連続生成がオフのため、キューは 1 件ごとに止まって操作を待ちます。「設定 > 生成」でオンにできます。",
   "queue_generationBusy": "別の生成タスクが実行中です。完了後にキューを開始してください",
   "queue_clearQueue": "キューをクリアします",
   "queue_clearQueueConfirm": "すべてのキュー タスクをクリアしてもよろしいですか?この操作は元に戻すことができません。",
@@ -4066,8 +4101,8 @@
       "count": {}
     }
   },
-  "settings_queueRetryCount": "再試行回数",
-  "settings_queueRetryInterval": "再試行間隔",
+  "settings_queueRetryCount": "失敗時の再試行回数",
+  "settings_queueRetryInterval": "失敗時の再試行間隔",
   "settings_queueRetryCountMax": "最大 {count} 回",
   "@settings_queueRetryCountMax": {
     "placeholders": {
@@ -5344,7 +5379,7 @@
   },
   "settings_defaultHivePath": "デフォルト (%APPDATA%/NAI_Launcher/hive/)",
   "settings_protectionMode": "保護モード",
-  "settings_protectionModeSubtitle": "以下のオプションを通じて、ローカル資産、共有コピー、高コストおよび高頻度の画像生成操作を保護します。オフにしても各設定値は保持されますが、機能は無効になります。",
+  "settings_protectionModeSubtitle": "以下のオプションを通じて、ローカル資産、共有コピー、高コストの画像生成操作を保護します。オフにしても各設定値は保持されますが、機能は無効になります。",
   "settings_protectionFeatures": "保護機能",
   "settings_copyDragWatermarkTitle": "コピーまたはドラッグ時に透かしを追加",
   "settings_copyDragWatermarkSubtitle": "保存済みの既定の透かしを使用します。透かしの追加ではメタデータは削除されません。削除するには、上の「コピーまたはドラッグするときにすべてのメタデータを削除します」を有効にしてください。",
@@ -5367,8 +5402,9 @@
   "settings_setHighAnlasCostThresholdTitle": "Anlas 警告しきい値を設定",
   "settings_threshold": "しきい値",
   "settings_highAnlasCostThresholdHelper": "1 回の生成にかかる推定コストがこの値以上になった場合に確認を表示します。",
+  "settings_generationFrequencySection": "画像生成の頻度",
   "settings_limitGenerationIntervalTitle": "画像生成の頻度を制限",
-  "settings_limitGenerationIntervalSubtitle": "画像生成の開始間隔を設定値以上に制限します。クールダウン中は生成ボタンを使用できません。",
+  "settings_limitGenerationIntervalSubtitle": "前の生成が終わってから次の生成を始めるまで、設定した秒数以上あけます。手動のクリック、バッチ、自動再試行、キュー、エージェント、Krita に適用され、保護モードのオン・オフには影響されません。アップスケール、ディレクターツール、Vibe エンコードは対象外です。",
   "settings_generationIntervalTitle": "画像生成の間隔",
   "settings_generationIntervalValue": "{seconds} 秒",
   "@settings_generationIntervalValue": {
@@ -5377,7 +5413,7 @@
     }
   },
   "settings_setGenerationIntervalTitle": "画像生成の間隔を設定",
-  "settings_generationIntervalHelper": "1～3600 秒で設定できます。画像生成の開始時から計測します。",
+  "settings_generationIntervalHelper": "1～3600 秒で設定できます。前の生成が終わった時点から計測します。",
   "settings_selectLocalOnnxTaggerFolder": "ONNX タガー モデル フォルダーを選択してください",
   "settings_localOnnxTaggerFolderSaved": "ONNX タガー モデル フォルダーが保存されました",
   "settings_localOnnxTaggerFolder": "ローカル ONNX タガー モデル",

@@ -105,7 +105,7 @@ void main() {
     expect(storage.values[StorageKeys.generationStreamPreviewEnabled], isFalse);
   });
 
-  testWidgets('按任务流展示输入、输出、重试、提醒四个小节', (tester) async {
+  testWidgets('按任务流展示输入、输出、连续生成、提醒四个小节', (tester) async {
     final storage = _MemoryLocalStorageService();
     await tester.binding.setSurfaceSize(const Size(1000, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -127,17 +127,20 @@ void main() {
 
     expect(find.text('输入'), findsOneWidget);
     expect(find.text('图像输出'), findsOneWidget);
-    expect(find.text('失败重试'), findsOneWidget);
+    expect(find.text('连续生成'), findsOneWidget);
     expect(find.text('完成提醒'), findsOneWidget);
     expect(find.text('显示随机提示词工具'), findsOneWidget);
     expect(find.text('滚轮调整提示词权重'), findsOneWidget);
-    expect(find.text('重试次数'), findsOneWidget);
-    expect(find.text('重试间隔'), findsOneWidget);
+    expect(find.text('允许自动连续生成'), findsOneWidget);
+    expect(find.text('失败重试次数'), findsOneWidget);
+    expect(find.text('失败重试间隔'), findsOneWidget);
     expect(find.text('完成音效'), findsOneWidget);
   });
 
   testWidgets('重试滑块以设置名朗读，读数与说明一致并按一格步进', (tester) async {
-    final storage = _MemoryLocalStorageService();
+    final storage = _MemoryLocalStorageService(
+      initialValues: {StorageKeys.generationAutoContinueAllowed: true},
+    );
     await tester.binding.setSurfaceSize(const Size(1000, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -160,16 +163,16 @@ void main() {
       tester.widgetList<Slider>(find.byType(Slider)).map((s) => s.divisions),
       [29, 19],
     );
-    final interval = _sliderNode('重试间隔');
+    final interval = _sliderNode('失败重试间隔');
     expect(interval.value, endsWith('秒'));
     expect(find.text(interval.value), findsOneWidget);
 
-    final count = _sliderNode('重试次数');
+    final count = _sliderNode('失败重试次数');
     expect(find.text(count.value), findsOneWidget);
     final before = int.parse(RegExp(r'\d+').firstMatch(count.value)![0]!);
     tester.semantics.increase(
       find.semantics.byPredicate(
-        (node) => node.flagsCollection.isSlider && node.label == '重试次数',
+        (node) => node.flagsCollection.isSlider && node.label == '失败重试次数',
       ),
     );
     await tester.pumpAndSettle();
@@ -178,7 +181,9 @@ void main() {
   });
 
   testWidgets('重试行的数值框与增减按钮以设置名朗读', (tester) async {
-    final storage = _MemoryLocalStorageService();
+    final storage = _MemoryLocalStorageService(
+      initialValues: {StorageKeys.generationAutoContinueAllowed: true},
+    );
     await tester.binding.setSurfaceSize(const Size(1000, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -205,7 +210,7 @@ void main() {
       return field.evaluate().single;
     }
 
-    for (final label in const ['重试次数', '重试间隔']) {
+    for (final label in const ['失败重试次数', '失败重试间隔']) {
       expect(fieldNode(label).value, isNotEmpty, reason: label);
       for (final action in ['减少$label', '增加$label']) {
         expect(
@@ -218,8 +223,8 @@ void main() {
       }
     }
 
-    final before = int.parse(fieldNode('重试次数').value);
-    await tester.tap(find.byTooltip('增加重试次数'));
+    final before = int.parse(fieldNode('失败重试次数').value);
+    await tester.tap(find.byTooltip('增加失败重试次数'));
     await tester.pumpAndSettle();
     expect(storage.values[StorageKeys.queueRetryCount], before + 1);
   });
@@ -305,6 +310,7 @@ void main() {
           // 取区间上限，读数与输入框内容都是最宽的
           final storage = _MemoryLocalStorageService(
             initialValues: {
+              StorageKeys.generationAutoContinueAllowed: true,
               StorageKeys.queueRetryCount: 30,
               StorageKeys.queueRetryInterval: 10.0,
             },

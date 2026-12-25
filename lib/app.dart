@@ -216,7 +216,7 @@ class _AppBootstrapEffectsState extends ConsumerState<AppBootstrapEffects>
       _,
       next,
     ) {
-      if (!next.isPaused || next.pausedForFailure) {
+      if (!next.isPaused || next.pausedForFailure || next.awaitingContinue) {
         _releaseQueueBackgroundPause(backgroundPause);
       }
     });

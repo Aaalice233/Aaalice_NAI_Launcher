@@ -92,7 +92,8 @@ class _MobileGenerationLayoutState
     final batchStatus = ref.watch(
       imageGenerationNotifierProvider.select(selectGenerationButtonViewData),
     );
-    final cooldownState = ref.watch(generationCooldownProvider);
+    final cooldown = ref.watch(generationCooldownProvider);
+    final cancelAllowed = ref.watch(generationCancellableProvider);
     final isAuthenticated = ref.watch(
       authNotifierProvider.select((state) => state.isAuthenticated),
     );
@@ -155,13 +156,14 @@ class _MobileGenerationLayoutState
             : negativePresetType.label(context.l10n);
         final data = MobileGenerationViewData(
           batchStatus: batchStatus,
-          cooldownRemainingSeconds: cooldownState.remainingSeconds,
+          cooldown: cooldown,
           isPromptMaximized: isPromptMaximized,
           isSelectionMode: isSelectionMode,
           isFixedTagsOverlayVisible: widget.fixedTagsOverlayVisible,
           keyboardVisible: keyboardVisible,
           isGenerating: isGenerating,
           isLauncherGenerating: isLauncherGenerating,
+          cancelAllowed: cancelAllowed,
           requiresLogin: !isAuthenticated && !isGenerating,
           showRandomTools: showRandomTools,
           isUpscaleMode: isUpscaleMode,

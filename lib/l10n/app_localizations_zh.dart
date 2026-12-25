@@ -693,7 +693,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_generationOutputSection => '图像输出';
 
   @override
-  String get settings_generationRetrySection => '失败重试';
+  String get settings_generationContinuousSection => '连续生成';
 
   @override
   String get settings_generationFeedbackSection => '完成提醒';
@@ -704,6 +704,40 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get settings_generationStreamPreviewSubtitle =>
       '生成时显示中间图像；关闭后将直接等待最终图像。';
+
+  @override
+  String get settings_generationAllowCancel => '允许取消生成';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      '开启后生成中可以取消，取消后 10 秒内的下一次生成会先等待；关闭时只能等生成结束。';
+
+  @override
+  String get settings_generationAutoContinue => '允许自动连续生成';
+
+  @override
+  String get settings_generationAutoContinueSubtitle =>
+      '开启后队列会自动跑完，×N 张数会逐张连续生成，失败后自动重试。关闭时每次点击只发 1 个请求，队列每完成一条就停下等你继续，失败后不自动重试。';
+
+  @override
+  String get settings_autoContinueConfirmTitle => '打开自动连续生成？';
+
+  @override
+  String get settings_autoContinueConfirmUnlimited =>
+      'NovelAI 要求每一次生成都由人操作发起，不允许循环或批量自动生成。打开后，队列、×N 张数和失败重试会在你不操作时连续发出请求，账号可能因此被限制或封禁。\n\n如果仍要打开，建议同时限制生图频率，让请求之间留出间隔。这只能减少短时间内的请求，不能免除风险。';
+
+  @override
+  String settings_autoContinueConfirmLimited(int seconds) {
+    return 'NovelAI 要求每一次生成都由人操作发起，不允许循环或批量自动生成。打开后，队列、×N 张数和失败重试会在你不操作时连续发出请求，账号可能因此被限制或封禁。\n\n生图频率已限制：两次请求之间至少间隔 $seconds 秒。这只能减少短时间内的请求，不能免除风险。';
+  }
+
+  @override
+  String settings_autoContinueConfirmLimitOption(int seconds) {
+    return '同时限制生图频率（至少间隔 $seconds 秒）';
+  }
+
+  @override
+  String get settings_autoContinueConfirmAction => '仍要打开';
 
   @override
   String get settings_alphaModeTitle => '透明图像 Alpha 模式';
@@ -1142,6 +1176,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String generation_cooldownRemaining(Object seconds) {
     return '等待 $seconds 秒';
   }
+
+  @override
+  String generation_cancelWaiting(int seconds) {
+    return '取消（等待 $seconds 秒）';
+  }
+
+  @override
+  String get generation_autoContinueOffHint =>
+      '自动连续生成已关闭，每次点击只发 1 个请求。可在「设置 > 生成」中打开。';
 
   @override
   String get generation_generating => '生成中...';
@@ -8250,6 +8293,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get queue_resumeExecution => '继续队列';
 
   @override
+  String get queue_generateNext => '生成下一条';
+
+  @override
+  String get queue_awaitingContinue => '等待继续';
+
+  @override
+  String get queue_manualModeHint => '自动连续生成已关闭，每完成一条就停下等你继续。可在「设置 > 生成」中打开。';
+
+  @override
   String get queue_generationBusy => '当前有其他生成任务正在执行，请稍后再开始队列';
 
   @override
@@ -8407,10 +8459,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get settings_queueRetryCount => '重试次数';
+  String get settings_queueRetryCount => '失败重试次数';
 
   @override
-  String get settings_queueRetryInterval => '重试间隔';
+  String get settings_queueRetryInterval => '失败重试间隔';
 
   @override
   String get settings_showRandomPromptTools => '显示随机提示词工具';
@@ -10649,7 +10701,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_protectionModeSubtitle =>
-      '开启后按下方子项保护本地资产、分享副本、高消耗和高频生图操作；关闭时保留子项配置但不生效。';
+      '开启后按下方子项保护本地资产、分享副本和高消耗生图操作；关闭时保留子项配置但不生效。';
 
   @override
   String get settings_protectionFeatures => '保护功能';
@@ -10709,11 +10761,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_highAnlasCostThresholdHelper => '当单次生成预计消耗达到或超过该值时弹出确认。';
 
   @override
+  String get settings_generationFrequencySection => '生图频率';
+
+  @override
   String get settings_limitGenerationIntervalTitle => '限制生图频率';
 
   @override
   String get settings_limitGenerationIntervalSubtitle =>
-      '开启后，两次生图开始时间必须至少间隔设定秒数；冷却期间生图按钮不可点击。';
+      '开启后，上一次生图结束到下一次开始至少间隔设定秒数。手动点击、批次、自动重试、队列、智能体和 Krita 都受限，不受保护模式开关影响；放大、导演工具和 Vibe 编码不受限。';
 
   @override
   String get settings_generationIntervalTitle => '生图间隔';
@@ -10727,7 +10782,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_setGenerationIntervalTitle => '设置生图间隔';
 
   @override
-  String get settings_generationIntervalHelper => '可设置 1–3600 秒，从开始执行生图时计时。';
+  String get settings_generationIntervalHelper => '可设置 1–3600 秒，从上一次生图结束时开始计时。';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder => '选择 ONNX tagger 模型文件夹';
@@ -16585,7 +16640,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get settings_generationOutputSection => '影象輸出';
 
   @override
-  String get settings_generationRetrySection => '失敗重試';
+  String get settings_generationContinuousSection => '連續生成';
 
   @override
   String get settings_generationFeedbackSection => '完成提醒';
@@ -16596,6 +16651,40 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   @override
   String get settings_generationStreamPreviewSubtitle =>
       '生成時顯示中間圖像；關閉後將直接等待最終圖像。';
+
+  @override
+  String get settings_generationAllowCancel => '允許取消生成';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      '開啟後生成中可以取消，取消後 10 秒內的下一次生成會先等待；關閉時只能等生成結束。';
+
+  @override
+  String get settings_generationAutoContinue => '允許自動連續生成';
+
+  @override
+  String get settings_generationAutoContinueSubtitle =>
+      '開啟後佇列會自動跑完，×N 張數會逐張連續生成，失敗後自動重試。關閉時每次點選只發 1 個請求，佇列每完成一條就停下等你繼續，失敗後不自動重試。';
+
+  @override
+  String get settings_autoContinueConfirmTitle => '開啟自動連續生成？';
+
+  @override
+  String get settings_autoContinueConfirmUnlimited =>
+      'NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n如果仍要開啟，建議同時限制生圖頻率，讓請求之間留出間隔。這只能減少短時間內的請求，不能免除風險。';
+
+  @override
+  String settings_autoContinueConfirmLimited(int seconds) {
+    return 'NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n生圖頻率已限制：兩次請求之間至少間隔 $seconds 秒。這只能減少短時間內的請求，不能免除風險。';
+  }
+
+  @override
+  String settings_autoContinueConfirmLimitOption(int seconds) {
+    return '同時限制生圖頻率（至少間隔 $seconds 秒）';
+  }
+
+  @override
+  String get settings_autoContinueConfirmAction => '仍要開啟';
 
   @override
   String get settings_alphaModeTitle => '透明影象 Alpha 模式';
@@ -17035,6 +17124,15 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String generation_cooldownRemaining(Object seconds) {
     return '等待 $seconds 秒';
   }
+
+  @override
+  String generation_cancelWaiting(int seconds) {
+    return '取消（等待 $seconds 秒）';
+  }
+
+  @override
+  String get generation_autoContinueOffHint =>
+      '自動連續生成已關閉，每次點選只發 1 個請求。可在「設定 > 生成」中開啟。';
 
   @override
   String get generation_generating => '生成中...';
@@ -24143,6 +24241,15 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get queue_resumeExecution => '繼續佇列';
 
   @override
+  String get queue_generateNext => '生成下一條';
+
+  @override
+  String get queue_awaitingContinue => '等待繼續';
+
+  @override
+  String get queue_manualModeHint => '自動連續生成已關閉，每完成一條就停下等你繼續。可在「設定 > 生成」中開啟。';
+
+  @override
   String get queue_generationBusy => '目前有其他生成任務正在執行，請稍後再開始佇列';
 
   @override
@@ -24300,10 +24407,10 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   }
 
   @override
-  String get settings_queueRetryCount => '重試次數';
+  String get settings_queueRetryCount => '失敗重試次數';
 
   @override
-  String get settings_queueRetryInterval => '重試間隔';
+  String get settings_queueRetryInterval => '失敗重試間隔';
 
   @override
   String get settings_showRandomPromptTools => '顯示隨機提示詞工具';
@@ -26542,7 +26649,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settings_protectionModeSubtitle =>
-      '開啟後按下方子項保護本地資產、分享副本、高消耗和高頻生圖操作；關閉時保留子項配置但不生效。';
+      '開啟後按下方子項保護本地資產、分享副本和高消耗生圖操作；關閉時保留子項配置但不生效。';
 
   @override
   String get settings_protectionFeatures => '保護功能';
@@ -26602,11 +26709,14 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get settings_highAnlasCostThresholdHelper => '當單次生成預計消耗達到或超過該值時彈出確認。';
 
   @override
+  String get settings_generationFrequencySection => '生圖頻率';
+
+  @override
   String get settings_limitGenerationIntervalTitle => '限制生圖頻率';
 
   @override
   String get settings_limitGenerationIntervalSubtitle =>
-      '開啟後，兩次生圖開始時間必須至少間隔設定秒數；冷卻期間生圖按鈕不可點選。';
+      '開啟後，上一次生圖結束到下一次開始至少間隔設定秒數。手動點選、批次、自動重試、佇列、智慧體和 Krita 都受限，不受保護模式開關影響；放大、導演工具和 Vibe 編碼不受限。';
 
   @override
   String get settings_generationIntervalTitle => '生圖間隔';
@@ -26620,7 +26730,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get settings_setGenerationIntervalTitle => '設定生圖間隔';
 
   @override
-  String get settings_generationIntervalHelper => '可設定 1–3600 秒，從開始執行生圖時計時。';
+  String get settings_generationIntervalHelper => '可設定 1–3600 秒，從上一次生圖結束時開始計時。';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder => '選擇 ONNX tagger 模型資料夾';

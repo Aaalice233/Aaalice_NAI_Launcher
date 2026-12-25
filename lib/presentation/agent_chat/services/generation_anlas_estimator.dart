@@ -17,14 +17,20 @@ class GenerationAnlasEstimator {
   Future<SubscriptionBillingView> freshBilling() =>
       _ref.read(subscriptionNotifierProvider.notifier).freshBillingView();
 
-  /// [billing] 必须来自 [freshBilling]，不能拿未经刷新的订阅视图判定免费。
+  /// [billing] 必须来自 [freshBilling]，不能拿未经刷新的订阅视图判定免费；
+  /// 张数按当前设置实际会发出的请求数计。
   int estimate(
     ImageParams params, {
     required int requestCount,
     int? batchSize,
     required SubscriptionBillingView billing,
   }) => estimateWithBilling(
-    params,
+    params.copyWith(
+      nSamples: allowedRequestCount(
+        params.nSamples,
+        autoContinueAllowed: _ref.read(generationAutoContinueAllowedProvider),
+      ),
+    ),
     requestCount: requestCount,
     batchSize: batchSize ?? currentBatchSize,
     billing: billing,

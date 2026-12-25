@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/krita/krita_bridge_server.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/utils/app_logger.dart';
+import '../../../data/datasources/remote/nai_generation_pacer.dart';
 import '../../../data/datasources/remote/nai_image_generation_api_service.dart';
 import '../../../data/services/auth_provider.dart';
 import '../fixed_tags_provider.dart';
@@ -157,6 +158,9 @@ class KritaBridgeNotifier extends Notifier<KritaBridgeState> {
           .toInt(),
       readStreamPreviewEnabled: () =>
           ref.read(generationStreamPreviewSettingsProvider),
+      readCancelAllowed: () => ref.read(generationCancellableProvider),
+      readIntervalRemaining: () =>
+          ref.read(naiGenerationPacerProvider).remaining,
       send: server.send,
       isUiGenerating: () => ref.read(imageGenerationNotifierProvider).isBusy,
       authGuard: () =>

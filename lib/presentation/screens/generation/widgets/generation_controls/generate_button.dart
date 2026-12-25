@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:nai_launcher/core/utils/localization_extension.dart';
+import 'package:nai_launcher/presentation/providers/generation/generation_cooldown_provider.dart';
 import 'package:nai_launcher/presentation/providers/generation/image_generation_selectors.dart';
 import 'package:nai_launcher/presentation/widgets/common/themed_button.dart';
 import 'package:nai_launcher/presentation/widgets/common/anlas_cost_badge.dart';
@@ -10,8 +11,9 @@ import 'package:nai_launcher/presentation/widgets/common/anlas_cost_badge.dart';
 class GenerateButtonWithCost extends ConsumerWidget {
   final bool isGenerating;
   final bool showCancel;
+  final bool cancelAllowed;
   final GenerationButtonViewData batchStatus;
-  final int cooldownRemainingSeconds;
+  final GenerationCooldownState cooldown;
   final VoidCallback onGenerate;
   final VoidCallback onCancel;
   final VoidCallback onSkipCurrent;
@@ -26,8 +28,9 @@ class GenerateButtonWithCost extends ConsumerWidget {
     super.key,
     required this.isGenerating,
     required this.showCancel,
+    required this.cancelAllowed,
     required this.batchStatus,
-    this.cooldownRemainingSeconds = 0,
+    this.cooldown = const GenerationCooldownState(),
     required this.onGenerate,
     required this.onCancel,
     required this.onSkipCurrent,
@@ -45,7 +48,9 @@ class GenerateButtonWithCost extends ConsumerWidget {
   /// 已提交但还没开跑，此时按钮必须立刻反馈，否则点击会被静默吞掉。
   bool get _isPreparing => batchStatus.isPreparing;
 
-  bool get _showCancelAction => showCancel || _isPreparing;
+  bool get _showCancelAction => cancelAllowed && (showCancel || _isPreparing);
+
+  bool get _isBusy => isGenerating || _isPreparing;
 
   String _progressText() =>
       '${batchStatus.currentImage}/${batchStatus.totalImages}';
@@ -59,9 +64,9 @@ class GenerateButtonWithCost extends ConsumerWidget {
           ? _progressText()
           : context.l10n.generation_generating;
     }
-    if (cooldownRemainingSeconds > 0) {
+    if (cooldown.isActive) {
       return context.l10n.generation_cooldownRemaining(
-        cooldownRemainingSeconds,
+        cooldown.remainingSeconds,
       );
     }
     return context.l10n.generation_generate;
@@ -119,7 +124,7 @@ class GenerateButtonWithCost extends ConsumerWidget {
       ),
     );
     // Krita 占用时启动器自身没有可取消的任务，只能转圈禁用等待。
-    final isLoading = isGenerating && !_showCancelAction;
+    final isLoading = _isBusy && !_showCancelAction;
 
     final buttonTheme = _showCancelAction ? cancelTheme : theme;
     final effectiveTheme = compact
@@ -151,7 +156,7 @@ class GenerateButtonWithCost extends ConsumerWidget {
             ? onCancel
             : requiresLogin
             ? onGenerate
-            : isGenerating || cooldownRemainingSeconds > 0
+            : _isBusy || cooldown.isActive
             ? null
             : onGenerate,
         isLoading: isLoading,
@@ -166,14 +171,14 @@ class GenerateButtonWithCost extends ConsumerWidget {
                   Icon(
                     requiresLogin
                         ? Icons.login_rounded
-                        : cooldownRemainingSeconds > 0
+                        : cooldown.isActive
                         ? Icons.hourglass_bottom_outlined
                         : Icons.auto_awesome,
                   ),
                   const SizedBox(width: 8),
                 ],
                 Text(
-                  showCancel
+                  showCancel && cancelAllowed
                       ? context.l10n.generation_generate
                       : _generateLabelText(context),
                 ),
@@ -189,7 +194,7 @@ class GenerateButtonWithCost extends ConsumerWidget {
                 else
                   const Icon(Icons.stop_circle_outlined),
                 const SizedBox(width: 8),
-                Text(context.l10n.common_cancel),
+                Text(generationCancelLabel(context, cooldown)),
               ],
             ),
           ],
@@ -199,6 +204,14 @@ class GenerateButtonWithCost extends ConsumerWidget {
     );
   }
 }
+
+/// 取消按钮的文字；请求在等生图间隔时附上倒计时，说明现在没有在生成。
+String generationCancelLabel(
+  BuildContext context,
+  GenerationCooldownState cooldown,
+) => cooldown.isHoldingRequest && cooldown.isActive
+    ? context.l10n.generation_cancelWaiting(cooldown.remainingSeconds)
+    : context.l10n.common_cancel;
 
 /// 跟随按钮前景色的小转圈，供准备期的可取消态复用。
 class GenerateButtonSpinner extends StatelessWidget {

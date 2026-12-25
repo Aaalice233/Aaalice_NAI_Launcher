@@ -1868,6 +1868,109 @@ void main() {
       );
     });
   });
+
+  group('Pi 1.11 adapter alignment', () {
+    test('Anthropic schema_enforcement_failed is a retryable error', () async {
+      // The partial reply is unusable; it used to finish as a normal stop.
+      final dio = Dio()
+        ..httpClientAdapter = _SseAdapter(
+          'event: content_block_delta\n'
+          'data: {"index":0,"delta":{"type":"text_delta","text":"half"}}\n\n'
+          'event: message_delta\n'
+          'data: {"delta":{"stop_reason":"schema_enforcement_failed"}}\n\n'
+          'event: message_stop\ndata: {}\n\n',
+        );
+      addTearDown(dio.close);
+
+      final events = await const AnthropicMessagesAdapter()
+          .completeAgent(
+            dio: dio,
+            request: _request(ProviderProtocol.anthropicMessages),
+            cancelToken: CancelToken(),
+          )
+          .toList();
+
+      final error = events.whereType<AgentWireError>().single;
+      expect(
+        error.message,
+        "Claude's output did not match a strict schema "
+        '(schema_enforcement_failed); the request can be sent again',
+      );
+      expect(
+        isRetryableAssistantError(
+          AssistantMessage(
+            content: const [],
+            stopReason: StopReason.error,
+            errorMessage: error.message,
+          ),
+        ),
+        isTrue,
+      );
+      expect(events.whereType<AgentWireFinish>(), isEmpty);
+    });
+
+    test('the catalog decides Gemini tool-call ids over the model ID', () async {
+      Future<List<Object?>> toolIdsFor(String model, {bool? flag}) async {
+        final capture = _CaptureAdapter();
+        final dio = Dio()..httpClientAdapter = capture;
+        addTearDown(dio.close);
+        final base = _request(
+          ProviderProtocol.geminiGenerateContent,
+          model: model,
+        );
+        await const GeminiGenerateContentAdapter()
+            .completeAgent(
+              dio: dio,
+              request: AgentChatRequest(
+                sessionId: base.sessionId,
+                provider: base.provider,
+                model: base.model,
+                systemPrompt: base.systemPrompt,
+                messages: [
+                  AssistantMessage(
+                    content: const [
+                      ToolCallContent(id: 'call-1', name: 'read', arguments: {}),
+                    ],
+                    stopReason: StopReason.toolUse,
+                  ),
+                  ToolResultMessage(
+                    toolCallId: 'call-1',
+                    toolName: 'read',
+                    content: const [ToolResultTextContent('done')],
+                  ),
+                ],
+                tools: const [],
+                apiKey: null,
+                reasoningRequest: AgentReasoningRequest(
+                  api: AgentReasoningApi.geminiLevel,
+                  enabled: null,
+                  requiresToolCallId: flag,
+                ),
+              ),
+              cancelToken: CancelToken(),
+            )
+            .toList();
+        final contents =
+            (capture.options!.data as Map<String, dynamic>)['contents'] as List;
+        final parts = [
+          for (final turn in contents) ...(turn as Map)['parts'] as List,
+        ].cast<Map>();
+        return [
+          (parts[0]['functionCall'] as Map)['id'],
+          (parts[1]['functionResponse'] as Map)['id'],
+        ];
+      }
+
+      // gemini-helium names no version, so only the catalog knows it is Gemini 3+.
+      expect(await toolIdsFor('gemini-helium'), [null, null]);
+      expect(await toolIdsFor('gemini-helium', flag: true), [
+        'call-1',
+        'call-1',
+      ]);
+      expect(await toolIdsFor('gemini-4-argon'), ['call-1', 'call-1']);
+      expect(await toolIdsFor('gemini-4-argon', flag: false), [null, null]);
+    });
+  });
 }
 
 /// Builds an Anthropic tool_use stream, terminated by message_stop.

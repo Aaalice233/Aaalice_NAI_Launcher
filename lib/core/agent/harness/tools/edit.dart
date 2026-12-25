@@ -159,15 +159,22 @@ class EditHarnessTool extends AgentHarnessTool {
     dynamic context,
   ]) async {
     final input = _validateEditInput(params);
-    final path = input.path;
     final edits = input.edits;
     final env = (context as ExecutionToolContext).env;
 
-    final absolutePath = await resolveToolPath(env, path, signal);
-    return withFileMutationQueue(env, absolutePath, () async {
+    // 在每种写法的位置上都排队、进队后才查找文件，同一文件的编辑与随后的写入
+    // 才不会调换顺序。
+    final spellings = readToolPathSpellings(input.path);
+    return withFileMutationQueues(env, spellings, () async {
       if (signal?.aborted == true) {
         throw StateError('Operation aborted');
       }
+      // 提示与 patch 使用实际命中的写法。
+      final (spelling: path, :absolutePath) = await resolveReadToolPath(
+        env,
+        input.path,
+        signal,
+      );
       final info = await env.fileInfo(absolutePath, signal);
       final infoValue = info.valueOrNull;
       if (infoValue == null) {

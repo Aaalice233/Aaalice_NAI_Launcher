@@ -1124,6 +1124,18 @@ void main() {
       const GenerationAuthRequired(),
       'generation_not_started',
     ),
+    (
+      'rate limited by NovelAI',
+      const ImageGenerationState(),
+      const GenerationRunFailed('API_ERROR_429|Too many requests'),
+      'generation_rate_limited',
+    ),
+    (
+      'an ordinary failure',
+      const ImageGenerationState(),
+      const GenerationRunFailed('API_ERROR_500|Internal error'),
+      'generation_failed',
+    ),
   ]) {
     test('submission reports its own outcome, not the state left by an '
         'earlier generation: ${scenario.$1}', () async {

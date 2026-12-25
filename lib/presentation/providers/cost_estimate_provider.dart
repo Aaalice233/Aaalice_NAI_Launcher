@@ -17,9 +17,12 @@ part 'cost_estimate_provider.g.dart';
 typedef GenerationPageRequest = (ImageParams, ImageWorkflowState, int);
 typedef GenerationCostEstimate = ({int knownCost, int confirmationCost});
 
+/// 张数按这次点击实际会发出的请求数记，估价与提交用同一份。
 GenerationPageRequest readGenerationPageRequest(ProviderContainer container) =>
     (
-      container.read(generationParamsNotifierProvider).copyWith(),
+      container
+          .read(generationParamsNotifierProvider)
+          .copyWith(nSamples: container.read(generationRequestCountProvider)),
       container.read(imageWorkflowControllerProvider),
       container.read(imagesPerRequestProvider),
     );
@@ -231,7 +234,9 @@ Future<GenerationCostEstimate> readSettledEstimatedCost(
 /// - imagesPerRequest（批次大小）：单次请求生成多张，只有第一张免费
 @riverpod
 int? estimatedCost(Ref ref) => _estimateCost(
-  params: ref.watch(generationParamsNotifierProvider),
+  params: ref
+      .watch(generationParamsNotifierProvider)
+      .copyWith(nSamples: ref.watch(generationRequestCountProvider)),
   workflow: ref.watch(imageWorkflowControllerProvider),
   readFocusedMaskGeometry: () =>
       ref.watch(focusedInpaintMaskRequestSizeProvider),

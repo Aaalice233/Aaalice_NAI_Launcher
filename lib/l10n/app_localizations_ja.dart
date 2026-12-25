@@ -710,7 +710,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settings_generationOutputSection => '画像出力';
 
   @override
-  String get settings_generationRetrySection => '失敗時リトライ';
+  String get settings_generationContinuousSection => '連続生成';
 
   @override
   String get settings_generationFeedbackSection => '完了通知';
@@ -721,6 +721,40 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get settings_generationStreamPreviewSubtitle =>
       '生成中に途中画像を表示します。オフにすると最終画像が完成するまで待機します。';
+
+  @override
+  String get settings_generationAllowCancel => '生成のキャンセルを許可';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      'オンにすると生成中にキャンセルでき、その後 10 秒以内の次の生成は待ってから始まります。オフのときは生成の完了を待つしかありません。';
+
+  @override
+  String get settings_generationAutoContinue => '自動連続生成を許可';
+
+  @override
+  String get settings_generationAutoContinueSubtitle =>
+      'オンにするとキューが最後まで自動で進み、×N 枚を続けて生成し、失敗時は自動で再試行します。オフのときは 1 回のクリックで送るリクエストは 1 件だけで、キューは 1 件ごとに止まって操作を待ち、失敗しても自動で再試行しません。';
+
+  @override
+  String get settings_autoContinueConfirmTitle => '自動連続生成をオンにしますか？';
+
+  @override
+  String get settings_autoContinueConfirmUnlimited =>
+      'NovelAI は、すべての生成を人の操作で開始することを求めており、ループや一括での自動生成を認めていません。オンにすると、キュー、×N 枚、失敗時の再試行が操作なしでリクエストを送り続けるため、アカウントが制限または停止される可能性があります。\n\nそれでもオンにする場合は、画像生成の頻度も制限してリクエストの間隔をあけることをおすすめします。短時間の集中を減らせるだけで、リスクはなくなりません。';
+
+  @override
+  String settings_autoContinueConfirmLimited(int seconds) {
+    return 'NovelAI は、すべての生成を人の操作で開始することを求めており、ループや一括での自動生成を認めていません。オンにすると、キュー、×N 枚、失敗時の再試行が操作なしでリクエストを送り続けるため、アカウントが制限または停止される可能性があります。\n\n画像生成の頻度は制限中です（リクエストの間隔は $seconds 秒以上）。短時間の集中を減らせるだけで、リスクはなくなりません。';
+  }
+
+  @override
+  String settings_autoContinueConfirmLimitOption(int seconds) {
+    return '画像生成の頻度も制限する（$seconds 秒以上あける）';
+  }
+
+  @override
+  String get settings_autoContinueConfirmAction => 'それでもオンにする';
 
   @override
   String get settings_alphaModeTitle => '透過画像のアルファモード';
@@ -1164,6 +1198,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String generation_cooldownRemaining(Object seconds) {
     return 'あと$seconds秒';
   }
+
+  @override
+  String generation_cancelWaiting(int seconds) {
+    return 'キャンセル（あと $seconds 秒）';
+  }
+
+  @override
+  String get generation_autoContinueOffHint =>
+      '自動連続生成がオフのため、1 回のクリックで送るリクエストは 1 件だけです。「設定 > 生成」でオンにできます。';
 
   @override
   String get generation_generating => '生成中...';
@@ -8384,6 +8427,16 @@ class AppLocalizationsJa extends AppLocalizations {
   String get queue_resumeExecution => 'キューを再開';
 
   @override
+  String get queue_generateNext => '次を生成';
+
+  @override
+  String get queue_awaitingContinue => '続行待ち';
+
+  @override
+  String get queue_manualModeHint =>
+      '自動連続生成がオフのため、キューは 1 件ごとに止まって操作を待ちます。「設定 > 生成」でオンにできます。';
+
+  @override
   String get queue_generationBusy => '別の生成タスクが実行中です。完了後にキューを開始してください';
 
   @override
@@ -8544,10 +8597,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get settings_queueRetryCount => '再試行回数';
+  String get settings_queueRetryCount => '失敗時の再試行回数';
 
   @override
-  String get settings_queueRetryInterval => '再試行間隔';
+  String get settings_queueRetryInterval => '失敗時の再試行間隔';
 
   @override
   String get settings_showRandomPromptTools => 'ランダムプロンプトツールを表示';
@@ -10829,7 +10882,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settings_protectionModeSubtitle =>
-      '以下のオプションを通じて、ローカル資産、共有コピー、高コストおよび高頻度の画像生成操作を保護します。オフにしても各設定値は保持されますが、機能は無効になります。';
+      '以下のオプションを通じて、ローカル資産、共有コピー、高コストの画像生成操作を保護します。オフにしても各設定値は保持されますが、機能は無効になります。';
 
   @override
   String get settings_protectionFeatures => '保護機能';
@@ -10891,11 +10944,14 @@ class AppLocalizationsJa extends AppLocalizations {
       '1 回の生成にかかる推定コストがこの値以上になった場合に確認を表示します。';
 
   @override
+  String get settings_generationFrequencySection => '画像生成の頻度';
+
+  @override
   String get settings_limitGenerationIntervalTitle => '画像生成の頻度を制限';
 
   @override
   String get settings_limitGenerationIntervalSubtitle =>
-      '画像生成の開始間隔を設定値以上に制限します。クールダウン中は生成ボタンを使用できません。';
+      '前の生成が終わってから次の生成を始めるまで、設定した秒数以上あけます。手動のクリック、バッチ、自動再試行、キュー、エージェント、Krita に適用され、保護モードのオン・オフには影響されません。アップスケール、ディレクターツール、Vibe エンコードは対象外です。';
 
   @override
   String get settings_generationIntervalTitle => '画像生成の間隔';
@@ -10910,7 +10966,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settings_generationIntervalHelper =>
-      '1～3600 秒で設定できます。画像生成の開始時から計測します。';
+      '1～3600 秒で設定できます。前の生成が終わった時点から計測します。';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder =>

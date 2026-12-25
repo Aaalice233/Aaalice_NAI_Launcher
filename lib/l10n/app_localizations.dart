@@ -1415,11 +1415,11 @@ abstract class AppLocalizations {
   /// **'Image Output'**
   String get settings_generationOutputSection;
 
-  /// No description provided for @settings_generationRetrySection.
+  /// No description provided for @settings_generationContinuousSection.
   ///
   /// In en, this message translates to:
-  /// **'Retry on Failure'**
-  String get settings_generationRetrySection;
+  /// **'Continuous Generation'**
+  String get settings_generationContinuousSection;
 
   /// No description provided for @settings_generationFeedbackSection.
   ///
@@ -1438,6 +1438,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Show intermediate images while generating. Turn this off to wait for the final image instead.'**
   String get settings_generationStreamPreviewSubtitle;
+
+  /// No description provided for @settings_generationAllowCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow cancelling generation'**
+  String get settings_generationAllowCancel;
+
+  /// No description provided for @settings_generationAllowCancelSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'When on, a running generation can be cancelled, and the next one within 10 seconds waits first. When off, a generation always runs to its end.'**
+  String get settings_generationAllowCancelSubtitle;
+
+  /// No description provided for @settings_generationAutoContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow automatic continuous generation'**
+  String get settings_generationAutoContinue;
+
+  /// No description provided for @settings_generationAutoContinueSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'When on, the queue runs to its end, ×N counts generate one after another, and failures are retried. When off, each click sends one request, the queue stops after every task until you continue, and failures are not retried.'**
+  String get settings_generationAutoContinueSubtitle;
+
+  /// No description provided for @settings_autoContinueConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on automatic continuous generation?'**
+  String get settings_autoContinueConfirmTitle;
+
+  /// No description provided for @settings_autoContinueConfirmUnlimited.
+  ///
+  /// In en, this message translates to:
+  /// **'NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nIf you still want it, limit the generation frequency as well so that requests are spaced out. This only reduces bursts of requests; it does not remove the risk.'**
+  String get settings_autoContinueConfirmUnlimited;
+
+  /// No description provided for @settings_autoContinueConfirmLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nGeneration frequency is limited: at least {seconds} seconds between requests. This only reduces bursts of requests; it does not remove the risk.'**
+  String settings_autoContinueConfirmLimited(int seconds);
+
+  /// No description provided for @settings_autoContinueConfirmLimitOption.
+  ///
+  /// In en, this message translates to:
+  /// **'Also limit generation frequency (at least {seconds} seconds apart)'**
+  String settings_autoContinueConfirmLimitOption(int seconds);
+
+  /// No description provided for @settings_autoContinueConfirmAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on anyway'**
+  String get settings_autoContinueConfirmAction;
 
   /// No description provided for @settings_alphaModeTitle.
   ///
@@ -2236,6 +2290,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Wait {seconds}s'**
   String generation_cooldownRemaining(Object seconds);
+
+  /// No description provided for @generation_cancelWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel (waiting {seconds}s)'**
+  String generation_cancelWaiting(int seconds);
+
+  /// No description provided for @generation_autoContinueOffHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic continuous generation is off, so each click sends one request. You can turn it on in Settings > Generation.'**
+  String get generation_autoContinueOffHint;
 
   /// No description provided for @generation_generating.
   ///
@@ -15109,6 +15175,24 @@ abstract class AppLocalizations {
   /// **'Resume Queue'**
   String get queue_resumeExecution;
 
+  /// No description provided for @queue_generateNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate Next'**
+  String get queue_generateNext;
+
+  /// No description provided for @queue_awaitingContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for You'**
+  String get queue_awaitingContinue;
+
+  /// No description provided for @queue_manualModeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic continuous generation is off. The queue stops after each task until you continue. You can turn it on in Settings > Generation.'**
+  String get queue_manualModeHint;
+
   /// No description provided for @queue_generationBusy.
   ///
   /// In en, this message translates to:
@@ -15388,7 +15472,7 @@ abstract class AppLocalizations {
   /// No description provided for @settings_queueRetryCount.
   ///
   /// In en, this message translates to:
-  /// **'Retry Count'**
+  /// **'Retries on Failure'**
   String get settings_queueRetryCount;
 
   /// No description provided for @settings_queueRetryInterval.
@@ -19375,7 +19459,7 @@ abstract class AppLocalizations {
   /// No description provided for @settings_protectionModeSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Protect local assets, shared copies, and high-cost or high-frequency generation operations through the options below. Turning this off keeps the option values but disables them.'**
+  /// **'Protect local assets, shared copies, and high-cost generation operations through the options below. Turning this off keeps the option values but disables them.'**
   String get settings_protectionModeSubtitle;
 
   /// No description provided for @settings_protectionFeatures.
@@ -19480,6 +19564,12 @@ abstract class AppLocalizations {
   /// **'Show a confirmation when the estimated single generation cost reaches or exceeds this value.'**
   String get settings_highAnlasCostThresholdHelper;
 
+  /// No description provided for @settings_generationFrequencySection.
+  ///
+  /// In en, this message translates to:
+  /// **'Generation Frequency'**
+  String get settings_generationFrequencySection;
+
   /// No description provided for @settings_limitGenerationIntervalTitle.
   ///
   /// In en, this message translates to:
@@ -19489,7 +19579,7 @@ abstract class AppLocalizations {
   /// No description provided for @settings_limitGenerationIntervalSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Require the configured minimum time between generation starts. The Generate button is disabled during the cooldown.'**
+  /// **'Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, and Krita, whether or not protection mode is on. Upscaling, director tools, and Vibe encoding are not limited.'**
   String get settings_limitGenerationIntervalSubtitle;
 
   /// No description provided for @settings_generationIntervalTitle.
@@ -19513,7 +19603,7 @@ abstract class AppLocalizations {
   /// No description provided for @settings_generationIntervalHelper.
   ///
   /// In en, this message translates to:
-  /// **'Enter 1–3600 seconds. The cooldown starts when generation begins.'**
+  /// **'Enter 1–3600 seconds, counted from the end of the previous generation.'**
   String get settings_generationIntervalHelper;
 
   /// No description provided for @settings_selectLocalOnnxTaggerFolder.

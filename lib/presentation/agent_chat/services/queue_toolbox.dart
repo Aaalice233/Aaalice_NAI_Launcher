@@ -18,6 +18,7 @@ import '../../providers/replication_queue_provider.dart';
 import '../../providers/subscription_billing.dart';
 import 'defined_agent_tool.dart';
 import 'generation_anlas_estimator.dart';
+import 'generation_queue_task_service.dart';
 import 'queue_toolbox_serialization.dart';
 import 'toolbox_json.dart';
 
@@ -28,6 +29,7 @@ class QueueControlPreparation {
     required this.kind,
     required this.taskIds,
     required this.taskFingerprints,
+    required this.autoContinues,
     required this.estimatedAnlas,
     required this.billing,
   }) : id = const Uuid().v4(),
@@ -38,6 +40,9 @@ class QueueControlPreparation {
   final QueueControlPreparationKind kind;
   final List<String> taskIds;
   final List<String> taskFingerprints;
+
+  /// 为假时这次只会跑队首一条，[estimatedAnlas] 也只含那一条。
+  final bool autoContinues;
   final int estimatedAnlas;
 
   /// 估出 [estimatedAnlas] 时依据的订阅视图；审批时与当前视图不同就不能沿用。
@@ -203,7 +208,9 @@ class QueueToolbox {
     name: 'prepare_generation_queue_execution',
     label: 'Prepare Generation Queue Execution',
     description:
-        'Prepare queue start or resume and return an exact current estimated Anlas total. No task is started.',
+        'Prepare queue start or resume and return an exact current estimated Anlas total. No task is started. '
+        'When automatic continuous generation is off in the launcher, one start or resume runs a single task '
+        'and pauses again, and the estimate covers only that task.',
     parameters: toolboxObject(
       properties: {
         'action': {
@@ -223,11 +230,15 @@ class QueueToolbox {
       if (tasks.isEmpty) {
         return agentToolError('queue_empty', 'Queue is empty.');
       }
+      final autoContinues = _ref.read(generationAutoContinueAllowedProvider);
+      final tasksToRun = autoContinues
+          ? tasks
+          : [_ref.read(replicationQueueNotifierProvider).tasks.first];
       final estimator = GenerationAnlasEstimator(_ref);
       final billing = await estimator.freshBilling();
       late final int estimate;
       try {
-        estimate = await _estimate(tasks, estimator, billing);
+        estimate = await _estimate(tasksToRun, estimator, billing);
       } on QueueBlobReadFailedException catch (error) {
         // Windows 上读到正在删除的文件会报拒绝访问，同样可能只是并发变更的结果
         if (!_samePendingTasks(tasks)) {
@@ -269,6 +280,7 @@ class QueueToolbox {
           kind: kind,
           taskIds: tasks.map((task) => task.id).toList(),
           taskFingerprints: fingerprints,
+          autoContinues: autoContinues,
           estimatedAnlas: estimate,
           billing: billing,
         ),
@@ -277,9 +289,11 @@ class QueueToolbox {
         'ok': true,
         'queue_preparation_id': preparation.id,
         'action': kind.name,
-        'task_count': tasks.length,
+        'task_count': tasksToRun.length,
+        'pending_count': tasks.length,
         'estimated_anlas': estimate,
         'confirmation_required': true,
+        if (!autoContinues) 'execution_note': queueRunsOneTaskNote,
       });
     },
   );
@@ -296,6 +310,7 @@ class QueueToolbox {
         QueueStartResult.started => null,
         QueueStartResult.empty => 'queue_empty',
         QueueStartResult.busy => 'queue_busy',
+        QueueStartResult.paused => 'queue_paused',
         QueueStartResult.authRequired => 'authentication_required',
       };
     },
@@ -445,7 +460,9 @@ class QueueToolbox {
         );
       }
       final currentTasks = _pendingTasks();
-      if (!_sameList(
+      if (preparation.autoContinues !=
+              _ref.read(generationAutoContinueAllowedProvider) ||
+          !_sameList(
             currentTasks.map((task) => task.id).toList(),
             preparation.taskIds,
           ) ||

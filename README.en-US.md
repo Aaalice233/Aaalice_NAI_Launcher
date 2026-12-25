@@ -108,7 +108,7 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 
 - From a desktop sidebar or mobile drawer, the agent can search tags, organize Prompts, inspect generation history, use libraries, and prepare generation tasks.
 - Images, Vibes, and Precise References can be added directly as context. Images can also be pasted into the input with Ctrl/Cmd+V or dragged onto the panel from a file manager or browser, and Android keyboards can insert them. The agent can also prepare masks, expanded canvases, and inpaint drafts, or upscale and enhance images directly.
-- Preparation verifies the cost before generation. In Full Access, verified zero-Anlas generations proceed directly; deleting saved data and paid operations still require approval. For unattended batch work, switch to Autopilot: paid operations run directly and only ask when a single request reaches the Protection Mode high-cost threshold, while deleting saved data still requires approval.
+- Preparation verifies the cost before generation. In Full Access, verified zero-Anlas generations proceed directly; deleting saved data and paid operations still require approval. For unattended batch work, switch to Autopilot: paid operations run directly and only ask when a single request reaches the Protection Mode high-cost threshold, while deleting saved data still requires approval. Submitting several images at once or letting the queue run to its end also requires "Allow automatic continuous generation" under Settings → Generation.
 - The default character research workflow combines online identity verification, canonical tag lookup, and gallery appearance evidence, noting disabled web access or missing evidence.
 - Customize the system prompt by adding plain-language instructions or replacing the built-in body; no placeholders are needed. The working directory, web availability, Skills, and app execution rules are added automatically, with a preview of the final prompt. Customization does not bypass app permission checks.
 - Structured questions offer three feasible directions, one Recommended marker, and a custom-answer option per question. Answer sequentially, then review and submit the full set. After two minutes without submission, all recommended options are selected automatically. New questions show a Toast, a question-mark entry icon, and an Android system notification.
@@ -119,7 +119,7 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 
 ### 📋 Queue, history, and statistics
 
-- Queue multiple generations, pause, resume, reorder, cancel, and retry failures.
+- Queue multiple generations, pause, resume, reorder, cancel, and retry failures. NovelAI requires a person to start every generation, so by default the queue stops after each task until you continue. To let it run to its end, turn on "Allow automatic continuous generation" under Settings → Generation; the launcher explains the account risk first and suggests limiting the generation frequency as well.
 - See per-job status, overall progress, and failure details without supervising every request.
 - Review creation activity by time, image size, sampler, model, and Anlas usage.
 

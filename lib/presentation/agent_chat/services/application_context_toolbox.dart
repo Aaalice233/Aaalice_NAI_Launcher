@@ -94,6 +94,7 @@ class ApplicationContextToolbox {
         'queue': {
           'panel_visible': _ref.read(shellPanelProvider) == ShellPanel.queue,
           'status': execution.status.name,
+          if (execution.awaitingContinue) 'awaiting_user_continue': true,
           'current_task_id': execution.currentTaskId,
           'pending_count': queue.tasks.length,
           'failed_count': queue.failedTasks.length,

@@ -84,6 +84,7 @@ class _Harness {
 Future<_Harness> _createHarness(
   List<Stream<ImageStreamChunk> Function()> streams, {
   int imagesPerRequest = 1,
+  bool autoContinue = false,
 }) async {
   final api = MockNAIImageGenerationApiService();
   final composer = _HeldComposer();
@@ -133,6 +134,9 @@ Future<_Harness> _createHarness(
       .read(imageSaveSettingsNotifierProvider.notifier)
       .setAutoSave(false);
   container.read(imagesPerRequestProvider.notifier).set(imagesPerRequest);
+  await container
+      .read(generationAutoContinueAllowedProvider.notifier)
+      .set(autoContinue);
   return harness;
 }
 
@@ -187,7 +191,7 @@ void main() {
       final harness = await _createHarness([
         () => stream.stream,
         () => Stream.value(ImageStreamChunk.complete(finalImage)),
-      ]);
+      ], autoContinue: true);
 
       final generation = harness.notifier.generate(harness.params(nSamples: 2));
       stream.add(_focusedPreview(_png(width: 64, height: 64)));

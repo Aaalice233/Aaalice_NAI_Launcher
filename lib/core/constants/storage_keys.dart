@@ -169,6 +169,10 @@ class StorageKeys {
   static const String showRandomPromptTools = 'show_random_prompt_tools';
   static const String generationStreamPreviewEnabled =
       'generation_stream_preview_enabled';
+  static const String generationCancelAllowed = 'generation_cancel_allowed';
+  static const String generationAutoContinueAllowed =
+      'generation_auto_continue_allowed';
+  static const String generationLastEndedAt = 'generation_last_ended_at';
   static const String imagesPerRequest = 'images_per_request';
   static const String enableAutocomplete = 'enable_autocomplete';
   static const String autocompleteResultLimit = 'autocomplete_result_limit';
@@ -456,8 +460,6 @@ class StorageKeys {
       'protection_limit_generation_interval';
   static const String protectionGenerationIntervalSeconds =
       'protection_generation_interval_seconds';
-  static const String protectionLastGenerationStartedAt =
-      'protection_last_generation_started_at';
 
   // 旧版资产保护 key，保留读取兼容。
   static const String assetProtectionMode = 'asset_protection_mode';

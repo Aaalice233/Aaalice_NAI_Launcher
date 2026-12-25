@@ -148,6 +148,30 @@ void main() {
       expect(container.read(estimatedCostProvider), 0);
     });
 
+    test('should charge only the requests one click may send', () async {
+      container.read(subscriptionNotifierProvider.notifier).state =
+          const SubscriptionState.loaded(UserSubscription(tier: 1));
+      container.read(generationParamsNotifierProvider.notifier)
+        ..updateSize(832, 1216)
+        ..updateSteps(28)
+        ..updateNSamples(3);
+      Future<int> settledCost() async => (await readSettledEstimatedCost(
+        container,
+        readGenerationPageRequest(container),
+      )).knownCost;
+
+      final single = container.read(estimatedCostProvider)!;
+      expect(single, greaterThan(0));
+      expect(await settledCost(), single);
+
+      await container
+          .read(generationAutoContinueAllowedProvider.notifier)
+          .set(true);
+
+      expect(container.read(estimatedCostProvider), single * 3);
+      expect(await settledCost(), single * 3);
+    });
+
     test('should price V5 by the server quota flag, not the extra pool', () {
       final subscription = container.read(
         subscriptionNotifierProvider.notifier,

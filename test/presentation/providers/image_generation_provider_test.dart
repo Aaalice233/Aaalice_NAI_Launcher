@@ -714,6 +714,9 @@ void main() {
             .read(imageSaveSettingsNotifierProvider.notifier)
             .setAutoSave(false);
         container.read(imagesPerRequestProvider.notifier).set(3);
+        await container
+            .read(generationAutoContinueAllowedProvider.notifier)
+            .set(true);
         container.read(subscriptionNotifierProvider);
 
         final params = container

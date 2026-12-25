@@ -81,6 +81,8 @@ class KritaBridgeService implements KritaBridgeMessageService {
     KritaBridgePromptSnapshotReader? readPromptSnapshot,
     KritaBridgeMinimumContextReader? readMinimumContextPixels,
     KritaBridgeStreamPreviewReader? readStreamPreviewEnabled,
+    bool Function()? readCancelAllowed,
+    Duration Function()? readIntervalRemaining,
     KritaBridgeClock? clock,
     Duration failureCooldown = const Duration(seconds: 2),
   }) : _readBaseParams = readBaseParams,
@@ -99,12 +101,16 @@ class KritaBridgeService implements KritaBridgeMessageService {
        _clock = clock ?? DateTime.now,
        _failureCooldown = failureCooldown,
        _readMinimumContextPixels = readMinimumContextPixels ?? (() => 88),
-       _readStreamPreviewEnabled = readStreamPreviewEnabled ?? (() => true);
+       _readStreamPreviewEnabled = readStreamPreviewEnabled ?? (() => true),
+       _readCancelAllowed = readCancelAllowed ?? (() => true),
+       _readIntervalRemaining = readIntervalRemaining ?? (() => Duration.zero);
 
   final KritaBridgeBaseParamsReader _readBaseParams;
   final KritaBridgePromptSnapshotReader _readPromptSnapshot;
   final KritaBridgeMinimumContextReader _readMinimumContextPixels;
   final KritaBridgeStreamPreviewReader _readStreamPreviewEnabled;
+  final bool Function() _readCancelAllowed;
+  final Duration Function() _readIntervalRemaining;
   final KritaBridgeSender _send;
   final KritaBridgeBusyReader _isUiGenerating;
   final KritaBridgeAuthGuard _authGuard;
@@ -132,7 +138,7 @@ class KritaBridgeService implements KritaBridgeMessageService {
 
   @override
   void handleClientDisconnected() {
-    if (!_isBridgeGenerating) {
+    if (!_isBridgeGenerating || !_readCancelAllowed()) {
       return;
     }
 
@@ -192,6 +198,8 @@ class KritaBridgeService implements KritaBridgeMessageService {
       );
       return;
     }
+    // 回错误会让插件丢弃这次请求；不允许取消时让它照常收到结果
+    if (!_readCancelAllowed()) return;
 
     _cancelled = true;
     _cancelGeneration();
@@ -230,6 +238,24 @@ class KritaBridgeService implements KritaBridgeMessageService {
         id,
         KritaBridgeErrorCode.rateLimited,
         'Please wait before retrying after a failed Krita request.',
+      );
+      return false;
+    }
+
+    // 与生成页一致：间隔没过时拒绝并说明，不让插件不明原因地干等
+    final interval = _readIntervalRemaining();
+    if (interval > Duration.zero) {
+      final seconds = (interval.inMilliseconds / 1000).ceil();
+      AppLogger.w(
+        'Rejected Krita request ${seconds}s before the minimum interval ends: '
+        '$id',
+        _logTag,
+      );
+      _sendError(
+        id,
+        KritaBridgeErrorCode.rateLimited,
+        'Launcher limits the generation frequency. '
+        'Try again in $seconds seconds.',
       );
       return false;
     }

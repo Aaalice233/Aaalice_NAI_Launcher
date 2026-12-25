@@ -192,6 +192,8 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 
 `upscale_image` 单次调用完成放大，不经准备阶段。`resource_ref` 与 `image_path` 二选一；`backend` 取 `novelai` 或 `comfyui`，省略时跟随生成页放大设置，`scale`（1–2）只对 ComfyUI 有效，两者都只作用于本次调用、不写回页面。NovelAI 按原图面积计费（Opus 640×640 以内免费），超过 3145728 像素直接拒绝；付费调用按调用时的估价走启动器审批，审批期间参数变化或费用高于报价时返回 `upscale_cost_changed`，需要重新调用。ComfyUI 本地免费执行，使用生成页选定的模块与模型，未在设置中启用时返回 `comfyui_disabled`。已有放大在执行时最多排队等待 300 秒，可随调用中止。结果保留原图元数据、加入生成历史并替换生成页当前显示，返回格式与生成结果相同；`save_path` 规则同上，但只能使用 `{id}`，放大结果没有种子。只想打开生成页的放大或增强面板让用户自己调整时，仍使用 `open_generation_image_workflow`。
 
+一次提交默认只发一个生图请求。启动器的“设置 → 生成 → 允许自动连续生成”关闭时（默认），`operation=generate` 的 `count` 大于 1 返回 `auto_continue_disabled`；队列仍可一次入队多条，但每次启动或恢复只跑一条，之后停在 `paused`（状态里带 `awaiting_user_continue`）等用户继续，`prepare_generation_queue_execution` 的估价也只含这一条。对已暂停的队列调用 `start_generation_queue` 返回 `queue_paused`，应改用 `resume_generation_queue`。设置过最短生图间隔时，工具会等间隔结束再发请求，`get_generation_status` 用 `waiting_for_interval_seconds` 报告剩余秒数。
+
 `generate_image` / `queue_image_task` 保留为兼容入口：不带 `preparation_id` 时只准备，费用为零也不会自动执行；带 ID 时提交已有快照，不必重传 `prompt`。`auto_start` 只表示队列提交入队后是否启动，不代表已经生成。应用内费用审批保持不变。
 
 只在任务需要现有参数时读取 `get_generation_settings` / `get_prompt_state`；`set_positive_prompt`、`update_generation_settings`、角色与源图工具是替用户改动生成页面，不是生图步骤，外部工具面在这些描述末尾统一注明；`get_application_context` 用于导航、画廊和队列状态，默认仅返回草稿摘要，`include_draft_details: true` 才包含完整草稿参数。MCP 文本与 `structuredContent` 继续保留同源兼容表示，不把协议载荷字节数直接当作模型 token 计费数。
@@ -199,6 +201,8 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 外部工具面复用聊天端同一份工具实现与权限目录，只换上不依赖聊天会话的替身依赖，注册顺序稳定，因此同一权限模式下 `tools/list` 逐次一致。
 
 `get_online_gallery_detail` 接受 `source` 和 `work_id`，可直接读取指定作品，找不到时返回 `not_found`。每张图的 `metadata` 只包含已解析的生成参数，未提供生成参数时为空对象。正负提示词分别在 `media[].prompt` 和 `media[].negative_prompt`，角色提示词与可用坐标在 `media[].character_prompts`。需要原始元数据文本时传 `include_raw_metadata: true`，每张图的 `raw_metadata` 最多返回 8000 个 Unicode 码点，`raw_metadata_truncated` 标明是否截断。
+
+`cloud_sync_push` 无参数，把本机当前数据上传为新的云端备份并切换云端当前版本，等同“设置 → 备份与恢复”中的“推送到云端”：等待上传完成后返回后端类型、快照 ID、同步时间及 `content` 同步项布尔映射（不含账号与设备信息），不会下载或合并远端改动，调用中止时会一并取消在途上传。连接与同步内容只能由用户在设置中预先配置，且要求连接已完成恢复、无待确认预览及在途同步任务；安全模式下不进入工具面，询问模式下逐次审批，完全访问与全自动下直接执行。前置拒绝或执行失败时返回 `cloud_sync_restoring`、`cloud_sync_not_connected`、`cloud_sync_preview_pending`、`cloud_sync_busy`、`cloud_sync_cancelled` 或 `cloud_sync_failed`（`reason` 仅含稳定原因码，不拼接原始异常文本）。
 
 排除 8 个只对聊天有意义或外部客户端自带的工具：
 

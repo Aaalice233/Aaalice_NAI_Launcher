@@ -180,6 +180,7 @@ String _generateReasoningCatalog(Directory root, String version) {
         sourceLevelMap,
       );
       final budgetField = _thinkingTokenBudgetField(model, compat);
+      final requiresToolCallId = compat['requiresToolCallId'] as bool?;
       output.writeln(
         '    ${_quote(model['id'] as String)}: AgentReasoningModelRule('
         'api: AgentReasoningApi.$api, '
@@ -193,6 +194,7 @@ String _generateReasoningCatalog(Directory root, String version) {
         'thinkingBudgets: {${thinkingBudgets.entries.map((entry) => 'ThinkingLevel.${entry.key}: ${entry.value}').join(', ')}}, '
         "disabledEffort: ${disabledEffort == null ? 'null' : _quote(disabledEffort)}, "
         "${budgetField == null ? '' : 'thinkingTokenBudgetField: ${_quote(budgetField)}, '}"
+        "${requiresToolCallId == null ? '' : 'requiresToolCallId: $requiresToolCallId, '}"
         "contextWindow: ${model['contextWindow']}, "
         "maxOutputTokens: ${model['maxTokens']}),",
       );
@@ -336,7 +338,12 @@ String? _disabledEffort(
   return _googleThinkingLevel(levelMap, fallback);
 }
 
-bool _usesGoogleThinkingLevel(String modelId) {
+// Pi 1.11 google-shared usesGoogleThinkingLevel: the catalog flag wins, since IDs
+// such as gemini-helium carry no version; the ID rule covers entries without it.
+bool _usesGoogleThinkingLevel(String modelId, Map<String, dynamic> compat) {
+  if (compat['thinkingConfig'] case final String format) {
+    return format == 'level';
+  }
   final id = modelId.toLowerCase();
   return RegExp(r'gemini-3(?:\.\d+)?-(?:pro|flash)').hasMatch(id) ||
       (_geminiMajorVersion(id) ?? 0) >= 4 ||
@@ -345,8 +352,8 @@ bool _usesGoogleThinkingLevel(String modelId) {
       RegExp(r'gemma-?4').hasMatch(id);
 }
 
-// Pi 1.10 google-shared getGeminiMajorVersion: unanchored, so vendor-prefixed
-// IDs such as vendor-gemini-4-argon keep their version.
+// Pi google-model-id getGeminiMajorVersion: unanchored, so vendor-prefixed IDs
+// such as vendor-gemini-4-argon keep their version.
 int? _geminiMajorVersion(String modelId) {
   final match = RegExp(r'gemini(?:-live)?-(\d+)').firstMatch(modelId);
   return match == null ? null : int.parse(match.group(1)!);
@@ -378,7 +385,9 @@ String _reasoningApi(Map<String, dynamic> model, Map<String, dynamic> compat) {
         : 'anthropicBudget';
   }
   if (api == 'google-generative-ai') {
-    return _usesGoogleThinkingLevel(id) ? 'geminiLevel' : 'geminiBudget';
+    return _usesGoogleThinkingLevel(id, compat)
+        ? 'geminiLevel'
+        : 'geminiBudget';
   }
   if (api == 'mistral-conversations') {
     return model['thinkingLevelMap'] == null

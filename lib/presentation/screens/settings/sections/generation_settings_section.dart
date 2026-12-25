@@ -9,6 +9,8 @@ import '../../../../core/constants/storage_keys.dart';
 import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/utils/app_logger.dart';
 import '../../../../core/utils/localization_extension.dart';
+import '../../../providers/generation/generation_auto_continue_setting_provider.dart';
+import '../../../providers/generation/generation_cancel_setting_provider.dart';
 import '../../../providers/generation/generation_params_notifier.dart';
 import '../../../providers/generation/generation_settings_notifiers.dart';
 import '../../../providers/notification_settings_provider.dart';
@@ -17,6 +19,7 @@ import '../../../widgets/common/app_toast.dart';
 import '../../../widgets/common/labeled_control_rows.dart';
 import '../../../widgets/common/themed_input.dart';
 import '../../../widgets/common/themed_slider.dart';
+import '../widgets/generation_auto_continue_confirmation.dart';
 import '../widgets/settings_card.dart';
 import '../widgets/settings_page_layout.dart';
 
@@ -44,7 +47,7 @@ SliderThemeData _buildSettingsSliderTheme(BuildContext context) {
 
 /// 生成设置板块
 ///
-/// 按生成任务流组织：输入行为 → 图像输出 → 失败重试 → 完成提醒。
+/// 按生成任务流组织：输入行为 → 图像输出 → 连续生成 → 完成提醒。
 class GenerationSettingsSection extends ConsumerStatefulWidget {
   const GenerationSettingsSection({super.key});
 
@@ -84,6 +87,23 @@ class _GenerationSettingsSectionState
     final clampedValue = value.clamp(0.5, 10.0);
     await storage.setSetting(StorageKeys.queueRetryInterval, clampedValue);
     ref.invalidate(localStorageServiceProvider);
+  }
+
+  Future<void> _setAutoContinueAllowed(bool value) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final l10n = context.l10n;
+    final setting = ref.read(generationAutoContinueAllowedProvider.notifier);
+    try {
+      if (value &&
+          !await confirmGenerationAutoContinue(context: context, ref: ref)) {
+        return;
+      }
+      await setting.set(value);
+    } catch (error) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text(l10n.globalSettings_saveFailed('$error'))),
+      );
+    }
   }
 
   Future<void> _selectCustomSound(NotificationSettingsNotifier notifier) async {
@@ -221,6 +241,27 @@ class _GenerationSettingsSectionState
                   }
                 },
               ),
+              SwitchListTile(
+                key: const Key('settings-generation-allow-cancel'),
+                secondary: const Icon(Icons.stop_circle_outlined),
+                title: Text(l10n.settings_generationAllowCancel),
+                subtitle: Text(l10n.settings_generationAllowCancelSubtitle),
+                value: ref.watch(generationCancelAllowedProvider),
+                onChanged: (value) async {
+                  final messenger = ScaffoldMessenger.maybeOf(context);
+                  try {
+                    await ref
+                        .read(generationCancelAllowedProvider.notifier)
+                        .set(value);
+                  } catch (error) {
+                    messenger?.showSnackBar(
+                      SnackBar(
+                        content: Text(l10n.globalSettings_saveFailed('$error')),
+                      ),
+                    );
+                  }
+                },
+              ),
               LayoutBuilder(
                 builder: (context, constraints) {
                   final selector = SegmentedButton<bool>(
@@ -277,9 +318,82 @@ class _GenerationSettingsSectionState
             ],
           ),
         ),
+        _buildContinuousGenerationCard(
+          theme,
+          retryCount: retryCount,
+          retryInterval: retryInterval,
+        ),
         SettingsCard(
-          title: l10n.settings_generationRetrySection,
-          child: _buildRetryRows(theme, [
+          title: l10n.settings_generationFeedbackSection,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.volume_up_outlined),
+                title: Text(l10n.settings_notificationSound),
+                subtitle: Text(l10n.settings_notificationSoundSubtitle),
+                value: notificationSettings.soundEnabled,
+                onChanged: (value) =>
+                    notificationNotifier.setSoundEnabled(value),
+              ),
+              if (notificationSettings.soundEnabled)
+                ListTile(
+                  leading: const Icon(Icons.audiotrack_outlined),
+                  title: Text(l10n.settings_notificationCustomSound),
+                  subtitle: Text(
+                    notificationSettings.customSoundPath != null
+                        ? Uri.file(
+                            notificationSettings.customSoundPath!,
+                          ).pathSegments.last
+                        : l10n.settings_notificationSelectSound,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (notificationSettings.customSoundPath != null)
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 20),
+                          tooltip: l10n.settings_notificationResetSound,
+                          onPressed: () =>
+                              notificationNotifier.setCustomSoundPath(null),
+                        ),
+                      const Icon(Icons.chevron_right),
+                    ],
+                  ),
+                  onTap: () => _selectCustomSound(notificationNotifier),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildContinuousGenerationCard(
+    ThemeData theme, {
+    required int retryCount,
+    required double retryInterval,
+  }) {
+    final l10n = context.l10n;
+    final autoContinueAllowed = ref.watch(
+      generationAutoContinueAllowedProvider,
+    );
+    return SettingsCard(
+      title: l10n.settings_generationContinuousSection,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile(
+            key: const Key('settings-generation-auto-continue'),
+            secondary: const Icon(Icons.repeat_rounded),
+            title: Text(l10n.settings_generationAutoContinue),
+            subtitle: Text(l10n.settings_generationAutoContinueSubtitle),
+            value: autoContinueAllowed,
+            onChanged: _setAutoContinueAllowed,
+          ),
+          _buildRetryRows(theme, enabled: autoContinueAllowed, [
             _RetrySlider(
               label: l10n.settings_queueRetryCount,
               valueText: (value) =>
@@ -342,56 +456,16 @@ class _GenerationSettingsSectionState
               },
             ),
           ]),
-        ),
-        SettingsCard(
-          title: l10n.settings_generationFeedbackSection,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SwitchListTile(
-                secondary: const Icon(Icons.volume_up_outlined),
-                title: Text(l10n.settings_notificationSound),
-                subtitle: Text(l10n.settings_notificationSoundSubtitle),
-                value: notificationSettings.soundEnabled,
-                onChanged: (value) =>
-                    notificationNotifier.setSoundEnabled(value),
-              ),
-              if (notificationSettings.soundEnabled)
-                ListTile(
-                  leading: const Icon(Icons.audiotrack_outlined),
-                  title: Text(l10n.settings_notificationCustomSound),
-                  subtitle: Text(
-                    notificationSettings.customSoundPath != null
-                        ? Uri.file(
-                            notificationSettings.customSoundPath!,
-                          ).pathSegments.last
-                        : l10n.settings_notificationSelectSound,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (notificationSettings.customSoundPath != null)
-                        IconButton(
-                          icon: const Icon(Icons.close, size: 20),
-                          tooltip: l10n.settings_notificationResetSound,
-                          onPressed: () =>
-                              notificationNotifier.setCustomSoundPath(null),
-                        ),
-                      const Icon(Icons.chevron_right),
-                    ],
-                  ),
-                  onTap: () => _selectCustomSound(notificationNotifier),
-                ),
-            ],
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _buildRetryRows(ThemeData theme, List<_RetrySlider> sliders) {
+  Widget _buildRetryRows(
+    ThemeData theme,
+    List<_RetrySlider> sliders, {
+    required bool enabled,
+  }) {
     final descriptionStyle = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.outline,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -436,6 +510,7 @@ class _GenerationSettingsSectionState
           _buildRetryRow(
             theme,
             slider,
+            enabled: enabled,
             inputWidth: inputWidth,
             unitGap: unitGap,
           ),
@@ -446,6 +521,7 @@ class _GenerationSettingsSectionState
   LabeledControlRow _buildRetryRow(
     ThemeData theme,
     _RetrySlider slider, {
+    required bool enabled,
     required double inputWidth,
     required double unitGap,
   }) {
@@ -459,7 +535,7 @@ class _GenerationSettingsSectionState
             icon: const Icon(Icons.remove_circle_outline),
             tooltip: context.l10n.settings_decreaseValue(label),
             visualDensity: VisualDensity.compact,
-            onPressed: slider.onDecrease,
+            onPressed: enabled ? slider.onDecrease : null,
           ),
           Expanded(
             child: SliderTheme(
@@ -471,7 +547,7 @@ class _GenerationSettingsSectionState
                 min: slider.min,
                 max: slider.max,
                 divisions: slider.divisions,
-                onChanged: slider.onSliderChanged,
+                onChanged: enabled ? slider.onSliderChanged : null,
               ),
             ),
           ),
@@ -479,7 +555,7 @@ class _GenerationSettingsSectionState
             icon: const Icon(Icons.add_circle_outline),
             tooltip: context.l10n.settings_increaseValue(label),
             visualDensity: VisualDensity.compact,
-            onPressed: slider.onIncrease,
+            onPressed: enabled ? slider.onIncrease : null,
           ),
         ],
       ),
@@ -489,6 +565,7 @@ class _GenerationSettingsSectionState
             width: inputWidth,
             child: ThemedInput(
               controller: slider.controller,
+              enabled: enabled,
               semanticLabel: label,
               keyboardType: slider.keyboardType,
               textAlign: TextAlign.center,

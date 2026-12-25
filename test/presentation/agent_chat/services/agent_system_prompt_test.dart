@@ -137,6 +137,23 @@ void main() {
     );
   });
 
+  test('explains what is refused while automatic continuing is off', () {
+    final prompt = buildAgentSystemPrompt(
+      workspacePath: 'C:/exports',
+      webAccessEnabled: false,
+      skillBlock: '',
+    );
+
+    expect(
+      prompt,
+      contains(
+        'While it is off, "count" above 1 is rejected and each queue start or '
+        'resume runs one task.',
+      ),
+    );
+    expect(prompt, contains('resuming the queue in a loop'));
+  });
+
   test('distinguishes private inspection from user-visible display', () {
     final prompt = buildAgentSystemPrompt(
       workspacePath: 'C:/exports',

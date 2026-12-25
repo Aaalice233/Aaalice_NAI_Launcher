@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_ce/hive.dart' show HiveError;
@@ -17,12 +18,12 @@ import '../../data/models/queue/replication_task.dart';
 import '../../data/models/queue/replication_task_generation_snapshot.dart';
 import '../../data/models/queue/replication_task_status.dart';
 import '../../data/models/queue/failure_handling_strategy.dart';
-import 'character_prompt_provider.dart';
 import 'generation/generation_error_classifier.dart';
 import 'image_generation_provider.dart';
 import '../../data/services/auth_provider.dart';
 import 'krita/krita_bridge_notifier.dart';
 import 'notification_settings_provider.dart';
+import 'queue_page_input.dart';
 import 'queued_generation_request.dart';
 import 'replication_queue_provider.dart';
 import '../../core/services/notification_service.dart';
@@ -47,7 +48,7 @@ enum QueueExecutionStatus {
   completed,
 }
 
-enum QueueStartResult { started, empty, busy, authRequired }
+enum QueueStartResult { started, empty, busy, paused, authRequired }
 
 /// 队列被引擎自己停下的原因，只在本次运行期间提示，不持久化。
 enum QueueStopNotice { storageWriteFailed }
@@ -69,6 +70,9 @@ class QueueExecutionState {
   final QueueStopNotice? stopNotice;
   final bool pausedForFailure;
 
+  /// 没开自动连续生成，一条任务结算后停下等用户继续；只在暂停期间为真。
+  final bool awaitingContinue;
+
   const QueueExecutionState({
     this.status = QueueExecutionStatus.idle,
     this.completedCount = 0,
@@ -84,6 +88,7 @@ class QueueExecutionState {
     this.sessionStartTime,
     this.stopNotice,
     this.pausedForFailure = false,
+    this.awaitingContinue = false,
   });
 
   QueueExecutionState copyWith({
@@ -103,7 +108,9 @@ class QueueExecutionState {
     QueueStopNotice? stopNotice,
     bool clearStopNotice = false,
     bool? pausedForFailure,
+    bool? awaitingContinue,
   }) {
+    final staysPaused = status == null || status == QueueExecutionStatus.paused;
     return QueueExecutionState(
       status: status ?? this.status,
       completedCount: completedCount ?? this.completedCount,
@@ -121,9 +128,9 @@ class QueueExecutionState {
       sessionStartTime: sessionStartTime ?? this.sessionStartTime,
       stopNotice: clearStopNotice ? null : (stopNotice ?? this.stopNotice),
       pausedForFailure:
-          pausedForFailure ??
-          ((status == null || status == QueueExecutionStatus.paused) &&
-              this.pausedForFailure),
+          pausedForFailure ?? (staysPaused && this.pausedForFailure),
+      awaitingContinue:
+          awaitingContinue ?? (staysPaused && this.awaitingContinue),
     );
   }
 
@@ -133,10 +140,13 @@ class QueueExecutionState {
   bool get isIdle => status == QueueExecutionStatus.idle;
   bool get isCompleted => status == QueueExecutionStatus.completed;
 
+  /// 本轮已经有结果的任务数
+  int get settledCount => completedCount + failedCount + skippedCount;
+
   /// 获取进度百分比 (0.0 - 1.0)
   double get progress {
     if (totalTasksInSession <= 0) return 0.0;
-    return (completedCount + failedCount + skippedCount) / totalTasksInSession;
+    return settledCount / totalTasksInSession;
   }
 
   /// 是否有失败任务
@@ -191,10 +201,16 @@ class QueueSettings {
 /// - 错误重试机制
 /// - 暂停/恢复功能
 /// - 失败处理策略
+///
+/// 没开自动连续生成时，每条任务结算后停下等用户继续，失败也不自动重试。
 @Riverpod(keepAlive: true)
 class QueueExecutionNotifier extends _$QueueExecutionNotifier {
   late final QueueStateStorage _stateStorage;
+  late final QueuePageInput _pageInput = QueuePageInput(ref);
   bool _generationTriggerPending = false;
+
+  /// 就绪的任务是用户点开始或继续换来的；自动推进和重发的不算。
+  bool _isRequestedByUser = false;
   final _attribution = _QueueGenerationAttribution();
   ProviderSubscription<bool>? _kritaBridgeIdleWatch;
   bool _isDisposed = false;
@@ -213,8 +229,17 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     ) {
       _onGenerationStateChanged(previous, next);
     });
+    ref.listen(
+      replicationQueueNotifierProvider.select((queue) => queue.count),
+      (_, _) {
+        if (!state.isIdle && !state.isCompleted) {
+          state = _withSessionTotal(state);
+        }
+      },
+    );
     // 当前任务的锁放在队列里，界面、智能体与 MCP 的删改入口都经过同一处判断
     listenSelf((previous, next) {
+      if (previous != null) _returnPageInputWhenStopped();
       if (previous?.currentTaskId == next.currentTaskId) return;
       ref
           .read(replicationQueueNotifierProvider.notifier)
@@ -352,11 +377,12 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
 
     final firstTask = queueState.tasks.first;
     if (state.currentTaskId == null || state.currentTaskId != firstTask.id) {
-      _processNextTask();
+      _processNextTask(requestedByUser: true);
     } else if (firstTask.status == ReplicationTaskStatus.running) {
       // 当前请求仍在飞行时，恢复只解除“完成后暂停”，不能再次提交同一任务。
       state = state.copyWith(status: QueueExecutionStatus.running);
     } else {
+      _isRequestedByUser = true;
       state = state.copyWith(status: QueueExecutionStatus.ready);
       _fillPrompt(firstTask);
     }
@@ -366,10 +392,11 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     }
   }
 
-  /// 从任意页面启动队列。
+  /// 从任意页面启动队列；已暂停的队列由 [resume] 继续。
   Future<QueueStartResult> startQueue() async {
     final queueState = ref.read(replicationQueueNotifierProvider);
     if (queueState.isEmpty) return QueueStartResult.empty;
+    if (state.isPaused) return QueueStartResult.paused;
 
     if (!requireAuthenticatedAction(ref, AuthPromptReason.queueExecution)) {
       return QueueStartResult.authRequired;
@@ -383,6 +410,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
       return QueueStartResult.busy;
     }
 
+    _isRequestedByUser = true;
     prepareNextTask();
     _triggerAutoGenerate();
     return QueueStartResult.started;
@@ -431,31 +459,13 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
   }
 
   /// 填充提示词到主界面
-  void _fillPrompt(ReplicationTask task) {
-    // 队列任务只回填用户基础提示词；固定词、质量词和 UC 预设仍由生成链路统一组装。
-    final paramsNotifier = ref.read(generationParamsNotifierProvider.notifier);
-    paramsNotifier.updatePrompt(task.prompt);
-    if (task.applyNegativePrompt) {
-      paramsNotifier.updateNegativePrompt(task.negativePrompt);
-    }
+  // 队列任务只回填用户基础提示词；固定词、质量词和 UC 预设仍由生成链路统一组装。
+  void _fillPrompt(ReplicationTask task) => _pageInput.fill(task);
 
-    final characterPrompts = task.characterPrompts;
-    if (characterPrompts != null) {
-      final notifier = ref.read(characterPromptNotifierProvider.notifier);
-      notifier.replaceAll([
-        for (var index = 0; index < characterPrompts.length; index++)
-          characterPrompts[index].toCharacterPrompt(
-            id: '${task.id}-character-$index',
-            index: index,
-          ),
-      ]);
-      notifier.setGlobalAiChoice(
-        !characterPrompts.any(
-          (character) =>
-              character.positionX != null && character.positionY != null,
-        ),
-      );
-    }
+  // 没有角色快照的任务在准备时才读页面上的角色，自己的请求结束前不能还回去
+  void _returnPageInputWhenStopped() {
+    if (state.isRunning || state.isReady || _attribution.hasSubmission) return;
+    _pageInput.restore();
   }
 
   /// 触发队列当前任务生成。
@@ -502,6 +512,12 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     if (!_canGenerateReadyTask()) return;
     if (!identical(_currentQueueTask(), submission.task)) {
       _triggerAutoGenerate();
+      return;
+    }
+    // 等间隔、等重试或等别处生成期间，用户可能关掉了自动连续生成
+    if (!_isRequestedByUser &&
+        !ref.read(generationAutoContinueAllowedProvider)) {
+      _runSettlement(_holdUnsentTask);
       return;
     }
     // 自己先查登录：交给生成层再失败会先后弹出生成与队列两个登录提示
@@ -600,6 +616,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
       );
     }
     if (_isDisposed || !_attribution.releaseUnentered(serial)) return false;
+    _returnPageInputWhenStopped();
     if (outcome is GenerationRejected &&
         !identical(_currentQueueTask(), submission.task)) {
       return false;
@@ -644,7 +661,17 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
 
   void _settleTaskFailure(String? errorMessage) {
     startExecution();
-    if (errorMessage != null && isDeterministicGenerationError(errorMessage)) {
+    if (errorMessage != null && isGenerationRateLimitError(errorMessage)) {
+      // 重试或推进到下一条都会再发请求，暂停等用户处理
+      _runSettlement(
+        () => _handleFailedTask(
+          revision: _executionRevision,
+          errorMessage: errorMessage,
+          strategy: FailureHandlingStrategy.pauseAndWait,
+        ),
+      );
+    } else if (isDeterministicGenerationError(errorMessage) ||
+        !ref.read(generationAutoContinueAllowedProvider)) {
       _runSettlement(
         () => _handleFailedTask(
           revision: _executionRevision,
@@ -658,6 +685,8 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
   }
 
   /// 读图片的暂时性失败按一次失败的执行结算，沿用重试次数、重试间隔与失败策略。
+  ///
+  /// 请求没有发出，重来一次仍是用户发起的那一次，不受自动连续生成开关限制。
   Future<void> _retryAfterTransientSnapshotFailure() async {
     if (state.currentTaskId == null ||
         state.status != QueueExecutionStatus.ready) {
@@ -808,6 +837,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
   ) {
     if (next.preparationCancelled) {
       final taskId = _attribution.releasePreparing();
+      _returnPageInputWhenStopped();
       if (taskId != null && taskId == state.currentTaskId) {
         _runSettlement(stopExecution);
         return;
@@ -826,7 +856,10 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
 
     if (!wasGenerating && next.status == GenerationStatus.generating) {
       final taskId = _attribution.onEnteredGenerating();
-      if (taskId != null) _markOwnedTaskRunning(taskId);
+      if (taskId != null) {
+        _isRequestedByUser = false;
+        _markOwnedTaskRunning(taskId);
+      }
       return;
     }
     if (!wasGenerating ||
@@ -837,6 +870,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     }
 
     final taskId = _attribution.releaseEntered();
+    _returnPageInputWhenStopped();
     if (taskId == null || !_hasQueueTask || state.currentTaskId != taskId) {
       if (next.status == GenerationStatus.completed) {
         _triggerGenerationNotification();
@@ -952,11 +986,14 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
       return;
     }
 
-    state = state.copyWith(
-      completedCount: state.completedCount + 1,
-      retryCount: 0,
-      clearCurrentTaskId: state.isPaused,
+    state = _settled(
+      state.copyWith(
+        completedCount: state.completedCount + 1,
+        retryCount: 0,
+        clearCurrentTaskId: state.isPaused,
+      ),
     );
+    if (state.awaitingContinue) _triggerGenerationNotification();
     await _saveToStorage();
 
     // 运行中点击暂停表示“当前任务完成后暂停”。
@@ -971,6 +1008,45 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     if (!_canAdvanceFrom(currentTaskId, revision)) return;
 
     _processNextTask();
+  }
+
+  // 停下与计数要在同一次状态更新里完成：中间若留有运行中的空档，
+  // 切到后台再回来会把下一条当作被打断的队列接着跑
+  QueueExecutionState _settled(QueueExecutionState next) {
+    final settled = _withSessionTotal(next);
+    if (ref.read(generationAutoContinueAllowedProvider) ||
+        ref.read(replicationQueueNotifierProvider).isEmpty) {
+      return settled;
+    }
+    return _heldForUser(settled);
+  }
+
+  /// 中途追加、失败后重新入队的任务也算进本轮总数，否则完成数会超过总数。
+  QueueExecutionState _withSessionTotal(QueueExecutionState next) =>
+      next.copyWith(
+        totalTasksInSession: max(
+          next.totalTasksInSession,
+          next.settledCount + ref.read(replicationQueueNotifierProvider).count,
+        ),
+      );
+
+  static QueueExecutionState _heldForUser(QueueExecutionState next) =>
+      next.copyWith(
+        status: QueueExecutionStatus.paused,
+        clearCurrentTaskId: true,
+        awaitingContinue: true,
+      );
+
+  /// 当前任务还没发出去，改回待执行并停下等用户继续。
+  Future<void> _holdUnsentTask() async {
+    final taskId = state.currentTaskId;
+    state = _heldForUser(state);
+    if (taskId != null) {
+      await ref
+          .read(replicationQueueNotifierProvider.notifier)
+          .resetRunningTask(taskId);
+    }
+    await _saveToStorage();
   }
 
   // 等待期间可能被暂停、停止，或已由 resume 推进到下一条，这些情况都不能再由原流程推进
@@ -1017,12 +1093,14 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     required int revision,
     String? errorMessage,
     bool retryable = true,
+    FailureHandlingStrategy? strategy,
   }) async {
     // 结算前已被停止时任务已改回待执行，当前任务也可能属于重新开始的新会话
     if (revision != _executionRevision) return;
     final currentTaskId = state.currentTaskId;
     if (currentTaskId == null) {
-      _processNextTask();
+      state = _settled(state);
+      if (!state.isPaused) _processNextTask();
       return;
     }
 
@@ -1041,7 +1119,7 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
       }
     }
 
-    switch (state.failureStrategy) {
+    switch (strategy ?? state.failureStrategy) {
       case FailureHandlingStrategy.autoRetry:
         if (!retryable) {
           await queueNotifier.moveToFailedPool(currentTaskId);
@@ -1089,10 +1167,12 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
     }
     if (revision != _executionRevision) return;
 
-    state = state.copyWith(
-      failedCount: state.failedCount + 1,
-      failedTaskIds: [...state.failedTaskIds, currentTaskId],
-      retryCount: 0,
+    state = _settled(
+      state.copyWith(
+        failedCount: state.failedCount + 1,
+        failedTaskIds: [...state.failedTaskIds, currentTaskId],
+        retryCount: 0,
+      ),
     );
 
     await _saveToStorage();
@@ -1103,7 +1183,8 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
   }
 
   /// 处理下一个任务
-  void _processNextTask() {
+  void _processNextTask({bool requestedByUser = false}) {
+    _isRequestedByUser = requestedByUser;
     final queueState = ref.read(replicationQueueNotifierProvider);
 
     if (queueState.isEmpty) {
@@ -1206,6 +1287,9 @@ class _QueueGenerationAttribution {
 
   /// 当前忙碌区间是否由队列的提交开启。
   bool get ownsBusySession => _ownsBusySession;
+
+  /// 队列提交的生成是否还没有结束。
+  bool get hasSubmission => _submitting != null || _owned != null;
 
   /// 调用 generate() 之前登记，返回这次提交的编号。
   int openSubmission(String taskId) {

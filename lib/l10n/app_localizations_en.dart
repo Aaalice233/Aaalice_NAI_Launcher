@@ -725,7 +725,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settings_generationOutputSection => 'Image Output';
 
   @override
-  String get settings_generationRetrySection => 'Retry on Failure';
+  String get settings_generationContinuousSection => 'Continuous Generation';
 
   @override
   String get settings_generationFeedbackSection => 'Completion Alert';
@@ -736,6 +736,42 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settings_generationStreamPreviewSubtitle =>
       'Show intermediate images while generating. Turn this off to wait for the final image instead.';
+
+  @override
+  String get settings_generationAllowCancel => 'Allow cancelling generation';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      'When on, a running generation can be cancelled, and the next one within 10 seconds waits first. When off, a generation always runs to its end.';
+
+  @override
+  String get settings_generationAutoContinue =>
+      'Allow automatic continuous generation';
+
+  @override
+  String get settings_generationAutoContinueSubtitle =>
+      'When on, the queue runs to its end, ×N counts generate one after another, and failures are retried. When off, each click sends one request, the queue stops after every task until you continue, and failures are not retried.';
+
+  @override
+  String get settings_autoContinueConfirmTitle =>
+      'Turn on automatic continuous generation?';
+
+  @override
+  String get settings_autoContinueConfirmUnlimited =>
+      'NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nIf you still want it, limit the generation frequency as well so that requests are spaced out. This only reduces bursts of requests; it does not remove the risk.';
+
+  @override
+  String settings_autoContinueConfirmLimited(int seconds) {
+    return 'NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nGeneration frequency is limited: at least $seconds seconds between requests. This only reduces bursts of requests; it does not remove the risk.';
+  }
+
+  @override
+  String settings_autoContinueConfirmLimitOption(int seconds) {
+    return 'Also limit generation frequency (at least $seconds seconds apart)';
+  }
+
+  @override
+  String get settings_autoContinueConfirmAction => 'Turn on anyway';
 
   @override
   String get settings_alphaModeTitle => 'Alpha mode for transparent images';
@@ -1195,6 +1231,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String generation_cooldownRemaining(Object seconds) {
     return 'Wait ${seconds}s';
   }
+
+  @override
+  String generation_cancelWaiting(int seconds) {
+    return 'Cancel (waiting ${seconds}s)';
+  }
+
+  @override
+  String get generation_autoContinueOffHint =>
+      'Automatic continuous generation is off, so each click sends one request. You can turn it on in Settings > Generation.';
 
   @override
   String get generation_generating => 'Generating...';
@@ -8595,6 +8640,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get queue_resumeExecution => 'Resume Queue';
 
   @override
+  String get queue_generateNext => 'Generate Next';
+
+  @override
+  String get queue_awaitingContinue => 'Waiting for You';
+
+  @override
+  String get queue_manualModeHint =>
+      'Automatic continuous generation is off. The queue stops after each task until you continue. You can turn it on in Settings > Generation.';
+
+  @override
   String get queue_generationBusy =>
       'Another generation task is running. Start the queue after it finishes';
 
@@ -8758,7 +8813,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get settings_queueRetryCount => 'Retry Count';
+  String get settings_queueRetryCount => 'Retries on Failure';
 
   @override
   String get settings_queueRetryInterval => 'Retry Interval';
@@ -11100,7 +11155,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings_protectionModeSubtitle =>
-      'Protect local assets, shared copies, and high-cost or high-frequency generation operations through the options below. Turning this off keeps the option values but disables them.';
+      'Protect local assets, shared copies, and high-cost generation operations through the options below. Turning this off keeps the option values but disables them.';
 
   @override
   String get settings_protectionFeatures => 'Protection Features';
@@ -11168,12 +11223,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'Show a confirmation when the estimated single generation cost reaches or exceeds this value.';
 
   @override
+  String get settings_generationFrequencySection => 'Generation Frequency';
+
+  @override
   String get settings_limitGenerationIntervalTitle =>
       'Limit generation frequency';
 
   @override
   String get settings_limitGenerationIntervalSubtitle =>
-      'Require the configured minimum time between generation starts. The Generate button is disabled during the cooldown.';
+      'Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, and Krita, whether or not protection mode is on. Upscaling, director tools, and Vibe encoding are not limited.';
 
   @override
   String get settings_generationIntervalTitle => 'Generation interval';
@@ -11188,7 +11246,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings_generationIntervalHelper =>
-      'Enter 1–3600 seconds. The cooldown starts when generation begins.';
+      'Enter 1–3600 seconds, counted from the end of the previous generation.';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder =>
