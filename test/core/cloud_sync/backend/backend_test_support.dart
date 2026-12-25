@@ -15,6 +15,26 @@ class TestHttpResponse {
   final int status;
   final Object body;
   final Map<String, List<String>> headers;
+
+  /// Sockets deliver a large body in pieces of at most [pieceBytes].
+  ResponseBody toResponseBody({int pieceBytes = 64 * 1024}) {
+    final bytes = switch (body) {
+      final String text => utf8.encode(text),
+      final body => Uint8List.fromList(body as List<int>),
+    };
+    return ResponseBody(
+      Stream.fromIterable([
+        for (var start = 0; start < bytes.length; start += pieceBytes)
+          Uint8List.sublistView(
+            bytes,
+            start,
+            min(start + pieceBytes, bytes.length),
+          ),
+      ]),
+      status,
+      headers: headers,
+    );
+  }
 }
 
 class RecordingAdapter implements HttpClientAdapter {
@@ -30,28 +50,7 @@ class RecordingAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
-    final response = await handler(options);
-    final bytes = switch (response.body) {
-      final String text => utf8.encode(text),
-      final body => Uint8List.fromList(body as List<int>),
-    };
-    return ResponseBody(
-      Stream.fromIterable(_pieces(bytes)),
-      response.status,
-      headers: response.headers,
-    );
-  }
-
-  /// Sockets deliver a large body piece by piece.
-  static Iterable<Uint8List> _pieces(Uint8List bytes) sync* {
-    const size = 64 * 1024;
-    for (var start = 0; start < bytes.length; start += size) {
-      yield Uint8List.sublistView(
-        bytes,
-        start,
-        min(start + size, bytes.length),
-      );
-    }
+    return (await handler(options)).toResponseBody();
   }
 
   @override
@@ -73,9 +72,7 @@ class UploadRejectingAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) => isUpload(options)
-      ? RecordingAdapter(
-          (_) => rejection,
-        ).fetch(options, requestStream, cancelFuture)
+      ? Future.value(rejection.toResponseBody())
       : api.fetch(options, requestStream, cancelFuture);
 
   @override

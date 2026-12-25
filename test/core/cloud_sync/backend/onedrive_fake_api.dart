@@ -270,6 +270,7 @@ class FakeOneDriveApi implements HttpClientAdapter {
   String _folderId(String path) => 'folder-${Uri.encodeComponent(path)}';
 
   _FakeResponse _children(RequestOptions request, String directory) {
+    if (!folders.contains(directory)) return _FakeResponse.json(404, {});
     final page = int.tryParse(request.uri.queryParameters['page'] ?? '') ?? 1;
     if (page == 1) _listings[directory] = _filesIn(directory);
     final listing = _listings[directory]!;

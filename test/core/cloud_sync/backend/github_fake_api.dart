@@ -45,6 +45,9 @@ class FakeGitHubApi implements HttpClientAdapter {
   /// The status that answers every listing of the objects directory.
   int? objectListingStatus;
 
+  /// The size of the pieces in which answers arrive.
+  int pieceBytes = 64 * 1024;
+
   /// How many of the next file reads meet a server without the newest commit.
   int readsBeforeReplication = 0;
 
@@ -72,18 +75,7 @@ class FakeGitHubApi implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(request);
-    final result = _handle(request);
-    return result.body is List<int>
-        ? ResponseBody.fromBytes(
-            result.body as List<int>,
-            result.status,
-            headers: result.headers,
-          )
-        : ResponseBody.fromString(
-            result.body as String,
-            result.status,
-            headers: result.headers,
-          );
+    return _handle(request).toResponseBody(pieceBytes: pieceBytes);
   }
 
   TestHttpResponse _handle(RequestOptions request) {

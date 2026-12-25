@@ -7,12 +7,14 @@ import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 
 import '../memory_sync_device.dart';
 import '../packed_snapshot_contract.dart';
+import 'backend_test_support.dart';
 import 'fake_cloud_providers.dart';
 
-/// Services answer only so many requests in a while, so that a large backup
-/// takes several pushes. Each one has to get further than the last.
+/// Four transfers run at a time and are tried three times each.
+const _refusalsPerPush = 12;
+
+/// Services answer only so many requests in a while and refuse the others.
 void main() {
-  const requestsPerPush = 100;
   late Directory root;
 
   setUp(() async {
@@ -21,31 +23,64 @@ void main() {
   tearDown(() => root.delete(recursive: true));
 
   for (final provider in fakeCloudProviders) {
-    test('${provider.name}: a request limit only delays a backup', () async {
-      final service = _LimitedService(provider.open(const {}));
+    late _LimitedService service;
+    late MemorySyncDevice desktop;
+    late MemorySyncDevice phone;
+
+    setUp(() {
+      service = _LimitedService(provider.open(const {}), provider.refusal);
       Future<CloudSyncBackend> connect() =>
           provider.connect(Dio()..httpClientAdapter = service);
-      final desktop = MemorySyncDevice(root, 'desktop', connect)
-        ..put([
-          for (var index = 0; index < 100; index++)
-            largeResource('image-$index', index),
-        ]);
+      desktop = MemorySyncDevice(root, 'desktop', connect);
+      phone = MemorySyncDevice(root, 'phone', connect);
+    });
 
-      var pushes = 0;
-      for (var isComplete = false; !isComplete; pushes++) {
-        expect(pushes, lessThan(6));
-        service.requestsLeft = requestsPerPush;
-        try {
-          await desktop.push();
-          isComplete = true;
-        } on CloudBackendException catch (error) {
-          expect(error.statusCode, 503);
-        }
+    /// Returns whether the push got through with this many [requests].
+    Future<bool> pushWithin(int requests) async {
+      service
+        ..requestsLeft = requests
+        ..refusals = 0;
+      try {
+        await desktop.push();
+        return true;
+      } on CloudBackendException catch (error) {
+        expect(error.statusCode, provider.refusal.status);
+        expect(service.refusals, lessThanOrEqualTo(_refusalsPerPush));
+        return false;
+      } finally {
+        service.requestsLeft = null;
+      }
+    }
+
+    test('${provider.name}: a request limit only delays a backup', () async {
+      desktop.put([
+        for (var index = 0; index < 100; index++)
+          largeResource('image-$index', index),
+      ]);
+
+      var pushes = 1;
+      while (!await pushWithin(100)) {
+        expect(++pushes, lessThan(6));
       }
       expect(pushes, greaterThan(1));
 
-      service.requestsLeft = null;
-      final phone = MemorySyncDevice(root, 'phone', connect);
+      await phone.pull();
+      expect(phone.records, desktop.records);
+    });
+
+    test('${provider.name}: a limit may be reached at any request', () async {
+      desktop.put([largeResource('image', 0)]);
+      await desktop.push();
+
+      var requests = 0;
+      do {
+        desktop.put([
+          largeResource('image-$requests', requests),
+          configRecord('setting', requests),
+        ]);
+      } while (!await pushWithin(requests++));
+      expect(requests, greaterThan(5));
+
       await phone.pull();
       expect(phone.records, desktop.records);
     });
@@ -53,10 +88,12 @@ void main() {
 }
 
 class _LimitedService implements HttpClientAdapter {
-  _LimitedService(this._api);
+  _LimitedService(this._api, this._refusal);
 
   final HttpClientAdapter _api;
+  final TestHttpResponse _refusal;
   int? requestsLeft;
+  int refusals = 0;
 
   @override
   Future<ResponseBody> fetch(
@@ -66,13 +103,8 @@ class _LimitedService implements HttpClientAdapter {
   ) async {
     if (requestsLeft case final left?) {
       if (left == 0) {
-        return ResponseBody.fromBytes(
-          const [],
-          503,
-          headers: {
-            'retry-after': ['0'],
-          },
-        );
+        refusals++;
+        return _refusal.toResponseBody();
       }
       requestsLeft = left - 1;
     }

@@ -31,8 +31,8 @@ const _imageBytes = 1024;
 /// mention it, the manifest and HEAD.
 const _uploadsPerChange = 8;
 
-/// Services without conditional writes are read before and after each of them,
-/// and HEAD is read a few times.
+/// Some services are read before and after each upload, and HEAD is read a few
+/// times.
 const _downloadsPerChange = 3 * _uploadsPerChange;
 
 /// One page lists far more images than this.
@@ -95,9 +95,12 @@ void runLargeFolderSyncContract(FakeCloudProvider provider) {
       const remaining =
           _images - interruptedAfter + _images ~/ _imagesPerManifestPage;
       expect(connection.uploads, lessThan(remaining + _uploadsPerChange));
+      // Images that the interrupted push stored are not read again.
       expect(
         connection.downloads,
-        lessThan(2 * remaining + _downloadsPerChange),
+        lessThan(
+          (provider.readsBack ? 2 * remaining : 0) + _downloadsPerChange,
+        ),
       );
 
       desktop.put([configRecord('setting', 1)]);

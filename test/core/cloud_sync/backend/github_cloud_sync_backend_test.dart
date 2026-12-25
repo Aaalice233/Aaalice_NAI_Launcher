@@ -506,6 +506,29 @@ void main() {
     },
   );
 
+  test('a listing may be cut anywhere on its way', () async {
+    final objects = {
+      for (final text in ['first', 'second', 'third'])
+        if (utf8.encode(text) case final bytes)
+          sha256.convert(bytes).toString(): bytes,
+    };
+    final api = FakeGitHubApi(
+      initialFiles: {
+        for (final MapEntry(key: objectId, value: bytes) in objects.entries)
+          'cloud/objects/$objectId': bytes,
+        'cloud/说明/日本語.md': Uint8List.fromList([1]),
+      },
+    );
+
+    for (final pieceBytes in [1, 2, 3, 5, 64]) {
+      api.pieceBytes = pieceBytes;
+      final existing = await _backend(api).findExistingObjects(
+        objects.map((objectId, bytes) => MapEntry(objectId, bytes.length)),
+      );
+      expect(existing.existingObjectIds, objects.keys.toSet());
+    }
+  });
+
   test('a shortened history is not passed off as complete', () async {
     final api = FakeGitHubApi(
       initialFiles: {

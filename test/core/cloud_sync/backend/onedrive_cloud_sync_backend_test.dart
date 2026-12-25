@@ -416,6 +416,10 @@ void main() {
     );
   });
 
+  test('an account without a backup has no history', () async {
+    expect(await _backend(FakeOneDriveApi()).listSnapshotIds(), isEmpty);
+  });
+
   test('HEAD uses upload-session If-Match CAS', () async {
     final api = FakeOneDriveApi();
     final backend = _backend(api);

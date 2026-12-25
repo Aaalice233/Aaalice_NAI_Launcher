@@ -84,6 +84,9 @@ class FakeWebDavApi {
         if (!_files.containsKey(path)) return const TestHttpResponse(404);
         return TestHttpResponse(200, '', _etagHeader(path));
       case 'PUT':
+        if (!_collections.contains(_parentCollection(path))) {
+          return const TestHttpResponse(409);
+        }
         final existing = _files[path];
         if (!_isNutstore &&
             request.headers['If-None-Match'] == '*' &&
