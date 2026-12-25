@@ -9,7 +9,9 @@ import '../../data/models/fixed_tag/fixed_tag_usage_snapshot.dart';
 import '../../data/models/fixed_tag/fixed_tag_link.dart';
 import '../../data/models/fixed_tag/fixed_tag_prompt_type.dart';
 import '../../data/models/tag_library/tag_library_entry.dart';
+import '../../data/services/fixed_tag/fixed_tag_library_sync.dart';
 import '../../data/services/metadata/metadata_error_summary.dart';
+import 'alias_resolver_service.dart';
 import 'tag_library_page_provider.dart';
 
 part 'fixed_tags_provider.g.dart';
@@ -144,6 +146,29 @@ class FixedTagsState {
             e.position == FixedTagPosition.suffix,
       )
       .toList();
+
+  /// 拼接、计数和使用记录用的固定词：启用条目换成 [contentOf] 给出的生效内容。
+  ///
+  /// 停用条目不参与生成，保持原文，避免其中没写完的内容拦住生成。
+  FixedTagsState withEffectiveContent(
+    String Function(FixedTagEntry entry) contentOf,
+  ) => copyWith(
+    entries: [
+      for (final entry in entries)
+        entry.enabled ? entry.copyWith(content: contentOf(entry)) : entry,
+    ],
+  );
+
+  /// 识别图片或文本用的固定词：生效内容之外保留原文，兼容别名未展开的旧图。
+  FixedTagsState withRecognizableContent(
+    String Function(FixedTagEntry entry) contentOf,
+  ) => copyWith(
+    entries: [
+      for (final entry in entries)
+        for (final content in {contentOf(entry), entry.content})
+          entry.copyWith(content: content),
+    ],
+  );
 
   /// 应用固定词到提示词
   ///
@@ -694,23 +719,24 @@ class FixedTagsNotifier extends _$FixedTagsNotifier {
     await _saveEntries();
   }
 
-  static bool _matchesUsage(FixedTagEntry entry, FixedTagUsageEntry usage) {
-    return entry.promptType == usage.promptType &&
-        entry.position == usage.position &&
-        entry.content.trim() == usage.content.trim() &&
-        (entry.weight - usage.weight).abs() < 0.000001;
+  /// 使用记录里存的是生效内容；没展开过别名的旧记录存的是原文。
+  bool _matchesUsage(FixedTagEntry entry, FixedTagUsageEntry usage) {
+    if (entry.promptType != usage.promptType ||
+        entry.position != usage.position ||
+        (entry.weight - usage.weight).abs() >= 0.000001) {
+      return false;
+    }
+    final content = usage.content.trim();
+    return entry.content.trim() == content ||
+        ref
+                .read(aliasResolverServiceProvider.notifier)
+                .expandFixedTagOrOriginal(entry)
+                .trim() ==
+            content;
   }
 
-  /// 更新固定词
-  ///
-  /// 【新增】如果此固定词有关联的词库条目（sourceEntryId != null），
-  /// 则反向同步更新词库条目（双向同步）
+  /// 更新固定词，并把本次改过的字段同步到来源词库条目
   Future<void> updateEntry(FixedTagEntry updatedEntry) async {
-    AppLogger.d(
-      'updateEntry called: id=${updatedEntry.id}, name=${updatedEntry.name}, sourceEntryId=${updatedEntry.sourceEntryId}',
-      'FixedTagsProvider',
-    );
-
     final index = state.entries.indexWhere((e) => e.id == updatedEntry.id);
     if (index == -1) {
       AppLogger.w(
@@ -720,91 +746,78 @@ class FixedTagsNotifier extends _$FixedTagsNotifier {
       return;
     }
 
-    final previousCategoryId = state.entries[index].categoryId;
+    final source = _findSourceEntry(updatedEntry);
+    final edit = source == null
+        ? null
+        : FixedTagLibrarySync.applyFixedTagEdit(
+            previous: state.entries[index],
+            updated: updatedEntry,
+            source: source,
+          );
+
     final newEntries = [...state.entries];
-    newEntries[index] = updatedEntry;
+    newEntries[index] = edit?.fixedTag ?? updatedEntry;
     final sanitizedLinks = _sanitizeLinks(newEntries, state.links);
     final removedInvalidLinks = sanitizedLinks.length != state.links.length;
     _commitState(state.copyWith(entries: newEntries, links: sanitizedLinks));
+    // 词库状态要在首个 await 之前更新，否则会用旧副本盖掉期间的其他改动。
+    if (edit != null && edit.source != source) {
+      await _saveSourceEntry(edit.source);
+    }
     await _saveEntries();
     if (removedInvalidLinks) {
       await _saveLinks();
     }
 
     AppLogger.d(
-      'Updated fixed tag: ${updatedEntry.displayName}, checking for sync...',
+      'Updated fixed tag: ${updatedEntry.displayName}',
       'FixedTagsProvider',
     );
-
-    // 【新增】如果有关联的词库条目，反向同步更新
-    if (updatedEntry.sourceEntryId != null) {
-      AppLogger.d(
-        'sourceEntryId is ${updatedEntry.sourceEntryId}, calling _syncToTagLibrary',
-        'FixedTagsProvider',
-      );
-      await _syncToTagLibrary(
-        updatedEntry,
-        syncCategory: updatedEntry.categoryId != previousCategoryId,
-      );
-    } else {
-      AppLogger.d(
-        'sourceEntryId is null, skipping sync to tag library',
-        'FixedTagsProvider',
-      );
-    }
   }
 
-  /// 【新增】从词库同步更新固定词
+  /// 从词库同步更新固定词
   ///
   /// 当词库条目更新时，更新所有 sourceEntryId 匹配的固定词。
   ///
   /// 手动输入的固定词没有 `sourceEntryId`，只按 id 匹配的话，词库里同一个词
-  /// 改了名称或内容，固定词不会跟着变。传入 [previousContent]（词库条目修改前
-  /// 的内容）时，未关联且内容与之一致的固定词视为同一个词：一并更新并补写
-  /// `sourceEntryId`，之后按正常的双向同步处理。该参数为空时只按 id 匹配。
+  /// 改了名称或内容，固定词不会跟着变。传入 [previous]（修改前的词库条目）时，
+  /// 未关联且内容与之一致的固定词视为同一个词：一并更新并补写 `sourceEntryId`，
+  /// 之后按正常的双向同步处理。该参数为空时只按 id 匹配。
   ///
   /// 与 `resolveFixedTagImport` / `fixedTagResolution` 无关：那条链路决定
   /// 从图片元数据导入时的固定词归属，不经过本方法。
   Future<void> syncFromTagLibrary(
     TagLibraryEntry tagEntry, {
-    String? previousContent,
+    TagLibraryEntry? previous,
   }) async {
-    final prev = previousContent?.trim();
-    final entriesToSync = state.entries
-        .where(
-          (e) =>
-              e.sourceEntryId == tagEntry.id ||
-              (e.sourceEntryId == null &&
-                  prev != null &&
-                  prev.isNotEmpty &&
-                  e.content.trim() == prev),
-        )
-        .toList();
+    final previousContent = previous?.content.trim() ?? '';
+    bool belongsToEntry(FixedTagEntry fixedTag) =>
+        fixedTag.sourceEntryId == tagEntry.id ||
+        (fixedTag.sourceEntryId == null &&
+            previousContent.isNotEmpty &&
+            fixedTag.content.trim() == previousContent);
 
-    if (entriesToSync.isEmpty) return;
+    final syncedCount = state.entries.where(belongsToEntry).length;
+    if (syncedCount == 0) return;
 
-    final newEntries = [...state.entries];
-    for (final fixedTag in entriesToSync) {
-      final index = newEntries.indexWhere((e) => e.id == fixedTag.id);
-      if (index != -1) {
-        // 只同步名称和内容，保留固定词特有的设置（权重、位置、启用状态）
-        newEntries[index] = fixedTag.copyWith(
-          name: tagEntry.name,
-          content: tagEntry.content,
-          categoryId: tagEntry.categoryId,
-          // 补写关联：被"按修改前内容"收养的固定词从此有了 sourceEntryId，
-          // 后续更新按 sourceEntryId 匹配。
-          sourceEntryId: tagEntry.id,
-          updatedAt: DateTime.now(),
-        );
-      }
-    }
+    final now = DateTime.now();
+    final newEntries = [
+      for (final fixedTag in state.entries)
+        if (belongsToEntry(fixedTag))
+          FixedTagLibrarySync.applySourceEdit(
+            fixedTag: fixedTag,
+            previous: previous,
+            updated: tagEntry,
+          ).copyWith(updatedAt: now)
+        else
+          fixedTag,
+    ];
 
     _commitState(state.copyWith(entries: newEntries));
     await _saveEntries();
 
     AppLogger.d(
-      'Synced ${entriesToSync.length} fixed tags from tag library: ${tagEntry.name}',
+      'Synced $syncedCount fixed tags from tag library: ${tagEntry.name}',
       'FixedTagsProvider',
     );
   }
@@ -822,88 +835,47 @@ class FixedTagsNotifier extends _$FixedTagsNotifier {
     await _saveEntries();
   }
 
-  /// 【新增】同步到词库（反向同步）
-  ///
-  /// 当固定词更新时，同步更新关联的词库条目
-  ///
-  /// [syncCategory] 只在本次编辑改了分类时为 true：固定词的分类可能是从词库
-  /// 推断出来的展示值，没改过就不回写，避免把词库条目误挪到根目录。
-  Future<void> _syncToTagLibrary(
-    FixedTagEntry fixedTag, {
-    bool syncCategory = false,
-  }) async {
-    AppLogger.d(
-      '_syncToTagLibrary called: fixedTag=${fixedTag.name}, sourceEntryId=${fixedTag.sourceEntryId}',
-      'FixedTagsProvider',
-    );
-
-    if (fixedTag.sourceEntryId == null) {
-      AppLogger.d(
-        'Skipping sync: no sourceEntryId for fixed tag ${fixedTag.name}',
-        'FixedTagsProvider',
-      );
-      return;
-    }
+  /// 固定词的来源词库条目；词库读取失败只影响同步，不影响固定词自身的保存。
+  TagLibraryEntry? _findSourceEntry(FixedTagEntry fixedTag) {
+    final sourceEntryId = fixedTag.sourceEntryId;
+    if (sourceEntryId == null) return null;
 
     try {
-      final tagLibraryNotifier = ref.read(
-        tagLibraryPageNotifierProvider.notifier,
-      );
-      final tagLibraryState = ref.read(tagLibraryPageNotifierProvider);
-
-      AppLogger.d(
-        'Tag library state: ${tagLibraryState.entries.length} entries loaded',
-        'FixedTagsProvider',
-      );
-
-      AppLogger.d(
-        'Looking for tag library entry with id: ${fixedTag.sourceEntryId}',
-        'FixedTagsProvider',
-      );
-
-      // 如果词库未加载（条目为空），尝试刷新
-      if (tagLibraryState.entries.isEmpty) {
+      final library = ref.read(tagLibraryPageNotifierProvider.notifier);
+      if (ref.read(tagLibraryPageNotifierProvider).entries.isEmpty) {
         AppLogger.w(
           'Tag library appears to be empty, attempting to refresh...',
           'FixedTagsProvider',
         );
-        tagLibraryNotifier.refresh();
+        library.refresh();
       }
-
-      // 查找关联的词库条目
-      final tagEntry = tagLibraryState.entries
-          .cast<TagLibraryEntry?>()
-          .firstWhere(
-            (e) => e?.id == fixedTag.sourceEntryId,
-            orElse: () => null,
-          );
-
-      if (tagEntry == null) {
+      final source = library.getEntry(sourceEntryId);
+      if (source == null) {
         AppLogger.w(
-          'Source tag library entry not found: ${fixedTag.sourceEntryId}',
+          'Source tag library entry not found: $sourceEntryId',
           'FixedTagsProvider',
         );
-        return;
       }
-
-      AppLogger.d(
-        'Found tag library entry: ${tagEntry.name}, updating...',
+      return source;
+    } catch (e, stack) {
+      AppLogger.e(
+        'Failed to read tag library: $e',
+        e,
+        stack,
         'FixedTagsProvider',
       );
+      return null;
+    }
+  }
 
-      // 更新词库条目：名称、内容，以及本次改动过的分类
-      final updatedTagEntry = tagEntry.copyWith(
-        name: fixedTag.name,
-        content: fixedTag.content,
-        categoryId: syncCategory ? fixedTag.categoryId : tagEntry.categoryId,
-        updatedAt: DateTime.now(),
-      );
-
-      // 使用 updateEntry 更新，但不触发再次同步（避免循环）
-      await tagLibraryNotifier.updateEntryWithoutSync(updatedTagEntry);
-
+  /// 保存从固定词同步过来的词库条目，不再触发正向同步，避免循环。
+  Future<void> _saveSourceEntry(TagLibraryEntry source) async {
+    try {
+      await ref
+          .read(tagLibraryPageNotifierProvider.notifier)
+          .updateEntryWithoutSync(source.copyWith(updatedAt: DateTime.now()));
       AppLogger.d(
-        'Synced fixed tag to tag library: ${fixedTag.name}',
+        'Synced fixed tag to tag library: ${source.name}',
         'FixedTagsProvider',
       );
     } catch (e, stack) {

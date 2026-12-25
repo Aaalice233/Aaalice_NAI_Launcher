@@ -109,6 +109,55 @@ class AliasParser {
     return references;
   }
 
+  /// 解析文本中真正会被展开的别名引用
+  ///
+  /// 成对的 `<style>…</style>` 是提示词标记，只有单独出现的 `<名称>` 才是词库引用。
+  static List<AliasReference> parseExpandable(String text) =>
+      parse(text).where((reference) => !_isMarkup(text, reference)).toList();
+
+  static bool _isMarkup(String text, AliasReference reference) {
+    final name = reference.rawText.substring(1, reference.length - 1);
+    if (text.contains('</$name>', reference.end)) return true;
+    return name.startsWith('/') &&
+        text.lastIndexOf('<${name.substring(1)}>', reference.start) >= 0;
+  }
+
+  /// 文本是否引用了 [names] 中的任一条目，名称比对规则与展开时一致
+  static bool refersTo(String text, Iterable<String> names) {
+    final targets = _comparableNames(names);
+    return parseExpandable(text).any(
+      (reference) => reference.entryNames.any(
+        (name) => targets.contains(name.toLowerCase()),
+      ),
+    );
+  }
+
+  /// 把对 [names] 中条目的引用换成 [replacement]，随机引用里的名称不处理
+  static String replaceReferences(
+    String text,
+    Iterable<String> names,
+    String replacement,
+  ) {
+    final targets = _comparableNames(names);
+    var result = text;
+    for (final reference in parseExpandable(text).reversed) {
+      if (reference.type == AliasReferenceType.simple &&
+          targets.contains(reference.primaryName.toLowerCase())) {
+        result = result.replaceRange(
+          reference.start,
+          reference.end,
+          replacement,
+        );
+      }
+    }
+    return result;
+  }
+
+  static Set<String> _comparableNames(Iterable<String> names) => {
+    for (final name in names)
+      if (name.trim().isNotEmpty) name.trim().toLowerCase(),
+  };
+
   /// 获取光标位置处的别名引用
   ///
   /// [text] 文本

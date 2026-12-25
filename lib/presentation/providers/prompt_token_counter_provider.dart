@@ -20,6 +20,7 @@ import 'character_prompt_provider.dart';
 import 'fixed_tags_provider.dart';
 import 'generation/generation_params_notifier.dart';
 import 'quality_preset_provider.dart';
+import 'tag_library_page_provider.dart';
 import 'uc_preset_provider.dart';
 
 enum PromptTokenCountTarget { positive, negative }
@@ -78,6 +79,9 @@ final promptTokenUsageProvider =
       final currentQualityEntry = ref.watch(currentQualityEntryProvider);
       final currentUcEntry = ref.watch(currentUcEntryProvider);
       final aliasResolver = ref.read(aliasResolverServiceProvider.notifier);
+      ref.watch(
+        tagLibraryPageNotifierProvider.select((state) => state.entries),
+      );
       final serviceFuture = ref.watch(promptTokenCounterServiceProvider.future);
 
       // 停止输入 400ms 后才计数。分词是纯 Dart、在 UI 线程同步执行，逐键全量
@@ -122,7 +126,9 @@ final promptTokenUsageProvider =
         prompt: promptState.prompt,
         negativePrompt: promptState.negativePrompt,
         model: promptState.model,
-        fixedTagsState: fixedTagsState,
+        fixedTagsState: fixedTagsState.withEffectiveContent(
+          aliasResolver.expandFixedTag,
+        ),
         qualityToggle: qualityPresetState.mode == PromptPresetMode.naiDefault,
         ucPreset: UcPresets.toApiValue(ucPresetState.presetType),
         qualityMode: qualityPresetState.mode,

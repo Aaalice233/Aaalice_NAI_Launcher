@@ -608,7 +608,9 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
       queueExecuting = false;
     }
     final aliases = ref.read(aliasResolverServiceProvider.notifier);
-    final fixedTags = ref.read(fixedTagsNotifierProvider);
+    final fixedTags = ref
+        .read(fixedTagsNotifierProvider)
+        .withEffectiveContent(aliases.expandFixedTag);
     return GenerationRequestPreparationService(
       GenerationPreparationDependencies(
         prompt: GenerationPromptPreparation(
@@ -1242,7 +1244,14 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
           : _comparisonSourceFor(comparisonSourceImage),
       fixedTagUsageSnapshot: embedNaiMetadata
           ? FixedTagUsageSnapshot.capture(
-              ref.read(fixedTagsNotifierProvider).entries,
+              ref
+                  .read(fixedTagsNotifierProvider)
+                  .withEffectiveContent(
+                    ref
+                        .read(aliasResolverServiceProvider.notifier)
+                        .expandFixedTagOrOriginal,
+                  )
+                  .entries,
             )
           : null,
       embedNaiMetadata: embedNaiMetadata,

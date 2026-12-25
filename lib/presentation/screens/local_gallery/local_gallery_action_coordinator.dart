@@ -27,12 +27,12 @@ import '../../../data/models/image/image_params.dart';
 import '../../providers/bulk_operation_provider.dart';
 import '../../agent_chat/providers/agent_chat_notifier.dart';
 import '../../providers/derivative_tools_settings_provider.dart';
-import '../../providers/fixed_tags_provider.dart';
 import '../../providers/gallery_album_provider.dart';
 import '../../providers/gallery_category_provider.dart';
 import '../../providers/image_generation_provider.dart';
 import '../../providers/krita/krita_bridge_notifier.dart';
 import '../../providers/local_gallery_provider.dart';
+import '../../providers/recognizable_fixed_tags_provider.dart';
 import '../../providers/reverse_prompt_provider.dart';
 import '../../providers/selection_mode_provider.dart';
 import '../../services/local_gallery_deletion.dart';
@@ -849,7 +849,7 @@ class LocalGalleryActionCoordinator {
       var metadata =
           await resolveLocalGalleryMetadata(record) ?? record.metadata;
       if (metadata != null) {
-        final fixedTags = _ref.read(fixedTagsNotifierProvider);
+        final fixedTags = _ref.read(recognizableFixedTagsProvider);
         metadata = matchMetadataFixedTags(
           metadata: metadata,
           positiveEntries: fixedTags.positiveEntries,
@@ -893,7 +893,7 @@ class LocalGalleryActionCoordinator {
       AppToast.info(_context(), _context().l10n.toast_imageHasNoMetadata);
       return;
     }
-    final fixedTags = _ref.read(fixedTagsNotifierProvider);
+    final fixedTags = _ref.read(recognizableFixedTagsProvider);
     final resolvedMetadata = matchMetadataFixedTags(
       metadata: promptMetadata!,
       positiveEntries: fixedTags.positiveEntries,

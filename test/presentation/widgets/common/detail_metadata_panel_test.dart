@@ -9,9 +9,11 @@ import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/shortcuts/shortcuts.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
 import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
+import 'package:nai_launcher/data/models/tag_library/tag_library_entry.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
+import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_detail/components/detail_metadata_panel.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_detail/components/prompt_copy_dialog.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_detail/components/prompt_section.dart';
@@ -306,6 +308,43 @@ void main() {
     expect(find.textContaining(fragment), findsOneWidget);
     expect(find.text('{{{blue_eyes'), findsNothing);
     expect(find.text('long_hair}}}'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('固定词用别名引用词库时，按展开后的内容标出固定词', (tester) async {
+    final detail = GeneratedImageDetailData(
+      imageBytes: Uint8List.fromList(
+        img.encodePng(img.Image(width: 1, height: 1)),
+      ),
+      metadata: const NaiImageMetadata(prompt: 'watercolor, 1girl'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          fixedTagsNotifierProvider.overrideWith(
+            () => _FakeFixedTagsNotifier(
+              FixedTagEntry.create(name: '画风', content: '<画风>'),
+            ),
+          ),
+          tagLibraryPageNotifierProvider.overrideWith(_FakeTagLibrary.new),
+        ],
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: DetailMetadataPanel(currentImage: detail, expandedWidth: 600),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final section = tester
+        .widgetList<PromptSection>(find.byType(PromptSection))
+        .first;
+    expect(section.fixedTags, ['watercolor']);
     expect(tester.takeException(), isNull);
   });
 
@@ -679,6 +718,13 @@ class _FakeFixedTagsNotifier extends FixedTagsNotifier {
 
   @override
   FixedTagsState build() => FixedTagsState(entries: [entry]);
+}
+
+class _FakeTagLibrary extends TagLibraryPageNotifier {
+  @override
+  TagLibraryPageState build() => TagLibraryPageState(
+    entries: [TagLibraryEntry.create(name: '画风', content: 'watercolor')],
+  );
 }
 
 class _FakeShortcutConfigNotifier extends ShortcutConfigNotifier {

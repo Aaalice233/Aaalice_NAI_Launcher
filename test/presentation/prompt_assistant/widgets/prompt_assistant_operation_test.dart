@@ -17,9 +17,11 @@ import 'package:nai_launcher/presentation/prompt_assistant/providers/prompt_assi
 import 'package:nai_launcher/presentation/prompt_assistant/services/prompt_assistant_service.dart';
 import 'package:nai_launcher/presentation/prompt_assistant/widgets/prompt_assistant_overlay.dart';
 import 'package:nai_launcher/presentation/providers/character_prompt_provider.dart';
+import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
 import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
 import 'package:nai_launcher/presentation/providers/prompt_token_counter_provider.dart';
 import 'package:nai_launcher/presentation/providers/reverse_prompt_provider.dart';
+import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/prompt_input.dart';
 import 'package:nai_launcher/presentation/widgets/character/inline_character_editor.dart';
 import 'package:nai_launcher/presentation/widgets/tag_library/tag_library_picker_dialog.dart';
@@ -31,6 +33,7 @@ class _Service extends Fake implements PromptAssistantService {
   // An explicit cleanup future belongs to this test's async zone, unlike
   // Dart's shared completed cancellation future for controllers without cleanup.
   final stream = StreamController<StreamingChunk>(onCancel: () async {});
+  final inputs = <String>[];
   int calls = 0;
   int cancels = 0;
 
@@ -40,6 +43,7 @@ class _Service extends Fake implements PromptAssistantService {
     required String sessionId,
   }) {
     calls++;
+    inputs.add(input);
     return stream.stream;
   }
 
@@ -55,6 +59,59 @@ class _Service extends Fake implements PromptAssistantService {
 }
 
 void main() {
+  testWidgets('发给助手前按展开后的内容剥离用别名引用词库的固定词', (tester) async {
+    final source = TextEditingController(text: 'watercolor, 1girl');
+    final service = _Service();
+    addTearDown(source.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        localStorageServiceProvider.overrideWithValue(MemoryLocalStorage()),
+        promptAssistantServiceProvider.overrideWithValue(service),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container
+        .read(tagLibraryPageNotifierProvider.notifier)
+        .addEntry(name: '画风', content: 'watercolor');
+    await container
+        .read(fixedTagsNotifierProvider.notifier)
+        .addEntry(name: '画风', content: '<画风>');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Scaffold(
+            body: Align(
+              child: PromptAssistantOverlay(
+                sessionId: 'strip',
+                controller: source,
+                placement: PromptAssistantPlacement.inline,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    container
+        .read(promptAssistantStateProvider.notifier)
+        .setExpanded('strip', true);
+    await tester.pump();
+
+    await tester.tap(
+      find.byIcon(Icons.auto_fix_high),
+      kind: PointerDeviceKind.touch,
+    );
+    await tester.pump();
+    await service.stream.close();
+    await tester.pumpAndSettle();
+
+    expect(service.inputs, ['1girl']);
+  });
+
   for (final outcome in ['success', 'cancel', 'error', 'unmount']) {
     testWidgets('processing collapses and handles $outcome', (tester) async {
       final source = TextEditingController(text: 'original');

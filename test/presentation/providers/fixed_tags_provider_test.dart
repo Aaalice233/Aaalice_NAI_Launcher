@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -6,6 +8,7 @@ import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_link.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_prompt_type.dart';
 import 'package:nai_launcher/data/models/tag_library/tag_library_entry.dart';
+import 'package:nai_launcher/presentation/providers/alias_resolver_service.dart';
 import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
 import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
 
@@ -204,21 +207,28 @@ void main() {
     Future<
       ({ProviderContainer container, String libraryId, FixedTagEntry fixed})
     >
-    linkedPair() async {
+    linkedPair({
+      String libraryContent = 'watercolor',
+      String fixedContent = 'watercolor',
+      String fixedName = '画风',
+      LocalStorageService? storage,
+    }) async {
       final container = ProviderContainer(
         overrides: [
-          localStorageServiceProvider.overrideWithValue(MemoryLocalStorage()),
+          localStorageServiceProvider.overrideWithValue(
+            storage ?? MemoryLocalStorage(),
+          ),
         ],
       );
       addTearDown(container.dispose);
       final library = await container
           .read(tagLibraryPageNotifierProvider.notifier)
-          .addEntry(name: '画风', content: 'watercolor', categoryId: 'style');
+          .addEntry(name: '画风', content: libraryContent, categoryId: 'style');
       final fixed = await container
           .read(fixedTagsNotifierProvider.notifier)
           .addEntry(
-            name: '画风',
-            content: 'watercolor',
+            name: fixedName,
+            content: fixedContent,
             sourceEntryId: library.id,
             categoryId: 'style',
           );
@@ -230,6 +240,12 @@ void main() {
             .read(tagLibraryPageNotifierProvider)
             .entries
             .singleWhere((e) => e.id == id);
+
+    String effectiveContent(ProviderContainer container) => container
+        .read(aliasResolverServiceProvider.notifier)
+        .resolveAliases(
+          container.read(fixedTagsNotifierProvider).entries.single.content,
+        );
 
     test('改了分类时词库条目跟着换分类', () async {
       final (:container, :libraryId, :fixed) = await linkedPair();
@@ -251,6 +267,148 @@ void main() {
       final entry = libraryEntry(container, libraryId);
       expect(entry.content, 'oil painting');
       expect(entry.categoryId, 'style');
+    });
+
+    test('别名形式的固定词只改权重时不覆盖词库原文', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair(
+        fixedContent: '<画风>',
+      );
+
+      await container
+          .read(fixedTagsNotifierProvider.notifier)
+          .updateEntry(fixed.update(weight: 1.2));
+
+      expect(libraryEntry(container, libraryId).content, 'watercolor');
+    });
+
+    test('别名固定词补写内容后也不把指向自己的别名写进词库', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair(
+        fixedContent: '<画风>',
+      );
+
+      await container
+          .read(fixedTagsNotifierProvider.notifier)
+          .updateEntry(fixed.update(content: '<画风>, soft lighting'));
+
+      expect(libraryEntry(container, libraryId).content, 'watercolor');
+    });
+
+    test('从固定词改名时词库原文不变，别名固定词仍指向同一条目', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair(
+        fixedContent: '<画风>',
+      );
+
+      await container
+          .read(fixedTagsNotifierProvider.notifier)
+          .updateEntry(fixed.update(name: '水彩'));
+
+      final entry = libraryEntry(container, libraryId);
+      expect(entry.name, '水彩');
+      expect(entry.content, 'watercolor');
+      expect(effectiveContent(container), 'watercolor');
+    });
+
+    test('撤销从固定词发起的改名后，别名仍按关联找到词库条目', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair(
+        fixedContent: '<画风>',
+      );
+      final notifier = container.read(fixedTagsNotifierProvider.notifier);
+      await notifier.updateEntry(fixed.update(name: '水彩'));
+
+      await notifier.undo();
+
+      final restored = container.read(fixedTagsNotifierProvider).entries.single;
+      expect(restored.content, '<画风>');
+      expect(libraryEntry(container, libraryId).name, '水彩');
+      expect(
+        container
+            .read(aliasResolverServiceProvider.notifier)
+            .expandFixedTag(restored),
+        'watercolor',
+      );
+    });
+
+    test('词库条目改名或改内容后，别名固定词补写的部分不丢失', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair(
+        fixedContent: '<画风>',
+      );
+      await container
+          .read(fixedTagsNotifierProvider.notifier)
+          .updateEntry(fixed.update(content: '<画风>, soft lighting'));
+
+      await container
+          .read(tagLibraryPageNotifierProvider.notifier)
+          .updateEntry(
+            libraryEntry(
+              container,
+              libraryId,
+            ).copyWith(name: '厚涂', content: 'impasto'),
+          );
+
+      expect(effectiveContent(container), 'impasto, soft lighting');
+    });
+
+    test('固定词保存期间词库条目的其他改动不会被同步覆盖', () async {
+      final storage = _GatedFixedTagsStorage();
+      final (:container, :libraryId, :fixed) = await linkedPair(
+        storage: storage,
+      );
+      final gate = storage.gate = Completer<void>();
+
+      final update = container
+          .read(fixedTagsNotifierProvider.notifier)
+          .updateEntry(fixed.update(content: 'oil painting'));
+      await container
+          .read(tagLibraryPageNotifierProvider.notifier)
+          .recordUsage(libraryId);
+      gate.complete();
+      await update;
+
+      final entry = libraryEntry(container, libraryId);
+      expect(entry.content, 'oil painting');
+      expect(entry.useCount, 1);
+    });
+
+    test('只改权重时不清空词库条目的名称', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair(fixedName: '');
+
+      await container
+          .read(fixedTagsNotifierProvider.notifier)
+          .updateEntry(fixed.update(weight: 1.2));
+
+      expect(libraryEntry(container, libraryId).name, '画风');
+    });
+
+    test('只收录正面部分的固定词改内容时保留词库条目的负面块', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair(
+        libraryContent: '1girl, negative(red hair)',
+        fixedContent: '1girl',
+      );
+
+      await container
+          .read(fixedTagsNotifierProvider.notifier)
+          .updateEntry(fixed.update(content: '1girl, smile'));
+
+      expect(
+        libraryEntry(container, libraryId).content,
+        '1girl, smile, negative(red hair)',
+      );
+    });
+
+    test('只改权重时保留词库条目的负面块', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair(
+        libraryContent: '1girl, negative(red hair)',
+        fixedContent: '1girl',
+      );
+
+      await container
+          .read(fixedTagsNotifierProvider.notifier)
+          .updateEntry(fixed.update(weight: 1.2));
+
+      expect(
+        libraryEntry(container, libraryId).content,
+        '1girl, negative(red hair)',
+      );
     });
   });
 
@@ -287,7 +445,13 @@ void main() {
           createdAt: DateTime(2026),
           updatedAt: DateTime(2026),
         ),
-        previousContent: 'masterpiece',
+        previous: TagLibraryEntry(
+          id: 'library-1',
+          name: '原词条',
+          content: 'masterpiece',
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+        ),
       );
 
       final entries = container.read(fixedTagsNotifierProvider).entries;
@@ -302,7 +466,7 @@ void main() {
       expect(untouched.content, 'best quality');
     });
 
-    test('不传 previousContent 时只同步 sourceEntryId 匹配的固定词', () async {
+    test('不传修改前的条目时只同步 sourceEntryId 匹配的固定词', () async {
       final storage = _MockLocalStorageService();
       when(storage.getFixedTagsJson).thenReturn(null);
       when(storage.getFixedTagLinksJson).thenReturn(null);
@@ -550,3 +714,14 @@ void main() {
 }
 
 class _MockLocalStorageService extends Mock implements LocalStorageService {}
+
+/// 固定词写入要等 [gate] 放行，用来在保存期间插入其他改动
+class _GatedFixedTagsStorage extends MemoryLocalStorage {
+  Completer<void>? gate;
+
+  @override
+  Future<void> setFixedTagsJson(String json) async {
+    await gate?.future;
+    await super.setFixedTagsJson(json);
+  }
+}

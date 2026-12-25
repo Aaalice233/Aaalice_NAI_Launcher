@@ -2,8 +2,11 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/utils/alias_parser.dart';
 import '../../core/utils/app_logger.dart';
+import '../../core/utils/character_prompt_block_parser.dart';
 import '../../core/utils/prompt_edit_document.dart';
 import '../../core/utils/tag_normalizer.dart';
+import '../../data/models/fixed_tag/fixed_tag_entry.dart';
+import '../../data/models/fixed_tag/fixed_tag_prompt_type.dart';
 import 'tag_library_page_provider.dart';
 import '../../data/models/tag_library/tag_library_entry.dart';
 
@@ -29,34 +32,62 @@ class AliasResolverService extends _$AliasResolverService {
   ///
   /// [text] 包含别名的原始文本
   /// 返回解析后的文本（别名被替换为实际内容）
-  String resolveAliases(String text) {
-    text = PromptEditDocument.effectiveText(text);
-    if (text.isEmpty) return text;
+  String resolveAliases(String text) => _expand(text, onMissing: _warnMissing);
 
-    final references = AliasParser.parse(text);
-    if (references.isEmpty) return text;
+  /// 固定词的生效内容，用于拼接和计数
+  ///
+  /// 正向固定词只取词库条目的正面部分，固定词自己写的 `negative(...)` 保持原样。
+  String expandFixedTag(FixedTagEntry fixedTag) =>
+      _expandFixedTag(fixedTag, onMissing: _warnMissing);
 
-    // 按位置倒序处理（从后往前替换，避免位置偏移）
-    final sortedRefs = references.toList()
-      ..sort((a, b) => b.start.compareTo(a.start));
-
-    String result = text;
-    for (final ref in sortedRefs) {
-      final resolvedContent = _resolveReference(ref);
-      if (resolvedContent != null) {
-        result = result.replaceRange(
-          ref.start,
-          ref.end,
-          PromptEditDocument.effectiveText(resolvedContent),
-        );
-      } else {
-        // 别名未找到，记录警告
-        AppLogger.w('别名未找到: ${ref.rawText}，请检查词库中是否存在该条目', 'AliasResolver');
-      }
+  /// 识别或记录固定词时使用的生效内容，内容解析不了时按原文处理
+  String expandFixedTagOrOriginal(FixedTagEntry fixedTag) {
+    try {
+      return _expandFixedTag(fixedTag);
+    } on FormatException {
+      return fixedTag.content;
     }
+  }
 
+  String _expandFixedTag(
+    FixedTagEntry fixedTag, {
+    void Function(AliasReference reference)? onMissing,
+  }) => _expand(
+    fixedTag.content,
+    owner: fixedTag,
+    positiveOnly: fixedTag.promptType == FixedTagPromptType.positive,
+    onMissing: onMissing,
+  );
+
+  String _expand(
+    String text, {
+    FixedTagEntry? owner,
+    bool positiveOnly = false,
+    void Function(AliasReference reference)? onMissing,
+  }) {
+    final source = PromptEditDocument.effectiveText(text);
+    var result = source;
+    // 从后往前替换，避免位置偏移
+    for (final reference in AliasParser.parseExpandable(source).reversed) {
+      final content = _resolveReference(reference, owner);
+      if (content == null) {
+        onMissing?.call(reference);
+        continue;
+      }
+      final activeContent = PromptEditDocument.effectiveText(content);
+      result = result.replaceRange(
+        reference.start,
+        reference.end,
+        positiveOnly
+            ? CharacterPromptBlockParser.parse(activeContent).positivePrompt
+            : activeContent,
+      );
+    }
     return result;
   }
+
+  void _warnMissing(AliasReference reference) =>
+      AppLogger.w('别名未找到: ${reference.rawText}，请检查词库中是否存在该条目', 'AliasResolver');
 
   /// 获取别名的详细信息（用于悬停浮窗）
   ///
@@ -174,11 +205,11 @@ class AliasResolverService extends _$AliasResolverService {
     }
   }
 
-  /// 解析单个引用
-  String? _resolveReference(AliasReference ref) {
+  /// 解析单个引用，[owner] 是引用所在的固定词
+  String? _resolveReference(AliasReference ref, FixedTagEntry? owner) {
     switch (ref.type) {
       case AliasReferenceType.simple:
-        return _resolveSimpleReference(ref.primaryName);
+        return _findReferencedEntry(ref.primaryName, owner)?.content;
       case AliasReferenceType.random:
         // 预留：随机选择一个词库
         return _resolveRandomReference(ref.entryNames);
@@ -188,10 +219,19 @@ class AliasResolverService extends _$AliasResolverService {
     }
   }
 
-  /// 解析简单引用
-  String? _resolveSimpleReference(String entryName) {
-    final entry = findEntryByName(entryName);
-    return entry?.content;
+  /// 重名时优先取固定词自己的来源条目；来源条目单独改名后，与固定词同名的
+  /// 别名仍指向它
+  TagLibraryEntry? _findReferencedEntry(String name, FixedTagEntry? owner) {
+    final sourceEntryId = owner?.sourceEntryId;
+    if (sourceEntryId == null) return findEntryByName(name);
+
+    final source = ref
+        .read(tagLibraryPageNotifierProvider.notifier)
+        .getEntry(sourceEntryId);
+    final lowerName = name.toLowerCase();
+    if (source?.name.toLowerCase() == lowerName) return source;
+    return findEntryByName(name) ??
+        (owner!.name.toLowerCase() == lowerName ? source : null);
   }
 
   /// 解析随机引用（预留）

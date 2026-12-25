@@ -10,8 +10,8 @@ import '../../../../presentation/utils/text_selection_utils.dart';
 import '../../../prompt_assistant/providers/prompt_assistant_history_provider.dart';
 import '../../../prompt_assistant/providers/prompt_assistant_state_provider.dart';
 import '../../../prompt_assistant/services/prompt_assistant_service.dart';
-import '../../../providers/fixed_tags_provider.dart';
 import '../../../providers/prompt_regex_rules_provider.dart';
+import '../../../providers/recognizable_fixed_tags_provider.dart';
 import '../../common/app_toast.dart';
 import '../prompt_blur_formatting.dart';
 import 'unified_prompt_config.dart';
@@ -29,7 +29,7 @@ Future<StreamSubscription<StreamingChunk>?> runUnifiedPromptAssistantAction({
 }) async {
   final l10n = context.l10n;
   final text = ref
-      .read(fixedTagsNotifierProvider)
+      .read(recognizableFixedTagsProvider)
       .stripFromPrompt(effectiveController.text)
       .trim();
   if (text.isEmpty) {

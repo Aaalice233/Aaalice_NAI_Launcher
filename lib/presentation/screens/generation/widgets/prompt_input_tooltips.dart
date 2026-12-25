@@ -85,7 +85,7 @@ class PositivePromptTooltip extends StatelessWidget {
             Icons.arrow_forward_rounded,
             l10n.fixedTags_prefix,
             promptColors.positiveFixedTag,
-            prefixes.map((tag) => _resolve(tag.content)).join(', '),
+            _expandFixedTags(prefixes).join(', '),
             isDark,
             initiallyExpanded: expandSection(),
             maxLines: null,
@@ -134,7 +134,7 @@ class PositivePromptTooltip extends StatelessWidget {
             Icons.arrow_back_rounded,
             l10n.fixedTags_suffix,
             theme.colorScheme.secondary,
-            suffixes.map((tag) => _resolve(tag.content)).join(', '),
+            _expandFixedTags(suffixes).join(', '),
             isDark,
             initiallyExpanded: true,
             maxLines: null,
@@ -168,12 +168,13 @@ class PositivePromptTooltip extends StatelessWidget {
 
   String _resolve(String value) => aliasResolver.resolveAliases(value);
 
+  Iterable<String> _expandFixedTags(List<FixedTagEntry> tags) => tags
+      .map((tag) => aliasResolver.expandFixedTag(tag).trim())
+      .where((content) => content.isNotEmpty);
+
   String _buildEffectivePrompt() {
     final parts = <String>[
-      ...prefixes
-          .map((tag) => tag.content.trim())
-          .where((value) => value.isNotEmpty)
-          .map(_resolve),
+      ..._expandFixedTags(prefixes),
       if (userPrompt.trim().isNotEmpty) _resolve(userPrompt.trim()),
       if (qualityContent?.isNotEmpty ?? false) qualityContent!,
       ...characters
@@ -183,10 +184,7 @@ class PositivePromptTooltip extends StatelessWidget {
           .map(
             (character) => character.toNaiPrompt(useAiPosition: globalAiChoice),
           ),
-      ...suffixes
-          .map((tag) => tag.content.trim())
-          .where((value) => value.isNotEmpty)
-          .map(_resolve),
+      ..._expandFixedTags(suffixes),
     ];
     return parts.join(', ');
   }
@@ -271,7 +269,7 @@ class NegativePromptTooltip extends StatelessWidget {
             Icons.arrow_forward_rounded,
             l10n.prompt_negativeFixedTagPrefix,
             promptColors.negativeFixedTag,
-            prefixes.map((tag) => _resolve(tag.content)).join(', '),
+            _expandFixedTags(prefixes).join(', '),
             isDark,
             initiallyExpanded: expandSection(),
             maxLines: null,
@@ -296,7 +294,7 @@ class NegativePromptTooltip extends StatelessWidget {
             Icons.arrow_back_rounded,
             l10n.prompt_negativeFixedTagSuffix,
             theme.colorScheme.tertiary,
-            suffixes.map((tag) => _resolve(tag.content)).join(', '),
+            _expandFixedTags(suffixes).join(', '),
             isDark,
             initiallyExpanded: true,
             maxLines: null,
@@ -330,18 +328,16 @@ class NegativePromptTooltip extends StatelessWidget {
 
   String _resolve(String value) => aliasResolver.resolveAliases(value);
 
+  Iterable<String> _expandFixedTags(List<FixedTagEntry> tags) => tags
+      .map((tag) => aliasResolver.expandFixedTag(tag).trim())
+      .where((content) => content.isNotEmpty);
+
   String _effectivePrompt() => <String>[
     if (ucPresetContent.isNotEmpty) ucPresetContent,
-    ...prefixes
-        .map((tag) => tag.content.trim())
-        .where((value) => value.isNotEmpty)
-        .map(_resolve),
+    ..._expandFixedTags(prefixes),
     if (userNegativePrompt.trim().isNotEmpty)
       _resolve(userNegativePrompt.trim()),
-    ...suffixes
-        .map((tag) => tag.content.trim())
-        .where((value) => value.isNotEmpty)
-        .map(_resolve),
+    ..._expandFixedTags(suffixes),
   ].join(', ');
 }
 

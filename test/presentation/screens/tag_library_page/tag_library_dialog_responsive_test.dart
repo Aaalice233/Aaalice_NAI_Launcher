@@ -75,7 +75,10 @@ void main() {
 
       await tester.ensureVisible(find.text('发送到固定词'));
       await tester.tap(find.text('发送到固定词'));
-      await tester.ensureVisible(find.text('作为别名发送'));
+      await tester.pump();
+      final aliasHint = find.text('固定词会与词库条目双向同步，无需别名');
+      await tester.ensureVisible(aliasHint);
+      expect(aliasHint, findsOneWidget);
       await tester.tap(find.byType(Switch));
       final send = find.text('发送');
       await tester.ensureVisible(send);
@@ -83,10 +86,49 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(result.value?.targetType, SendTargetType.fixedTag);
-      expect(result.value?.sendAsAlias, isTrue);
+      expect(result.value?.sendAsAlias, isFalse);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('目标为固定词时停用别名开关并预览实际内容，切回后恢复原选择', (tester) async {
+    tester.view.physicalSize = const Size(700, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final entry = TagLibraryEntry(
+      id: 'entry-style',
+      name: '画风',
+      content: 'watercolor',
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    await tester.pumpWidget(_wrap(SendToHomeDialog(entry: entry)));
+    Switch aliasSwitch() => tester.widget<Switch>(find.byType(Switch));
+    Future<void> tapVisible(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pump();
+    }
+
+    await tapVisible(find.byType(Switch));
+    expect(aliasSwitch().value, isTrue);
+    expect(find.text('<画风>'), findsOneWidget);
+    expect(find.text('发送到主页时包装为 <画风>'), findsOneWidget);
+
+    await tapVisible(find.text('发送到固定词'));
+    expect(aliasSwitch().value, isFalse);
+    expect(aliasSwitch().onChanged, isNull);
+    expect(find.text('固定词会与词库条目双向同步，无需别名'), findsOneWidget);
+    expect(find.text('<画风>'), findsNothing);
+    expect(find.text('watercolor'), findsOneWidget);
+
+    await tapVisible(find.text('发送到主提示词'));
+    expect(aliasSwitch().value, isTrue);
+    expect(aliasSwitch().onChanged, isNotNull);
+    expect(find.text('<画风>'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('medium send form is bounded and system back returns null', (
     tester,

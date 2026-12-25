@@ -11,7 +11,7 @@ import '../../data/services/image_metadata_service.dart';
 import '../../data/services/metadata_import_selection_store.dart';
 import '../../l10n/app_localizations.dart';
 import '../router/app_routes.dart';
-import '../providers/fixed_tags_provider.dart';
+import '../providers/recognizable_fixed_tags_provider.dart';
 import '../utils/fixed_tag_import_resolution.dart';
 import '../utils/metadata_import_coordinator.dart';
 import '../utils/prompt_preset_import_utils.dart' show ProviderReader;
@@ -97,7 +97,7 @@ class ImageMetadataImportWorkflow {
 
     final resolution = resolveFixedTagImport(
       metadata: parsedMetadata,
-      entries: read(fixedTagsNotifierProvider).entries,
+      entries: read(recognizableFixedTagsProvider).entries,
     );
     final resolvedMetadata = resolution.metadata;
     final selectionStore = read(metadataImportSelectionStoreProvider);
