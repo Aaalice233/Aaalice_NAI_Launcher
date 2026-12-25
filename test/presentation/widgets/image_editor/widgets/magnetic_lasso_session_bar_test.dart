@@ -32,6 +32,17 @@ void main() {
   bool isEnabled(WidgetTester tester, String label) =>
       tester.widget<ButtonStyleButton>(button(label)).enabled;
 
+  /// 等边缘图备好：读回像素走真实异步，后续步骤排在测试时钟里，两边要轮流推进
+  Future<void> pumpUntilEdgesReady(
+    WidgetTester tester,
+    MagneticLassoSelectionTool tool,
+  ) async {
+    do {
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+    } while (tool.isPreparingEdges);
+  }
+
   /// 换成同步计算边缘的工具，不启动后台 isolate
   Future<(EditorState, MagneticLassoSelectionTool)> pumpWorkspace(
     WidgetTester tester, {
@@ -102,13 +113,9 @@ void main() {
 
   testWidgets('the buttons remove, close and cancel', (tester) async {
     final l10n = lookupAppLocalizations(const Locale('en'));
-    // 边缘读取放在真实异步里跑完，按钮才会从等待中恢复
     final (state, tool) = await pumpWorkspace(tester);
-    await tester.runAsync(() async {
-      lassoTap(state, _corners.first);
-      await pumpEventQueue();
-    });
-    expect(tool.isPreparingEdges, isFalse);
+    lassoTap(state, _corners.first);
+    await pumpUntilEdgesReady(tester, tool);
     lassoTap(state, _corners[1]);
     lassoTap(state, _corners[2]);
     await tester.pump();
@@ -174,11 +181,8 @@ void main() {
     expect(isEnabled(tester, l10n.editor_magneticLassoClose), isFalse);
     expect(isEnabled(tester, l10n.common_cancel), isTrue);
 
-    await tester.runAsync(() async {
-      ready.complete();
-      await pumpEventQueue();
-    });
-    await tester.pump();
+    ready.complete();
+    await pumpUntilEdgesReady(tester, tool);
     expect(progress, findsNothing);
     expect(isEnabled(tester, l10n.editor_magneticLassoClose), isTrue);
     await tester.pumpWidget(const SizedBox.shrink());

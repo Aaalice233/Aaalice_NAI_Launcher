@@ -38,6 +38,13 @@ void paintLassoSquare(EditorState state) {
   );
 }
 
+/// 等边缘图备好并接到路径上；引擎读回像素要多少轮事件循环并不固定，不能按次数等
+Future<void> lassoEdgesReady(MagneticLassoSelectionTool tool) async {
+  do {
+    await pumpEventQueue();
+  } while (tool.isPreparingEdges);
+}
+
 void lassoTap(
   EditorState state,
   Offset at, {

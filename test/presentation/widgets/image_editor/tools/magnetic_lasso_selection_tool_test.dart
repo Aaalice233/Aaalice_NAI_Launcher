@@ -25,7 +25,7 @@ void main() {
       paintLassoSquare(state);
       tool.updateOptions(state, frequency: 75);
       lassoTap(state, const Offset(26, 26));
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       final before = tool.anchorCount;
       lassoHover(state, const Offset(90, 22));
       expect(tool.anchorCount, before + 1);
@@ -49,7 +49,7 @@ void main() {
         paintLassoSquare(state);
         // 起点先点一下：等边缘备好再描，手指始终偏在方块外侧 5 像素
         lassoTap(state, const Offset(21, 30), kind: PointerDeviceKind.touch);
-        await pumpEventQueue();
+        await lassoEdgesReady(tool);
         lassoDrag(state, [
           ...lassoSteps(const Offset(21, 30), const Offset(21, 99)),
           ...lassoSteps(const Offset(21, 99), const Offset(99, 99)),
@@ -69,7 +69,7 @@ void main() {
       final (state, tool) = createLassoTool(EdgeCostMap.build);
       paintLassoSquare(state);
       lassoTap(state, const Offset(26, 30), kind: PointerDeviceKind.touch);
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       const down = PointerDownEvent(position: Offset(26, 30));
       const end = Offset(32, 70);
       tool.onPointerDown(down, state);
@@ -89,7 +89,7 @@ void main() {
       final (state, tool) = createLassoTool(EdgeCostMap.build);
       paintLassoSquare(state);
       lassoTap(state, const Offset(20, 40), kind: PointerDeviceKind.touch);
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       // 边缘备好后，先落下的起点也跟着贴边
       expect(tool.anchorPoints.single.dx, closeTo(26, 1.5));
       lassoTap(state, const Offset(31, 80), kind: PointerDeviceKind.touch);
@@ -124,8 +124,7 @@ void main() {
       expect(pathLength(state.previewPath!), lessThan(95), reason: '直线');
 
       ready.complete();
-      await pumpEventQueue();
-      expect(tool.isPreparingEdges, isFalse);
+      await lassoEdgesReady(tool);
       expect(tool.anchorCount, greaterThan(1));
       expect(pathLength(state.previewPath!), closeTo(128, 6));
       expect(state.previewPath!.getBounds().bottom, closeTo(94, 1.5));
@@ -151,7 +150,7 @@ void main() {
         expect(tool.anchorCount, 2);
 
         ready.complete();
-        await pumpEventQueue();
+        await lassoEdgesReady(tool);
         expect(tool.anchorCount, 2);
         for (final anchor in tool.anchorPoints) {
           expect(anchor.dx, closeTo(26, 1.5));
@@ -182,7 +181,7 @@ void main() {
       expect(tool.anchorCount, 1);
 
       ready.complete();
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       expect(tool.anchorCount, 1);
       expect(pathLength(state.previewPath!), 0);
     });
@@ -197,7 +196,7 @@ void main() {
       lassoTap(state, const Offset(20, 40), kind: PointerDeviceKind.touch);
       state.enterTemporaryColorPicker();
       ready.complete();
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       state.exitTemporaryColorPicker();
 
       expect(state.currentTool, same(tool));
@@ -215,7 +214,7 @@ void main() {
       lassoTap(state, const Offset(26, 26));
       expect(tool.onEscape(state), isTrue);
       lassoTap(state, const Offset(26, 26));
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       expect(builds, 1);
       tool.onEscape(state);
 
@@ -227,7 +226,7 @@ void main() {
 
       state.layerManager.invalidateSnapshot();
       lassoTap(state, const Offset(26, 26));
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       expect(builds, 2);
     });
 
@@ -244,14 +243,13 @@ void main() {
         Offset(100, 100),
       ]) {
         lassoTap(state, point);
-        await pumpEventQueue();
+        await lassoEdgesReady(tool);
       }
-      expect(tool.isPreparingEdges, isFalse);
       expect(tool.onConfirm(state), isTrue);
       expect(state.selectionPath!.getBounds().right, closeTo(100.5, 0.1));
 
       lassoTap(state, const Offset(4, 4));
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       expect(builds, 2);
     });
   });
@@ -448,7 +446,7 @@ void main() {
       // 间隔 45 像素：接着上一个锚点描到底，沿途只固定一个
       tool.updateOptions(state, frequency: 80);
       lassoTap(state, const Offset(26, 30), kind: PointerDeviceKind.touch);
-      await pumpEventQueue();
+      await lassoEdgesReady(tool);
       final handler = _handler(state);
       handler.handlePointerDown(
         const PointerDownEvent(pointer: 1, position: Offset(26, 30)),
