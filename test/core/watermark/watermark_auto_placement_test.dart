@@ -1,12 +1,9 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/watermark/watermark_auto_placement.dart';
-import 'package:nai_launcher/core/watermark/watermark_render_service.dart';
 import 'package:nai_launcher/core/watermark/watermark_scene.dart';
 import 'package:nai_launcher/core/watermark/watermark_tone.dart';
 import 'package:nai_launcher/data/models/watermark/watermark_settings.dart';
@@ -343,46 +340,6 @@ void main() {
         isNot(decide(toned.copyWith(toneContrast: 0.9)).logoFilter),
       );
     });
-  });
-
-  test('saved copies apply auto placement at full resolution', () async {
-    final source = img.Image(width: 320, height: 240);
-    for (final pixel in source) {
-      if (pixel.y < 120) {
-        pixel.setRgb(40, 40, 40);
-      } else {
-        final on = (pixel.x ~/ 2 + pixel.y ~/ 2).isEven;
-        pixel.setRgb(on ? 0 : 255, on ? 0 : 255, on ? 0 : 255);
-      }
-    }
-    final sourceBytes = Uint8List.fromList(img.encodePng(source));
-
-    final result = await WatermarkRenderService.render(
-      WatermarkRenderRequest(
-        sourceBytes: sourceBytes,
-        settings: const WatermarkSettings(
-          autoPlacement: true,
-          textStyle: WatermarkTextStyle(text: 'Aaalice', autoTone: true),
-        ),
-        preserveMetadata: false,
-      ),
-    );
-
-    final output = img.decodePng(result.bytes)!;
-    int changedIn(int left, int top, int right, int bottom) {
-      var changed = 0;
-      for (var y = top; y < bottom; y++) {
-        for (var x = left; x < right; x++) {
-          final before = source.getPixel(x, y);
-          final after = output.getPixel(x, y);
-          if (before.r != after.r || before.g != after.g) changed++;
-        }
-      }
-      return changed;
-    }
-
-    expect(changedIn(160, 0, 320, 120), greaterThan(0));
-    expect(changedIn(0, 120, 320, 240), 0);
   });
 }
 

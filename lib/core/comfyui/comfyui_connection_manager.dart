@@ -31,6 +31,9 @@ class ComfyUIConnectionManager {
 
   ComfyUIConnectionStatus _status = ComfyUIConnectionStatus.disconnected;
 
+  // 每次断开都递增：断开前发起、还在途中的连接据此作废
+  int _generation = 0;
+
   ComfyUIConnectionStatus get status => _status;
   Stream<ComfyUIConnectionStatus> get statusStream => _statusController.stream;
   String get serverUrl => _serverUrl;
@@ -53,37 +56,45 @@ class ComfyUIConnectionManager {
     }
   }
 
-  /// 连接到 ComfyUI
+  /// 连接到 ComfyUI；途中被断开或释放时返回 false，不再改动状态。
   Future<bool> connect() async {
-    if (_status == ComfyUIConnectionStatus.connecting) return false;
+    if (_status == ComfyUIConnectionStatus.connecting ||
+        _statusController.isClosed) {
+      return false;
+    }
 
+    final generation = _generation;
     _setStatus(ComfyUIConnectionStatus.connecting);
 
     try {
       _apiService?.dispose();
-      _apiService = ComfyUIApiService(baseUrl: _serverUrl);
+      final api = _apiService = ComfyUIApiService(baseUrl: _serverUrl);
 
-      final ok = await _apiService!.testConnection();
+      final ok = await api.testConnection();
+      if (generation != _generation) return false;
       if (!ok) {
         _setStatus(ComfyUIConnectionStatus.error);
         return false;
       }
 
       _wsService?.dispose();
-      _wsService = ComfyUIWebSocketService(
+      final ws = _wsService = ComfyUIWebSocketService(
         baseUrl: _serverUrl,
         clientId: clientId,
       );
-      await _wsService!.connect();
+      await ws.connect();
+      if (generation != _generation) return false;
 
       _startHeartbeat();
       _setStatus(ComfyUIConnectionStatus.connected);
+      unawaited(ws.closed.then((_) => _onSocketClosed(ws)));
       AppLogger.i(
         'Connected to ComfyUI at ${redactUrlsInLogText(_serverUrl)}',
         _tag,
       );
       return true;
     } catch (e) {
+      if (generation != _generation) return false;
       AppLogger.e('Failed to connect: $e', _tag);
       _setStatus(ComfyUIConnectionStatus.error);
       return false;
@@ -92,6 +103,7 @@ class ComfyUIConnectionManager {
 
   /// 断开连接
   void disconnect() {
+    _generation++;
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     _wsService?.dispose();
@@ -106,6 +118,12 @@ class ComfyUIConnectionManager {
   void dispose() {
     disconnect();
     _statusController.close();
+  }
+
+  /// 进度只从这条连接来：服务器很快重启好时 HTTP 照样能通，也得重连才收得到结果。
+  void _onSocketClosed(ComfyUIWebSocketService ws) {
+    if (!identical(ws, _wsService)) return;
+    _setStatus(ComfyUIConnectionStatus.disconnected);
   }
 
   void _setStatus(ComfyUIConnectionStatus newStatus) {

@@ -9,7 +9,7 @@ import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/core/utils/image_share_sanitizer.dart';
-import 'package:nai_launcher/core/watermark/watermark_render_service.dart';
+import 'package:nai_launcher/core/derivatives/derivative_render.dart';
 import 'package:nai_launcher/data/models/watermark/watermark_settings.dart';
 import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart';
 import 'package:nai_launcher/presentation/providers/copy_drag_watermark_provider.dart';
@@ -201,7 +201,7 @@ void main() {
           stripMetadata: false,
           transform: c.read(copyDragWatermarkProvider),
         ),
-        throwsA(isA<WatermarkRenderException>()),
+        throwsA(isA<DerivativeRenderException>()),
       );
       await c
           .read(watermarkSettingsProvider.notifier)

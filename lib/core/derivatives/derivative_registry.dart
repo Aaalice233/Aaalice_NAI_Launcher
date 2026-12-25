@@ -4,10 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
-import '../constants/storage_keys.dart';
 import '../storage/local_storage_service.dart';
-import '../utils/file_name_sanitizer.dart';
 import '../utils/json_value_copy.dart';
+import 'derivative_kind.dart';
 
 class DerivativeLink {
   const DerivativeLink({
@@ -19,44 +18,6 @@ class DerivativeLink {
   final String outputPath;
   final String sourcePath;
   final DateTime createdAt;
-}
-
-/// Storage key and derivative file-name suffix of one editor family.
-class DerivativeKind {
-  DerivativeKind._(this.storageKey, this.fileNameSuffix)
-    : _derivativeFileName = RegExp(
-        '${RegExp.escape(fileNameSuffix)}'
-        r'(?:[-_]\d+)?$',
-        caseSensitive: false,
-      );
-
-  static final mosaic = DerivativeKind._(
-    StorageKeys.mosaicDerivativeRegistryV1,
-    '_redacted',
-  );
-
-  static final watermark = DerivativeKind._(
-    StorageKeys.watermarkDerivativeRegistryV1,
-    '_watermarked',
-  );
-
-  final String storageKey;
-  final String fileNameSuffix;
-  final RegExp _derivativeFileName;
-
-  bool matchesFileName(String path) =>
-      _derivativeFileName.hasMatch(p.basenameWithoutExtension(path));
-
-  /// 来源文件名加本类后缀；超长时只截短来源部分，后缀是识别派生副本的依据。
-  String outputFileName(String sourceFileName) {
-    final base = p.basenameWithoutExtension(p.basename(sourceFileName.trim()));
-    final stem = FileNameSanitizer.segment(
-      '$base$fileNameSuffix',
-      fallback: 'image',
-      protectedSuffix: fileNameSuffix,
-    );
-    return '$stem.png';
-  }
 }
 
 /// App-private association between a derivative and its original.
@@ -216,4 +177,62 @@ class DerivativeRegistry {
     if (trimmed.isEmpty || trimmed.contains('://')) return trimmed;
     return p.normalize(p.absolute(trimmed));
   }
+}
+
+/// Combined view over every [DerivativeKind]: one copy can carry a redaction
+/// and a watermark at the same time.
+class DerivativeLinks {
+  DerivativeLinks(LocalStorageService storage)
+    : _registries = {
+        for (final kind in DerivativeKind.values)
+          kind: DerivativeRegistry(storage, kind),
+      };
+
+  final Map<DerivativeKind, DerivativeRegistry> _registries;
+
+  /// Kinds already applied to [path], by registration or by file name.
+  Set<DerivativeKind> kindsOf(String path) => {
+    for (final MapEntry(key: kind, value: registry) in _registries.entries)
+      if (registry.isDerivative(path)) kind,
+  };
+
+  bool isDerivative(String path) =>
+      _registries.values.any((registry) => registry.isDerivative(path));
+
+  /// The newest registered link; kinds may have been registered separately.
+  DerivativeLink? find(String outputPath) {
+    DerivativeLink? newest;
+    for (final registry in _registries.values) {
+      final link = registry.find(outputPath);
+      if (link == null) continue;
+      if (newest == null || link.createdAt.isAfter(newest.createdAt)) {
+        newest = link;
+      }
+    }
+    return newest;
+  }
+
+  Future<void> register({
+    required String outputPath,
+    required String sourcePath,
+    required Set<DerivativeKind> kinds,
+  }) => Future.wait([
+    for (final kind in kinds)
+      _registries[kind]!.register(
+        outputPath: outputPath,
+        sourcePath: sourcePath,
+      ),
+  ]);
+
+  Future<void> relocatePath({
+    required String oldPath,
+    required String newPath,
+  }) => Future.wait([
+    for (final registry in _registries.values)
+      registry.relocatePath(oldPath: oldPath, newPath: newPath),
+  ]);
+
+  Future<void> remove(String outputPath) => Future.wait([
+    for (final registry in _registries.values) registry.remove(outputPath),
+  ]);
 }

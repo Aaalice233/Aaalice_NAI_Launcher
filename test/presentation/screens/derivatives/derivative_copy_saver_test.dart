@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nai_launcher/core/derivatives/derivative_registry.dart';
+import 'package:nai_launcher/core/derivatives/derivative_kind.dart';
+import 'package:nai_launcher/core/derivatives/derivative_render.dart';
 import 'package:nai_launcher/core/platform/platform_capabilities.dart';
 import 'package:nai_launcher/core/save_naming/image_save_naming.dart';
 import 'package:nai_launcher/core/save_naming/save_name_context.dart';
@@ -14,9 +15,9 @@ import 'package:path/path.dart' as p;
 
 void main() {
   late Directory galleryRoot;
-  late List<(String, String)> registrations;
+  late List<(String, String, Set<DerivativeKind>)> registrations;
   late List<(Uint8List, Uint8List)> usageCopies;
-  late List<(Uint8List, String)> systemGalleryWrites;
+  late List<(String, String)> systemGalleryWrites;
   late List<List<String>> admissions;
   final sourceBytes = Uint8List.fromList([1, 2, 3]);
   final outputBytes = Uint8List.fromList([4, 5, 6, 7]);
@@ -33,33 +34,44 @@ void main() {
 
   tearDown(() => galleryRoot.delete(recursive: true));
 
+  DerivativeRenderedCopy copyOf(
+    Uint8List bytes, {
+    String fileName = 'out_watermarked.png',
+    Set<DerivativeKind> kinds = const {DerivativeKind.watermark},
+  }) => DerivativeRenderedCopy(
+    bytes: bytes,
+    fileName: fileName,
+    kinds: kinds,
+    width: 1,
+    height: 1,
+    metadataPreserved: false,
+  );
+
   DerivativeCopySaver saver({
-    DerivativeKind? kind,
     String? Function()? rootPath,
     TargetPlatform platform = TargetPlatform.android,
-    SystemGalleryImageWriter? writeSystemGalleryImage,
+    SystemGalleryFileWriter? writeSystemGalleryFile,
     DerivativeRegistration? registerDerivative,
     DerivativeFixedTagUsageCopier? copyFixedTagUsage,
     Future<GalleryIndexAdmission> Function(List<String> filePaths)?
     addGalleryImages,
     DerivativeGalleryWriter? writeToGallery,
   }) => DerivativeCopySaver(
-    kind: kind ?? DerivativeKind.watermark,
     resolveGalleryRootPath: () async =>
         rootPath == null ? galleryRoot.path : rootPath(),
     resolveNaming: () => ImageSaveNaming.standard,
     resolveSystemGallery: () => SystemGalleryPublisher(
       syncEnabled: true,
       capabilities: PlatformCapabilities.forPlatform(platform),
-      writeImage:
-          writeSystemGalleryImage ??
-          (bytes, fileName, _) async =>
-              systemGalleryWrites.add((bytes, fileName)),
+      writeFile:
+          writeSystemGalleryFile ??
+          (sourcePath, fileName, _) async =>
+              systemGalleryWrites.add((sourcePath, fileName)),
     ),
     registerDerivative:
         registerDerivative ??
-        ({required outputPath, required sourcePath}) async =>
-            registrations.add((outputPath, sourcePath)),
+        ({required outputPath, required sourcePath, required kinds}) async =>
+            registrations.add((outputPath, sourcePath, kinds)),
     copyFixedTagUsage:
         copyFixedTagUsage ??
         ({required sourceBytes, required outputBytes}) async =>
@@ -76,13 +88,13 @@ void main() {
   DerivativeCopyFollowUp followUp(
     DerivativeCopySaver target, {
     String outputPath = 'out_watermarked.png',
-    String? sourcePath = 'source.png',
+    String? originalPath = 'source.png',
+    Set<DerivativeKind> kinds = const {DerivativeKind.watermark},
   }) => target.followUp(
     outputPath: outputPath,
-    outputBytes: outputBytes,
-    fileName: 'out_watermarked.png',
+    copy: copyOf(outputBytes, kinds: kinds),
     sourceBytes: sourceBytes,
-    sourcePath: sourcePath,
+    originalPath: originalPath,
   );
 
   Future<void> settled(DerivativeCopyFollowUp steps) => Future.wait<Object?>([
@@ -105,13 +117,11 @@ void main() {
 
       final first = await target.write(
         rootPath: root,
-        bytes: outputBytes,
-        fileName: 'source_watermarked.png',
+        copy: copyOf(outputBytes, fileName: 'source_watermarked.png'),
       );
       final second = await target.write(
         rootPath: root,
-        bytes: sourceBytes,
-        fileName: 'source_watermarked.png',
+        copy: copyOf(sourceBytes, fileName: 'source_watermarked.png'),
       );
 
       expect(p.isWithin(root, first), isTrue);
@@ -121,7 +131,7 @@ void main() {
       expect(await File(second).readAsBytes(), sourceBytes);
     });
 
-    test('protects the suffix of the editor family it saves for', () async {
+    test('protects the suffixes of every treatment on the copy', () async {
       final protectedSuffixes = <String>[];
       Future<String> spyWriter({
         required String rootPath,
@@ -134,15 +144,22 @@ void main() {
         return p.join(rootPath, preferredFileName);
       }
 
-      for (final kind in [DerivativeKind.watermark, DerivativeKind.mosaic]) {
-        await saver(kind: kind, writeToGallery: spyWriter).write(
+      for (final kinds in [
+        {DerivativeKind.watermark},
+        {DerivativeKind.mosaic},
+        DerivativeKind.values.toSet(),
+      ]) {
+        await saver(writeToGallery: spyWriter).write(
           rootPath: galleryRoot.path,
-          bytes: outputBytes,
-          fileName: 'copy.png',
+          copy: copyOf(outputBytes, fileName: 'copy.png', kinds: kinds),
         );
       }
 
-      expect(protectedSuffixes, ['_watermarked', '_redacted']);
+      expect(protectedSuffixes, [
+        '_watermarked',
+        '_redacted',
+        '_redacted_watermarked',
+      ]);
     });
   });
 
@@ -155,9 +172,14 @@ void main() {
       expect(admissions, [
         ['a/out_watermarked.png'],
       ]);
-      expect(registrations, [('a/out_watermarked.png', 'source.png')]);
+      final (outputPath, sourcePath, kinds) = registrations.single;
+      expect((outputPath, sourcePath), ('a/out_watermarked.png', 'source.png'));
+      expect(kinds, {DerivativeKind.watermark});
       expect(usageCopies, [(sourceBytes, outputBytes)]);
-      expect(systemGalleryWrites, [(outputBytes, 'out_watermarked.png')]);
+      // 直接导出已写好的文件，不再另写一份
+      expect(systemGalleryWrites, [
+        ('a/out_watermarked.png', 'out_watermarked.png'),
+      ]);
       expect(await steps.systemGallery, isA<SystemGalleryPublished>());
     });
 
@@ -190,7 +212,7 @@ void main() {
     });
 
     test('a copy without a known original registers no source link', () async {
-      await settled(followUp(saver(), sourcePath: null));
+      await settled(followUp(saver(), originalPath: null));
 
       expect(registrations, isEmpty);
       expect(usageCopies, hasLength(1));
@@ -217,10 +239,11 @@ void main() {
     test('every step contains its own failure', () async {
       final steps = followUp(
         saver(
-          registerDerivative: ({required outputPath, required sourcePath}) =>
-              throw StateError('registry'),
+          registerDerivative:
+              ({required outputPath, required sourcePath, required kinds}) =>
+                  throw StateError('registry'),
           addGalleryImages: (_) => Future.error(StateError('index')),
-          writeSystemGalleryImage: (bytes, fileName, mimeType) =>
+          writeSystemGalleryFile: (sourcePath, fileName, mimeType) =>
               Future<void>.error(StateError('media store')),
         ),
       );

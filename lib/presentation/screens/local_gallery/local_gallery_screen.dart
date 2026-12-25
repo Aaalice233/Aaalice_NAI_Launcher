@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/cache/local_gallery_thumbnail_provider.dart';
 import '../../../core/platform/platform_capabilities.dart';
 import '../../../core/utils/localization_extension.dart';
+import '../../image_batch/image_batch_actions.dart';
 import '../../providers/bulk_operation_provider.dart';
 import '../../providers/gallery_album_provider.dart';
 import '../../providers/gallery_category_provider.dart';
@@ -23,6 +24,7 @@ import '../../widgets/gallery/gallery_sidebar.dart';
 import '../../widgets/gallery/gallery_state_views.dart';
 import '../../widgets/gallery/local_gallery_toolbar.dart';
 import '../../widgets/grouped_grid_view.dart' show GroupedGridViewState;
+import '../derivatives/derivative_editor_launcher.dart';
 import 'local_gallery_action_coordinator.dart';
 import 'local_gallery_screen_controller.dart';
 import 'local_gallery_shortcuts.dart';
@@ -203,6 +205,16 @@ class _LocalGalleryScreenState extends ConsumerState<LocalGalleryScreen> {
           invoke: () => _actions.removeSelectedFromAlbum(ids, albumId),
           iconColor: theme.colorScheme.secondary,
         ),
+      ...imageBatchActions(
+        context: context,
+        ref: ref,
+        resolveSources: () async =>
+            DerivativeEditorLauncher.sourcesOf(context, ids),
+        addsToHistory: false,
+        onStarted: ref
+            .read(localGallerySelectionNotifierProvider.notifier)
+            .exit,
+      ),
       ImageCardAction(
         id: ImageCardActionId.delete,
         supportsBatch: true,

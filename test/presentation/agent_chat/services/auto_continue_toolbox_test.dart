@@ -196,7 +196,10 @@ void main() {
         ),
       );
 
-      expect(updates, contains(contains('minimum generation interval')));
+      expect(
+        updates,
+        contains(contains('Waiting for the generation interval')),
+      );
       expect(generation.submitted, isEmpty);
     });
 

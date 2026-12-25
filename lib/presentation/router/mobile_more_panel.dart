@@ -10,6 +10,9 @@ import '../adaptive/adaptive_presenter.dart';
 import '../agent_chat/providers/agent_chat_notifier.dart';
 import '../../data/services/account_manager_provider.dart';
 import '../../data/services/auth_provider.dart';
+import '../image_batch/image_batch_notifier.dart';
+import '../image_batch/widgets/image_batch_nav_rail_item.dart';
+import '../image_batch/widgets/image_batch_progress_panel.dart';
 import '../providers/replication_queue_provider.dart';
 import '../providers/theme_provider.dart';
 import '../providers/update_provider.dart';
@@ -35,6 +38,7 @@ Future<void> showMobileMorePanel({
       ((context, ref) =>
           MobileImageMetadataImporter.shared.run(context: context, ref: ref));
   final queueCount = ref.read(replicationQueueNotifierProvider).count;
+  final imageBatch = ref.read(imageBatchProvider);
   final hasUpdate = ref.read(updateStateProvider).hasNewVersion;
   final activePanel = ref.read(shellPanelProvider);
   final authState = ref.read(authNotifierProvider);
@@ -122,6 +126,21 @@ Future<void> showMobileMorePanel({
                           .open(ShellPanel.queue);
                     },
                   ),
+                  if (imageBatch != null)
+                    _MobileMoreDestination(
+                      key: const ValueKey('mobile-more-image-batch'),
+                      icon: Icons.burst_mode_outlined,
+                      label: panelContext.l10n.imageBatch_title,
+                      badgeCount: imageBatchBadgeCount(imageBatch) ?? 0,
+                      showBadge: !imageBatch.isActive,
+                      onTap: () async {
+                        final panelRoute = ModalRoute.of(panelContext);
+                        Navigator.of(panelContext).pop();
+                        if (panelRoute != null) await panelRoute.completed;
+                        if (!context.mounted) return;
+                        await ImageBatchProgressPanel.show(context);
+                      },
+                    ),
                   _MobileMoreDestination(
                     key: const ValueKey('mobile-more-read-image-metadata'),
                     icon: Icons.document_scanner_outlined,

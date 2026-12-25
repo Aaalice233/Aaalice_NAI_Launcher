@@ -284,10 +284,10 @@
   "settings_generationAllowCancel": "允許取消生成",
   "settings_generationAllowCancelSubtitle": "開啟後生成中可以取消，取消後 10 秒內的下一次生成會先等待；關閉時只能等生成結束。",
   "settings_generationAutoContinue": "允許自動連續生成",
-  "settings_generationAutoContinueSubtitle": "開啟後佇列會自動跑完，×N 張數會逐張連續生成，失敗後自動重試。關閉時每次點選只發 1 個請求，佇列每完成一條就停下等你繼續，失敗後不自動重試。",
+  "settings_generationAutoContinueSubtitle": "開啟後佇列會自動跑完，×N 張數會逐張連續生成，NovelAI 批次放大會逐張連續處理，生成失敗後自動重試。關閉時每次點選只發 1 個請求，佇列每完成一條、批次放大每完成一張就停下等你繼續，失敗後不自動重試。",
   "settings_autoContinueConfirmTitle": "開啟自動連續生成？",
-  "settings_autoContinueConfirmUnlimited": "NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n如果仍要開啟，建議同時限制生圖頻率，讓請求之間留出間隔。這只能減少短時間內的請求，不能免除風險。",
-  "settings_autoContinueConfirmLimited": "NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n生圖頻率已限制：兩次請求之間至少間隔 {seconds} 秒。這只能減少短時間內的請求，不能免除風險。",
+  "settings_autoContinueConfirmUnlimited": "NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數、批次放大和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n如果仍要開啟，建議同時限制生圖頻率，讓請求之間留出間隔。這只能減少短時間內的請求，不能免除風險。",
+  "settings_autoContinueConfirmLimited": "NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數、批次放大和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n生圖頻率已限制：兩次請求之間至少間隔 {seconds} 秒。這只能減少短時間內的請求，不能免除風險。",
   "@settings_autoContinueConfirmLimited": {
     "placeholders": {
       "seconds": {
@@ -4191,10 +4191,11 @@
       "count": {}
     }
   },
-  "settings_queueRetryIntervalValue": "{seconds} 秒",
+  "settings_queueRetryIntervalValue": "隨機 {min}–{max} 秒",
   "@settings_queueRetryIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_decreaseValue": "減少{field}",
@@ -5204,16 +5205,17 @@
   "settings_highAnlasCostThresholdHelper": "當單次生成預計消耗達到或超過該值時彈出確認。",
   "settings_generationFrequencySection": "生圖頻率",
   "settings_limitGenerationIntervalTitle": "限制生圖頻率",
-  "settings_limitGenerationIntervalSubtitle": "開啟後，上一次生圖結束到下一次開始至少間隔設定秒數。手動點選、批次、自動重試、佇列、智慧體和 Krita 都受限，不受保護模式開關影響；放大、導演工具和 Vibe 編碼不受限。",
+  "settings_limitGenerationIntervalSubtitle": "開啟後，上一次生圖結束到下一次開始至少間隔設定秒數。手動點選、批次、自動重試、佇列、智慧體、Krita 和 NovelAI 批次放大都受限，不受保護模式開關影響；單張放大、導演工具和 Vibe 編碼不受限。",
   "settings_generationIntervalTitle": "生圖間隔",
-  "settings_generationIntervalValue": "{seconds} 秒",
+  "settings_generationIntervalValue": "隨機 {min}–{max} 秒",
   "@settings_generationIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_setGenerationIntervalTitle": "設定生圖間隔",
-  "settings_generationIntervalHelper": "可設定 1–3600 秒，從上一次生圖結束時開始計時。",
+  "settings_generationIntervalHelper": "可設定 1–3600 秒，從上一次生圖結束時開始計時。每次等待會隨機加長，最多兩成。",
   "settings_selectLocalOnnxTaggerFolder": "選擇 ONNX tagger 模型資料夾",
   "settings_localOnnxTaggerFolderSaved": "ONNX tagger 模型資料夾已儲存",
   "settings_localOnnxTaggerFolder": "本地 ONNX tagger 模型",
@@ -6019,6 +6021,7 @@
   },
   "comfyTask_errorConnectionFailed": "無法連線到 ComfyUI 伺服器",
   "comfyTask_errorConnectionUnavailable": "ComfyUI 連線不可用",
+  "comfyTask_errorConnectionLost": "與 ComfyUI 的連線已中斷",
   "comfyTask_errorExecutionFailedGeneric": "ComfyUI 執行失敗",
   "comfyTask_errorExecutionFailed": "ComfyUI 執行失敗：{error}",
   "@comfyTask_errorExecutionFailed": {
@@ -7657,21 +7660,41 @@
   "agentSettings_missingSkill": "目前未安裝 Skill：{skill}",
   "@agentSettings_missingSkill": {"placeholders":{"skill":{"type":"String"}}},
   "agentSettings_profileImported": "智慧體設定已匯入",
-  "settings_watermarkTitle": "浮水印",
-  "settings_watermarkSubtitle": "完全在本機建立浮水印副本，不修改原圖",
-  "settings_watermarkEnable": "啟用浮水印工具",
-  "settings_watermarkPreserveMetadata": "浮水印副本保留中繼資料",
-  "settings_watermarkPreserveMetadataHint": "關閉時清除 PNG 文字、EXIF、NovelAI 隱寫資料、提示詞和種子；開啟時把原圖中支援的中繼資料安全寫入新 PNG。",
-  "settings_watermarkEditDefault": "編輯預設浮水印",
-  "settings_watermarkCreateFromImage": "選擇圖片並建立浮水印副本…",
+  "settings_derivativeSubtitle": "完全在本機製作打碼或加浮水印的副本，不修改原圖；兩種處理可以同時使用。",
+  "settings_derivativeEnable": "啟用浮水印與打碼工具",
+  "settings_derivativeEnableHint": "在圖片選單、詳細頁和多選操作中顯示入口。",
+  "settings_derivativeAddWatermark": "預設加入浮水印",
+  "settings_derivativeAddWatermarkHint": "開啟編輯器時直接帶上已儲存的浮水印，仍可暫時關閉。",
+  "settings_derivativePickImages": "選擇圖片處理…",
+  "settings_derivativeEditDefaults": "編輯預設樣式",
+  "settings_derivativeConfigMigrated": "舊版浮水印或打碼設定已升級，請儲存以確認目前預設樣式。",
+  "settings_derivativeConfigCorrupted": "浮水印或打碼設定無法讀取，目前顯示安全預設值；儲存後才會取代損壞資料。",
+  "derivative_preserveMetadata": "副本保留中繼資料",
+  "derivative_preserveMetadataHint": "關閉時清除 PNG 文字、EXIF、NovelAI 隱寫資料、提示詞和種子；開啟時把原圖中支援的中繼資料安全寫入新 PNG。",
   "settings_watermarkLayoutByOrientation": "依圖片方向分別記憶版面",
   "settings_watermarkLayoutByOrientationHint": "文字和樣式共用，直向、方形與橫向圖片分別儲存位置。",
-  "settings_watermarkConfigMigrated": "舊版浮水印設定已遷移供檢查，請儲存以確認目前預設方案。",
-  "settings_watermarkConfigCorrupted": "浮水印設定無法讀取，目前顯示安全預設值；儲存後才會取代損壞資料。",
-  "watermark_actionCreate": "建立浮水印副本…",
-  "watermark_actionRegenerate": "重新產生浮水印副本…",
-  "watermark_actionDownloadCreate": "下載並加入浮水印…",
-  "watermark_editorTitle": "浮水印編輯器",
+  "derivative_action": "浮水印與打碼…",
+  "derivative_actionDownload": "下載後加浮水印或打碼…",
+  "derivative_editorTitle": "浮水印與打碼",
+  "derivative_toolMosaic": "打碼",
+  "derivative_toolWatermark": "浮水印",
+  "derivative_addWatermark": "加入浮水印",
+  "derivative_addWatermarkHint": "關閉後副本不帶浮水印，已調好的浮水印樣式會保留。",
+  "derivative_skipWatermark": "目前圖片不加浮水印",
+  "derivative_applyRegionsToAll": "把區域套用到全部圖片",
+  "derivative_sharedStyleHint": "樣式由全部圖片共用；打碼區域和「不加浮水印」逐張設定。",
+  "derivative_imagePosition": "第 {current} / {total} 張",
+  "@derivative_imagePosition": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_output": "輸出",
   "watermark_textLayer": "文字",
   "watermark_logoLayer": "Logo",
   "watermark_enableLayer": "顯示圖層",
@@ -7684,6 +7707,7 @@
   "watermark_alignCenter": "置中對齊",
   "watermark_alignRight": "靠右對齊",
   "watermark_font": "字型",
+  "watermark_color": "文字顏色",
   "watermark_chooseLogo": "選擇 Logo",
   "watermark_replaceLogo": "更換 Logo",
   "watermark_logoMissing": "已儲存的 Logo 遺失，請重新選擇後再儲存。",
@@ -7714,34 +7738,76 @@
   "watermark_ratioSquare": "方形",
   "watermark_ratioLandscape": "橫向",
   "watermark_layoutUniversal": "通用版面",
+  "watermark_content": "浮水印內容",
+  "watermark_placement": "大小與位置",
   "watermark_layoutPortrait": "直向版面",
   "watermark_layoutSquare": "方形版面",
   "watermark_layoutLandscape": "橫向版面",
-  "watermark_metadataRemoved": "將依「安全性與分享」設定清除副本中繼資料。",
-  "watermark_metadataPreserved": "會把原圖中支援的中繼資料寫入新副本。",
-  "watermark_setDefault": "設為預設",
-  "watermark_defaultSaved": "預設浮水印已更新",
-  "watermark_saveCopy": "儲存副本",
-  "watermark_saving": "正在渲染原始解析度圖片…",
-  "watermark_saved": "浮水印副本已儲存",
-  "watermark_share": "分享",
-  "watermark_open": "開啟",
-  "watermark_undo": "復原",
-  "watermark_reset": "重設",
+  "derivative_saveDefaults": "設為預設",
+  "derivative_defaultsSaved": "預設樣式已更新",
+  "derivative_saveCopy": "儲存副本",
+  "derivative_saveCopies": "儲存 {count} 張副本",
+  "@derivative_saveCopies": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_nothingToSave": "還沒有可儲存的內容：先畫出打碼區域，或開啟浮水印。",
+  "derivative_previewFailed": "無法產生打碼預覽。",
+  "derivative_copyTitle": "這張圖片已經處理過",
+  "derivative_copyContent": "它已帶有：{applied}。在副本上繼續會疊加新的處理；從原圖重做則需要重新打碼和加浮水印。",
+  "@derivative_copyContent": {
+    "placeholders": {
+      "applied": {
+        "type": "String"
+      }
+    }
+  },
+  "derivative_originalMissing": "關聯的原圖已不在原來的位置，重做前需要重新選擇。",
+  "derivative_redoFromOriginal": "從原圖重做",
+  "derivative_continueOnCopy": "在副本上繼續",
+  "derivative_unredactedTitle": "有 {count} 張圖片沒有打碼",
+  "@derivative_unredactedTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_unredactedWatermarked": "其中 {count} 張只會加上浮水印。",
+  "@derivative_unredactedWatermarked": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_unredactedSkipped": "其中 {count} 張沒有任何處理，不會產生副本。",
+  "@derivative_unredactedSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_saveAnyway": "仍然儲存",
+  "derivative_watermarkUnavailable": "浮水印還加不上",
+  "derivative_saveRedactionOnly": "只儲存打碼",
+  "derivative_saved": "副本已儲存",
+  "derivative_openCopy": "開啟",
   "watermark_noLayer": "儲存前請啟用文字或 Logo。",
-  "watermark_failed": "無法建立浮水印副本：{error}",
-  "@watermark_failed": {"placeholders":{"error":{}}},
-  "watermark_failedGeneric": "無法建立浮水印副本，請檢查圖片後再試一次。",
-  "watermark_systemGalleryExportFailed": "副本已儲存在 Aaalice 中，但無法加入系統圖庫。",
-  "watermark_galleryRefreshFailed": "副本已儲存，但圖庫無法重新整理；重新開啟圖庫即可重試。",
-  "watermark_sourceMissing": "找不到原圖，請重新選擇原圖後再產生浮水印。",
-  "watermark_chooseOriginal": "選擇原圖",
+  "derivative_failed": "無法建立副本，請檢查圖片後再試一次。",
+  "derivative_systemGalleryFailed": "副本已儲存在 Aaalice 中，但無法加入系統圖庫。",
+  "derivative_galleryIndexFailed": "副本已儲存，但圖庫無法重新整理；重新開啟圖庫即可重試。",
+  "derivative_chooseOriginal": "選擇原圖",
   "watermark_dragHint": "拖曳所選圖層；方向鍵可精細移動，按住 Shift 可加大步長。",
-  "watermark_moveLeft": "向左移動圖層",
-  "watermark_moveRight": "向右移動圖層",
-  "watermark_moveUp": "向上移動圖層",
-  "watermark_moveDown": "向下移動圖層",
-  "watermark_sourceLoadFailed": "無法開啟此圖片。請確認檔案是有效的靜態 PNG、JPEG、WebP 或 BMP 圖片後再試一次。",
+  "derivative_moveLeft": "向左移動",
+  "derivative_moveRight": "向右移動",
+  "derivative_moveUp": "向上移動",
+  "derivative_moveDown": "向下移動",
+  "derivative_sourceLoadFailed": "無法開啟此圖片。請確認檔案是有效的靜態 PNG、JPEG、WebP 或 BMP 圖片後再試一次。",
   "watermark_autoPlacement": "自動選位",
   "watermark_autoPlacementHint": "以設定的錨點為首選位置；其他角落明顯更乾淨時，整套浮水印會鏡像過去。",
   "watermark_autoPlacementKept": "自動選位：保持首選位置",
@@ -7780,25 +7846,11 @@
   "tagMode_dictionaryAction": "開啟漢化庫設定",
   "tagMode_group": "提示詞分組",
   "tagMode_drag": "長按標籤並拖動排序",
-  "settings_mosaicTitle": "打碼與隱私遮擋",
-  "settings_mosaicSubtitle": "用馬賽克、模糊、純色遮擋、矩形、橢圓和自由畫筆製作隱私安全副本。",
-  "settings_mosaicEnable": "啟用打碼功能",
-  "settings_mosaicPreserveMetadata": "保留支援的生成中繼資料",
-  "settings_mosaicPreserveMetadataHint": "用於隱私分享時建議關閉，避免提示詞、種子等資訊隨圖片保留。",
   "settings_mosaicRememberStyle": "記住上次打碼樣式",
   "settings_mosaicRememberStyleHint": "儲存副本後自動沿用最近一次的效果參數。",
-  "settings_mosaicCreateFromImage": "選擇圖片並建立打碼副本",
-  "settings_mosaicEditDefault": "編輯預設打碼樣式",
-  "settings_mosaicConfigCorrupted": "儲存的打碼設定無效，請先儲存安全預設值後再啟用。",
-  "settings_mosaicConfigMigrated": "打碼設定已升級，請儲存一次以完成遷移。",
-  "mosaic_actionCreate": "建立打碼副本",
-  "mosaic_actionRegenerate": "重新建立打碼副本",
-  "mosaic_editorTitle": "打碼編輯器",
-  "mosaic_defaultsTitle": "預設打碼樣式",
-  "mosaic_sourceMissing": "找不到原圖",
-  "mosaic_sourceMissingHint": "目前圖片看起來是打碼副本，但關聯原圖已不存在。請手動選擇原圖，避免重複疊加打碼。",
-  "mosaic_chooseOriginal": "選擇原圖",
-  "mosaic_sourceLoadFailed": "無法載入圖片，請選擇其他靜態圖片或重試。",
+  "derivative_defaultsTitle": "預設浮水印與打碼樣式",
+  "derivative_sourceMissing": "找不到圖片檔案",
+  "derivative_sourceMissingHint": "檔案已不在原來的位置，可以重新選擇圖片繼續。",
   "mosaic_drawTool": "遮罩繪製工具",
   "mosaic_shapeRectangle": "矩形",
   "mosaic_shapeEllipse": "橢圓",
@@ -7821,6 +7873,7 @@
   "mosaic_invertMaskHint": "反轉遮罩：選中的區域保持清晰，其餘部分全部打碼。",
   "mosaic_showLabels": "顯示區域編號",
   "mosaic_regions": "打碼區域",
+  "mosaic_selectedRegion": "目前區域",
   "mosaic_noRegions": "還沒有打碼區域。可在預覽圖上拖曳繪製，或使用上方按鈕新增。",
   "mosaic_regionEnabled": "啟用目前區域",
   "mosaic_regionLocked": "鎖定目前區域",
@@ -7832,20 +7885,153 @@
   "mosaic_delete": "刪除區域",
   "mosaic_keyboardHint": "快捷鍵：方向鍵移動，Shift+方向鍵快速移動，Delete 刪除，Ctrl+D 複製，Ctrl+Z/Y 復原或重做。",
   "mosaic_canvasHint": "在空白處拖曳繪製；區域可選擇、移動、縮放、鎖定、複製或暫時停用。",
-  "mosaic_noRegionError": "請至少新增並啟用一個打碼區域後再儲存。",
-  "mosaic_defaultSaved": "預設打碼樣式已儲存。",
-  "mosaic_saveDefaults": "設為預設",
-  "mosaic_saveCopy": "儲存打碼副本",
-  "mosaic_saving": "正在儲存…",
-  "mosaic_saved": "打碼副本已儲存",
-  "mosaic_open": "開啟",
-  "mosaic_share": "分享",
-  "mosaic_failedGeneric": "無法建立打碼副本。",
-  "mosaic_galleryRefreshFailed": "檔案已儲存，但本機圖庫重新整理失敗。",
-  "mosaic_systemGalleryExportFailed": "應用程式內副本已儲存，但匯出至系統相簿失敗。",
-  "mosaic_undo": "復原",
-  "mosaic_redo": "重做",
-  "mosaic_reset": "重設",
+  "derivative_saving": "正在儲存…",
+  "imageBatch_title": "批次處理",
+  "imageBatch_upscaleTitle": "批次放大",
+  "imageBatch_enhanceTitle": "批次 DLSSNR 圖像增強",
+  "imageBatch_watermarkTitle": "批次浮水印與打碼",
+  "imageBatch_toolsMenu": "圖片處理",
+  "imageBatch_output": "結果另存到本地圖庫，不改動原圖。",
+  "imageBatch_outputWithHistory": "結果另存到本地圖庫，並加入生成歷史，不改動原圖。",
+  "imageBatch_leftOutOfHistory": "{count} 張結果沒有加入生成歷史，只存進了本地圖庫；歷史已滿時，請先儲存其中最舊的圖片。",
+  "@imageBatch_leftOutOfHistory": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_cost": "預計消耗 {cost} Anlas",
+  "@imageBatch_cost": {
+    "placeholders": {
+      "cost": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_costFree": "都在 Opus 免費範圍內，不消耗 Anlas",
+  "imageBatch_costCalculating": "正在計算費用…",
+  "imageBatch_skippedSources": "{count} 張讀不出來或超過 NovelAI 的放大尺寸上限，不會處理。",
+  "@imageBatch_skippedSources": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_oneByOneNotice": "NovelAI 要求每次請求都由人發起，所以每點一次只放大一張。",
+  "imageBatch_allowContinuous": "允許自動連續…",
+  "imageBatch_continuousNotice": "已允許自動連續，會逐張發送；一旦出錯就停下，不會自動重發。",
+  "imageBatch_start": "開始處理 {count} 張",
+  "@imageBatch_start": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_startFirst": "放大第一張",
+  "imageBatch_next": "放大下一張",
+  "imageBatch_stop": "停止",
+  "imageBatch_stopping": "正在停止…",
+  "imageBatch_stoppingAfterCurrent": "請求已經發出，這張完成後停止…",
+  "imageBatch_progress": "已完成 {done} / {total}",
+  "@imageBatch_progress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_failedCount": "{count} 張失敗",
+  "@imageBatch_failedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_remainingCount": "還有 {count} 張沒有處理",
+  "@imageBatch_remainingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_closeHint": "關掉這個面板也會繼續，可以從導覽裡的「批次處理」回來查看。",
+  "imageBatch_continueRemaining": "繼續處理剩餘 {count} 張",
+  "@imageBatch_continueRemaining": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_retryFailed": "重試失敗的 {count} 張",
+  "@imageBatch_retryFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_discardRest": "不再處理",
+  "imageBatch_statusPending": "等待處理",
+  "imageBatch_statusRunning": "正在處理…",
+  "imageBatch_statusSaved": "已儲存 · {width} × {height}",
+  "@imageBatch_statusSaved": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      },
+      "height": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_waitingForInterval": "依生圖間隔等待，還有 {seconds} 秒",
+  "@imageBatch_waitingForInterval": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_finishedToast": "{title}：{count} 張已存到本地圖庫",
+  "@imageBatch_finishedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_pausedToast": "{title}：已完成 {done} / {total}，開啟「批次處理」查看或繼續",
+  "@imageBatch_pausedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_alreadyRunning": "已有批次任務在進行，完成或停止後才能開始新的。",
+  "imageBatch_unsavedResults": "上一批還有結果沒存進圖庫，請先重試儲存，或選擇「不再處理」。",
+  "imageBatch_saveFailed": "結果沒能寫進圖庫；重試會直接補存，不用重新處理。",
+  "imageBatch_sourceUnreadable": "讀不出這張圖片的檔案",
+  "imageBatch_sourceTooLarge": "超過 NovelAI 的放大尺寸上限",
+  "imageBatch_noResult": "沒有得到放大結果",
   "promptAssistant_concurrencyMode": "並行模式",
   "promptAssistant_concurrencyAuto": "自動",
   "promptAssistant_concurrencyManual": "手動",

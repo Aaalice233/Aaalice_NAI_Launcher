@@ -9,14 +9,18 @@ import 'package:nai_launcher/data/models/auth/saved_account.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/data/services/account_manager_provider.dart';
 import 'package:nai_launcher/data/services/auth_provider.dart';
+import 'package:nai_launcher/presentation/image_batch/image_batch_notifier.dart';
+import 'package:nai_launcher/presentation/image_batch/widgets/image_batch_progress_panel.dart';
 import 'package:nai_launcher/presentation/providers/queue_execution_provider.dart';
 import 'package:nai_launcher/presentation/providers/replication_queue_provider.dart';
 import 'package:nai_launcher/presentation/providers/theme_provider.dart';
 import 'package:nai_launcher/presentation/widgets/navigation/main_nav_rail.dart';
+import 'package:nai_launcher/presentation/widgets/navigation/nav_rail_items.dart';
 import 'package:nai_launcher/presentation/widgets/settings/account_profile_sheet.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../helpers/adaptive_panel_expectations.dart';
+import '../../helpers/scripted_batch_operation.dart';
 
 class _MockNavigationShell extends Mock implements StatefulNavigationShell {
   @override
@@ -260,6 +264,55 @@ void main() {
         .getBottomRight(find.byKey(const Key('main-nav-toggle')))
         .dy;
     expect(toggleBottom, closeTo(railBottom - 6, 0.01));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('批量任务有进度入口，没处理完会一直留着', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _pumpAuthenticatedRail(tester);
+    final item = find.byKey(const Key('image-batch-nav-item'));
+    expect(
+      find.descendant(of: item, matching: find.byType(NavRailIcon)),
+      findsNothing,
+    );
+
+    final operation = ScriptedBatchOperation(3);
+    ProviderScope.containerOf(
+      tester.element(find.byType(MainNavRail)),
+    ).read(imageBatchProvider.notifier).start((_) => operation);
+    await tester.pump();
+    await tester.pump();
+    expect(find.descendant(of: item, matching: find.text('3')), findsOneWidget);
+    await tester.tap(item);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ImageBatchProgressPanel), findsOneWidget);
+
+    operation.fail(0, 'broken');
+    await tester.pump();
+    ProviderScope.containerOf(
+      tester.element(find.byType(MainNavRail)),
+    ).read(imageBatchProvider.notifier).stop();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageBatchProgressPanel), findsNothing);
+    expect(
+      find.descendant(of: item, matching: find.byType(NavRailIcon)),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: item, matching: find.text('3')), findsNothing);
+
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('不再处理'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: item, matching: find.byType(NavRailIcon)),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 

@@ -55,6 +55,9 @@ class StorageKeys {
   static const String mosaicDerivativeRegistryV1 =
       'mosaic_derivative_registry_v1';
 
+  /// 停用水印与打码前开着哪几样，重新启用时照原样恢复；只存在本机。
+  static const String derivativePausedToolsV1 = 'derivative_paused_tools_v1';
+
   // Gallery album migration flag (图库相簿一次性导入标记)
   static const String galleryAlbumImportDone = 'gallery_album_import_done_v1';
 

@@ -750,7 +750,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings_generationAutoContinueSubtitle =>
-      'When on, the queue runs to its end, ×N counts generate one after another, and failures are retried. When off, each click sends one request, the queue stops after every task until you continue, and failures are not retried.';
+      'When on, the queue runs to its end, ×N counts generate one after another, NovelAI batch upscaling keeps going, and failed generations are retried. When off, each click sends one request, the queue and batch upscaling stop after every item until you continue, and failures are not retried.';
 
   @override
   String get settings_autoContinueConfirmTitle =>
@@ -758,11 +758,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings_autoContinueConfirmUnlimited =>
-      'NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nIf you still want it, limit the generation frequency as well so that requests are spaced out. This only reduces bursts of requests; it does not remove the risk.';
+      'NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, batch upscaling, and retries keep sending requests without you, which can get your account restricted or banned.\n\nIf you still want it, limit the generation frequency as well so that requests are spaced out. This only reduces bursts of requests; it does not remove the risk.';
 
   @override
   String settings_autoContinueConfirmLimited(int seconds) {
-    return 'NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nGeneration frequency is limited: at least $seconds seconds between requests. This only reduces bursts of requests; it does not remove the risk.';
+    return 'NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, batch upscaling, and retries keep sending requests without you, which can get your account restricted or banned.\n\nGeneration frequency is limited: at least $seconds seconds between requests. This only reduces bursts of requests; it does not remove the risk.';
   }
 
   @override
@@ -8839,8 +8839,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String settings_queueRetryIntervalValue(Object seconds) {
-    return '$seconds seconds';
+  String settings_queueRetryIntervalValue(Object min, Object max) {
+    return 'Random $min–$max seconds';
   }
 
   @override
@@ -11231,14 +11231,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings_limitGenerationIntervalSubtitle =>
-      'Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, and Krita, whether or not protection mode is on. Upscaling, director tools, and Vibe encoding are not limited.';
+      'Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, Krita, and NovelAI batch upscaling, whether or not protection mode is on. Single-image upscaling, director tools, and Vibe encoding are not limited.';
 
   @override
   String get settings_generationIntervalTitle => 'Generation interval';
 
   @override
-  String settings_generationIntervalValue(Object seconds) {
-    return '$seconds seconds';
+  String settings_generationIntervalValue(Object min, Object max) {
+    return 'Random $min–$max seconds';
   }
 
   @override
@@ -11246,7 +11246,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings_generationIntervalHelper =>
-      'Enter 1–3600 seconds, counted from the end of the previous generation.';
+      'Enter 1–3600 seconds, counted from the end of the previous generation. Each wait is randomly lengthened by up to 20%.';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder =>
@@ -12900,6 +12900,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get comfyTask_errorConnectionUnavailable =>
       'The ComfyUI connection is unavailable';
+
+  @override
+  String get comfyTask_errorConnectionLost =>
+      'The connection to ComfyUI was lost';
 
   @override
   String get comfyTask_errorExecutionFailedGeneric =>
@@ -15572,29 +15576,43 @@ class AppLocalizationsEn extends AppLocalizations {
   String get agentSettings_profileImported => 'Agent profile imported';
 
   @override
-  String get settings_watermarkTitle => 'Watermark';
+  String get settings_derivativeSubtitle =>
+      'Create redacted or watermarked copies locally without changing the original. Both can be used on the same copy.';
 
   @override
-  String get settings_watermarkSubtitle =>
-      'Create local watermarked copies without changing the original';
+  String get settings_derivativeEnable => 'Enable watermark & redaction tools';
 
   @override
-  String get settings_watermarkEnable => 'Enable watermark tool';
+  String get settings_derivativeEnableHint =>
+      'Shows the entry in image menus, the detail view, and multi-select actions.';
 
   @override
-  String get settings_watermarkPreserveMetadata =>
-      'Keep metadata in watermark copies';
+  String get settings_derivativeAddWatermark => 'Add the watermark by default';
 
   @override
-  String get settings_watermarkPreserveMetadataHint =>
+  String get settings_derivativeAddWatermarkHint =>
+      'Opens the editor with the saved watermark already on. You can still turn it off for a copy.';
+
+  @override
+  String get settings_derivativePickImages => 'Choose images to process…';
+
+  @override
+  String get settings_derivativeEditDefaults => 'Edit default style';
+
+  @override
+  String get settings_derivativeConfigMigrated =>
+      'Older watermark or redaction settings were upgraded. Save to confirm the current default style.';
+
+  @override
+  String get settings_derivativeConfigCorrupted =>
+      'The watermark or redaction settings could not be read. Safe defaults are shown; save to replace the damaged data.';
+
+  @override
+  String get derivative_preserveMetadata => 'Keep metadata in copies';
+
+  @override
+  String get derivative_preserveMetadataHint =>
       'Off removes PNG text, EXIF, NovelAI stealth data, prompts, and seeds. On safely writes supported source metadata into the new PNG.';
-
-  @override
-  String get settings_watermarkEditDefault => 'Edit default watermark';
-
-  @override
-  String get settings_watermarkCreateFromImage =>
-      'Choose an image and create a watermarked copy…';
 
   @override
   String get settings_watermarkLayoutByOrientation =>
@@ -15605,24 +15623,44 @@ class AppLocalizationsEn extends AppLocalizations {
       'Share text and style, but keep separate portrait, square, and landscape placement.';
 
   @override
-  String get settings_watermarkConfigMigrated =>
-      'Older watermark settings were migrated for review. Save to confirm the current default.';
+  String get derivative_action => 'Watermark & redact…';
 
   @override
-  String get settings_watermarkConfigCorrupted =>
-      'The watermark settings could not be read. Safe defaults are shown; save to replace the damaged data.';
+  String get derivative_actionDownload => 'Download, then watermark or redact…';
 
   @override
-  String get watermark_actionCreate => 'Create watermarked copy…';
+  String get derivative_editorTitle => 'Watermark & redaction';
 
   @override
-  String get watermark_actionRegenerate => 'Recreate watermarked copy…';
+  String get derivative_toolMosaic => 'Redaction';
 
   @override
-  String get watermark_actionDownloadCreate => 'Download and add watermark…';
+  String get derivative_toolWatermark => 'Watermark';
 
   @override
-  String get watermark_editorTitle => 'Watermark editor';
+  String get derivative_addWatermark => 'Add watermark';
+
+  @override
+  String get derivative_addWatermarkHint =>
+      'When off, copies carry no watermark. The watermark style you set up is kept.';
+
+  @override
+  String get derivative_skipWatermark => 'No watermark on this image';
+
+  @override
+  String get derivative_applyRegionsToAll => 'Use these regions on every image';
+
+  @override
+  String get derivative_sharedStyleHint =>
+      'All images share this style. Regions and “No watermark” are set per image.';
+
+  @override
+  String derivative_imagePosition(int current, int total) {
+    return 'Image $current of $total';
+  }
+
+  @override
+  String get derivative_output => 'Output';
 
   @override
   String get watermark_textLayer => 'Text';
@@ -15660,6 +15698,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get watermark_font => 'Font';
+
+  @override
+  String get watermark_color => 'Text color';
 
   @override
   String get watermark_chooseLogo => 'Choose logo';
@@ -15754,6 +15795,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get watermark_layoutUniversal => 'Universal layout';
 
   @override
+  String get watermark_content => 'Watermark content';
+
+  @override
+  String get watermark_placement => 'Size & position';
+
+  @override
   String get watermark_layoutPortrait => 'Portrait layout';
 
   @override
@@ -15763,85 +15810,111 @@ class AppLocalizationsEn extends AppLocalizations {
   String get watermark_layoutLandscape => 'Landscape layout';
 
   @override
-  String get watermark_metadataRemoved =>
-      'Metadata will be removed according to Safety & Sharing settings.';
+  String get derivative_saveDefaults => 'Set as default';
 
   @override
-  String get watermark_metadataPreserved =>
-      'Supported source metadata will be written into the new copy.';
+  String get derivative_defaultsSaved => 'Default style updated';
 
   @override
-  String get watermark_setDefault => 'Set as default';
+  String get derivative_saveCopy => 'Save copy';
 
   @override
-  String get watermark_defaultSaved => 'Default watermark updated';
+  String derivative_saveCopies(int count) {
+    return 'Save $count copies';
+  }
 
   @override
-  String get watermark_saveCopy => 'Save copy';
+  String get derivative_nothingToSave =>
+      'Nothing to save yet. Draw a redaction region or turn on the watermark first.';
 
   @override
-  String get watermark_saving => 'Rendering full-resolution image…';
+  String get derivative_previewFailed =>
+      'The redaction preview could not be created.';
 
   @override
-  String get watermark_saved => 'Watermarked copy saved';
+  String get derivative_copyTitle => 'This image is already a processed copy';
 
   @override
-  String get watermark_share => 'Share';
+  String derivative_copyContent(String applied) {
+    return 'It already has: $applied. Continuing adds to this copy. Starting over from the original means redacting and watermarking again.';
+  }
 
   @override
-  String get watermark_open => 'Open';
+  String get derivative_originalMissing =>
+      'The linked original is no longer in its original location, so you need to choose it again to start over.';
 
   @override
-  String get watermark_undo => 'Undo';
+  String get derivative_redoFromOriginal => 'Start over from original';
 
   @override
-  String get watermark_reset => 'Reset';
+  String get derivative_continueOnCopy => 'Continue on this copy';
+
+  @override
+  String derivative_unredactedTitle(int count) {
+    return '$count images have no redaction';
+  }
+
+  @override
+  String derivative_unredactedWatermarked(int count) {
+    return '$count of them will only get the watermark.';
+  }
+
+  @override
+  String derivative_unredactedSkipped(int count) {
+    return '$count of them have nothing applied and will be skipped.';
+  }
+
+  @override
+  String get derivative_saveAnyway => 'Save anyway';
+
+  @override
+  String get derivative_watermarkUnavailable => 'The watermark isn\'t ready';
+
+  @override
+  String get derivative_saveRedactionOnly => 'Save redaction only';
+
+  @override
+  String get derivative_saved => 'Copy saved';
+
+  @override
+  String get derivative_openCopy => 'Open';
 
   @override
   String get watermark_noLayer => 'Enable text or logo before saving.';
 
   @override
-  String watermark_failed(Object error) {
-    return 'Could not create watermark copy: $error';
-  }
+  String get derivative_failed =>
+      'Could not create the copy. Check the image and try again.';
 
   @override
-  String get watermark_failedGeneric =>
-      'Could not create the watermarked copy. Check the image and try again.';
-
-  @override
-  String get watermark_systemGalleryExportFailed =>
+  String get derivative_systemGalleryFailed =>
       'The copy was saved in Aaalice, but could not be added to the system gallery.';
 
   @override
-  String get watermark_galleryRefreshFailed =>
+  String get derivative_galleryIndexFailed =>
       'The copy was saved, but the gallery could not refresh. Reopen the gallery to retry.';
 
   @override
-  String get watermark_sourceMissing =>
-      'The original image is missing. Choose it again to recreate the watermark.';
-
-  @override
-  String get watermark_chooseOriginal => 'Choose original image';
+  String get derivative_chooseOriginal => 'Choose original image';
 
   @override
   String get watermark_dragHint =>
       'Drag the selected layer. Arrow keys move precisely; hold Shift for larger steps.';
 
   @override
-  String get watermark_moveLeft => 'Move layer left';
+  String get derivative_moveLeft => 'Move left';
 
   @override
-  String get watermark_moveRight => 'Move layer right';
+  String get derivative_moveRight => 'Move right';
 
   @override
-  String get watermark_moveUp => 'Move layer up';
+  String get derivative_moveUp => 'Move up';
 
   @override
-  String get watermark_moveDown => 'Move layer down';
+  String get derivative_moveDown => 'Move down';
 
   @override
-  String get watermark_sourceLoadFailed =>
+  String get derivative_sourceLoadFailed =>
       'This image could not be opened. Check that it is a valid, static PNG, JPEG, WebP, or BMP image, then try again.';
 
   @override
@@ -15970,24 +16043,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tagMode_drag => 'Long press and drag to reorder';
 
   @override
-  String get settings_mosaicTitle => 'Redaction & mosaic';
-
-  @override
-  String get settings_mosaicSubtitle =>
-      'Create privacy-safe image copies with pixelation, blur, solid covers, shapes, and a freehand brush.';
-
-  @override
-  String get settings_mosaicEnable => 'Enable redaction tools';
-
-  @override
-  String get settings_mosaicPreserveMetadata =>
-      'Preserve supported generation metadata';
-
-  @override
-  String get settings_mosaicPreserveMetadataHint =>
-      'For privacy-sensitive sharing, keeping this off is recommended.';
-
-  @override
   String get settings_mosaicRememberStyle =>
       'Remember the last redaction style';
 
@@ -15996,45 +16051,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Automatically reuse the most recently saved effect settings.';
 
   @override
-  String get settings_mosaicCreateFromImage =>
-      'Create a redacted copy from an image';
+  String get derivative_defaultsTitle => 'Default watermark & redaction style';
 
   @override
-  String get settings_mosaicEditDefault => 'Edit default redaction style';
+  String get derivative_sourceMissing => 'Image file not found';
 
   @override
-  String get settings_mosaicConfigCorrupted =>
-      'The saved redaction configuration is invalid. Save the safe defaults before enabling it.';
-
-  @override
-  String get settings_mosaicConfigMigrated =>
-      'The redaction configuration was upgraded. Save it once to finish migration.';
-
-  @override
-  String get mosaic_actionCreate => 'Create redacted copy';
-
-  @override
-  String get mosaic_actionRegenerate => 'Recreate redacted copy';
-
-  @override
-  String get mosaic_editorTitle => 'Redaction editor';
-
-  @override
-  String get mosaic_defaultsTitle => 'Default redaction style';
-
-  @override
-  String get mosaic_sourceMissing => 'Original image not found';
-
-  @override
-  String get mosaic_sourceMissingHint =>
-      'This appears to be a redacted derivative, but its original image is unavailable. Choose the original manually to avoid stacking effects.';
-
-  @override
-  String get mosaic_chooseOriginal => 'Choose original image';
-
-  @override
-  String get mosaic_sourceLoadFailed =>
-      'The source image could not be loaded. Choose another static image or try again.';
+  String get derivative_sourceMissingHint =>
+      'The file is no longer in its original location. You can choose the image again to continue.';
 
   @override
   String get mosaic_drawTool => 'Mask drawing tool';
@@ -16105,6 +16129,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mosaic_regions => 'Regions';
 
   @override
+  String get mosaic_selectedRegion => 'Selected region';
+
+  @override
   String get mosaic_noRegions =>
       'No regions yet. Drag on the preview or add one with the buttons above.';
 
@@ -16141,49 +16168,163 @@ class AppLocalizationsEn extends AppLocalizations {
       'Draw on empty space. Select, move, resize, lock, duplicate, or disable any region.';
 
   @override
-  String get mosaic_noRegionError =>
-      'Add at least one enabled redaction region before saving.';
+  String get derivative_saving => 'Saving…';
 
   @override
-  String get mosaic_defaultSaved => 'Default redaction style saved.';
+  String get imageBatch_title => 'Batch processing';
 
   @override
-  String get mosaic_saveDefaults => 'Save as default';
+  String get imageBatch_upscaleTitle => 'Batch upscale';
 
   @override
-  String get mosaic_saveCopy => 'Save redacted copy';
+  String get imageBatch_enhanceTitle => 'Batch DLSSNR image enhancement';
 
   @override
-  String get mosaic_saving => 'Saving…';
+  String get imageBatch_watermarkTitle => 'Batch watermark & redaction';
 
   @override
-  String get mosaic_saved => 'Redacted copy saved';
+  String get imageBatch_toolsMenu => 'Process images';
 
   @override
-  String get mosaic_open => 'Open';
+  String get imageBatch_output =>
+      'Results are saved to your Local Library as new files. The originals stay untouched.';
 
   @override
-  String get mosaic_share => 'Share';
+  String get imageBatch_outputWithHistory =>
+      'Results are saved to your Local Library as new files and added to the history. The originals stay untouched.';
 
   @override
-  String get mosaic_failedGeneric => 'The redacted copy could not be created.';
+  String imageBatch_leftOutOfHistory(int count) {
+    return 'Not added to the history: $count. They are only in your Local Library. If the history is full, save its oldest image first.';
+  }
 
   @override
-  String get mosaic_galleryRefreshFailed =>
-      'The file was saved, but the local gallery could not be refreshed.';
+  String imageBatch_cost(int cost) {
+    return 'Estimated cost: $cost Anlas';
+  }
 
   @override
-  String get mosaic_systemGalleryExportFailed =>
-      'The app copy was saved, but system gallery export failed.';
+  String get imageBatch_costFree => 'Free with Opus, no Anlas needed';
 
   @override
-  String get mosaic_undo => 'Undo';
+  String get imageBatch_costCalculating => 'Calculating the cost…';
 
   @override
-  String get mosaic_redo => 'Redo';
+  String imageBatch_skippedSources(int count) {
+    return '$count images can’t be read or exceed NovelAI’s size limit for upscaling, so they will be skipped.';
+  }
 
   @override
-  String get mosaic_reset => 'Reset';
+  String get imageBatch_oneByOneNotice =>
+      'NovelAI requires a person to start every request, so each click upscales one image.';
+
+  @override
+  String get imageBatch_allowContinuous => 'Allow continuous requests…';
+
+  @override
+  String get imageBatch_continuousNotice =>
+      'Continuous requests are allowed, so images are sent one after another. Any error stops the batch, and nothing is resent automatically.';
+
+  @override
+  String imageBatch_start(int count) {
+    return 'Process $count images';
+  }
+
+  @override
+  String get imageBatch_startFirst => 'Upscale the first image';
+
+  @override
+  String get imageBatch_next => 'Upscale the next image';
+
+  @override
+  String get imageBatch_stop => 'Stop';
+
+  @override
+  String get imageBatch_stopping => 'Stopping…';
+
+  @override
+  String get imageBatch_stoppingAfterCurrent =>
+      'The request is already sent. Stopping after this image…';
+
+  @override
+  String imageBatch_progress(int done, int total) {
+    return '$done of $total done';
+  }
+
+  @override
+  String imageBatch_failedCount(int count) {
+    return '$count failed';
+  }
+
+  @override
+  String imageBatch_remainingCount(int count) {
+    return '$count not processed yet';
+  }
+
+  @override
+  String get imageBatch_closeHint =>
+      'You can close this panel and it keeps running. Come back any time from “Batch processing” in the navigation.';
+
+  @override
+  String imageBatch_continueRemaining(int count) {
+    return 'Continue with $count remaining';
+  }
+
+  @override
+  String imageBatch_retryFailed(int count) {
+    return 'Retry $count failed';
+  }
+
+  @override
+  String get imageBatch_discardRest => 'Discard the rest';
+
+  @override
+  String get imageBatch_statusPending => 'Waiting';
+
+  @override
+  String get imageBatch_statusRunning => 'Processing…';
+
+  @override
+  String imageBatch_statusSaved(int width, int height) {
+    return 'Saved · $width × $height';
+  }
+
+  @override
+  String imageBatch_waitingForInterval(int seconds) {
+    return 'Waiting ${seconds}s for the generation interval';
+  }
+
+  @override
+  String imageBatch_finishedToast(String title, int count) {
+    return '$title: $count images saved to your Local Library';
+  }
+
+  @override
+  String imageBatch_pausedToast(String title, int done, int total) {
+    return '$title: $done of $total done. Open “Batch processing” to check or continue.';
+  }
+
+  @override
+  String get imageBatch_alreadyRunning =>
+      'A batch is already in progress. Finish or stop it before starting another.';
+
+  @override
+  String get imageBatch_unsavedResults =>
+      'The previous batch still has results that were not saved. Retry saving them, or choose “Discard the rest”.';
+
+  @override
+  String get imageBatch_saveFailed =>
+      'The result could not be written to the library. Retrying only saves it again, without reprocessing.';
+
+  @override
+  String get imageBatch_sourceUnreadable => 'This image file could not be read';
+
+  @override
+  String get imageBatch_sourceTooLarge =>
+      'Exceeds NovelAI’s size limit for upscaling';
+
+  @override
+  String get imageBatch_noResult => 'No upscaled image was returned';
 
   @override
   String get promptAssistant_concurrencyMode => 'Concurrency mode';

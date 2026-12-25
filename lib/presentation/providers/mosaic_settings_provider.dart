@@ -34,6 +34,26 @@ class MosaicSettingsNotifier extends Notifier<MosaicSettingsState> {
   Future<void> saveDefaults([MosaicSettings? configuration]) =>
       _persistConfiguration(configuration ?? state.configuration);
 
+  /// 只存打码样式；编辑器打开后启用或元数据开关可能已经改过，不能用旧值盖回去。
+  Future<void> saveStyle(MosaicSettings style) => _persistConfiguration(
+    style.copyWith(
+      enabled: state.configuration.enabled,
+      preserveMetadata: state.configuration.preserveMetadata,
+    ),
+  );
+
+  /// 保存副本后顺手记住样式；原配置读不出来时要留给用户确认，不能顺手盖掉。
+  Future<void> rememberStyle(
+    MosaicSettings style, {
+    required bool keepsMask,
+  }) async {
+    final MosaicSettingsState(:configuration, :loadIssue) = state;
+    if (loadIssue != null) return;
+    await saveStyle(
+      keepsMask ? style.copyWith(invertMask: configuration.invertMask) : style,
+    );
+  }
+
   Future<void> updateConfiguration(MosaicSettings configuration) async {
     if (state.loadIssue != null) return;
     await _persistConfiguration(configuration);

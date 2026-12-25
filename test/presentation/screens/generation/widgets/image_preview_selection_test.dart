@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -17,9 +18,11 @@ import 'package:nai_launcher/presentation/providers/history_click_behavior_provi
 import 'package:nai_launcher/presentation/providers/image_generation_provider.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
 import 'package:nai_launcher/presentation/widgets/bulk_action_bar.dart';
+import 'package:nai_launcher/presentation/widgets/common/image_card_action.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_card_batch_scope.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_comparison_toolbar.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_comparison_view.dart';
+import 'package:nai_launcher/presentation/widgets/common/themed_confirm_dialog.dart';
 import 'package:nai_launcher/presentation/widgets/common/transparency_background.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/image_preview.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/preview_info_bar.dart';
@@ -477,6 +480,51 @@ void main() {
     );
     expect(find.byType(ImageComparisonView), findsOneWidget);
     expect(container.read(generationComparisonEnabledProvider), isTrue);
+  });
+
+  testWidgets('images kept on screen after clearing history stay usable', (
+    tester,
+  ) async {
+    final kept = _image('kept', 20);
+    late _SelectionImageGenerationNotifier generation;
+    final container = ProviderContainer(
+      overrides: [
+        localStorageServiceProvider.overrideWithValue(MemoryLocalStorage()),
+        imageGenerationNotifierProvider.overrideWith(
+          () => generation = _SelectionImageGenerationNotifier(
+            ImageGenerationState(displayImages: [kept]),
+          ),
+        ),
+        shortcutConfigNotifierProvider.overrideWith(
+          _DefaultShortcutConfigNotifier.new,
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container
+        .read(generationImageCardSelectionProvider.notifier)
+        .enterAndSelect(kept.id);
+    await tester.pumpWidget(_app(container));
+    await tester.pumpAndSettle();
+
+    generation.replace(ImageGenerationState(displayImages: [kept]));
+    await tester.pumpAndSettle();
+    expect(find.byType(BulkActionBar), findsOneWidget);
+    expect(container.read(generationImageCardSelectionProvider).selectedIds, {
+      kept.id,
+    }, reason: '图片还在屏幕上，选择不能自己消失');
+
+    unawaited(
+      Future<void>.value(
+        tester
+            .widget<ImageCardBatchScope>(find.byType(ImageCardBatchScope))
+            .actions
+            .singleWhere((action) => action.id == ImageCardActionId.delete)
+            .invoke(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ThemedConfirmDialog), findsOneWidget);
   });
 
   testWidgets('batch selection entered elsewhere suspends comparison', (

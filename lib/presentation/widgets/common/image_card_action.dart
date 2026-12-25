@@ -17,8 +17,7 @@ enum ImageCardActionId {
   importMetadata,
   addToAgent,
   shareDiscord,
-  createWatermark,
-  createMosaic,
+  watermarkMosaic,
   saveToLibrary,
   openFolder,
   reversePrompt,
@@ -46,7 +45,13 @@ enum ImageCardActionId {
   delete,
   enable,
   replace,
-  markEncodingModel,
+  markEncodingModel;
+
+  /// 会另存出新图片的处理；空间紧的多选工具栏把它们收进同一个菜单。
+  bool get isImageProcessing => switch (this) {
+    upscale || dlssEnhance || watermarkMosaic => true,
+    _ => false,
+  };
 }
 
 /// One business action, independent of its button, menu or batch presentation.
