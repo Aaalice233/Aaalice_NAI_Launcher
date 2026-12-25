@@ -139,6 +139,20 @@ void main() {
     expect(phone.records, desktop.records);
   });
 
+  test('images added one at a time beside them are packed', () async {
+    await _publishUnpacked(backend, desktop.records.values);
+    await desktop.push();
+
+    for (var index = 0; index < 5; index++) {
+      desktop.put([_image(_imageCount + index)]);
+      await desktop.push();
+    }
+
+    expect((await backend.publishedManifest()).packs.values, [hasLength(5)]);
+    await phone.pull();
+    expect(phone.records, desktop.records);
+  });
+
   test('a few images stored one by one are packed', () async {
     desktop.storage.local = CloudSyncSnapshotData([
       for (var index = 0; index < 10; index++) _image(index),

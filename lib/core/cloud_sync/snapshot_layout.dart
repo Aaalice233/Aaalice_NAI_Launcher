@@ -45,15 +45,23 @@ class SnapshotLayout {
   /// The members of every pack, in the order of their bytes.
   final Map<String, List<String>> packs;
 
-  /// Objects that were uploaded on their own.
+  /// Objects that stay on their own, so that the images of an earlier release
+  /// are not uploaded again in packs.
   final Set<String> singles;
 
   /// The first record or pack of every manifest page.
   final Set<String> pageStarts;
 
   /// For a cloud without a backup, which has to receive every object anyway.
-  SnapshotLayout withoutSingles() =>
-      SnapshotLayout(packs: packs, pageStarts: pageStarts);
+  SnapshotLayout withoutSingles() => withSinglesOf(const SnapshotLayout());
+
+  /// Leaves out what is new since [previous], so that an image that was added by
+  /// itself still ends up in a pack with the next ones.
+  SnapshotLayout withSinglesOf(SnapshotLayout previous) => SnapshotLayout(
+    packs: packs,
+    singles: singles.intersection(previous.singles),
+    pageStarts: pageStarts,
+  );
 
   Map<String, Object> toJson() => {
     'packs': packs,

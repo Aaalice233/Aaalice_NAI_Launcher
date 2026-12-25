@@ -58,7 +58,10 @@ class SnapshotUploadPlan {
     // arrives at the same packs and finds them in the cloud.
     if (dataSource case final CloudSyncLayoutStore store) {
       await store.writeLayout(
-        SnapshotLayout.of(manifest, pageStarts: encoded.pageStarts),
+        SnapshotLayout.of(
+          manifest,
+          pageStarts: encoded.pageStarts,
+        ).withSinglesOf(previousLayout),
       );
     }
     return SnapshotUploadPlan(
