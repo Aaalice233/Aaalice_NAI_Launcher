@@ -168,12 +168,15 @@ void main() {
       await CloudSyncConnectionStore(
         localStorage: fixture.local,
         secureStorage: fixture.secure,
-      ).save(const CloudSyncConnectionDraft(
-        backend: CloudSyncBackendKind.oneDrive,
-        accountId: 'saved-id',
-        accountLabel: 'saved@example.test',
-        path: 'backup',
-      ), {CloudSyncDataKind.settings});
+      ).save(
+        const CloudSyncConnectionDraft(
+          backend: CloudSyncBackendKind.oneDrive,
+          accountId: 'saved-id',
+          accountLabel: 'saved@example.test',
+          path: 'backup',
+        ),
+        {CloudSyncDataKind.settings},
+      );
       await expectLater(
         fixture.service.restorePersisted(),
         throwsA(isA<CloudBackendException>()),
@@ -492,6 +495,33 @@ void main() {
     expect(stored?.contentSelection.includeVibes, isTrue);
   });
 
+  test('a damaged HEAD blocks neither connecting nor pushing', () async {
+    final fixture = await _Fixture.create();
+    addTearDown(fixture.dispose);
+    fixture.backend.head = CloudHeadRead(
+      bytes: Uint8List(0),
+      revision: 'damaged',
+    );
+
+    await fixture.service.connect(
+      const CloudSyncConnectRequest(
+        connection: _draft,
+        dataKinds: cloudSyncSelectableDataKinds,
+      ),
+    );
+    expect(fixture.states.last.remoteExists, isTrue);
+    await expectLater(
+      fixture.service.pullNow(),
+      throwsA(isA<CloudFormatException>()),
+    );
+    await fixture.service.pushNow();
+
+    expect(
+      fixture.states.last.remoteRevision,
+      SnapshotHead.decode(fixture.backend.head!.bytes).snapshotId,
+    );
+  });
+
   test('explicit compact rebuild clears the namespace then uploads', () async {
     final fixture = await _Fixture.create();
     addTearDown(fixture.dispose);
@@ -717,7 +747,6 @@ class _MemorySource implements CloudSyncDataSource {
 
   final CloudSyncSnapshotData snapshot;
   final Map<String, CloudSyncSnapshotData> stages = {};
-  final Map<String, Uint8List> artifacts = {};
   final Map<String, CloudSyncSnapshotData?> recoveryPoints = {};
   final Map<String, CloudSyncSnapshotData?> baseRecoveryPoints = {};
   CloudSyncSnapshotData? base;
@@ -764,25 +793,10 @@ class _MemorySource implements CloudSyncDataSource {
   Future<void> saveBase(CloudSyncSnapshotData value, String snapshotId) async =>
       base = value;
   @override
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  ) async => artifacts['$operationId/$name'] = Uint8List.fromList(bytes);
-  @override
-  Future<List<int>?> readUploadArtifact(
-    String operationId,
-    String name,
-  ) async => artifacts['$operationId/$name'];
-  @override
-  Future<void> deleteUploadArtifact(String operationId, String name) async =>
-      artifacts.remove('$operationId/$name');
-  @override
   Future<void> completeOperation(String operationId) async {
     stages.remove(operationId);
     recoveryPoints.remove(operationId);
     baseRecoveryPoints.remove(operationId);
-    artifacts.removeWhere((key, _) => key.startsWith('$operationId/'));
   }
 }
 

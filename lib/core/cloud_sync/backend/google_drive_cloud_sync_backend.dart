@@ -218,13 +218,16 @@ class GoogleDriveCloudSyncBackend
         ),
       );
     }
-    final result = await verifyCloudObjectInventory(
+    return verifyCloudObjectInventory(
       candidates: inventoryCandidates,
-      trustedRevisions: _effectiveTrustedRevisions(
-        inventoryCandidates,
-        filesByObjectId,
-        trustedRevisions,
+      isTrusted: (candidate) => _isTrusted(
+        candidate,
+        filesByObjectId[candidate.objectId]!,
+        trustedRevisions[candidate.objectId],
       ),
+      onVerified: (candidate) =>
+          _verifiedObjectProofs[_fileName('object', candidate.objectId)] =
+              candidate.verificationRevision,
       maxConcurrentItems: maxConcurrentObjectUploads,
       token: token,
       onProgress: onProgress,
@@ -239,33 +242,22 @@ class GoogleDriveCloudSyncBackend
             'Google Drive 中的不可变对象内容与对象标识不一致。',
           );
         }
+        return true;
       },
     );
-    for (final entry in result.verifiedRevisions.entries) {
-      _verifiedObjectProofs[_fileName('object', entry.key)] = entry.value;
-    }
-    return result;
   }
 
-  Map<String, String> _effectiveTrustedRevisions(
-    List<CloudObjectInventoryCandidate> candidates,
-    Map<String, _DriveFile> filesByObjectId,
-    Map<String, String> trustedRevisions,
-  ) {
-    final effective = {...trustedRevisions};
-    for (final candidate in candidates) {
-      final file = filesByObjectId[candidate.objectId]!;
+  bool _isTrusted(
+    CloudObjectInventoryCandidate candidate,
+    _DriveFile file,
+    String? storedProof,
+  ) =>
+      storedProof == candidate.verificationRevision ||
       // Stored proofs may embed version; they stay valid only while that
       // version is unchanged, since it pins the exact bytes that were verified.
-      final legacyProof = _proof(file.id, file.legacyRevision);
-      if (_verifiedObjectProofs[_fileName('object', candidate.objectId)] ==
-              candidate.verificationRevision ||
-          trustedRevisions[candidate.objectId] == legacyProof) {
-        effective[candidate.objectId] = candidate.verificationRevision;
-      }
-    }
-    return effective;
-  }
+      storedProof == _proof(file.id, file.legacyRevision) ||
+      _verifiedObjectProofs[_fileName('object', candidate.objectId)] ==
+          candidate.verificationRevision;
 
   static String _proof(String fileId, String revision) =>
       'google-drive:$fileId:$revision';

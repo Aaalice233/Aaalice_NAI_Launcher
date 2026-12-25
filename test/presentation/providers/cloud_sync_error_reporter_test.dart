@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_error_reporter.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_ui_provider.dart';
 
@@ -28,4 +29,23 @@ void main() {
       expect(logs.single, isNot(contains('&tags=')));
     },
   );
+
+  test('a used up request limit asks the user to wait', () {
+    CloudBackendException refused(CloudBackendErrorKind kind, int status) =>
+        CloudBackendException(kind, '', statusCode: status);
+
+    for (final error in [
+      refused(CloudBackendErrorKind.rateLimited, 429),
+      // WebDAV services such as Nutstore.
+      refused(CloudBackendErrorKind.invalidResponse, 503),
+    ]) {
+      expect(cloudSyncErrorMessage(error), 'backend.rateLimited');
+    }
+    expect(
+      cloudSyncErrorMessage(
+        refused(CloudBackendErrorKind.invalidResponse, 500),
+      ),
+      'backend.invalidResponse',
+    );
+  });
 }

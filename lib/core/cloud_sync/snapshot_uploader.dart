@@ -1,4 +1,3 @@
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hashes;
@@ -9,14 +8,18 @@ import 'data_source.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'operation.dart';
+import 'snapshot_layout.dart';
+import 'snapshot_transfer.dart';
 import 'snapshot_upload_plan.dart';
 import 'sync_types.dart';
 import 'telemetry.dart';
+import 'telemetry_log.dart';
+import 'verified_object_log.dart';
 
 typedef JournalCheckpoint = Future<void> Function(SyncJournal journal);
 
-class ResumableSnapshotUploader {
-  const ResumableSnapshotUploader({
+class SnapshotUploader {
+  const SnapshotUploader({
     required this.backend,
     required this.dataSource,
     required this.now,
@@ -31,7 +34,8 @@ class ResumableSnapshotUploader {
   CloudTransferLimits get _transferLimits =>
       transferLimits ?? cloudTransferPlatformLimits;
 
-  Future<SyncJournal> resume({
+  /// Publishes [snapshot] for an operation that [journal] has just prepared.
+  Future<SyncJournal> upload({
     required SyncJournal journal,
     required CloudSyncSnapshotData snapshot,
     required OperationToken token,
@@ -39,179 +43,41 @@ class ResumableSnapshotUploader {
     SyncProgressCallback? onProgress,
   }) async {
     var current = journal;
+    final proofs = VerifiedObjectLog.connect(backend, dataSource);
     final plan = await SnapshotUploadPlan.prepare(
       dataSource: dataSource,
       snapshot: snapshot,
-      operationId: current.operationId,
       snapshotId: current.snapshotId,
+      previousLayout: await _previousLayout(journal, proofs, token),
       now: now,
       token: token,
     );
-    final uniquePayloads = plan.payloads;
     final manifestBytes = plan.manifestBytes;
-    final objectIds = uniquePayloads.keys.toList(growable: false);
-    _validateCompletedSet(current, objectIds);
-    final verificationDataSource =
-        dataSource is CloudObjectVerificationDataSource
-        ? dataSource as CloudObjectVerificationDataSource
-        : null;
-    final inventoryBackend = backend is CloudObjectInventoryBackend
-        ? backend as CloudObjectInventoryBackend
-        : null;
-    final trustedRevisions =
-        await verificationDataSource?.readVerifiedCloudObjects() ?? const {};
-    await _verifyCompletedObjects(current, uniquePayloads, token);
-    final inventoryResult = inventoryBackend != null
-        ? await inventoryBackend.findExistingObjects(
-            {
-              for (final entry in uniquePayloads.entries)
-                if (!current.completedObjectIds.contains(entry.key))
-                  entry.key: entry.value.length,
-            },
-            trustedRevisions: trustedRevisions,
-            token: token,
-            onProgress: (progress) => onProgress?.call(
-              SyncProgress(
-                phase: SyncPhase.verifying,
-                objectsCompleted: progress.objectsCompleted,
-                objectsTotal: progress.objectsTotal,
-                bytesCompleted: progress.bytesCompleted,
-                bytesTotal: progress.bytesTotal,
-              ),
-            ),
-          )
-        : CloudObjectInventoryResult.empty();
-    final existingObjectIds = inventoryResult.existingObjectIds;
-    if (existingObjectIds.any((id) => !uniquePayloads.containsKey(id))) {
-      throw const CloudFormatException(
-        'backend inventory returned an unknown object',
-      );
-    }
-
     final manifestSha = hashes.sha256.convert(manifestBytes).toString();
-    if (current.manifestSha256 != null &&
-        current.manifestSha256 != manifestSha) {
-      throw const CloudFormatException('pending manifest fingerprint mismatch');
-    }
 
-    final totalBytes =
-        uniquePayloads.values.fold<int>(
-          0,
-          (sum, payload) => sum + payload.length,
-        ) +
-        manifestBytes.length;
-    final completedIds = current.completedObjectIds.toSet();
-    var completedObjects = completedIds.length;
-    var completedBytes = completedIds.fold<int>(
-      0,
-      (sum, id) => sum + uniquePayloads[id]!.length,
+    final existing = await _findExistingObjects(
+      plan.payloads,
+      proofs,
+      token,
+      onProgress,
     );
-    final totalObjects = objectIds.length + 1;
-    final reusedObjects = objectIds.where(existingObjectIds.contains).length;
-    if (reusedObjects > 0) {
-      onProgress?.call(
-        SyncProgress(
-          phase: SyncPhase.reusing,
-          objectsCompleted: reusedObjects,
-          objectsTotal: objectIds.length,
-          objectsReused: reusedObjects,
-        ),
-      );
-    }
-    onProgress?.call(
-      SyncProgress(
-        phase: SyncPhase.uploading,
-        objectsCompleted: completedObjects,
-        objectsTotal: totalObjects,
-        bytesCompleted: completedBytes,
-        bytesTotal: totalBytes,
-        objectsReused: reusedObjects,
-      ),
-    );
-
-    const checkpointBatchSize = 128;
-    var checkpointTail = Future<void>.value();
-    var checkpointedCount = completedIds.length;
-
-    Future<void> flushCompleted() {
-      final count = min(completedIds.length, maxJournalCheckpointObjects);
-      if (count == checkpointedCount) return checkpointTail;
-      checkpointedCount = count;
-      final canonicalIds = completedIds.take(count).toList()..sort();
+    final progress = _UploadProgress(plan, existing, onProgress);
+    if (existing.length < plan.payloads.length) {
       current = current.copyWith(
         phase: JournalPhase.uploadingObjects,
-        completedObjectIds: canonicalIds,
-        now: now(),
-      );
-      final checkpointValue = current;
-      checkpointTail = checkpointTail.then((_) => checkpoint(checkpointValue));
-      return checkpointTail;
-    }
-
-    Future<void> recordCompleted(String objectId) {
-      completedIds.add(objectId);
-      if (completedIds.length - checkpointedCount < checkpointBatchSize) {
-        return Future<void>.value();
-      }
-      return flushCompleted();
-    }
-
-    final pending = [
-      for (final id in objectIds)
-        if (!completedIds.contains(id)) id,
-    ];
-    final scheduler = BoundedTransferScheduler(
-      maxConcurrentItems: _uploadConcurrency,
-      maxBytesInFlight: _transferLimits.maxBytesInFlight,
-    );
-    try {
-      await scheduler.run<String, void>(
-        items: [
-          for (final id in pending)
-            BoundedTransferItem(value: id, bytes: uniquePayloads[id]!.length),
-        ],
-        token: token,
-        transfer: (objectId) async {
-          final payload = uniquePayloads[objectId]!;
-          await _ensureObject(
-            objectId,
-            payload,
-            knownExisting: existingObjectIds.contains(objectId),
-          );
-          completedObjects++;
-          completedBytes += payload.length;
-          onProgress?.call(
-            SyncProgress(
-              phase: SyncPhase.uploading,
-              objectId: objectId,
-              objectsCompleted: completedObjects,
-              objectsTotal: totalObjects,
-              bytesCompleted: completedBytes,
-              bytesTotal: totalBytes,
-              objectsReused: reusedObjects,
-            ),
-          );
-          await recordCompleted(objectId);
-        },
-      );
-    } finally {
-      await flushCompleted();
-    }
-    if (inventoryBackend != null) {
-      await verificationDataSource?.writeVerifiedCloudObjects({
-        ...trustedRevisions,
-        ...inventoryBackend.verifiedObjectProofs(objectIds),
-      });
-    }
-
-    if (current.phase != JournalPhase.uploadingManifest) {
-      current = current.copyWith(
-        phase: JournalPhase.uploadingManifest,
-        manifestSha256: manifestSha,
         now: now(),
       );
       await checkpoint(current);
     }
+    await _uploadObjects(plan.payloads, existing, proofs, token, progress);
+    await proofs?.compact(plan.payloads.keys.toSet());
+
+    current = current.copyWith(
+      phase: JournalPhase.uploadingManifest,
+      manifestSha256: manifestSha,
+      now: now(),
+    );
+    await checkpoint(current);
     await token.checkpoint();
     await backend.putSnapshotManifest(
       current.snapshotId,
@@ -219,83 +85,162 @@ class ResumableSnapshotUploader {
       sha256: manifestSha,
       payloadVerified: true,
     );
-    completedBytes += manifestBytes.length;
-    onProgress?.call(
-      SyncProgress(
-        phase: SyncPhase.uploading,
-        objectId: current.snapshotId,
-        objectsCompleted: totalObjects,
-        objectsTotal: totalObjects,
-        bytesCompleted: completedBytes,
-        bytesTotal: totalBytes,
-        objectsReused: reusedObjects,
-      ),
-    );
+    progress.completed(current.snapshotId, manifestBytes.length);
 
-    var headBytes = await dataSource.readUploadArtifact(
-      current.operationId,
-      'head.json',
-    );
-    headBytes ??= SnapshotHead(
+    final head = SnapshotHead(
       version: plan.version,
       snapshotId: current.snapshotId,
       manifestSha256: manifestSha,
       updatedAt: now().toUtc(),
-    ).encode();
-    if (await dataSource.readUploadArtifact(current.operationId, 'head.json') ==
-        null) {
-      await dataSource.writeUploadArtifact(
-        current.operationId,
-        'head.json',
-        headBytes,
-      );
-    }
-    current = current.copyWith(
-      phase: JournalPhase.committingHead,
-      manifestSha256: manifestSha,
-      now: now(),
     );
+    current = current.copyWith(phase: JournalPhase.committingHead, now: now());
     await checkpoint(current);
-    onProgress?.call(
-      SyncProgress(
-        phase: SyncPhase.committing,
-        objectsCompleted: totalObjects,
-        objectsTotal: totalObjects,
-        bytesCompleted: totalBytes,
-        bytesTotal: totalBytes,
-        objectsReused: reusedObjects,
-      ),
-    );
+    progress.report(SyncPhase.committing);
     await token.checkpoint();
     final remote = await backend.readHead();
-    if (remote != null) {
-      final head = SnapshotHead.decode(remote.bytes);
-      if (head.snapshotId == current.snapshotId) {
-        if (head.manifestSha256 != manifestSha) {
-          throw const CloudFormatException('committed HEAD manifest mismatch');
-        }
-        return _checkpointCommitted(current, token, checkpoint);
-      }
-    }
+    // Throws for a HEAD of a newer release, which must not be replaced.
+    if (remote != null) SnapshotHead.tryDecode(remote.bytes);
     if (remote?.revision != current.expectedRevision) {
       throw const CloudBackendException(
         CloudBackendErrorKind.conflict,
-        'Remote HEAD advanced while resuming the pending sync.',
+        'Remote HEAD advanced while uploading the snapshot.',
       );
     }
     await backend.commitHead(
-      Uint8List.fromList(headBytes),
+      Uint8List.fromList(head.encode()),
       expectedRevision: current.expectedRevision,
     );
     return _checkpointCommitted(current, token, checkpoint);
   }
 
-  Future<void> _ensureObject(
-    String objectId,
-    CloudSyncPayload payload, {
-    required bool knownExisting,
-  }) async {
-    if (knownExisting) return;
+  /// The division of the last known backup. This device does not have it yet
+  /// when an earlier release or another device published that backup.
+  Future<SnapshotLayout> _previousLayout(
+    SyncJournal journal,
+    VerifiedObjectLog? proofs,
+    OperationToken token,
+  ) async {
+    if (dataSource case final CloudSyncLayoutStore store) {
+      final stored = await store.readLayout();
+      if (journal.expectedRevision == null) {
+        return stored?.withoutSingles() ?? const SnapshotLayout();
+      }
+      return stored ??
+          await _publishedLayout(token) ??
+          // Images that were checked by themselves are stored that way.
+          SnapshotLayout(singles: {...?(await proofs?.load())?.keys});
+    }
+    return const SnapshotLayout();
+  }
+
+  /// Null when the published backup is damaged, which must not block the upload
+  /// that replaces it.
+  Future<SnapshotLayout?> _publishedLayout(OperationToken token) async {
+    try {
+      final head = await backend.readHead();
+      if (head == null) return const SnapshotLayout();
+      final manifest = await CloudSnapshotTransfer(
+        backend: backend,
+        dataSource: dataSource,
+        transferLimits: transferLimits,
+      ).readPublishedManifest(SnapshotHead.decode(head.bytes), token);
+      return SnapshotLayout.of(manifest, pageStarts: manifest.pageStarts);
+    } on Exception catch (error) {
+      if (_isOutage(error)) rethrow;
+      logCloudSyncMetrics(
+        'Unable to read how the published backup is divided: '
+        'type=${error.runtimeType}',
+      );
+      return null;
+    }
+  }
+
+  /// Whether reading may succeed later, as opposed to a file that the service
+  /// cannot hand out. Giving up on it too early uploads every image again.
+  static bool _isOutage(Exception error) => switch (error) {
+    OperationCancelledException() => true,
+    CloudBackendException(statusCode: 503) => true,
+    CloudBackendException(:final kind, :final statusCode) => switch (kind) {
+      CloudBackendErrorKind.authentication ||
+      CloudBackendErrorKind.authorization ||
+      CloudBackendErrorKind.rateLimited => true,
+      CloudBackendErrorKind.network => (statusCode ?? 0) < 500,
+      _ => false,
+    },
+    _ => false,
+  };
+
+  Future<Set<String>> _findExistingObjects(
+    Map<String, CloudSyncPayload> payloads,
+    VerifiedObjectLog? proofs,
+    OperationToken token,
+    SyncProgressCallback? onProgress,
+  ) async {
+    if (backend case final CloudObjectInventoryBackend inventory) {
+      final trustedRevisions = await proofs?.load() ?? const {};
+      try {
+        final result = await inventory.findExistingObjects(
+          {for (final entry in payloads.entries) entry.key: entry.value.length},
+          trustedRevisions: trustedRevisions,
+          token: token,
+          onProgress: (progress) {
+            proofs?.checkIn(payloads.keys);
+            onProgress?.call(
+              SyncProgress(
+                phase: SyncPhase.verifying,
+                objectsCompleted: progress.objectsCompleted,
+                objectsTotal: progress.objectsTotal,
+                bytesCompleted: progress.bytesCompleted,
+                bytesTotal: progress.bytesTotal,
+              ),
+            );
+          },
+        );
+        if (result.any((id) => !payloads.containsKey(id))) {
+          throw const CloudFormatException(
+            'backend inventory returned an unknown object',
+          );
+        }
+        return result.existingObjectIds;
+      } finally {
+        await proofs?.addAll(payloads.keys);
+      }
+    }
+    return const {};
+  }
+
+  Future<void> _uploadObjects(
+    Map<String, CloudSyncPayload> payloads,
+    Set<String> existing,
+    VerifiedObjectLog? proofs,
+    OperationToken token,
+    _UploadProgress progress,
+  ) async {
+    final scheduler = BoundedTransferScheduler(
+      maxConcurrentItems: _uploadConcurrency,
+      maxBytesInFlight: _transferLimits.maxBytesInFlight,
+    );
+    try {
+      await scheduler.run<String, void>(
+        items: [
+          for (final entry in payloads.entries)
+            if (!existing.contains(entry.key))
+              BoundedTransferItem(value: entry.key, bytes: entry.value.length),
+        ],
+        token: token,
+        transfer: (objectId) async {
+          final payload = payloads[objectId]!;
+          await _uploadObject(objectId, payload);
+          progress.completed(objectId, payload.length);
+          await proofs?.add(objectId);
+        },
+      );
+    } finally {
+      await proofs?.flush();
+    }
+  }
+
+  Future<void> _uploadObject(String objectId, CloudSyncPayload payload) async {
     if (backend is! CloudObjectInventoryBackend) {
       final existing = await backend.readObject(objectId);
       if (existing != null) {
@@ -336,31 +281,6 @@ class ResumableSnapshotUploader {
     return bytes;
   }
 
-  Future<void> _verifyCompletedObjects(
-    SyncJournal journal,
-    Map<String, CloudSyncPayload> payloads,
-    OperationToken token,
-  ) async {
-    final scheduler = BoundedTransferScheduler(
-      maxConcurrentItems: _uploadConcurrency,
-      maxBytesInFlight: _transferLimits.maxBytesInFlight,
-    );
-    await scheduler.run<String, void>(
-      items: [
-        for (final id in journal.completedObjectIds)
-          BoundedTransferItem(value: id, bytes: payloads[id]!.length),
-      ],
-      token: token,
-      transfer: (id) async {
-        final remote = await backend.readObject(id);
-        if (remote == null) {
-          throw CloudFormatException('checkpointed object $id is missing');
-        }
-        _verifyObject(id, payloads[id]!.length, remote.bytes);
-      },
-    );
-  }
-
   void _verifyObject(String objectId, int size, List<int> bytes) {
     if (bytes.length != size ||
         hashes.sha256.convert(bytes).toString() != objectId) {
@@ -392,13 +312,56 @@ class ResumableSnapshotUploader {
     await token.checkpoint();
     return committed;
   }
+}
 
-  void _validateCompletedSet(SyncJournal journal, List<String> objectIds) {
-    final expected = objectIds.toSet();
-    if (journal.completedObjectIds.any((id) => !expected.contains(id))) {
-      throw const CloudFormatException(
-        'journal checkpoint contains an unknown object',
+class _UploadProgress {
+  _UploadProgress(SnapshotUploadPlan plan, Set<String> existing, this._report)
+    : _reused = existing.length,
+      _objectsTotal = plan.payloads.length + 1,
+      _bytesTotal = plan.payloads.values.fold(
+        plan.manifestBytes.length,
+        (sum, payload) => sum + payload.length,
+      ),
+      _objectsCompleted = existing.length,
+      _bytesCompleted = existing.fold(
+        0,
+        (sum, id) => sum + plan.payloads[id]!.length,
+      ) {
+    if (_reused > 0) {
+      _report?.call(
+        SyncProgress(
+          phase: SyncPhase.reusing,
+          objectsCompleted: _reused,
+          objectsTotal: plan.payloads.length,
+          objectsReused: _reused,
+        ),
       );
     }
+    report(SyncPhase.uploading);
   }
+
+  final SyncProgressCallback? _report;
+  final int _reused;
+  final int _objectsTotal;
+  final int _bytesTotal;
+  int _objectsCompleted;
+  int _bytesCompleted;
+
+  void completed(String objectId, int bytes) {
+    _objectsCompleted++;
+    _bytesCompleted += bytes;
+    report(SyncPhase.uploading, objectId: objectId);
+  }
+
+  void report(SyncPhase phase, {String? objectId}) => _report?.call(
+    SyncProgress(
+      phase: phase,
+      objectId: objectId,
+      objectsCompleted: _objectsCompleted,
+      objectsTotal: _objectsTotal,
+      bytesCompleted: _bytesCompleted,
+      bytesTotal: _bytesTotal,
+      objectsReused: _reused,
+    ),
+  );
 }

@@ -298,13 +298,13 @@ class OneDriveApiClient {
     return _decodeItem(_decodeMap(uploaded, 'OneDrive 上传结果'));
   }
 
-  Future<List<OneDriveItem>> listChildren(String path) async {
-    final items = <OneDriveItem>[];
+  /// Reads a folder one page at a time, so it may hold any number of files.
+  /// A missing folder has no pages.
+  Stream<List<OneDriveItem>> childPages(String path) async* {
     final visited = <Uri>{};
     Uri? next = _graphUri(
       '${_itemEndpoint(path)}:/children?%24select=id,name,eTag,cTag,size,file,folder&%24top=200',
     );
-    var accumulatedBytes = 0;
     while (next != null) {
       if (!visited.add(next)) {
         throw const CloudBackendException(
@@ -312,51 +312,52 @@ class OneDriveApiClient {
           'OneDrive children 分页形成循环。',
         );
       }
+      if (visited.length > maxCloudListingPages) {
+        throw const CloudUnreadableResponseException(
+          CloudBackendErrorKind.invalidResponse,
+          'OneDrive children 分页没有结束。',
+        );
+      }
       final response = await _graphRequestUri(
         'GET',
         next,
-        action: '读取 OneDrive 快照列表',
-        allowNotFound: true,
+        action: '读取 OneDrive 文件列表',
+        allowNotFound: visited.length == 1,
       );
-      if (response == null) return const [];
-      accumulatedBytes += BackendHttp.bytesOf(response).length;
-      if (accumulatedBytes > maxCloudListingResponseBytes) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.invalidResponse,
-          'OneDrive 快照列表超过允许的大小。',
-        );
-      }
-      final decoded = _decodeMap(response, 'OneDrive children');
-      final values = decoded['value'];
-      if (values is! List) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.invalidResponse,
-          'OneDrive children 响应缺少 value。',
-        );
-      }
-      for (final value in values) {
-        if (value is! Map) {
+      if (response == null) return;
+      final page = _decodeMap(response, 'OneDrive children');
+      yield _decodeChildren(page['value']);
+      next = _nextPage(page['@odata.nextLink']);
+    }
+  }
+
+  List<OneDriveItem> _decodeChildren(Object? values) {
+    if (values is! List) {
+      throw const CloudBackendException(
+        CloudBackendErrorKind.invalidResponse,
+        'OneDrive children 响应缺少 value。',
+      );
+    }
+    return [
+      for (final value in values)
+        if (value is Map)
+          _decodeItem(value.cast<String, dynamic>(), requireId: true)
+        else
           throw const CloudBackendException(
             CloudBackendErrorKind.invalidResponse,
             'OneDrive children 包含无效项目。',
-          );
-        }
-        items.add(_decodeItem(value.cast<String, dynamic>(), requireId: true));
-      }
-      final rawNext = decoded['@odata.nextLink'];
-      if (rawNext == null) {
-        next = null;
-      } else if (rawNext is String) {
-        next = _trustedGraphLink(rawNext);
-      } else {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.invalidResponse,
-          'OneDrive children 分页地址无效。',
-        );
-      }
-    }
-    return items;
+          ),
+    ];
   }
+
+  Uri? _nextPage(Object? link) => switch (link) {
+    null => null,
+    final String value => _trustedGraphLink(value),
+    _ => throw const CloudBackendException(
+      CloudBackendErrorKind.invalidResponse,
+      'OneDrive children 分页地址无效。',
+    ),
+  };
 
   Future<void> delete(String path) async {
     final response = await _graphRequest(
@@ -504,11 +505,16 @@ class OneDriveApiClient {
   }
 
   Map<String, dynamic> _decodeMap(Response<Uint8List> response, String label) {
+    // The error must not include the body of the response.
     try {
       final value = jsonDecode(BackendHttp.rawTextOf(response));
       if (value is Map) return value.cast<String, dynamic>();
     } on FormatException {
-      // Report a provider response error below without including its body.
+      throw CloudUnreadableResponseException(
+        CloudBackendErrorKind.invalidResponse,
+        '$label 响应不完整或无法解析。',
+        statusCode: response.statusCode,
+      );
     }
     throw CloudBackendException(
       CloudBackendErrorKind.invalidResponse,

@@ -11,6 +11,7 @@ class EncodedSnapshotManifest {
     required this.version,
     required this.bytes,
     this.pages = const {},
+    this.pageStarts = const {},
   });
 
   final int version;
@@ -18,6 +19,9 @@ class EncodedSnapshotManifest {
 
   /// Page bytes by object id.
   final Map<String, Uint8List> pages;
+
+  /// The first record or pack of every page.
+  final Set<String> pageStarts;
 }
 
 class SnapshotManifestEncoder {
@@ -26,17 +30,48 @@ class SnapshotManifestEncoder {
   /// Room for the JSON around the entries of one page.
   static const _pageEnvelopeBytes = 64;
 
+  /// New pages keep room to grow, so that a few more records change one page
+  /// instead of moving the start of every page after it.
+  static const _pageTargetBytes = maxCloudManifestBytes * 3 ~/ 4;
+  static const _pageMinimumBytes = maxCloudManifestBytes ~/ 4;
+
   /// Pages a manifest only when it does not fit in one document, so smaller
-  /// backups stay readable for clients without paging support.
-  static EncodedSnapshotManifest encode(SnapshotManifest manifest) {
+  /// backups stay readable for clients without paging support. Pages begin at
+  /// [previousPageStarts] where possible and are then often unchanged.
+  static EncodedSnapshotManifest encode(
+    SnapshotManifest manifest, {
+    Set<String> previousPageStarts = const {},
+  }) {
     final inline = manifest.encode();
     if (inline.length <= maxCloudManifestBytes) {
       return EncodedSnapshotManifest(version: manifest.version, bytes: inline);
     }
-    final pages = <String, Uint8List>{
-      for (final bytes in _paginate(manifest).map((page) => page.encode()))
-        crypto.sha256.convert(bytes).toString(): bytes,
-    };
+    final pages = <String, Uint8List>{};
+    final pageStarts = <String>{};
+    void add(SnapshotManifestPage page) {
+      final bytes = page.encode();
+      pages[crypto.sha256.convert(bytes).toString()] = bytes;
+      pageStarts.add(page.start!);
+    }
+
+    final recordPages = _paginate(
+      manifest.records,
+      (record) => record.recordId,
+      (record) => record.toJson(),
+      previousPageStarts,
+    );
+    for (final records in recordPages) {
+      add(SnapshotManifestPage.records(records));
+    }
+    final packPages = _paginate(
+      manifest.packs.entries.toList(),
+      (pack) => pack.key,
+      (pack) => [pack.key, pack.value],
+      previousPageStarts,
+    );
+    for (final packs in packPages) {
+      add(SnapshotManifestPage.packs(Map.fromEntries(packs)));
+    }
     final index = PagedSnapshotManifest(
       snapshotId: manifest.snapshotId,
       createdAt: manifest.createdAt,
@@ -54,40 +89,60 @@ class SnapshotManifestEncoder {
       version: index.version,
       bytes: bytes,
       pages: pages,
+      pageStarts: pageStarts,
     );
   }
 
-  static Iterable<SnapshotManifestPage> _paginate(
-    SnapshotManifest manifest,
+  static Iterable<List<T>> _paginate<T>(
+    List<T> entries,
+    String Function(T entry) idOf,
+    Object Function(T entry) toJson,
+    Set<String> previousStarts,
   ) sync* {
-    final records = _split(manifest.records, (record) => record.toJson());
-    yield* records.map(SnapshotManifestPage.records);
-    final packs = _split(
-      manifest.packs.entries,
-      (pack) => [pack.key, pack.value],
-    );
-    yield* packs.map(
-      (group) => SnapshotManifestPage.packs(Map.fromEntries(group)),
-    );
-  }
-
-  /// Groups [items] so that the JSON of every group fits in one page.
-  static Iterable<List<T>> _split<T>(
-    Iterable<T> items,
-    Object Function(T item) toJson,
-  ) sync* {
-    var group = <T>[];
+    final sizes = [
+      for (final entry in entries)
+        utf8.encode(jsonEncode(toJson(entry))).length + 1,
+    ];
+    var start = 0;
     var length = _pageEnvelopeBytes;
-    for (final item in items) {
-      final itemLength = utf8.encode(jsonEncode(toJson(item))).length + 1;
-      if (group.isNotEmpty && length + itemLength > maxCloudManifestBytes) {
-        yield group;
-        group = [];
+    for (var index = 0; index < entries.length; index++) {
+      if (length >= _pageMinimumBytes &&
+          previousStarts.contains(idOf(entries[index]))) {
+        yield* _split(entries, sizes, start, index, length);
+        start = index;
         length = _pageEnvelopeBytes;
       }
-      group.add(item);
-      length += itemLength;
+      length += sizes[index];
     }
-    if (group.isNotEmpty) yield group;
+    if (entries.isNotEmpty) {
+      yield* _split(entries, sizes, start, entries.length, length);
+    }
+  }
+
+  /// Divides a section that outgrew one page into pages of similar size.
+  static Iterable<List<T>> _split<T>(
+    List<T> entries,
+    List<int> sizes,
+    int start,
+    int end,
+    int sectionBytes,
+  ) sync* {
+    if (sectionBytes <= maxCloudManifestBytes) {
+      yield entries.sublist(start, end);
+      return;
+    }
+    final target = sectionBytes ~/ (sectionBytes / _pageTargetBytes).ceil();
+    var pageStart = start;
+    var length = _pageEnvelopeBytes;
+    for (var index = start; index < end; index++) {
+      if (index > pageStart &&
+          (length >= target || length + sizes[index] > maxCloudManifestBytes)) {
+        yield entries.sublist(pageStart, index);
+        pageStart = index;
+        length = _pageEnvelopeBytes;
+      }
+      length += sizes[index];
+    }
+    yield entries.sublist(pageStart, end);
   }
 }

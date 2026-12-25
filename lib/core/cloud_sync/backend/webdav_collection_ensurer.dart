@@ -1,10 +1,8 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
-import 'package:xml/xml.dart';
-
 import 'backend_http.dart';
 import 'cloud_sync_backend.dart';
+import 'webdav_multistatus_parser.dart';
+import 'webdav_propfind.dart';
+import 'webdav_status.dart';
 
 class WebDavCollectionEnsurer {
   WebDavCollectionEnsurer({
@@ -20,12 +18,6 @@ class WebDavCollectionEnsurer {
   final Map<Uri, Future<void>> _inFlightCollections = {};
 
   static const _cacheTtl = Duration(seconds: 30);
-  static final Uint8List _collectionProperties = Uint8List.fromList(
-    utf8.encode(
-      '<?xml version="1.0"?><d:propfind xmlns:d="DAV:">'
-      '<d:prop><d:resourcetype/></d:prop></d:propfind>',
-    ),
-  );
 
   Future<void> ensure(Uri collection) async {
     final segments = collection.pathSegments
@@ -84,53 +76,19 @@ class WebDavCollectionEnsurer {
   }
 
   Future<bool> _isExistingCollection(Uri collection) async {
-    final response = await http.request(
-      'PROPFIND',
-      collection,
-      headers: {
-        ...headers,
-        'Depth': '0',
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      data: _collectionProperties,
-      maxResponseBytes: 64 * 1024,
-    );
-    if (response.statusCode == 404) return false;
-    if (response.statusCode != 207) return false;
     try {
-      return XmlDocument.parse(
-        BackendHttp.rawTextOf(response),
-      ).findAllElements('response', namespace: 'DAV:').any((item) {
-        final href = item
-            .getElement('href', namespace: 'DAV:')
-            ?.innerText
-            .trim();
-        if (href == null ||
-            !_sameResource(collection, collection.resolve(href))) {
-          return false;
-        }
-        for (final propstat in item.findElements(
-          'propstat',
-          namespace: 'DAV:',
-        )) {
-          final status = propstat
-              .getElement('status', namespace: 'DAV:')
-              ?.innerText;
-          if (status == null ||
-              !RegExp(r'HTTP/\S+\s+200(?:\s|$)').hasMatch(status)) {
-            continue;
-          }
-          final type = propstat
-              .getElement('prop', namespace: 'DAV:')
-              ?.getElement('resourcetype', namespace: 'DAV:');
-          if (type?.findElements('collection', namespace: 'DAV:').isNotEmpty ??
-              false) {
-            return true;
-          }
-        }
-        return false;
+      final lookup = await WebDavPropfind(
+        http: http,
+        headers: headers,
+      ).lookUp(collection, properties: const ['resourcetype']);
+      if (lookup.status != 207) return false;
+      return lookup.value.any((resource) {
+        final href = Uri.tryParse(resource.href);
+        return href != null &&
+            _sameResource(collection, collection.resolveUri(href)) &&
+            (resource.properties?.isCollection ?? false);
       });
-    } catch (_) {
+    } on WebDavMalformedMultistatusException {
       return false;
     }
   }
@@ -147,14 +105,7 @@ class WebDavCollectionEnsurer {
           actual.path.replaceFirst(RegExp(r'/$'), '');
 
   static CloudBackendException _failure(int status) => CloudBackendException(
-    switch (status) {
-      401 => CloudBackendErrorKind.authentication,
-      403 => CloudBackendErrorKind.authorization,
-      409 || 412 => CloudBackendErrorKind.conflict,
-      413 => CloudBackendErrorKind.payloadTooLarge,
-      507 => CloudBackendErrorKind.quota,
-      _ => CloudBackendErrorKind.invalidResponse,
-    },
+    webDavErrorKind(status),
     status == 400
         ? '创建 WebDAV 目录失败（HTTP 400）。请确认 WebDAV 地址指向可写目录。'
         : '创建 WebDAV 目录失败（HTTP $status）。',

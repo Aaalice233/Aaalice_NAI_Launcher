@@ -10,10 +10,12 @@ import '../telemetry.dart';
 import 'backend_http.dart';
 import 'cloud_namespace.dart';
 import 'cloud_object_inventory_verifier.dart';
+import 'cloud_object_locator.dart';
 import 'cloud_object_naming.dart';
 import 'cloud_sync_backend.dart';
 import 'github_api_client.dart';
 import 'github_backend_support.dart';
+import 'github_upload_session.dart';
 
 class GitHubCloudSyncBackend
     implements
@@ -61,15 +63,21 @@ class GitHubCloudSyncBackend
   final String branch;
   final String namespace;
   final GitHubApiClient _api;
-  _StagingSession? _view;
-  _StagingSession? _staging;
-  Future<_StagingSession>? _stagingLoad;
+
+  /// The commit that reads are pinned to, so that one operation never mixes
+  /// two published states.
+  ({String? commit})? _view;
+  GitHubUploadSession? _session;
+  Future<GitHubUploadSession>? _sessionStart;
   final Map<String, String> _verifiedObjectProofs = {};
 
   @override
   int get maxConcurrentObjectUploads => 4;
 
   String get _root => namespace.replaceAll(RegExp(r'^/+|/+$'), '');
+  String get _headPath => '$_root/HEAD.json';
+  String get _objectsPath => '$_root/objects';
+  String get _snapshotsPath => '$_root/snapshots';
 
   @override
   Future<CloudBackendCapability> testCapability() async {
@@ -94,28 +102,27 @@ class GitHubCloudSyncBackend
 
   @override
   Future<CloudHeadRead?> readHead() async {
-    // The uploader rechecks HEAD before committing. Refresh the published view
-    // without discarding the objects and manifest awaiting the atomic commit.
-    final view = await _refreshView();
-    final result = await _readFromView(
-      view,
-      '$_root/HEAD.json',
+    // The uploader rechecks HEAD before committing. This refreshes only the
+    // published view; files awaiting the atomic commit stay in their session.
+    final commit = await _refreshView();
+    if (commit == null) return null;
+    final head = await _api.readFile(
+      _headPath,
+      commit: commit,
       maxBytes: maxCloudHeadResponseBytes,
     );
-    if (result == null) return null;
+    if (head == null) return null;
     return CloudHeadRead(
-      bytes: result.bytes,
-      revision: '${result.revision}:${view.base!.commit}',
+      bytes: head.bytes,
+      revision: '${head.revision}:$commit',
     );
   }
 
   @override
   Future<CloudObjectRead?> readObject(String objectId) async {
     GitHubBackendSupport.validateId(objectId);
-    final view = await _currentView();
-    final read = await _readFromView(
-      view,
-      '$_root/objects/$objectId',
+    final read = await _readPublished(
+      '$_objectsPath/$objectId',
       maxBytes: maxCloudObjectResponseBytes,
     );
     if (read != null &&
@@ -135,10 +142,8 @@ class GitHubCloudSyncBackend
   @override
   Future<CloudObjectRead?> readSnapshotManifest(String snapshotId) async {
     GitHubBackendSupport.validateId(snapshotId);
-    final view = await _currentView();
-    return _readFromView(
-      view,
-      '$_root/snapshots/$snapshotId.json',
+    return _readPublished(
+      '$_snapshotsPath/$snapshotId.json',
       maxBytes: maxCloudManifestResponseBytes,
     );
   }
@@ -156,47 +161,43 @@ class GitHubCloudSyncBackend
         throw ArgumentError('GitHub 对象清单包含无效的 SHA256 或大小');
       }
     }
-    // Files staged by an upload that never committed must not join this one.
-    _staging = null;
-    final session = await _stagingSession();
+    // Files staged by a cancelled upload must not reach this one's commit.
+    final session = _session = await _startSession();
+    final listing = await _listObjects(session.base, expectedObjects);
+    final listed = listing.found;
     final candidates = <CloudObjectInventoryCandidate>[];
-    final blobsByObjectId = <String, String>{};
-    for (final entry in expectedObjects.entries) {
-      final remote = session.inventory['$_root/objects/${entry.key}'];
-      if (remote == null) continue;
-      if (remote.size != entry.value) {
+    for (final MapEntry(key: objectId, value: file) in listed.entries) {
+      final size = expectedObjects[objectId]!;
+      if (file.size != size) {
         throw const CloudBackendException(
           CloudBackendErrorKind.conflict,
           'GitHub 已存在大小不一致的不可变对象。',
         );
       }
-      blobsByObjectId[entry.key] = remote.sha;
       candidates.add(
         CloudObjectInventoryCandidate(
-          objectId: entry.key,
-          size: entry.value,
-          revision: remote.sha,
-          verificationRevision: _proof(remote.sha),
+          objectId: objectId,
+          size: size,
+          revision: file.sha,
+          verificationRevision: _proof(file.sha),
         ),
       );
     }
-    final effectiveTrustedRevisions = {...trustedRevisions};
-    for (final candidate in candidates) {
-      if (_verifiedObjectProofs[candidate.objectId] ==
-          candidate.verificationRevision) {
-        effectiveTrustedRevisions[candidate.objectId] =
-            candidate.verificationRevision;
-      }
-    }
     final result = await verifyCloudObjectInventory(
       candidates: candidates,
-      trustedRevisions: effectiveTrustedRevisions,
+      isTrusted: (candidate) =>
+          trustedRevisions[candidate.objectId] ==
+              candidate.verificationRevision ||
+          _verifiedObjectProofs[candidate.objectId] ==
+              candidate.verificationRevision,
+      onVerified: (candidate) => _verifiedObjectProofs[candidate.objectId] =
+          candidate.verificationRevision,
       maxConcurrentItems: maxConcurrentObjectUploads,
       token: token,
       onProgress: onProgress,
       verify: (candidate) async {
         final read = await _api.readBlob(
-          blobsByObjectId[candidate.objectId]!,
+          candidate.revision,
           maxBytes: maxCloudObjectResponseBytes,
         );
         if (_hashBytes(read.bytes) != candidate.objectId) {
@@ -205,10 +206,67 @@ class GitHubCloudSyncBackend
             'GitHub 已存在内容不一致的不可变对象。',
           );
         }
+        return true;
       },
     );
-    _verifiedObjectProofs.addAll(result.verifiedRevisions);
-    return result;
+    final uploaded = {
+      for (final MapEntry(key: objectId, value: size)
+          in expectedObjects.entries)
+        if (!listed.containsKey(objectId))
+          if (_uploadedBlob(objectId, trustedRevisions) case final sha?)
+            objectId: GitHubTreeEntry(sha: sha, size: size),
+    };
+    final adopted = await session.adopt(_objectsPath, uploaded);
+    if (listing.isComplete) {
+      session.expectAbsent([
+        for (final objectId in expectedObjects.keys)
+          if (!listed.containsKey(objectId) && !adopted.contains(objectId))
+            '$_objectsPath/$objectId',
+      ]);
+    }
+    final proofs = {
+      ...result.verifiedRevisions,
+      for (final objectId in adopted) objectId: _proof(uploaded[objectId]!.sha),
+    };
+    _verifiedObjectProofs.addAll(proofs);
+    return CloudObjectInventoryResult(
+      existingObjectIds: proofs.keys.toSet(),
+      verifiedRevisions: proofs,
+    );
+  }
+
+  /// Published objects among [expectedObjects]. Those that a shortened or
+  /// unreadable listing hides are looked up by path before they are uploaded.
+  Future<CloudObjectListing<GitHubTreeEntry>> _listObjects(
+    GitHubTreeBase base,
+    Map<String, int> expectedObjects,
+  ) async {
+    const nothing = CloudObjectListing<GitHubTreeEntry>({}, isComplete: true);
+    if (expectedObjects.isEmpty) return nothing;
+    try {
+      final directory = await _api.findDirectory(base.tree, _objectsPath);
+      if (directory == null) return nothing;
+      final listing = await _api.readDirectory(
+        directory,
+        where: expectedObjects.containsKey,
+      );
+      return CloudObjectListing(
+        listing.entries,
+        isComplete: listing.isComplete,
+      );
+    } on CloudBackendException catch (error) {
+      if (!affectsOnlyListings(error)) rethrow;
+      return const CloudObjectListing({}, isComplete: false);
+    }
+  }
+
+  /// The blob that holds [objectId] in this repository, if one is on record.
+  String? _uploadedBlob(String objectId, Map<String, String> trustedRevisions) {
+    final proof = _verifiedObjectProofs[objectId] ?? trustedRevisions[objectId];
+    final prefix = _proof('');
+    if (proof == null || !proof.startsWith(prefix)) return null;
+    final sha = proof.substring(prefix.length);
+    return GitHubBackendSupport.isGitSha(sha) ? sha : null;
   }
 
   @override
@@ -228,7 +286,7 @@ class GitHubCloudSyncBackend
   }) {
     GitHubBackendSupport.validateId(objectId);
     return _stageImmutable(
-      '$_root/objects/$objectId',
+      '$_objectsPath/$objectId',
       bytes,
       sha256,
       maxBytes: maxCloudObjectResponseBytes,
@@ -245,7 +303,7 @@ class GitHubCloudSyncBackend
   }) {
     GitHubBackendSupport.validateId(snapshotId);
     return _stageImmutable(
-      '$_root/snapshots/$snapshotId.json',
+      '$_snapshotsPath/$snapshotId.json',
       bytes,
       sha256,
       maxBytes: maxCloudManifestResponseBytes,
@@ -267,15 +325,17 @@ class GitHubCloudSyncBackend
         '上传内容与声明的 SHA-256 不一致。',
       );
     }
-    final session = await _stagingSession();
-    final existingEntry = session.inventory[path];
-    if (existingEntry != null) {
-      final existing = await _api.readBlob(
-        existingEntry.sha,
-        maxBytes: maxBytes,
-      );
+    final session = await _currentSession();
+    final existing = session.isAbsent(path)
+        ? null
+        : await _api.readFile(
+            path,
+            commit: session.base.commit,
+            maxBytes: maxBytes,
+          );
+    if (existing != null) {
       if (_hashBytes(existing.bytes) == expectedHash) {
-        if (path.startsWith('$_root/objects/')) {
+        if (path.startsWith('$_objectsPath/')) {
           _verifiedObjectProofs[expectedHash] = _proof(existing.revision);
         }
         return CloudCommitResult(revision: existing.revision);
@@ -292,8 +352,8 @@ class GitHubCloudSyncBackend
         'GitHub 返回的 blob SHA 与上传内容不匹配。',
       );
     }
-    session.entries[path] = blobSha;
-    if (path.startsWith('$_root/objects/')) {
+    session.stage(path, blobSha);
+    if (path.startsWith('$_objectsPath/')) {
       _verifiedObjectProofs[expectedHash] = _proof(blobSha);
     }
     return CloudCommitResult(revision: blobSha);
@@ -305,110 +365,99 @@ class GitHubCloudSyncBackend
     required String? expectedRevision,
   }) async {
     _checkProtocolSize(bytes, maxCloudHeadResponseBytes);
-    final session = await _stagingSession();
-    final base = session.base!;
-    final current = await _readFromView(
-      session,
-      '$_root/HEAD.json',
-      maxBytes: maxCloudHeadResponseBytes,
-    );
-    final expected = _HeadRevision.parse(expectedRevision);
-    if ((expected == null && current != null) ||
-        (expected != null &&
-            (current?.revision != expected.file ||
-                base.commit != expected.commit))) {
-      _staging = null;
-      _view = null;
-      throw const CloudBackendException(
-        CloudBackendErrorKind.conflict,
-        '远端 HEAD 或分支已被其他提交更新，请重新读取后重试。',
-      );
-    }
+    final session = await _currentSession();
     try {
-      final headBlob = await _api.createBlob(bytes, action: '暂存 HEAD');
-      session.entries['$_root/HEAD.json'] = headBlob;
-      final commitSha = await _api.commitTree(
-        base: base,
-        entries: _blobEntries(session.entries),
-        message: 'cloud-sync: commit snapshot',
+      final current = await _api.readFile(
+        _headPath,
+        commit: session.base.commit,
+        maxBytes: maxCloudHeadResponseBytes,
       );
-      return CloudCommitResult(revision: '$headBlob:$commitSha');
-    } finally {
-      _staging = null;
-      _view = null;
-    }
-  }
-
-  Future<_StagingSession> _stagingSession() async {
-    final existing = _staging;
-    if (existing != null) return existing;
-    final pending = _stagingLoad;
-    if (pending != null) return pending;
-    late final Future<_StagingSession> loading;
-    loading = () async {
-      var view = await _currentView();
-      if (view.base == null) {
-        // Only an explicit upload may create the first commit; connection
-        // checks, previews and reads must leave an empty repository untouched.
-        await _api.ensureBranch(await _api.repositoryInfo(), _root);
-        view = await _refreshView();
-        if (view.base == null) {
-          throw const CloudBackendException(
-            CloudBackendErrorKind.invalidResponse,
-            'GitHub 初始化后未返回同步分支。',
-          );
-        }
+      final expected = _HeadRevision.parse(expectedRevision);
+      final isExpected = expected == null
+          ? current == null
+          : current?.revision == expected.file &&
+                session.base.commit == expected.commit;
+      if (!isExpected) {
+        throw const CloudBackendException(
+          CloudBackendErrorKind.conflict,
+          '远端 HEAD 或分支已被其他提交更新，请重新读取后重试。',
+        );
       }
-      return _staging ??= _StagingSession(view.base, view.inventory);
-    }();
-    _stagingLoad = loading;
-    try {
-      return await loading;
+      final headBlob = await _api.createBlob(bytes, action: '暂存 HEAD');
+      session.stage(_headPath, headBlob);
+      final commit = await session.commit('cloud-sync: commit snapshot');
+      return CloudCommitResult(revision: '$headBlob:$commit');
     } finally {
-      if (identical(_stagingLoad, loading)) _stagingLoad = null;
+      _session = null;
+      _view = null;
     }
   }
 
-  Future<_StagingSession> _currentView() async {
-    final existing = _view;
+  Future<GitHubUploadSession> _currentSession() async {
+    final existing = _session;
     if (existing != null) return existing;
-    return _refreshView();
+    final starting = _sessionStart ??= _startSession();
+    try {
+      final session = await starting;
+      return _session ??= session;
+    } finally {
+      if (identical(_sessionStart, starting)) _sessionStart = null;
+    }
   }
 
-  Future<_StagingSession> _refreshView() async {
-    final base = await _api.readTreeBase();
-    final inventory = base == null
-        ? <String, GitHubTreeEntry>{}
-        : await _api.readRecursiveTree(base.tree);
-    return _view = _StagingSession(base, inventory);
-  }
-
-  Future<CloudObjectRead?> _readFromView(
-    _StagingSession view,
-    String path, {
-    required int maxBytes,
-  }) {
-    final entry = view.inventory[path];
-    if (entry == null) return Future.value();
-    if (entry.size > maxBytes) {
+  Future<GitHubUploadSession> _startSession() async {
+    var commit = await _publishedCommit();
+    if (commit == null) {
+      // Only an explicit upload may create the first commit; connection
+      // checks, previews and reads must leave an empty repository untouched.
+      await _api.ensureBranch(await _api.repositoryInfo(), _root);
+      commit = await _refreshView();
+    }
+    if (commit == null) {
       throw const CloudBackendException(
         CloudBackendErrorKind.invalidResponse,
-        'GitHub blob 超过允许的下载大小。',
+        'GitHub 初始化后未返回同步分支。',
       );
     }
-    return _api.readBlob(entry.sha, maxBytes: maxBytes);
+    return GitHubUploadSession(_api, await _api.readTreeBase(commit));
+  }
+
+  Future<String?> _publishedCommit() async {
+    final view = _view;
+    return view == null ? await _refreshView() : view.commit;
+  }
+
+  Future<String?> _refreshView() async {
+    final commit = await _api.publishedCommit();
+    _view = (commit: commit);
+    return commit;
+  }
+
+  Future<CloudObjectRead?> _readPublished(
+    String path, {
+    required int maxBytes,
+  }) async {
+    final commit = await _publishedCommit();
+    if (commit == null) return null;
+    return _api.readFile(path, commit: commit, maxBytes: maxBytes);
   }
 
   @override
   Future<List<String>> listSnapshotIds({int limit = 20}) async {
     if (limit <= 0) return const [];
-    final view = await _refreshView();
-    final prefix = '$_root/snapshots/';
+    final commit = await _refreshView();
+    if (commit == null) return const [];
+    final base = await _api.readTreeBase(commit);
+    final directory = await _api.findDirectory(base.tree, _snapshotsPath);
+    if (directory == null) return const [];
+    final manifests = await _api.readDirectory(
+      directory,
+      where: (name) => name.endsWith('.json'),
+    );
     final ids =
-        view.inventory.keys
-            .where((path) => path.startsWith(prefix) && path.endsWith('.json'))
-            .map((path) => path.substring(prefix.length, path.length - 5))
-            .where((id) => id.isNotEmpty && !id.contains('/'))
+        manifests.entries.keys
+            .map(CloudObjectNaming.snapshotIdFromManifestName)
+            .whereType<String>()
             .toList()
           ..sort((a, b) => b.compareTo(a));
     return ids.take(limit).toList(growable: false);
@@ -416,29 +465,28 @@ class GitHubCloudSyncBackend
 
   @override
   Future<void> deleteNamespace() async {
-    final view = await _refreshView();
-    if (!view.inventory.keys.any(
-      (path) => path == _root || path.startsWith('$_root/'),
-    )) {
-      _verifiedObjectProofs.clear();
-      return;
-    }
-    await _api.commitTree(
-      base: view.base!,
+    final commit = await _refreshView();
+    if (commit != null) await _deleteNamespaceFrom(commit);
+    _verifiedObjectProofs.clear();
+    _session = null;
+    _view = null;
+  }
+
+  Future<void> _deleteNamespaceFrom(String commit) async {
+    final base = await _api.readTreeBase(commit);
+    if (await _api.findDirectory(base.tree, _root) == null) return;
+    final tree = await _api.createTree(
+      baseTree: base.tree,
       entries: [
         {'path': _root, 'mode': '040000', 'type': 'tree', 'sha': null},
       ],
+    );
+    await _api.commitTree(
+      parent: base.commit,
+      tree: tree,
       message: 'cloud-sync: delete namespace',
     );
-    _verifiedObjectProofs.clear();
   }
-
-  static List<Map<String, Object?>> _blobEntries(
-    Map<String, String> values,
-  ) => [
-    for (final entry in values.entries)
-      {'path': entry.key, 'mode': '100644', 'type': 'blob', 'sha': entry.value},
-  ];
 
   static String _hashBytes(List<int> bytes) {
     CloudSyncTelemetry.recordHashPass();
@@ -547,14 +595,6 @@ class _GitHubTelemetryInterceptor extends Interceptor {
     final String text => utf8.encode(text).length,
     _ => 0,
   };
-}
-
-class _StagingSession {
-  _StagingSession(this.base, this.inventory);
-
-  final GitHubTreeBase? base;
-  final Map<String, GitHubTreeEntry> inventory;
-  final Map<String, String> entries = {};
 }
 
 class _HeadRevision {

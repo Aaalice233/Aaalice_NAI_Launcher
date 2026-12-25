@@ -1,7 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as hashes;
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/coordinator.dart';
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'coordinator_test_backend.dart';
 import 'coordinator_test_source.dart';
+import 'packed_snapshot_contract.dart';
 
 void main() {
   test(
@@ -137,13 +138,7 @@ void main() {
       backend: backend,
       local: CloudSyncSnapshotData([
         for (var index = 0; index < 12; index++)
-          CloudSyncRecord(
-            id: 'record-$index',
-            kind: 'resource',
-            binary: true,
-            deleted: false,
-            bytes: Uint8List.fromList([index]),
-          ),
+          largeResource('record-$index', index),
       ]),
     );
     addTearDown(fixture.dispose);
@@ -177,6 +172,65 @@ void main() {
       );
     },
   );
+
+  test('history leaves out a manifest whose upload broke off', () async {
+    final fixture = await _Fixture.create();
+    addTearDown(fixture.dispose);
+    final published = await fixture.coordinator.uploadLocal();
+    final manifest =
+        fixture.backend.objects['snapshot.${published.snapshotId}']!.bytes;
+    fixture.backend.objects['snapshot.broken'] = CloudObjectRead(
+      bytes: manifest.sublist(0, manifest.length ~/ 2),
+      revision: 'broken',
+    );
+
+    final history = await fixture.coordinator.history();
+
+    expect(history.map((entry) => entry.id), [published.snapshotId]);
+  });
+
+  group('a HEAD that', () {
+    late _Fixture fixture;
+
+    setUp(() async {
+      fixture = await _Fixture.create();
+      await fixture.coordinator.uploadLocal();
+    });
+    tearDown(() => fixture.dispose());
+
+    void storeHead(String document) => fixture.backend.head = CloudHeadRead(
+      bytes: utf8.encode(document),
+      revision: 'changed elsewhere',
+    );
+
+    for (final (state, document) in [
+      ('an interrupted push cut off', '{"version":3,"snapshotId":"snap'),
+      ('an interrupted push left empty', ''),
+      ('a failing disk filled with zeros', '\u0000' * 40),
+    ]) {
+      test('$state is replaced by the next push', () async {
+        storeHead(document);
+
+        final published = await fixture.coordinator.uploadLocal();
+
+        expect(
+          SnapshotHead.decode(fixture.backend.head!.bytes).snapshotId,
+          published.snapshotId,
+        );
+      });
+    }
+
+    test('a newer release published is never replaced', () async {
+      storeHead('{"version":99,"snapshot":{"id":"later"}}');
+
+      await expectLater(
+        fixture.coordinator.uploadLocal(),
+        throwsA(isA<CloudFormatException>()),
+      );
+
+      expect(fixture.backend.head!.revision, 'changed elsewhere');
+    });
+  });
 
   test('preview confirmation reuses downloaded remote objects', () async {
     final fixture = await _Fixture.create();
@@ -616,7 +670,6 @@ void main() {
       expect(fixture.backend.head, isNotNull);
       expect(await fixture.journal.read(), isNull);
       expect(fixture.source.stages, isEmpty);
-      expect(fixture.source.artifacts, isEmpty);
     },
   );
 
@@ -688,66 +741,42 @@ void main() {
     expect(fixture.backend.head!.revision, 'other-revision');
   });
 
-  test('out-of-order upload checkpoints resume as a safe object set', () async {
+  test('uploads finishing out of order are kept when one fails', () async {
     final backend = _OutOfOrderFailureBackend();
-    final snapshot = CloudSyncSnapshotData([
-      for (final entry in {'a': 1, 'b': 2, 'c': 3}.entries)
-        CloudSyncRecord(
-          id: entry.key,
-          kind: 'resource',
-          binary: true,
-          deleted: false,
-          bytes: Uint8List.fromList([entry.value]),
-        ),
-    ]);
-    final source = MemorySyncSource(snapshot);
-    var journal = SyncJournal(
-      operationId: 'operation',
-      operation: JournalOperation.uploadLocal,
-      phase: JournalPhase.prepared,
-      updatedAt: DateTime.utc(2025),
-      snapshotId: 'snapshot',
-      targetFingerprint:
-          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      expectedRevision: null,
-      uploadRequired: true,
-    );
-    final checkpoints = <SyncJournal>[];
-    final uploader = ResumableSnapshotUploader(
+    final records = [
+      largeResource('a', 1),
+      largeResource('b', 2),
+      largeResource('c', 3),
+    ];
+    final snapshot = CloudSyncSnapshotData(records);
+    final uploader = SnapshotUploader(
       backend: backend,
-      dataSource: source,
+      dataSource: MemorySyncSource(snapshot),
       now: () => DateTime.utc(2025),
     );
-
-    await expectLater(
-      uploader.resume(
-        journal: journal,
-        snapshot: snapshot,
-        token: OperationToken(),
-        checkpoint: (value) async {
-          journal = value;
-          checkpoints.add(value);
-        },
-      ),
-      throwsA(isA<StateError>()),
-    );
-
-    final failedId = hashes.sha256.convert([1]).toString();
-    final completed = journal.completedObjectIds;
-    expect(completed, orderedEquals([...completed]..sort()));
-    expect(completed, hasLength(2));
-    expect(completed, isNot(contains(failedId)));
-    expect(checkpoints, isNotEmpty);
-
-    final recovered = await uploader.resume(
-      journal: journal,
+    final phases = <JournalPhase>[];
+    Future<SyncJournal> upload(String operationId) => uploader.upload(
+      journal: uploadJournal(operationId: operationId),
       snapshot: snapshot,
       token: OperationToken(),
-      checkpoint: (value) async => journal = value,
+      checkpoint: (journal) async => phases.add(journal.phase),
     );
 
-    expect(recovered.phase, JournalPhase.savingBase);
+    await expectLater(upload('failed'), throwsA(isA<StateError>()));
+
+    final failedId = records.first.payload!.sha256;
+    expect(backend.objects.keys, {
+      for (final record in records.skip(1)) record.payload!.sha256,
+    });
+    expect(phases, [JournalPhase.uploadingObjects]);
+
+    final published = await upload('repeated');
+
+    expect(published.phase, JournalPhase.savingBase);
     expect(backend.starts[failedId], 2);
+    for (final record in records.skip(1)) {
+      expect(backend.starts[record.payload!.sha256], 1);
+    }
     expect(backend.events.last, 'head');
     expect(backend.events.where((event) => event == 'head'), hasLength(1));
   });
@@ -985,13 +1014,13 @@ class _OutOfOrderFailureBackend extends CoordinatorTestBackend
     bool payloadVerified = false,
   }) async {
     starts.update(objectId, (value) => value + 1, ifAbsent: () => 1);
-    if (bytes.length == 1 && bytes.single == 1 && failFirst) {
+    if (bytes.first == 1 && failFirst) {
       failFirst = false;
       await Future<void>.delayed(const Duration(milliseconds: 8));
       throw StateError('original upload failure');
     }
     await Future<void>.delayed(
-      Duration(milliseconds: bytes.length == 1 && bytes.single == 2 ? 20 : 1),
+      Duration(milliseconds: bytes.first == 2 ? 20 : 1),
     );
     return super.putObject(
       objectId,

@@ -8,10 +8,6 @@ import 'models.dart';
 /// 1 MiB those releases read back.
 const _maxJournalReadBytes = 16 * 1024 * 1024;
 
-/// Most object ids one checkpoint lists, which keeps the file below 1 MiB.
-/// Uploads the journal leaves out are found again remotely.
-const maxJournalCheckpointObjects = 12 * 1024;
-
 enum JournalOperation { synchronize, uploadLocal, restore, downloadRemote }
 
 enum JournalPhase {
@@ -83,6 +79,8 @@ class SyncJournal {
   final String targetFingerprint;
   final String? expectedRevision;
   final bool uploadRequired;
+
+  /// Only written by earlier releases; stored objects are found remotely.
   final List<String> completedObjectIds;
   final String? manifestSha256;
   final String? error;
@@ -92,7 +90,6 @@ class SyncJournal {
 
   SyncJournal copyWith({
     JournalPhase? phase,
-    List<String>? completedObjectIds,
     String? manifestSha256,
     Object? error,
     StackTrace? stackTrace,
@@ -106,7 +103,7 @@ class SyncJournal {
     targetFingerprint: targetFingerprint,
     expectedRevision: expectedRevision,
     uploadRequired: uploadRequired,
-    completedObjectIds: completedObjectIds ?? this.completedObjectIds,
+    completedObjectIds: completedObjectIds,
     manifestSha256: manifestSha256 ?? this.manifestSha256,
     error: error?.toString() ?? this.error,
     stackTrace: stackTrace?.toString() ?? this.stackTrace,

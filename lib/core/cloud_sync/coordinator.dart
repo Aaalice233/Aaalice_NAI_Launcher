@@ -260,7 +260,13 @@ class SyncCoordinator {
       if (read == null) {
         throw const CloudFormatException('history manifest is missing');
       }
-      final manifest = SnapshotManifestDocument.decode(read.bytes);
+      final SnapshotManifestDocument manifest;
+      try {
+        manifest = SnapshotManifestDocument.decode(read.bytes);
+      } on CloudDamagedDocumentException {
+        // Its upload was interrupted, so it never became a backup.
+        continue;
+      }
       if (manifest.snapshotId != id) {
         throw const CloudFormatException('history manifest identity mismatch');
       }

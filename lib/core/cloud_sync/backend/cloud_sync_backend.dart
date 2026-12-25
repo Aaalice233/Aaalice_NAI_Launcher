@@ -10,6 +10,13 @@ const maxCloudObjectResponseBytes = 4 * 1024 * 1024;
 const maxCloudListingResponseBytes = 4 * 1024 * 1024;
 const maxCloudJsonApiResponseBytes = 6 * 1024 * 1024;
 
+/// Listings parsed while they arrive take no memory for their size; this only
+/// stops a server that never finishes.
+const maxCloudStreamedListingBytes = 64 * 1024 * 1024;
+
+/// The same guard for listings that arrive in pages.
+const maxCloudListingPages = 2000;
+
 enum CloudBackendMode { bidirectional, manualBackupOnly }
 
 enum CloudBackendWarning {
@@ -95,6 +102,17 @@ class CloudBackendException implements Exception {
 
   @override
   String toString() => 'CloudBackendException($kind): $message';
+}
+
+/// A response that was cut off or above its safety limit. Unlike other invalid
+/// responses it says nothing about the data, so smaller requests may succeed.
+class CloudUnreadableResponseException extends CloudBackendException {
+  const CloudUnreadableResponseException(
+    super.kind,
+    super.message, {
+    super.statusCode,
+    super.cause,
+  });
 }
 
 /// Optional backend hint for immutable object uploads. Implementations must

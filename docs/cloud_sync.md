@@ -8,7 +8,8 @@
 |---|---|
 | 协议模型与限制 | [models.dart](../lib/core/cloud_sync/models.dart) |
 | 同步协调、上传与下载 | [coordinator.dart](../lib/core/cloud_sync/coordinator.dart)、[snapshot_uploader.dart](../lib/core/cloud_sync/snapshot_uploader.dart)、[snapshot_transfer.dart](../lib/core/cloud_sync/snapshot_transfer.dart) |
-| 小对象打包、清单分页与上传产物 | [snapshot_object_packer.dart](../lib/core/cloud_sync/snapshot_object_packer.dart)、[snapshot_manifest_encoder.dart](../lib/core/cloud_sync/snapshot_manifest_encoder.dart)、[snapshot_upload_plan.dart](../lib/core/cloud_sync/snapshot_upload_plan.dart) |
+| 小对象打包、清单分页与上传产物 | [snapshot_object_packer.dart](../lib/core/cloud_sync/snapshot_object_packer.dart)、[snapshot_manifest_encoder.dart](../lib/core/cloud_sync/snapshot_manifest_encoder.dart)、[snapshot_layout.dart](../lib/core/cloud_sync/snapshot_layout.dart)、[snapshot_upload_plan.dart](../lib/core/cloud_sync/snapshot_upload_plan.dart) |
+| 查找云端已有对象、核对凭据 | [cloud_object_locator.dart](../lib/core/cloud_sync/backend/cloud_object_locator.dart)、[cloud_object_inventory_verifier.dart](../lib/core/cloud_sync/backend/cloud_object_inventory_verifier.dart)、[verified_object_log.dart](../lib/core/cloud_sync/verified_object_log.dart) |
 | 有界调度 | [bounded_transfer_scheduler.dart](../lib/core/cloud_sync/bounded_transfer_scheduler.dart) |
 | 后端契约与四种实现 | [backend/](../lib/core/cloud_sync/backend/) |
 | 本地准备与持久化 | [app_cloud_sync_data_source.dart](../lib/data/cloud_sync/app_cloud_sync_data_source.dart)、[verified_blob_store.dart](../lib/data/cloud_sync/verified_blob_store.dart) |
@@ -20,7 +21,7 @@
 
 远端 namespace 内使用 `HEAD.json`、`snapshots/<snapshotId>.json` 和 `objects/<sha256>`。对象保存明文 payload，内容 SHA-256 是对象身份；manifest 保存记录身份与对象引用，HEAD 是可变的快照入口。
 
-清单能放进单个文档（1 MiB）时写入 schema 3，放不下时写入分页的 schema 4；继续读取 schema 2 的 HEAD 和 manifest，namespace 不变。schema 3 的 `packs` 将一个传输对象映射到按顺序拼接的记录 payload SHA-256 列表；每个成员的长度仍来自原始记录引用。小于等于 64 KiB 的文本/元数据对象按约 1 MiB 分包，单个二进制资源和大记录继续独立传输。打包只减少网络对象数，不改变记录 ID、删除标记、内容 SHA-256 或逐条合并语义，也不增加总备份大小上限。
+清单能放进单个文档（1 MiB）时写入 schema 3，放不下时写入分页的 schema 4；继续读取 schema 2 的 HEAD 和 manifest，namespace 不变。schema 3 的 `packs` 将一个传输对象映射到按顺序拼接的记录 payload SHA-256 列表；每个成员的长度仍来自原始记录引用。小于等于 64 KiB 的文本/元数据对象与小于等于 256 KiB 的二进制资源（如预览图）各自按约 1 MiB 分包，更大的对象独立传输。打包只减少网络对象数，不改变记录 ID、删除标记、内容 SHA-256 或逐条合并语义，也不增加总备份大小上限。
 
 schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活记录数，以及按顺序列出的清单页 `{objectId, size}`。清单页是普通的 `objects/<sha256>` 对象，不超过 1 MiB，内容为 `{"version":4,"kind":"records","records":[…]}` 或 `{"version":4,"kind":"packs","packs":{…}}`，其中的记录与分包写法和 schema 3 相同。单个索引可引用约一万页，记录数不再受单个文档的大小限制。
 
@@ -30,13 +31,20 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 - 每个分包的成员列表必须能放进一页，分包上限因此同时受字节数和成员数约束。
 - 已发布版本可能写出比 1 MiB 多 64 字节以内的内联清单，读取端必须接受。
 
+一次改动只应重传受影响的部分，因此新备份沿用上一份备份的划分（`SnapshotLayout`：分包、单独存放的对象、各清单页的起点）：
+
+- 成员未变的分包原样保留，不重新读取内容；不满一半的分包并入这次要传的其他小对象。清单页沿用原来的起点，增减少量记录只改变所在的一页。
+- 4.4.2 及更早版本把小图逐个存放。合计达到 512 KiB 时保持原样，因为打包会把云端已有的内容全部重传一次；云端没有备份时直接打包。这些版本能读取含图片的分包，但由它们推送时图片会重新逐个上传。
+- 划分在上传开始前写入本地 `snapshot-layout.json`，中断后重新开始的上传因此得到同样的分包；拉取后随远端清单更新，缺失时从远端 HEAD 指向的清单读出。它只影响流量：本地文件或远端旧清单损坏、丢失都不得阻止备份，这时按本机的核对凭据推断哪些图片是逐个存放的；断网、限流、登录失效与 503 是暂时故障，直接报错，不能据此改变划分。分包 ID 与成员的对应关系必须正确，所以文件带校验和，校验不符按缺失处理。
+
 以下规则适用于所有 schema：
 
 - 下载先校验完整对象，再按声明长度拆分并逐个校验成员；重复引用、未知成员、错误长度或哈希不匹配必须报错。
-- 中断的上传不续传：下一次操作从当前本地数据重新生成 manifest、清单页与分包，已上传的对象按内容 SHA-256 复用。已发布版本留下的未完成上传同样作废，不再提交旧格式的 HEAD；其中的超限内联草稿本来就没有后端会接受。
+- 中断的上传不续传，本地也不保存草稿：下一次操作从当前本地数据重新生成 manifest、清单页与分包，已上传的对象按内容 SHA-256 复用。已发布版本留下的未完成上传连同草稿文件一起清除，不再提交旧格式的 HEAD；其中的超限内联草稿本来就没有后端会接受。
 - 历史对象与快照不会因升级自动删除、迁移或重写。新版可拉取和恢复旧备份；旧客户端不支持比自己更新的 schema，跨设备使用新备份前需更新客户端。4.4.2 及更早版本不支持 schema 4：遇到分页备份时推送、拉取与合并都报格式错误，不改动本地数据和远端 HEAD；在逐个写入对象的后端上，失败的推送会留下对象和一份未被 HEAD 引用的快照，它会出现在历史列表中。
 - 发布顺序为不可变 objects（含清单页）→ immutable manifest → HEAD。条件提交冲突必须显式处理，不能令 HEAD 指向不完整快照。
 - manifest/HEAD 按当前模型严格解析；损坏、缺失或不匹配的对象必须在应用前报错。
+- 有的 WebDAV 服务器边接收边写文件，上传中断会留下半截文件，不得因此挡住之后的操作：内容与名称不符的对象重新上传并覆盖；不是 JSON 的 HEAD 不影响连接，由下一次推送替换；不是 JSON 的 manifest 不列入历史。能解析但版本更新的 HEAD 仍须拒绝覆盖。
 - 不同记录和快照可以复用相同内容；tombstone 不需要创建空 payload 对象。
 - 单对象上限与传输并发是内存/协议约束，不是备份总量上限。大数据应按协议分块，不能静默跳过用户选择的内容。
 - 格式或 namespace 变化须评估已有发布数据；不得未经授权删除旧 namespace，也不得恢复未发布的加密、KEY 或双写分支。
@@ -49,7 +57,7 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 - 进程内可复用已验证句柄；跨进程重建引用后在实际读取时验证内容。文件大小、mtime、provider eTag 或 MD5 不能代替协议 SHA-256。
 - 预览确认前复核本地状态与远端 HEAD；变化时报告预览过期，不能用旧结果覆盖新数据。
 - 应用前完成 preflight、恢复数据与 journal 的持久化；中断后按实际 journal 收尾，不能把异常吞掉后继续宣布成功。
-- journal 只列出有限数量的已完成对象，文件始终小于已发布版本能读取的 1 MiB。已发布版本中断后可能留下更长的 journal，读取端必须接受。
+- journal 只记录阶段，不列出已完成对象；已传对象由后端 inventory 和已保存的核对凭据认出，不重复上传。已发布版本中断后可能留下带对象列表的 journal，读取端必须接受。
 - 本地对象回收必须尊重 base、operation、recovery 和 preview 引用。引用损坏须报错，不能把无法解析的对象当作未引用对象删除。启动清理必须先于任何本地对象复用，否则下载刚复用的过期对象会被删掉。
 
 ### 中断操作的收尾
@@ -76,15 +84,15 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 
 后端读出的 revision 必须随存储字节变化，并应在只有元数据变化时保持不变：协调器跨请求比较它来判断其他写入者，服务端的元数据处理不能被当成远端前进；缺少内容级标签时才退回更粗的标签，代价是一次多余的冲突或重读。provider 的元数据级标签只用作条件请求的前提，已持久化的旧格式校验凭据仅在原标签未变时继续有效。
 
-对象的校验凭据只由后端签发：上传、按 SHA-256 校验的读取与清单校验产出同一格式，上传器只持久化 `verifiedObjectProofs` 返回的凭据，不持久化 `putObject`/`readObject` 的原始 revision。凭据必须绑定本实例确实写入或校验过的字节；无法证明绑定时（如 WebDAV 的 PUT 响应缺少强 ETag）不签发，下次照常校验。
+对象的校验凭据只由后端签发：上传、按 SHA-256 校验的读取与清单校验产出同一格式，上传器只持久化 `verifiedObjectProofs` 返回的凭据，不持久化 `putObject`/`readObject` 的原始 revision。凭据必须绑定本实例确实写入或校验过的字节；无法证明绑定时（如 WebDAV 的 PUT 响应缺少强 ETag）不签发，下次照常校验。手动备份模式的 WebDAV 也签发凭据，绑定读回内容时的 ETag；不带引号的 ETag（坚果云）只用来比较，弱 ETag 不算。凭据在核对、上传和拉取的过程中分批追加保存，失败或取消时也要落盘，否则下一次推送会把已传内容重新下载一遍；其中多数已不属于当前备份时，在上传完成后清理一次。
 
 | 后端 | 维护约束 |
 |---|---|
 | OneDrive | 已有目录先只读解析，缺失时按明确的 fail 冲突语义创建并处理并发创建；复用分页 inventory；revision 取 `cTag`，上传后会自行变化的 `eTag` 只作 `If-Match`；HEAD 条件更新先核对 `cTag` 再用当时的 `eTag`，前提失败后重读核对、有限重试；模糊响应读回校验 |
 | Google Drive | 授权审核未通过，新增连接入口暂时禁用；保留已保存连接、备份读取和后端实现。保持 `manualBackupOnly`，不把 version/headRevisionId 当作强 CAS；revision 取 `id:md5Checksum`，缺失 md5 时才退回含 version 的组合 |
-| GitHub | 读取固定 commit/tree；对象通过 Git Database API 组织，tree/commit/ref 一次发布，禁止逐文件 Contents API 替代原子提交；每次上传从新的暂存会话开始，未提交的暂存既不算已发布，也不得进入后续提交 |
-| WebDAV | 根据实际 ETag/条件写能力决定模式；能力不足保持手动备份；坚果云单并发，不自动合并或恢复历史 |
-| WebDAV 远端维护 | 不执行自动 GC；缺少可证明安全的删除协调时不能猜测共享对象已无引用 |
+| GitHub | 读取固定到一个 commit：文件按路径读原始内容，对象目录用非递归 tree 列出，不依赖整个仓库的递归 tree（超过 10 万条或 7 MB 会被截断）。对象通过 Git Database API 组织，tree 每 1000 个文件一批，commit/ref 一次发布，禁止逐文件 Contents API 替代原子提交。每次上传从新的暂存会话开始；中断前已传的 blob 凭核对凭据重新登记，建 tree 后读回目录，SHA 与大小不符就重新上传；目录列不出来时以 GitHub 接受 tree 为准，因为它会拒绝未知的 blob。404 要区分文件不存在与提交尚未同步到这台服务器，后者等待后重试，不能当作没有备份。首次推送在建分支前中断时，只含初始化提交的仓库仍视为空仓库 |
+| WebDAV | 根据实际 ETag/条件写能力决定模式；能力不足或没有测试过时保持手动备份。保存与恢复连接只做只读验证，界面也没有测试写入能力的入口，所以应用里的 WebDAV 连接都按手动备份处理，不显示历史与删除；坚果云单并发，不自动合并或恢复历史。手动备份逐个对象读取、上传、再读回，只有凭据仍与清单中的 ETag 一致的对象可以跳过 |
+| WebDAV 远端维护 | 不执行自动 GC；缺少可证明安全的删除协调时不能猜测共享对象已无引用。删除整个备份时先核对两次清单，再先删 HEAD、后按 `If-Match` 删其余文件 |
 
 单个文件超过大小限制（上传前的本地检查或 HTTP 413）归为 `payloadTooLarge`，只有服务端明确表示空间已满（WebDAV 与 OneDrive 的 HTTP 507、Google Drive 的存储配额错误）才归为 `quota`；两者的提示文案不同，不能互相替代。
 
@@ -97,6 +105,17 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 启动时立即开始恢复已保存连接，账号信息先于网络校验显示，首次恢复期间不显示重复登录入口；无已保存连接时不得重建正在编辑的设置表单。已连接时的前台刷新保留 Dashboard，首次恢复只读取一次 HEAD，成功后清除先前失败状态。自动上传、自动拉取仍未启用。
 
 手动操作遇到已开始的前台连接检查时，等待该检查结束后继续，不把后台检查误报为重复同步；等待期间拒绝重复手动提交，检查失败保留原始错误。取消或断开连接后不得启动尚在等待的备份。
+
+### 云端文件数量
+
+旧备份的文件不会自动清理，云端文件会远多于当前备份。文件再多也不能阻止推送、拉取或中断后重新推送：
+
+- OneDrive 与 Google Drive 逐页处理清单；WebDAV 与 GitHub 一次返回整个目录，边接收边解析，不整份缓冲。坚果云每次最多返回 750 个条目，沿响应的 `Link: …; rel="next"` 读取后续页，只取其中的查询参数，凭据不会发往别的地址。
+- 响应上限仍然保留：整份返回的清单 64 MiB，OneDrive 与 WebDAV 的分页清单 2000 页，WebDAV 单个条目 64 KiB，单页、单个对象、清单文件与 HEAD 不变。上限只用于拒绝异常响应，不能成为备份的文件数上限。
+- WebDAV 与 OneDrive 通过 `locateCloudObjects` 查找对象：先读清单；读到的文件超过 `max(10000, 所需对象数 × 40)`，或清单过大、中断、损坏、服务端返回 5xx 时，改为按名称逐个查询当前备份用到的对象。GitHub 的对象目录列不全或列不出来时，有凭据的对象直接登记，其余的上传前先按路径查一次。鉴权失败、限流与重复条目不能靠逐个查询绕过。
+- 逐个查询、核对与 WebDAV 删除都走有界调度，核对进度逐个上报。
+- 坚果云免费账号每 30 分钟限 600 次请求，超出后返回 503。大备份需要分几次推送，每次都要接着上次的进度，界面提示稍后重试。
+- 发送超时按请求体大小放宽（30 秒加每 16 KiB 1 秒），慢速上行不会因单个对象较大而反复失败。响应接收中途断开按网络错误重试。
 
 ## 验证方式
 
@@ -112,7 +131,13 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/test_affected.ps1 -Path "l
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/run_cloud_sync_benchmark.ps1
 ~~~
 
-该脚本默认包含 production 1 GiB round trip、补充 N/C 场景、provider contract 和进程内存采样，最多 600 秒。报告默认写入 `tool/.tmp/cloud-sync-benchmark/report.json`，不提交；不要为纯文档修改默认执行该基准。
+该脚本默认包含 production 1 GiB round trip、补充 N/C 场景、provider contract（含 5 万个旧文件的目录）和进程内存采样，最多 600 秒。报告默认写入 `tool/.tmp/cloud-sync-benchmark/report.json`，不提交；不要为纯文档修改默认执行该基准。
+
+改动列目录、核对、上传会话或打包时，另外用 `-ManyFiles` 让四种后端各完成一次由 5 万个独立文件组成的备份，包括中断后重新推送、再次推送和拉取；WebDAV 分普通服务器与坚果云两种行为各跑一次：
+
+~~~powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/run_cloud_sync_benchmark.ps1 -ManyFiles
+~~~
 
 判断结果时区分：
 

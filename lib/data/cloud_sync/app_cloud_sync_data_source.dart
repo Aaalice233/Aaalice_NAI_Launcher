@@ -7,12 +7,14 @@ import 'package:crypto/crypto.dart';
 import '../../core/cloud_sync/data_source.dart';
 import '../../core/cloud_sync/models.dart';
 import '../../core/cloud_sync/record_merge.dart';
-import '../../core/cloud_sync/telemetry_log.dart';
+import '../../core/cloud_sync/snapshot_layout.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'cloud_sync_data_adapter_registry.dart';
 import 'cloud_sync_operation_storage.dart';
 import 'portable_record_codec.dart';
+import 'snapshot_layout_file.dart';
 import 'verified_blob_store.dart';
+import 'verified_object_cache.dart';
 import 'portable_sync_record.dart';
 
 class AppCloudSyncDataSource
@@ -22,6 +24,7 @@ class AppCloudSyncDataSource
         CloudSyncLocalPayloadResolver,
         CloudSyncPreviewStore,
         CloudObjectVerificationDataSource,
+        CloudSyncLayoutStore,
         CloudSyncRecoveryPointBuilder,
         CloudSyncConflictRecordCopier {
   AppCloudSyncDataSource({
@@ -51,10 +54,11 @@ class AppCloudSyncDataSource
       Expando<Future<DecodedPortableSnapshot>>();
   final Map<String, CloudSyncSnapshotData> _stagedSnapshots = {};
   final Map<String, CloudSyncSnapshotData> _recoverySnapshots = {};
+  late final VerifiedObjectCache _verifiedObjects = VerifiedObjectCache(_root);
+  late final SnapshotLayoutFile _layout = SnapshotLayoutFile(
+    File('${_root.path}/snapshot-layout.json'),
+  );
   Future<void>? _startupMaintenance;
-
-  static const _maxVerificationCacheBytes = 16 * 1024 * 1024;
-  static const _maxVerificationCacheEntries = 100000;
 
   PortableRecordCodec get _codec => PortableRecordCodec(stableId: _stableId);
 
@@ -63,8 +67,6 @@ class AppCloudSyncDataSource
   ) => _decodedSnapshots[snapshot] ??= _codec.decode(snapshot);
 
   Directory get _base => Directory('${_root.path}/base');
-  File get _verificationCache =>
-      File('${_root.path}/verified-remote-objects.json');
   Directory _stage(String id) => _operations.stage(id);
   Directory _recovery(String id) => _operations.recovery(id);
   Directory _baseRecovery(String id) => _operations.baseRecovery(id);
@@ -689,75 +691,22 @@ class AppCloudSyncDataSource
   }
 
   @override
-  Future<Map<String, String>> readVerifiedCloudObjects() async {
-    try {
-      final file = _verificationCache;
-      if (!await file.exists()) return const {};
-      if (await file.length() > _maxVerificationCacheBytes) {
-        throw const FormatException('verification cache is too large');
-      }
-      final value = jsonDecode(await file.readAsString());
-      if (value is! Map<String, dynamic> ||
-          value.length != 2 ||
-          value['version'] != 1 ||
-          value['objects'] is! Map) {
-        throw const FormatException('invalid verification cache');
-      }
-      final objects = <String, String>{};
-      for (final entry in (value['objects'] as Map).entries) {
-        if (entry.key is! String ||
-            entry.value is! String ||
-            !RegExp(r'^[0-9a-f]{64}$').hasMatch(entry.key as String) ||
-            (entry.value as String).isEmpty ||
-            (entry.value as String).length > 1024) {
-          throw const FormatException('invalid verification cache entry');
-        }
-        objects[entry.key as String] = entry.value as String;
-        if (objects.length > _maxVerificationCacheEntries) {
-          throw const FormatException('too many verification cache entries');
-        }
-      }
-      return Map.unmodifiable(objects);
-    } catch (error) {
-      logCloudSyncMetrics(
-        'Ignoring invalid cloud object verification cache: '
-        'type=${error.runtimeType}',
-      );
-      return const {};
-    }
-  }
+  Future<Map<String, String>> readVerifiedCloudObjects() =>
+      _verifiedObjects.read();
 
   @override
-  Future<void> writeVerifiedCloudObjects(Map<String, String> revisions) async {
-    try {
-      final entries = revisions.entries.toList()
-        ..sort((left, right) => left.key.compareTo(right.key));
-      if (entries.length > _maxVerificationCacheEntries) {
-        entries.removeRange(0, entries.length - _maxVerificationCacheEntries);
-      }
-      final bytes = utf8.encode(
-        jsonEncode({
-          'version': 1,
-          'objects': {for (final entry in entries) entry.key: entry.value},
-        }),
-      );
-      if (bytes.length > _maxVerificationCacheBytes) {
-        throw const FormatException('verification cache is too large');
-      }
-      final destination = _verificationCache;
-      await destination.parent.create(recursive: true);
-      final temporary = File('${destination.path}.tmp');
-      if (await temporary.exists()) await temporary.delete();
-      await temporary.writeAsBytes(bytes, flush: true);
-      if (await destination.exists()) await destination.delete();
-      await temporary.rename(destination.path);
-    } catch (error) {
-      logCloudSyncMetrics(
-        'Unable to persist cloud object verification cache: '
-        'type=${error.runtimeType}',
-      );
-    }
-  }
+  Future<void> appendVerifiedCloudObjects(Map<String, String> revisions) =>
+      _verifiedObjects.append(revisions);
+
+  @override
+  Future<void> writeVerifiedCloudObjects(Map<String, String> revisions) =>
+      _verifiedObjects.replace(revisions);
+
+  @override
+  Future<SnapshotLayout?> readLayout() => _layout.read();
+
+  @override
+  Future<void> writeLayout(SnapshotLayout layout) => _layout.write(layout);
 
   @override
   Future<void> saveBase(
@@ -767,21 +716,6 @@ class AppCloudSyncDataSource
     await _decodeSnapshot(snapshot);
     await _operations.writeSnapshot(_base, snapshot, snapshotId: snapshotId);
   }
-
-  @override
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  ) => _operations.writeArtifact(operationId, name, bytes);
-
-  @override
-  Future<List<int>?> readUploadArtifact(String operationId, String name) =>
-      _operations.readArtifact(operationId, name);
-
-  @override
-  Future<void> deleteUploadArtifact(String operationId, String name) =>
-      _operations.deleteArtifact(operationId, name);
 
   Future<void> _ensureStartupMaintenance() =>
       _startupMaintenance ??= _operations.collectUnreferencedBlobs();

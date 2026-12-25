@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 
 import '../../../helpers/unreachable_loopback.dart';
+import 'backend_test_support.dart';
 
 void main() {
   test('HEAD ignores the declared representation length', () async {
@@ -235,6 +237,205 @@ void main() {
         ),
       ),
     );
+  });
+
+  group('streamed bodies', () {
+    Future<HttpServer> serve(
+      Future<void> Function(HttpRequest request) handler,
+    ) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen(handler);
+      addTearDown(() => server.close(force: true));
+      return server;
+    }
+
+    Uri uriOf(HttpServer server) =>
+        Uri.parse('http://127.0.0.1:${server.port}/listing');
+
+    test('reach the reader instead of the response', () async {
+      final server = await serve((request) async {
+        request.response.headers.chunkedTransferEncoding = true;
+        request.response.add(utf8.encode('first '));
+        await request.response.flush();
+        request.response.add(utf8.encode('second'));
+        await request.response.close();
+      });
+      final metrics = <BackendHttpRequestMetric>[];
+      final read = StringBuffer();
+
+      final response = await BackendHttp(observer: metrics.add).request(
+        'GET',
+        uriOf(server),
+        maxResponseBytes: 1,
+        bodyReader: BackendHttpBodyReader(
+          maxBytes: 1024,
+          read: (body) async {
+            await for (final chunk in body) {
+              read.write(utf8.decode(chunk));
+            }
+          },
+        ),
+      );
+
+      expect(response.data, isEmpty);
+      expect('$read', 'first second');
+      expect(metrics.single.responseBytes, 'first second'.length);
+    });
+
+    test('abort the download when the reader stops early', () async {
+      const chunk = 64 * 1024;
+      const chunks = 1024;
+      final sent = Completer<int>();
+      final server = await serve((request) async {
+        // HttpResponse swallows write errors, so only the raw socket shows
+        // that the client hung up.
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        var written = 0;
+        try {
+          socket.write(
+            'HTTP/1.1 200 OK\r\ncontent-length: ${chunk * chunks}\r\n\r\n',
+          );
+          for (; written < chunks; written++) {
+            socket.add(Uint8List(chunk));
+            await socket.flush();
+          }
+        } on SocketException {
+          socket.destroy();
+        }
+        sent.complete(written);
+      });
+
+      await BackendHttp().request(
+        'GET',
+        uriOf(server),
+        bodyReader: BackendHttpBodyReader(
+          maxBytes: chunk * chunks,
+          read: (body) async {
+            await for (final _ in body) {
+              return;
+            }
+          },
+        ),
+      );
+
+      expect(
+        await sent.future.timeout(const Duration(seconds: 10)),
+        lessThan(chunks),
+      );
+    });
+
+    test('stop at their own limit', () async {
+      final server = await serve((request) async {
+        request.response.headers.chunkedTransferEncoding = true;
+        for (var index = 0; index < 4; index++) {
+          request.response.add(Uint8List(8));
+          await request.response.flush();
+        }
+        await request.response.close();
+      });
+
+      await expectLater(
+        BackendHttp().request(
+          'GET',
+          uriOf(server),
+          bodyReader: BackendHttpBodyReader(
+            maxBytes: 16,
+            read: (body) => body.drain<void>(),
+          ),
+        ),
+        throwsA(isA<CloudUnreadableResponseException>()),
+      );
+    });
+
+    test('restart from the beginning after a broken download', () async {
+      var requests = 0;
+      final server = await serve((request) async {
+        requests++;
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        socket.write(
+          'HTTP/1.1 200 OK\r\ncontent-length: 6\r\n'
+          'connection: close\r\n\r\n'
+          '${requests == 1 ? 'abc' : 'abcdef'}',
+        );
+        await socket.flush();
+        socket.destroy();
+      });
+      late StringBuffer read;
+
+      await BackendHttp(sleeper: (_) async {}).request(
+        'GET',
+        uriOf(server),
+        bodyReader: BackendHttpBodyReader(
+          maxBytes: 1024,
+          read: (body) async {
+            read = StringBuffer();
+            await for (final chunk in body) {
+              read.write(utf8.decode(chunk));
+            }
+          },
+        ),
+      );
+
+      expect(requests, 2);
+      expect('$read', 'abcdef');
+    });
+
+    test('stay buffered for error responses', () async {
+      final server = await serve((request) async {
+        request.response.statusCode = HttpStatus.forbidden;
+        request.response.write('denied');
+        await request.response.close();
+      });
+
+      final response = await BackendHttp().request(
+        'GET',
+        uriOf(server),
+        bodyReader: BackendHttpBodyReader(
+          maxBytes: 1024,
+          read: (_) => fail('An error body is not a listing.'),
+        ),
+      );
+
+      expect(response.statusCode, HttpStatus.forbidden);
+      expect(BackendHttp.textOf(response), 'denied');
+    });
+  });
+
+  test('a download broken halfway is retried', () async {
+    var requests = 0;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      requests++;
+      final socket = await request.response.detachSocket(writeHeaders: false);
+      socket.write(
+        'HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\n'
+        '${requests < 3 ? 'abc' : 'abcdef'}',
+      );
+      await socket.flush();
+      socket.destroy();
+    });
+    addTearDown(() => server.close(force: true));
+
+    final response = await BackendHttp(
+      sleeper: (_) async {},
+    ).request('GET', Uri.parse('http://127.0.0.1:${server.port}/object'));
+
+    expect(requests, 3);
+    expect(BackendHttp.textOf(response), 'abcdef');
+  });
+
+  test('uploads get more time to send as they grow', () async {
+    final adapter = RecordingAdapter((_) => const TestHttpResponse(201));
+    final http = BackendHttp(dio: Dio()..httpClientAdapter = adapter);
+    final uri = Uri.parse('https://upload.example/object');
+
+    await http.request('PUT', uri, data: Uint8List(1024));
+    await http.request('PUT', uri, data: Uint8List(4 * 1024 * 1024));
+
+    expect(adapter.requests.map((request) => request.sendTimeout), [
+      const Duration(seconds: 30),
+      const Duration(seconds: 30 + 256),
+    ]);
   });
 
   test('connection failures expose a user-readable message', () async {

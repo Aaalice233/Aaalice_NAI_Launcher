@@ -45,11 +45,11 @@ void main() {
       );
       final snapshot = await writer.captureLocal();
       final backend = CoordinatorTestBackend();
-      await ResumableSnapshotUploader(
+      await SnapshotUploader(
         backend: backend,
         dataSource: writer,
         now: () => DateTime.utc(2026),
-      ).resume(
+      ).upload(
         journal: uploadJournal(),
         snapshot: snapshot,
         token: OperationToken(),
@@ -120,9 +120,6 @@ void main() {
       ),
       journalStore: JournalStore(File('${root.path}/$name/journal.json')),
     );
-    Iterable<FileSystemEntity> savedPages() => Directory('${root.path}/writer')
-        .listSync(recursive: true)
-        .where((entity) => entity.path.contains('page-'));
 
     await device('writer', writer).uploadLocal();
     writer.exported = [kept];
@@ -131,9 +128,7 @@ void main() {
       device('writer', writer).uploadLocal(),
       throwsA(isA<CloudBackendException>()),
     );
-    expect(savedPages(), isEmpty);
     await device('writer', writer).uploadLocal();
-    expect(savedPages(), isEmpty);
     expect(
       SnapshotHead.decode(backend.head!.bytes).version,
       cloudSyncPagedSchemaVersion,
@@ -142,6 +137,56 @@ void main() {
     await device('reader', reader).downloadRemote();
     expect(reader.applied, hasLength(30));
     expect(reader.applied.every((record) => record.deleted), isTrue);
+  });
+
+  test('an oversized draft left on disk by an earlier release is neither '
+      'published nor kept', () async {
+    final adapter = _Adapter()
+      ..exported = [
+        _portable('test-adapter', 'asset', [1]),
+      ];
+    AppCloudSyncDataSource open() => AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final interrupted = open();
+    await interrupted.stage('interrupted', await interrupted.captureLocal());
+    final draft = File('${root.path}/upload/interrupted/manifest.json');
+    final draftBytes = Uint8List(maxCloudManifestReadBytes + 1);
+    await draft.writeAsBytes(draftBytes);
+    final journal = JournalStore(File('${root.path}/journal.json'));
+    await journal.write(
+      SyncJournal(
+        operationId: 'interrupted',
+        operation: JournalOperation.uploadLocal,
+        phase: JournalPhase.uploadingManifest,
+        updatedAt: DateTime.utc(2025),
+        snapshotId: 'interrupted',
+        targetFingerprint: await interrupted.stagedFingerprint('interrupted'),
+        expectedRevision: null,
+        uploadRequired: true,
+        manifestSha256: sha256.convert(draftBytes).toString(),
+      ),
+    );
+
+    adapter.exported = [
+      _portable('test-adapter', 'asset', [2]),
+    ];
+    final backend = CoordinatorTestBackend();
+    final outcome = await SyncCoordinator(
+      backend: backend,
+      dataSource: open(),
+      journalStore: journal,
+    ).uploadLocal();
+
+    expect(
+      SnapshotHead.decode(backend.head!.bytes).snapshotId,
+      outcome.snapshotId,
+    );
+    expect(backend.objects, contains(sha256.convert([2]).toString()));
+    expect(backend.objects, isNot(contains(sha256.convert([1]).toString())));
+    expect(await journal.read(), isNull);
+    expect(await draft.parent.exists(), isFalse);
   });
 
   test('verified remote object revisions survive reconstruction', () async {
@@ -774,7 +819,10 @@ void main() {
         target.records.values.where((record) => record.payload != null).length,
       );
 
-      await applying.writeUploadArtifact('durable-op', 'object-0.bin', [7, 8]);
+      expect(
+        await Directory('${root.path}/upload/durable-op').exists(),
+        isTrue,
+      );
       await applying.completeOperation('durable-op');
       expect(
         await Directory('${root.path}/staging/durable-op').exists(),

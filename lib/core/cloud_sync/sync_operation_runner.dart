@@ -72,11 +72,11 @@ class SyncOperationRunner {
       var current = journal;
       if (current.uploadRequired) {
         current =
-            await ResumableSnapshotUploader(
+            await SnapshotUploader(
               backend: backend,
               dataSource: dataSource,
               now: now,
-            ).resume(
+            ).upload(
               journal: current,
               snapshot: target,
               token: token,

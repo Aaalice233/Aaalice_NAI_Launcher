@@ -78,6 +78,49 @@ void main() {
     });
   }
 
+  group('a first push that broke off before it created the branch', () {
+    late SyncTestDevice here;
+
+    setUp(() async {
+      api = _InterruptibleApi(
+        FakeGitHubApi(emptyRepository: true, defaultBranch: 'main'),
+      );
+      here = device('here', {'a': '1'});
+      api.offline = (request) =>
+          request.method == 'POST' && request.uri.path.endsWith('/git/refs');
+      await expectLater(
+        here.coordinator.uploadLocal(),
+        throwsA(isA<CloudBackendException>()),
+      );
+      api.offline = null;
+    });
+
+    test('is made up for by the next one', () async {
+      expect(await connect().readHead(), isNull);
+      here.restart(backend: connect());
+
+      await here.coordinator.uploadLocal();
+
+      expect(await cloudItems(), here.items);
+    });
+
+    test('never hides what others have added to the repository', () async {
+      api.github.advanceBranchAfterNextTreeBaseRead = true;
+      expect(await connect().readHead(), isNull);
+
+      await expectLater(
+        connect().readHead(),
+        throwsA(
+          isA<CloudBackendException>().having(
+            (error) => error.kind,
+            'kind',
+            CloudBackendErrorKind.notFound,
+          ),
+        ),
+      );
+    });
+  });
+
   test('a cancelled push never reaches the branch', () async {
     final here = device('here', {'a': 'cancelled'});
     await cancelBeforeCommit(here);

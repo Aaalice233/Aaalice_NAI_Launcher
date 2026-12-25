@@ -301,12 +301,6 @@ class CloudSyncOperationStorage {
     return file.readAsBytes();
   }
 
-  Future<void> deleteArtifact(String operationId, String name) async {
-    _validateArtifactName(name);
-    final file = File('${upload(operationId).path}/$name');
-    if (await file.exists()) await file.delete();
-  }
-
   Future<void> deleteOperation(String operationId) async {
     for (final directory in [
       stage(operationId),

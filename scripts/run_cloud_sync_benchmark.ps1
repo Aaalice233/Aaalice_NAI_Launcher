@@ -2,7 +2,9 @@
 param(
     [ValidateRange(60, 600)]
     [int]$TimeoutSeconds = 600,
-    [string]$Output = 'tool/.tmp/cloud-sync-benchmark/report.json'
+    [string]$Output = 'tool/.tmp/cloud-sync-benchmark/report.json',
+    # Runs only a backup of 50,000 separate files through every provider.
+    [switch]$ManyFiles
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,7 +69,44 @@ function Wait-BoundedProcess {
     }
 }
 
+function Invoke-ManyFilesBenchmark {
+    param([string]$FlutterPath, [string[]]$BackendTests, [int]$TotalTimeoutSeconds)
+
+    # Separate test runs would overwrite each other's compiled files.
+    $arguments = @('test') + $BackendTests + @(
+        '--name=large.folder'
+        "--concurrency=$($BackendTests.Count)"
+        "--timeout=${TotalTimeoutSeconds}s"
+        '--dart-define=CLOUD_SYNC_BENCHMARK_IMAGES=50000'
+    )
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $target = Start-Process -FilePath $FlutterPath -ArgumentList $arguments -NoNewWindow -PassThru
+    try {
+        Wait-BoundedProcess -Target $target -TotalWatch $watch -TotalTimeoutSeconds $TotalTimeoutSeconds
+    }
+    finally {
+        Stop-ProcessTree -Target $target
+    }
+}
+
+$backendTests = @(
+    'test/core/cloud_sync/backend/github_cloud_sync_backend_test.dart'
+    'test/core/cloud_sync/backend/google_drive_cloud_sync_backend_test.dart'
+    'test/core/cloud_sync/backend/onedrive_cloud_sync_backend_test.dart'
+    'test/core/cloud_sync/backend/webdav_cloud_sync_backend_test.dart'
+)
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($ManyFiles) {
+    Push-Location $repoRoot
+    try {
+        Invoke-ManyFilesBenchmark -FlutterPath (Get-Command flutter -ErrorAction Stop).Source -BackendTests $backendTests -TotalTimeoutSeconds $TimeoutSeconds
+    }
+    finally {
+        Pop-Location
+    }
+    return
+}
+
 $reportPath = if ([System.IO.Path]::IsPathRooted($Output)) { $Output } else { Join-Path $repoRoot $Output }
 $reportDirectory = Split-Path -Parent $reportPath
 $syntheticReportPath = "$reportPath.synthetic.json"
@@ -85,13 +124,8 @@ $providerContractPeak = 0L
 
 Push-Location $repoRoot
 try {
-    $testArguments = @(
-        'test'
+    $testArguments = @('test') + $backendTests + @(
         'test/core/cloud_sync/cloud_sync_benchmark_test.dart'
-        'test/core/cloud_sync/backend/github_cloud_sync_backend_test.dart'
-        'test/core/cloud_sync/backend/google_drive_cloud_sync_backend_test.dart'
-        'test/core/cloud_sync/backend/onedrive_cloud_sync_backend_test.dart'
-        'test/core/cloud_sync/backend/webdav_cloud_sync_backend_test.dart'
         'test/core/cloud_sync/backend/backend_http_loopback_test.dart'
         'test/core/cloud_sync/bounded_transfer_scheduler_test.dart'
         'test/core/cloud_sync/snapshot_transfer_test.dart'
@@ -194,7 +228,7 @@ try {
         status = 'passed'
         transport = 'production provider classes with fake Dio adapters; BackendHttp has a separate real loopback socket test'
         providers = @('github', 'googleDrive', 'oneDrive', 'webDav')
-        coveredBehaviors = @('pagination', 'duplicate detection', 'conditional writes', 'immutable objects', 'GitHub commit/ref publication', 'WebDAV manual-only', 'retry and cancellation')
+        coveredBehaviors = @('pagination', 'duplicate detection', 'conditional writes', 'immutable objects', 'GitHub commit/ref publication', 'WebDAV manual-only', 'retry and cancellation', 'folders with 50,000 files')
         tests = @(
             'github_cloud_sync_backend_test.dart',
             'google_drive_cloud_sync_backend_test.dart',

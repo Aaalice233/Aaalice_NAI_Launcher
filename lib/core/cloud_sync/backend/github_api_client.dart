@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import '../operation.dart';
 import 'backend_http.dart';
 import 'cloud_sync_backend.dart';
 import 'github_backend_support.dart';
@@ -15,21 +16,26 @@ class GitHubTreeBase {
 }
 
 class GitHubTreeEntry {
-  const GitHubTreeEntry({
-    required this.path,
-    required this.sha,
-    required this.size,
-  });
+  const GitHubTreeEntry({required this.sha, this.size});
 
-  final String path;
   final String sha;
-  final int size;
+
+  /// Null for directories.
+  final int? size;
+
+  bool get isDirectory => size == null;
+}
+
+class GitHubDirectory {
+  const GitHubDirectory(this.entries, {required this.isComplete});
+
+  final Map<String, GitHubTreeEntry> entries;
+
+  /// False when GitHub left entries out, so a missing name proves nothing.
+  final bool isComplete;
 }
 
 class GitHubApiClient {
-  static const String _emptyTreeSha =
-      '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-
   GitHubApiClient({
     required this.owner,
     required this.repository,
@@ -39,15 +45,25 @@ class GitHubApiClient {
     Uri? apiBaseUri,
     BackendHttpSleeper? sleeper,
   }) : _authorization = 'Bearer $token',
+       sleeper = sleeper ?? Future<void>.delayed,
        _http = BackendHttp(dio: dio, sleeper: sleeper),
        _apiBase = apiBaseUri ?? Uri.parse('https://api.github.com/');
 
   final String owner;
   final String repository;
   final String branch;
+  final BackendHttpSleeper sleeper;
   final String _authorization;
   final BackendHttp _http;
   final Uri _apiBase;
+
+  static const _initialMessage = 'cloud-sync: initialize repository';
+
+  // GitHub can take a few seconds to know everywhere what it has just stored.
+  static const _replicationDelays = [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+  ];
 
   String get repo => 'repos/${segment(owner)}/${segment(repository)}';
 
@@ -68,20 +84,28 @@ class GitHubApiClient {
   ) async {
     final existing = await branchShaOrNull();
     if (existing != null) return existing;
-    if (!await _repositoryHasNoBranches()) {
-      throw CloudBackendException(
-        CloudBackendErrorKind.notFound,
-        '找不到分支 "$branch"，请检查分支名称或 Token 对私有仓库的访问权限。',
-        statusCode: 404,
+    final sha =
+        await _requireUnusedRepository() ?? await _createInitialCommit(root);
+    if (branch != repository['default_branch']) {
+      await jsonRequest(
+        'POST',
+        '$repo/git/refs',
+        action: '创建同步分支',
+        accepted: const {201},
+        data: {'ref': 'refs/heads/$branch', 'sha': sha},
       );
     }
+    return sha;
+  }
+
+  Future<String> _createInitialCommit(String root) async {
     final initialized = await jsonRequest(
       'PUT',
       contents('$root/.init', forWrite: true),
       action: '初始化空仓库',
       accepted: const {200, 201},
       data: {
-        'message': 'cloud-sync: initialize repository',
+        'message': _initialMessage,
         'content': base64Encode(utf8.encode('Aaalice cloud sync\n')),
       },
     );
@@ -91,15 +115,6 @@ class GitHubApiClient {
       throw const CloudBackendException(
         CloudBackendErrorKind.invalidResponse,
         'GitHub 初始化响应缺少 commit SHA。',
-      );
-    }
-    if (branch != repository['default_branch']) {
-      await jsonRequest(
-        'POST',
-        '$repo/git/refs',
-        action: '创建同步分支',
-        accepted: const {201},
-        data: {'ref': 'refs/heads/$branch', 'sha': sha},
       );
     }
     return sha;
@@ -125,19 +140,18 @@ class GitHubApiClient {
     return sha;
   }
 
-  Future<GitHubTreeBase?> readTreeBase() async {
-    final commitSha = await branchShaOrNull();
-    if (commitSha == null) {
-      // A missing requested branch is only an empty backup when the accessible
-      // repository has no branches. Repository size can lag behind commits.
-      await repositoryInfo();
-      if (await _repositoryHasNoBranches()) return null;
-      throw CloudBackendException(
-        CloudBackendErrorKind.notFound,
-        '找不到分支 "$branch"，请检查分支名称。',
-        statusCode: 404,
-      );
-    }
+  /// The commit that [branch] points to, or null while the repository is empty.
+  Future<String?> publishedCommit() async {
+    final commit = await branchShaOrNull();
+    if (commit != null) return commit;
+    // A missing requested branch is only an empty backup when the accessible
+    // repository holds nothing else. Repository size can lag behind commits.
+    await repositoryInfo();
+    await _requireUnusedRepository();
+    return null;
+  }
+
+  Future<GitHubTreeBase> readTreeBase(String commitSha) async {
     final commit = await jsonRequest(
       'GET',
       '$repo/git/commits/${segment(commitSha)}',
@@ -154,10 +168,13 @@ class GitHubApiClient {
     return GitHubTreeBase(commit: commitSha, tree: treeSha);
   }
 
-  Future<bool> _repositoryHasNoBranches() async {
+  /// Returns the first commit when an interrupted upload stopped before it
+  /// created [branch], or null for an empty repository. Any other content means
+  /// that the configured branch is wrong.
+  Future<String?> _requireUnusedRepository() async {
     final response = await request(
       'GET',
-      '$repo/branches?per_page=1',
+      '$repo/branches?per_page=2',
       action: '检查仓库是否为空',
     );
     final branches = decodeJson(response!);
@@ -167,49 +184,141 @@ class GitHubApiClient {
         'GitHub 分支清单响应格式无效。',
       );
     }
-    return branches.isEmpty;
+    if (branches.isEmpty) return null;
+    if (branches case [{'commit': {'sha': final String sha}}]) {
+      final commit = await jsonRequest(
+        'GET',
+        '$repo/git/commits/${segment(sha)}',
+        action: '检查仓库是否为空',
+      );
+      if (commit case {
+        'message': final String message,
+      } when message.startsWith(_initialMessage)) {
+        return sha;
+      }
+    }
+    throw CloudBackendException(
+      CloudBackendErrorKind.notFound,
+      '找不到分支 "$branch"，请检查分支名称或 Token 对私有仓库的访问权限。',
+      statusCode: 404,
+    );
   }
 
-  Future<Map<String, GitHubTreeEntry>> readRecursiveTree(String treeSha) async {
-    final response = await jsonRequest(
-      'GET',
-      '$repo/git/trees/${segment(treeSha)}?recursive=1',
-      action: '读取仓库对象清单',
-    );
-    if (response['truncated'] != false) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.invalidResponse,
-        'GitHub tree 清单被截断，无法安全判断远端对象。',
+  /// The tree of the directory [path], or null when it does not exist.
+  Future<String?> findDirectory(String rootTree, String path) async {
+    var treeSha = rootTree;
+    for (final name in path.split('/')) {
+      final parent = await readDirectory(
+        treeSha,
+        where: (candidate) => candidate == name,
       );
-    }
-    final tree = response['tree'];
-    if (tree is! List) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.invalidResponse,
-        'GitHub tree 响应格式无效。',
-      );
-    }
-    final entries = <String, GitHubTreeEntry>{};
-    for (final item in tree.whereType<Map>()) {
-      if (item['type'] != 'blob') continue;
-      final path = item['path'];
-      final sha = item['sha'];
-      final size = item['size'];
-      if (path is! String ||
-          path.isEmpty ||
-          sha is! String ||
-          sha.isEmpty ||
-          size is! int ||
-          size < 0 ||
-          entries.containsKey(path)) {
-        throw const CloudBackendException(
+      final entry = parent.entries[name];
+      if (entry == null && !parent.isComplete) {
+        throw const CloudUnreadableResponseException(
           CloudBackendErrorKind.invalidResponse,
-          'GitHub tree 清单包含无效或重复的 blob 条目。',
+          'GitHub 目录清单被截断，无法定位同步目录。',
         );
       }
-      entries[path] = GitHubTreeEntry(path: path, sha: sha, size: size);
+      if (entry == null || !entry.isDirectory) return null;
+      treeSha = entry.sha;
     }
-    return entries;
+    return treeSha;
+  }
+
+  /// Lists the entries of one directory that satisfy [where]. Subdirectories
+  /// are trees of their own, so the rest of the repository adds nothing.
+  Future<GitHubDirectory> readDirectory(
+    String treeSha, {
+    required bool Function(String name) where,
+  }) async {
+    final decoder = const Utf8Decoder(allowMalformed: true).fuse(
+      JsonDecoder(
+        (key, value) =>
+            key is int && value is Map ? _directoryEntry(value, where) : value,
+      ),
+    );
+    Object? listing;
+    await request(
+      'GET',
+      '$repo/git/trees/${segment(treeSha)}',
+      action: '读取仓库目录',
+      bodyReader: BackendHttpBodyReader(
+        maxBytes: maxCloudStreamedListingBytes,
+        read: (body) async {
+          try {
+            listing = await decoder.bind(body).single;
+          } on FormatException catch (error) {
+            throw CloudUnreadableResponseException(
+              CloudBackendErrorKind.invalidResponse,
+              'GitHub 返回了无法解析的目录清单。',
+              cause: error,
+            );
+          }
+        },
+      ),
+    );
+    if (listing case {'tree': final List tree, 'truncated': final truncated}) {
+      final entries = <String, GitHubTreeEntry>{};
+      for (final entry in tree.whereType<MapEntry<String, GitHubTreeEntry>>()) {
+        if (entries.containsKey(entry.key)) throw _invalidDirectoryEntry;
+        entries[entry.key] = entry.value;
+      }
+      return GitHubDirectory(entries, isComplete: truncated == false);
+    }
+    throw const CloudBackendException(
+      CloudBackendErrorKind.invalidResponse,
+      'GitHub 目录清单格式无效。',
+    );
+  }
+
+  static const _invalidDirectoryEntry = CloudBackendException(
+    CloudBackendErrorKind.invalidResponse,
+    'GitHub 目录清单包含无效或重复的条目。',
+  );
+
+  static MapEntry<String, GitHubTreeEntry>? _directoryEntry(
+    Map<dynamic, dynamic> value,
+    bool Function(String name) where,
+  ) {
+    final name = value['path'];
+    final sha = value['sha'];
+    final size = value['size'];
+    if (name is! String || name.isEmpty) throw _invalidDirectoryEntry;
+    if (!where(name)) return null;
+    if (sha is! String || sha.isEmpty) throw _invalidDirectoryEntry;
+    return switch (value['type']) {
+      'blob' when size is int && size >= 0 => MapEntry(
+        name,
+        GitHubTreeEntry(sha: sha, size: size),
+      ),
+      'blob' => throw _invalidDirectoryEntry,
+      'tree' => MapEntry(name, GitHubTreeEntry(sha: sha)),
+      _ => null,
+    };
+  }
+
+  /// Reads a file as it was in [commit], or null when it did not exist.
+  Future<CloudObjectRead?> readFile(
+    String path, {
+    required String commit,
+    required int maxBytes,
+  }) async {
+    final response = await afterReplication(
+      () => request(
+        'GET',
+        contents(path, ref: commit),
+        action: '读取仓库文件',
+        allowNotFound: true,
+        maxResponseBytes: maxBytes,
+        headers: const {'Accept': 'application/vnd.github.raw+json'},
+      ),
+    );
+    if (response == null) return null;
+    final bytes = BackendHttp.bytesOf(response);
+    return CloudObjectRead(
+      bytes: bytes,
+      revision: GitHubBackendSupport.gitBlobSha(bytes),
+    );
   }
 
   Future<CloudObjectRead> readBlob(
@@ -244,27 +353,27 @@ class GitHubApiClient {
     return requiredSha(blob, 'GitHub 未返回 blob SHA。');
   }
 
-  Future<String> commitTree({
-    required GitHubTreeBase base,
+  /// Applies [entries] to [baseTree] without publishing anything.
+  Future<String> createTree({
+    required String baseTree,
     required List<Map<String, Object?>> entries,
+  }) async => requiredSha(
+    await jsonRequest(
+      'POST',
+      '$repo/git/trees',
+      action: '创建原子同步 tree',
+      accepted: const {201},
+      data: {'base_tree': baseTree, 'tree': entries},
+    ),
+    'GitHub 未返回 tree SHA。',
+  );
+
+  /// Publishes [tree] as the successor of [parent].
+  Future<String> commitTree({
+    required String parent,
+    required String tree,
     required String message,
-    bool includeBaseTree = true,
   }) async {
-    final treeSha = entries.isEmpty && !includeBaseTree
-        ? _emptyTreeSha
-        : requiredSha(
-            await jsonRequest(
-              'POST',
-              '$repo/git/trees',
-              action: '创建原子同步 tree',
-              accepted: const {201},
-              data: {
-                if (includeBaseTree) 'base_tree': base.tree,
-                'tree': entries,
-              },
-            ),
-            'GitHub 未返回 tree SHA。',
-          );
     final commit = await jsonRequest(
       'POST',
       '$repo/git/commits',
@@ -272,8 +381,8 @@ class GitHubApiClient {
       accepted: const {201},
       data: {
         'message': message,
-        'tree': treeSha,
-        'parents': [base.commit],
+        'tree': tree,
+        'parents': [parent],
       },
     );
     final commitSha = requiredSha(commit, 'GitHub 未返回 commit SHA。');
@@ -285,6 +394,26 @@ class GitHubApiClient {
     );
     return commitSha;
   }
+
+  /// Repeats [action] while GitHub does not know an object that it has stored.
+  Future<T> afterReplication<T>(
+    Future<T> Function() action, {
+    List<Duration> delays = _replicationDelays,
+  }) async {
+    for (final delay in delays) {
+      try {
+        return await action();
+      } on CloudBackendException catch (error) {
+        if (!isUnknownObject(error)) rethrow;
+      }
+      final wait = sleeper(delay);
+      await (OperationToken.current?.race(wait) ?? wait);
+    }
+    return action();
+  }
+
+  static bool isUnknownObject(CloudBackendException error) =>
+      const {404, 409, 422}.contains(error.statusCode);
 
   Future<Map<String, dynamic>> jsonRequest(
     String method,
@@ -320,6 +449,7 @@ class GitHubApiClient {
     Object? data,
     bool allowNotFound = false,
     int maxResponseBytes = maxCloudJsonApiResponseBytes,
+    BackendHttpBodyReader? bodyReader,
     Map<String, String>? headers,
   }) async {
     final response = await _http.request(
@@ -328,11 +458,16 @@ class GitHubApiClient {
       headers: {..._headers, ...?headers},
       data: data == null ? null : jsonEncode(data),
       maxResponseBytes: maxResponseBytes,
+      bodyReader: bodyReader,
       retryResponse: GitHubBackendSupport.isRateLimited,
     );
     final status = response.statusCode ?? 0;
     if (accepted.contains(status)) return response;
-    if (allowNotFound && status == 404) return null;
+    if (allowNotFound &&
+        status == 404 &&
+        !GitHubBackendSupport.isUnknownCommit(response)) {
+      return null;
+    }
     GitHubBackendSupport.throwResponse(response, action);
   }
 

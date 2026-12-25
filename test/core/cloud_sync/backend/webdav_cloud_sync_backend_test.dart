@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -12,6 +13,9 @@ import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 
 import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
+import 'fake_cloud_providers.dart';
+import 'large_folder_sync_contract.dart';
+import 'webdav_fake_api.dart';
 import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
 
@@ -19,7 +23,7 @@ void main() {
   test(
     'packed configuration roundtrip preserves legacy WebDAV backups',
     () async {
-      final api = _StatefulWebDavApi();
+      final api = FakeWebDavApi();
       await verifyPackedSnapshotRoundTrip(
         _backend(RecordingAdapter(api.handle)),
         _backend(RecordingAdapter(api.handle)),
@@ -28,7 +32,7 @@ void main() {
   );
 
   test('paged manifests roundtrip through WebDAV', () async {
-    final api = _StatefulWebDavApi();
+    final api = FakeWebDavApi();
     await verifyPagedSnapshotRoundTrip(
       _backend(RecordingAdapter(api.handle)),
       _backend(RecordingAdapter(api.handle)),
@@ -36,7 +40,7 @@ void main() {
   });
 
   test('objects without a PUT ETag commit but issue no proof', () async {
-    final api = _StatefulWebDavApi()..omitPutEtag = true;
+    final api = FakeWebDavApi()..omitPutEtag = true;
     final backend = _backend(RecordingAdapter(api.handle));
     final bytes = Uint8List.fromList(utf8.encode('no put etag'));
     final objectId = sha256.convert(bytes).toString();
@@ -52,7 +56,7 @@ void main() {
   });
 
   test('uploaded objects stay trusted in the next session', () async {
-    final adapter = RecordingAdapter(_StatefulWebDavApi().handle);
+    final adapter = RecordingAdapter(FakeWebDavApi().handle);
     await verifyUploadedObjectProofsSurviveRestart(
       createBackend: () => _backend(adapter),
       objectDownloads: () => adapter.requests
@@ -76,7 +80,7 @@ void main() {
   runCloudUploadRejectionContract(
     provider: 'WebDAV',
     createBackend: (rejection) {
-      final api = _StatefulWebDavApi();
+      final api = FakeWebDavApi();
       return _backend(
         RecordingAdapter(
           (request) =>
@@ -89,6 +93,9 @@ void main() {
       TestHttpResponse(507): CloudBackendErrorKind.quota,
     },
   );
+
+  runLargeFolderSyncContract(fakeWebDav);
+  runLargeFolderSyncContract(fakeNutstore);
 
   test('default backend reads only the isolated v3 namespace', () async {
     final adapter = RecordingAdapter((request) {
@@ -615,7 +622,7 @@ void main() {
     );
   });
 
-  test('inventory rejects duplicate entries and size conflicts', () async {
+  test('inventory rejects duplicates and foreign files', () async {
     Future<void> expectRejected(List<String> entries) async {
       final adapter = RecordingAdapter((request) {
         if (request.method == 'MKCOL') return const TestHttpResponse(201);
@@ -624,20 +631,33 @@ void main() {
       });
       await expectLater(
         _backend(adapter).findExistingObjects(const {'same': 3}),
-        throwsA(isA<CloudBackendException>()),
+        throwsA(
+          isA<CloudBackendException>().having(
+            (error) => error.kind,
+            'kind',
+            CloudBackendErrorKind.invalidResponse,
+          ),
+        ),
       );
     }
 
+    const objects = '/sync/aaalice-sync/objects';
     await expectRejected([
-      _davFile('/sync/aaalice-sync/objects/same', contentLength: 3),
-      _davFile('/sync/aaalice-sync/objects/same', contentLength: 3),
+      _davFile('$objects/same', contentLength: 3),
+      _davFile('$objects/same', contentLength: 3),
     ]);
-    await expectRejected([
-      _davFile('/sync/aaalice-sync/objects/same', contentLength: 4),
-    ]);
-    await expectRejected([
-      _davFile('/sync/aaalice-sync/objects/nested/same', contentLength: 3),
-    ]);
+    // Following one of these would send the credentials somewhere else.
+    for (final href in [
+      '$objects/nested/same',
+      '/sync/aaalice-sync/snapshots/same',
+      '$objects/same?version=1',
+      'http://dav.example:443$objects/same',
+      'https://dav.example:8443$objects/same',
+      'https://mallory.example$objects/same',
+      'https://mallory@dav.example$objects/same',
+    ]) {
+      await expectRejected([_davFile(href, contentLength: 3)]);
+    }
   });
 
   test(
@@ -903,6 +923,85 @@ void main() {
       );
     },
   );
+
+  test('a namespace is deleted however long its listing is', () async {
+    // Long paths fill the listing with fewer files to delete one by one.
+    final namespace = List.filled(4, 'folder' * 20).join('/');
+    final api = FakeWebDavApi();
+    for (var index = 0; index < 5500; index++) {
+      final id = sha256.convert(utf8.encode('$index'));
+      api.putFile('/sync/$namespace/objects/$id', [index & 0xff]);
+    }
+    for (var index = 0; index < 30; index++) {
+      api.putFile('/sync/$namespace/snapshots/s$index.json', [index]);
+    }
+    api.putFile('/sync/$namespace/HEAD.json', [1]);
+    api.loseNextDeleteResponse = true;
+    var longestListing = 0;
+    final backend = _backend(
+      RecordingAdapter((request) {
+        final response = api.handle(request);
+        if (response.body case final String listing) {
+          longestListing = max(longestListing, listing.length);
+        }
+        return response;
+      }),
+      namespace: namespace,
+    );
+
+    expect(await backend.listSnapshotIds(), hasLength(20));
+    await backend.deleteNamespace();
+
+    expect(api.paths, isEmpty);
+    expect(longestListing, greaterThan(maxCloudListingResponseBytes));
+  });
+
+  test('a backup whose HEAD cannot be deleted stays complete', () async {
+    final api = FakeWebDavApi()
+      ..putFile('/sync/aaalice-sync/HEAD.json', [1])
+      ..putFile('/sync/aaalice-sync/snapshots/s1.json', [2])
+      ..putFile('/sync/aaalice-sync/objects/${'a' * 64}', [3]);
+    final backend = _backend(
+      RecordingAdapter(
+        (request) =>
+            request.method == 'DELETE' && request.uri.path.endsWith('HEAD.json')
+            ? const TestHttpResponse(403)
+            : api.handle(request),
+      ),
+    );
+
+    await expectLater(
+      backend.deleteNamespace(),
+      throwsA(isA<CloudBackendException>()),
+    );
+
+    expect(api.paths, hasLength(3));
+  });
+
+  test('objects are looked up when the server cannot list them', () async {
+    final api = FakeWebDavApi();
+    final stored = Uint8List.fromList(utf8.encode('stored'));
+    final storedId = '${sha256.convert(stored)}';
+    api.putFile('/sync/aaalice-sync/objects/$storedId', stored);
+    final backend = _backend(
+      RecordingAdapter((request) {
+        final response = api.handle(request);
+        return request.method == 'PROPFIND' && request.headers['Depth'] == '1'
+            ? TestHttpResponse(
+                response.status,
+                (response.body as String).substring(0, 300),
+              )
+            : response;
+      }),
+    );
+
+    final existing = await backend.findExistingObjects({
+      storedId: stored.length,
+      'f' * 64: 1,
+    });
+
+    expect(existing.existingObjectIds, {storedId});
+  });
 }
 
 TestHttpResponse _davResponse(
@@ -938,139 +1037,18 @@ String _davFile(
       '</d:prop></d:propstat></d:response>';
 }
 
-WebDavCloudSyncBackend _backend(RecordingAdapter adapter) =>
-    WebDavCloudSyncBackend(
-      baseUri: Uri.parse('https://dav.example/sync/'),
-      username: 'alice',
-      password: 'secret',
-      namespace: 'aaalice-sync',
-      dio: Dio()..httpClientAdapter = adapter,
-    );
+WebDavCloudSyncBackend _backend(
+  RecordingAdapter adapter, {
+  String namespace = 'aaalice-sync',
+}) => WebDavCloudSyncBackend(
+  baseUri: Uri.parse('https://dav.example/sync/'),
+  username: 'alice',
+  password: 'secret',
+  namespace: namespace,
+  dio: Dio()..httpClientAdapter = adapter,
+);
 
 WebDavCloudSyncBackend _statefulBackend() {
-  final api = _StatefulWebDavApi();
+  final api = FakeWebDavApi();
   return _backend(RecordingAdapter(api.handle));
-}
-
-class _StatefulWebDavApi {
-  final Map<String, Uint8List> _files = {};
-  final Map<String, String> _etags = {};
-  final Set<String> _collections = {'/sync/'};
-  var _revision = 0;
-  bool omitPutEtag = false;
-
-  TestHttpResponse handle(RequestOptions request) {
-    final path = request.uri.path;
-    switch (request.method) {
-      case 'MKCOL':
-        if (_collections.contains(path)) return const TestHttpResponse(405);
-        final parent = _parentCollection(path);
-        if (!_collections.contains(parent)) return const TestHttpResponse(409);
-        _collections.add(_collectionPath(path));
-        return const TestHttpResponse(201);
-      case 'GET':
-        final bytes = _files[path];
-        if (bytes == null) return const TestHttpResponse(404);
-        return TestHttpResponse(200, bytes, {
-          'etag': [_etags[path]!],
-        });
-      case 'HEAD':
-        final etag = _etags[path];
-        if (etag == null) return const TestHttpResponse(404);
-        return TestHttpResponse(200, '', {
-          'etag': [etag],
-        });
-      case 'PUT':
-        final existing = _files[path];
-        if (request.headers['If-None-Match'] == '*' && existing != null) {
-          return const TestHttpResponse(412);
-        }
-        final expected = request.headers['If-Match']?.toString();
-        if (expected != null && expected != _etags[path]) {
-          return const TestHttpResponse(412);
-        }
-        _files[path] = Uint8List.fromList(request.data as List<int>);
-        final etag = '"stateful-${++_revision}"';
-        _etags[path] = etag;
-        return TestHttpResponse(existing == null ? 201 : 204, '', {
-          if (!omitPutEtag) 'etag': [etag],
-        });
-      case 'DELETE':
-        final expected = request.headers['If-Match']?.toString();
-        if (!_files.containsKey(path)) return const TestHttpResponse(404);
-        if (expected != null && expected != _etags[path]) {
-          return const TestHttpResponse(412);
-        }
-        _files.remove(path);
-        _etags.remove(path);
-        return const TestHttpResponse(204);
-      case 'PROPFIND':
-        return _propfind(path, request.headers['Depth']?.toString());
-      default:
-        return TestHttpResponse(
-          500,
-          'unexpected ${request.method} ${request.uri}',
-        );
-    }
-  }
-
-  TestHttpResponse _propfind(String path, String? depth) {
-    final isCollection = _collections.contains(_collectionPath(path));
-    final isFile = _files.containsKey(path);
-    if (!isCollection && !isFile) return const TestHttpResponse(404);
-
-    final entries = <String>[
-      _entry(
-        isCollection ? _collectionPath(path) : path,
-        collection: isCollection,
-      ),
-    ];
-    if (depth == '1' && isCollection) {
-      final collection = _collectionPath(path);
-      entries.addAll(
-        _collections
-            .where(
-              (candidate) =>
-                  candidate != collection &&
-                  _parentCollection(candidate) == collection,
-            )
-            .map((candidate) => _entry(candidate, collection: true)),
-      );
-      entries.addAll(
-        _files.keys
-            .where((candidate) => _parentCollection(candidate) == collection)
-            .map((candidate) => _entry(candidate)),
-      );
-    }
-    return TestHttpResponse(
-      207,
-      '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">'
-      '${entries.join()}</d:multistatus>',
-      const {
-        'date': ['Thu, 12 Mar 2026 12:00:00 GMT'],
-      },
-    );
-  }
-
-  String _entry(String path, {bool collection = false}) {
-    final etag = _etags[path];
-    return '<d:response><d:href>$path</d:href><d:propstat>'
-        '<d:status>HTTP/1.1 200 OK</d:status><d:prop>'
-        '${etag == null ? '' : '<d:getetag>$etag</d:getetag>'}'
-        '<d:getlastmodified>Tue, 10 Mar 2026 12:00:00 GMT</d:getlastmodified>'
-        '<d:getcontentlength>${_files[path]?.length ?? 0}</d:getcontentlength>'
-        '<d:resourcetype>${collection ? '<d:collection/>' : ''}</d:resourcetype>'
-        '</d:prop></d:propstat></d:response>';
-  }
-
-  static String _collectionPath(String path) =>
-      path.endsWith('/') ? path : '$path/';
-
-  static String _parentCollection(String path) {
-    final normalized = path.endsWith('/')
-        ? path.substring(0, path.length - 1)
-        : path;
-    final slash = normalized.lastIndexOf('/');
-    return normalized.substring(0, slash + 1);
-  }
 }

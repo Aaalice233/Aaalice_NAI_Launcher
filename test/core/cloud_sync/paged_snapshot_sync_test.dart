@@ -123,7 +123,6 @@ void main() {
     final manifest = await backend.publishedManifest();
     expect(manifest.records, hasLength(device.records.length));
     expect(await device.journal.read(), isNull);
-    expect(device.source.artifacts, isEmpty);
   });
 
   for (final (operation, phase) in [
@@ -159,11 +158,6 @@ void main() {
       final device = _Device(root, 'device', backend, staged.records.values)
         ..put(edited);
       await device.source.stage('pending', staged, recoveryPoint: staged);
-      await device.source.writeUploadArtifact(
-        'pending',
-        'manifest.json',
-        draft,
-      );
       await device.journal.write(
         SyncJournal(
           operationId: 'pending',
@@ -199,25 +193,15 @@ void main() {
     });
   }
 
-  test('a push killed beyond the journal limit reuses its objects', () async {
-    const stored = maxJournalCheckpointObjects + 200;
-    final backend = _StallingBackend(stored);
+  test('a killed upload never repeats stored objects', () async {
+    final backend = _StallingBackend(5);
     final device = _Device(root, 'device', backend, [
-      for (var index = 0; index < stored + 10; index++)
-        CloudSyncRecord(
-          id: 'image-$index',
-          kind: 'resource',
-          binary: true,
-          deleted: false,
-          bytes: utf8.encode('$index'),
-        ),
+      for (var index = 0; index < 8; index++)
+        largeResource('image-$index', index),
     ]);
     unawaited(device.coordinator.uploadLocal());
     await backend.stalled.future;
-    expect(
-      (await device.journal.read())!.completedObjectIds,
-      hasLength(maxJournalCheckpointObjects),
-    );
+    expect(backend.objects, hasLength(5));
 
     await device.coordinator.uploadLocal();
 

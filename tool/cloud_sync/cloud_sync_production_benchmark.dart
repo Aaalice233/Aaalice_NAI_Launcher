@@ -142,7 +142,7 @@ Future<void> main(List<String> arguments) async {
     'productionPath': const [
       'AppCloudSyncDataSource.captureLocal',
       'VerifiedBlobStore',
-      'SyncCoordinator/ResumableSnapshotUploader',
+      'SyncCoordinator/SnapshotUploader',
       'CloudSnapshotTransfer.materializeRemotePayload',
       'AppCloudSyncDataSource.stage/apply/saveBase',
     ],
