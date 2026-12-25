@@ -14445,6 +14445,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudSync_errorQuota => 'クラウドストレージの空き容量が不足しています。';
 
   @override
+  String get cloudSync_errorPayloadTooLarge =>
+      'バックアップファイルの 1 つが許容サイズを超えているため、アップロードできませんでした。';
+
+  @override
   String get cloudSync_errorRateLimited =>
       'ストレージサービスへのリクエストが多すぎます。しばらくしてから再試行してください。';
 

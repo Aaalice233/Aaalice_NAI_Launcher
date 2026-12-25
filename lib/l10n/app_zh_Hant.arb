@@ -7425,6 +7425,7 @@
   "cloudSync_errorNotFound": "找不到雲端備份目錄或檔案。",
   "cloudSync_errorConflict": "雲端資料已被其他裝置更新，請先拉取最新資料再重試。",
   "cloudSync_errorQuota": "雲端儲存空間不足。",
+  "cloudSync_errorPayloadTooLarge": "有一個備份檔案超過允許的大小，無法上傳。",
   "cloudSync_errorRateLimited": "雲端儲存要求過於頻繁，請稍後重試。",
   "cloudSync_errorRedirect": "服務商將要求重新導向至不受信任的位址，操作已停止。",
   "cloudSync_errorInvalidResponse": "服務商傳回了無法驗證的資料。",

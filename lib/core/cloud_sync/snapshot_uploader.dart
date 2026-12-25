@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hashes;
@@ -133,9 +134,10 @@ class ResumableSnapshotUploader {
     var checkpointedCount = completedIds.length;
 
     Future<void> flushCompleted() {
-      if (completedIds.length == checkpointedCount) return checkpointTail;
-      checkpointedCount = completedIds.length;
-      final canonicalIds = completedIds.toList()..sort();
+      final count = min(completedIds.length, maxJournalCheckpointObjects);
+      if (count == checkpointedCount) return checkpointTail;
+      checkpointedCount = count;
+      final canonicalIds = completedIds.take(count).toList()..sort();
       current = current.copyWith(
         phase: JournalPhase.uploadingObjects,
         completedObjectIds: canonicalIds,
@@ -235,7 +237,7 @@ class ResumableSnapshotUploader {
       'head.json',
     );
     headBytes ??= SnapshotHead(
-      version: plan.manifest.version,
+      version: plan.version,
       snapshotId: current.snapshotId,
       manifestSha256: manifestSha,
       updatedAt: now().toUtc(),

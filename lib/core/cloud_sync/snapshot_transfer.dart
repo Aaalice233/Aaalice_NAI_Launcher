@@ -78,11 +78,7 @@ class CloudSnapshotTransfer {
       ),
     );
 
-    final scheduler = BoundedTransferScheduler(
-      maxConcurrentItems: _transferConcurrency,
-      maxBytesInFlight: _transferLimits.maxBytesInFlight,
-    );
-    final downloaded = await scheduler
+    final downloaded = await _scheduler
         .run<MapEntry<String, int>, _DownloadedObject>(
           items: [
             for (final entry in entries)
@@ -243,12 +239,38 @@ class CloudSnapshotTransfer {
     OperationToken token,
     SyncProgressCallback? onProgress,
   ) async {
-    final manifest = SnapshotManifest.decode(encodedManifest);
-    if (manifest.snapshotId != snapshotId) {
+    final document = SnapshotManifestDocument.decode(encodedManifest);
+    if (document.snapshotId != snapshotId) {
       throw const CloudFormatException('snapshot manifest identity mismatch');
     }
+    final manifest = await document.resolve(
+      (pages) => _readManifestPages(pages, token),
+    );
     return downloadManifest(manifest, token, onProgress);
   }
+
+  Future<List<Uint8List>> _readManifestPages(
+    List<SnapshotManifestPageRef> pages,
+    OperationToken token,
+  ) => _scheduler.run<SnapshotManifestPageRef, Uint8List>(
+    items: [
+      for (final page in pages)
+        BoundedTransferItem(value: page, bytes: page.size),
+    ],
+    token: token,
+    transfer: (page) async {
+      final read = await backend.readObject(page.objectId);
+      if (read == null) {
+        throw CloudFormatException('manifest page ${page.objectId} is missing');
+      }
+      return read.bytes;
+    },
+  );
+
+  BoundedTransferScheduler get _scheduler => BoundedTransferScheduler(
+    maxConcurrentItems: _transferConcurrency,
+    maxBytesInFlight: _transferLimits.maxBytesInFlight,
+  );
 
   int get _transferConcurrency {
     final requested = backend is ConcurrentCloudObjectUploadBackend

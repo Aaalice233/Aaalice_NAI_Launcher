@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crypto/crypto.dart';
+import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/cloud_sync.dart';
 import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
@@ -55,9 +56,11 @@ void main() {
         checkpoint: (_) async {},
       );
       final head = SnapshotHead.decode((await backend.readHead())!.bytes);
-      final manifest = SnapshotManifest.decode(
-        (await backend.readSnapshotManifest(head.snapshotId))!.bytes,
-      );
+      final manifest =
+          SnapshotManifestDocument.decode(
+                (await backend.readSnapshotManifest(head.snapshotId))!.bytes,
+              )
+              as SnapshotManifest;
       expect(manifest.packs, hasLength(1));
       final readerRoot = Directory('${root.path}/reader');
       final reader = AppCloudSyncDataSource(
@@ -88,6 +91,58 @@ void main() {
       }
     },
   );
+
+  test('a paged upload resumes after a restart and reaches a reader', () async {
+    final backend = CoordinatorTestBackend();
+    final kept = PortableSyncRecord(
+      adapterId: 'test-adapter',
+      id: 'kept',
+      kind: 'item',
+    );
+    final everything = [
+      kept,
+      for (var index = 0; index < 30; index++)
+        PortableSyncRecord(
+          adapterId: 'test-adapter',
+          id: 'removed-$index',
+          kind: 'item',
+          data: {'path': '$index'.padRight(30000, '/')},
+        ),
+    ];
+    final writer = _LargeTombstoneAdapter()..exported = everything;
+    final reader = _LargeTombstoneAdapter()..exported = everything;
+    // A new source per call, so nothing survives in memory.
+    SyncCoordinator device(String name, _Adapter adapter) => SyncCoordinator(
+      backend: backend,
+      dataSource: AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: Directory('${root.path}/$name'),
+      ),
+      journalStore: JournalStore(File('${root.path}/$name/journal.json')),
+    );
+    Iterable<FileSystemEntity> savedPages() => Directory('${root.path}/writer')
+        .listSync(recursive: true)
+        .where((entity) => entity.path.contains('page-'));
+
+    await device('writer', writer).uploadLocal();
+    writer.exported = [kept];
+    backend.loseFirstObjectResponse = true;
+    await expectLater(
+      device('writer', writer).uploadLocal(),
+      throwsA(isA<CloudBackendException>()),
+    );
+    expect(savedPages(), isNotEmpty);
+    await device('writer', writer).recoverPending();
+    expect(savedPages(), isEmpty);
+    expect(
+      SnapshotHead.decode(backend.head!.bytes).version,
+      cloudSyncPagedSchemaVersion,
+    );
+
+    await device('reader', reader).downloadRemote();
+    expect(reader.applied, hasLength(30));
+    expect(reader.applied.every((record) => record.deleted), isTrue);
+  });
 
   test('verified remote object revisions survive reconstruction', () async {
     final registry = CloudSyncDataAdapterRegistry([_Adapter()]);
@@ -1079,6 +1134,14 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
             openRead: source.resource!.openRead,
           ),
   );
+}
+
+/// Needs only a few deletions to overflow one manifest document.
+class _LargeTombstoneAdapter extends _Adapter {
+  @override
+  Map<String, Object?> tombstoneData(PortableSyncRecord record) => {
+    'path': record.data['path'],
+  };
 }
 
 PortableSyncRecord _portable(String adapterId, String id, List<int> bytes) =>

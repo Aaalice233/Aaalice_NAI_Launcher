@@ -27,6 +27,14 @@ void main() {
     },
   );
 
+  test('paged manifests roundtrip through WebDAV', () async {
+    final api = _StatefulWebDavApi();
+    await verifyPagedSnapshotRoundTrip(
+      _backend(RecordingAdapter(api.handle)),
+      _backend(RecordingAdapter(api.handle)),
+    );
+  });
+
   test('objects without a PUT ETag commit but issue no proof', () async {
     final api = _StatefulWebDavApi()..omitPutEtag = true;
     final backend = _backend(RecordingAdapter(api.handle));
@@ -63,6 +71,23 @@ void main() {
     expectations: const CloudSyncBackendContractExpectations(
       mode: CloudBackendMode.bidirectional,
     ),
+  );
+
+  runCloudUploadRejectionContract(
+    provider: 'WebDAV',
+    createBackend: (rejection) {
+      final api = _StatefulWebDavApi();
+      return _backend(
+        RecordingAdapter(
+          (request) =>
+              request.method == 'PUT' ? rejection : api.handle(request),
+        ),
+      );
+    },
+    rejections: const {
+      TestHttpResponse(413): CloudBackendErrorKind.payloadTooLarge,
+      TestHttpResponse(507): CloudBackendErrorKind.quota,
+    },
   );
 
   test('default backend reads only the isolated v3 namespace', () async {

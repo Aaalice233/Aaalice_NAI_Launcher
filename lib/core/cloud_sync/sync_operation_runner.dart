@@ -3,6 +3,7 @@ import 'data_source.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'operation.dart';
+import 'snapshot_upload_plan.dart';
 import 'snapshot_uploader.dart';
 import 'sync_types.dart';
 import 'telemetry_log.dart';
@@ -196,12 +197,16 @@ class SyncOperationRunner {
       await journalStore.delete();
       return;
     }
-    await run(
-      journal,
-      token: token ?? OperationToken(),
-      recovering: true,
-      onProgress: onProgress,
-    );
+    try {
+      await run(
+        journal,
+        token: token ?? OperationToken(),
+        recovering: true,
+        onProgress: onProgress,
+      );
+    } on UnpublishableDraftException {
+      // Rolled back by run, so the next operation starts from current data.
+    }
   }
 
   Future<void> _complete(SyncJournal journal) async {

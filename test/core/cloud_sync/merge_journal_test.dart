@@ -82,6 +82,36 @@ void main() {
     expect(await File('${directory.path}/journal.json.part').exists(), isFalse);
   });
 
+  test('journals of interrupted large uploads stay readable', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'cloud-sync-journal-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final store = JournalStore(File('${directory.path}/journal.json'));
+    SyncJournal journalListing(int objects) => SyncJournal(
+      operationId: 'operation',
+      operation: JournalOperation.uploadLocal,
+      phase: JournalPhase.uploadingObjects,
+      updatedAt: DateTime.utc(2025),
+      snapshotId: 'snapshot',
+      targetFingerprint: 'a' * 64,
+      expectedRevision: null,
+      uploadRequired: true,
+      completedObjectIds: [
+        for (var index = 0; index < objects; index++)
+          index.toRadixString(16).padLeft(64, '0'),
+      ],
+    );
+    const publishedReadLimit = 1024 * 1024;
+
+    await store.write(journalListing(maxJournalCheckpointObjects));
+    expect(await store.file.length(), lessThan(publishedReadLimit));
+
+    await store.write(journalListing(20000));
+    expect(await store.file.length(), greaterThan(publishedReadLimit));
+    expect((await store.read())!.completedObjectIds, hasLength(20000));
+  });
+
   test('journal object checkpoint is a canonical sorted set', () {
     final high = List.filled(64, 'f').join();
     final low = List.filled(64, '0').join();

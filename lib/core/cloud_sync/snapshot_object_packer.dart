@@ -9,6 +9,9 @@ class SnapshotObjectPacker {
   static const targetBytes = 1024 * 1024;
   static const smallObjectBytes = 64 * 1024;
 
+  /// The member list of a pack has to fit in one manifest page.
+  static const maxMembers = 15 * 1024;
+
   static Future<Map<String, List<String>>> pack(
     List<SnapshotRecordRef> refs,
     Map<String, CloudSyncPayload> payloads,
@@ -53,7 +56,9 @@ class SnapshotObjectPacker {
     for (final id in eligible) {
       await token.checkpoint();
       final size = payloads[id]!.length;
-      if (length + size > targetBytes) await flush();
+      if (length + size > targetBytes || group.length == maxMembers) {
+        await flush();
+      }
       group.add(id);
       length += size;
     }

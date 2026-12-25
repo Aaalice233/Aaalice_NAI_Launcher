@@ -44,6 +44,12 @@ void main() {
     },
   );
 
+  test('paged manifests roundtrip through GitHub in one commit', () async {
+    final api = FakeGitHubApi();
+    await verifyPagedSnapshotRoundTrip(_backend(api), _backend(api));
+    expect(api.snapshotCommitCount, 1);
+  });
+
   for (final empty in [false, true]) {
     for (final defaultBranch in ['sync', 'main']) {
       test(
