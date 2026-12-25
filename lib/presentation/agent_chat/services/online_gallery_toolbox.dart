@@ -36,7 +36,7 @@ class OnlineGalleryToolbox {
     description:
         'List gallery sources and their verified feed and tag-search capabilities, including per-account server limits and client residual filtering.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async => agentToolJsonResult({
+    executeFn: (_, _) async => agentToolJsonResult({
       'ok': true,
       'sources': [
         for (final source in GallerySourceId.values) _capabilitiesJson(source),
@@ -128,7 +128,7 @@ class OnlineGalleryToolbox {
       },
       required: const ['mode'],
     ),
-    executeWithControl: (_, params, signal, __) =>
+    executeWithControl: (_, params, signal, _) =>
         _executeBrowse(params, signal),
   );
 
@@ -289,7 +289,7 @@ class OnlineGalleryToolbox {
       },
       required: const ['source', 'work_id'],
     ),
-    executeWithControl: (_, params, signal, __) =>
+    executeWithControl: (_, params, signal, _) =>
         _executeDetail(params, signal),
   );
 
@@ -513,11 +513,9 @@ Map<String, dynamic> _capabilitiesJson(GallerySourceId source) {
       'max_query_tags': maxGallerySearchTags,
       'server_limits': {
         'anonymous': value.tagSearch.anonymousLimit,
-        if (value.tagSearch.authenticatedLimit case final limit?)
-          'authenticated': limit,
-        if (value.tagSearch.goldLimit case final limit?) 'gold': limit,
-        if (value.tagSearch.unlimitedFromLevel case final level?)
-          'max_query_tags_from_account_level': level,
+        'authenticated': ?value.tagSearch.authenticatedLimit,
+        'gold': ?value.tagSearch.goldLimit,
+        'max_query_tags_from_account_level': ?value.tagSearch.unlimitedFromLevel,
       },
       'residual_filtering':
           'Ordinary tags beyond the active server limit are evaluated by the client against returned item tags; the global query cap remains $maxGallerySearchTags.',

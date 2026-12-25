@@ -969,7 +969,7 @@ class _FakeOneDriveApi implements HttpClientAdapter {
           return _FakeResponse.json(failureStatus, {
             'error': {
               'code': appRootFailureCode,
-              if (appRootFailureMessage case final message?) 'message': message,
+              'message': ?appRootFailureMessage,
               if (appRootInnerFailureCode case final innerCode?)
                 'innerError': {'code': innerCode},
             },

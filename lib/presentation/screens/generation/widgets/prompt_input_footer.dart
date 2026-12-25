@@ -192,7 +192,7 @@ class PromptInputFooter extends ConsumerWidget {
                 ? actionStrip
                 : PromptAssistantDock(assistant: assistant, child: actionStrip),
           ),
-          if (trailing case final action?) action,
+          ?trailing,
           const SizedBox(width: 8),
           tokenCount,
         ],

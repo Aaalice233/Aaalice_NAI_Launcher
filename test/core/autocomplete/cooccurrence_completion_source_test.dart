@@ -187,6 +187,6 @@ class _FakeCatalog extends TagCatalogRepository {
     Iterable<String> canonicalTags,
   ) async => {
     for (final tag in canonicalTags)
-      if (records[tag] case final record?) tag: record,
+      tag: ?records[tag],
   };
 }

@@ -152,7 +152,7 @@ class SearxngSearchClient {
 
   static List<String> _normalizedDomains(List<String> values) => {
     for (final value in values)
-      if (normalizeWebDomain(value) case final domain?) domain,
+      ?normalizeWebDomain(value),
   }.toList(growable: false);
 
   static String? _optionalText(Object? value) {

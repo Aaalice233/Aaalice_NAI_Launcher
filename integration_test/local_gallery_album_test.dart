@@ -372,7 +372,7 @@ void main() {
                   Expanded(
                     child: Navigator(
                       onGenerateRoute: (_) => PageRouteBuilder(
-                        pageBuilder: (_, __, ___) => buildHarness(width: 1000),
+                        pageBuilder: (_, _, _) => buildHarness(width: 1000),
                       ),
                     ),
                   ),

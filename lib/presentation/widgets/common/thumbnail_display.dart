@@ -157,7 +157,7 @@ class _ThumbnailDisplayState extends State<ThumbnailDisplay> {
               width: virtualWidth,
               height: virtualHeight,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _buildError(),
+              errorBuilder: (_, _, _) => _buildError(),
             ),
           ),
         ),
@@ -186,7 +186,7 @@ class _ThumbnailDisplayState extends State<ThumbnailDisplay> {
             devicePixelRatio,
           ),
           fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => _buildError(),
+          errorBuilder: (_, _, _) => _buildError(),
         ),
       ),
     );

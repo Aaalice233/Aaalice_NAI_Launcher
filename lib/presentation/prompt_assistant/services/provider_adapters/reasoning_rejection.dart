@@ -84,13 +84,11 @@ Iterable<Object?> _errorItems(Object? body) sync* {
 String? providerErrorDetail(Object? body) {
   final messages = [
     for (final item in _errorItems(body))
-      if (_firstMessage(
+      ?_firstMessage(
             item is Map
                 ? [item['message'], item['msg'], item['detail'], item['type']]
                 : [item],
-          )
-          case final message?)
-        message,
+          ),
   ];
   return messages.isEmpty ? null : messages.join('\n');
 }

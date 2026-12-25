@@ -69,7 +69,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
           contentSelection.includeOnlineGallerySettings,
     ),
     AgentSystemPromptCloudSyncAdapter(localStorage),
-    if (agentSkills != null) agentSkills,
+    ?agentSkills,
     GalleryBlacklistCloudSyncAdapter(
       OnlineGalleryBlacklistRepository(localStorage),
     ),

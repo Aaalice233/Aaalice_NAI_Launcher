@@ -267,7 +267,7 @@ class _AgentChatToolResultFileImageState
                           fit: BoxFit.contain,
                           gaplessPlayback: true,
                           filterQuality: FilterQuality.medium,
-                          errorBuilder: (_, __, ___) => _missing(theme),
+                          errorBuilder: (_, _, _) => _missing(theme),
                         ),
                       ),
                     ),

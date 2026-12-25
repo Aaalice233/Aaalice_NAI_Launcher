@@ -52,7 +52,7 @@ class GenerationSourceImageToolbox {
         'noise / inpaint_strength values. Call this before changing anything. '
         'File paths are never returned.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async => agentToolJsonResult(_stateJson()),
+    executeFn: (_, _) async => agentToolJsonResult(_stateJson()),
   );
 
   DefinedAgentTool _set() => DefinedAgentTool(
@@ -103,7 +103,7 @@ class GenerationSourceImageToolbox {
         'source is loaded.',
     parameters: toolboxObject(),
     executionModeOverride: ToolExecutionMode.sequential,
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       final had = _params.sourceImage != null;
       if (had) _workflow.clearSourceImage();
       return agentToolJsonResult({'cleared': had, ..._stateJson()});

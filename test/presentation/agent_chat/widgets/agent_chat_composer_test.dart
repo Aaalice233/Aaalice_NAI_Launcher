@@ -1541,7 +1541,7 @@ class _ComposerHarnessState extends State<_ComposerHarness> {
       resolveApproval: (_, _) => true,
       useSuggestion: (_) {},
       copyUserMessage: (_) async {},
-      editUserMessage: (_, __) async {},
+      editUserMessage: (_, _) async {},
       cancelUserMessageEdit: controller.cancelEditingUserMessage,
       copyAssistantMessage: (_) async {},
       editQueuedMessage: (_) async {},

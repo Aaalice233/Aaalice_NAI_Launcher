@@ -259,11 +259,11 @@ class GalleryTagRulesActions extends StatelessWidget {
             spacing: 8,
             runSpacing: 4,
             alignment: WrapAlignment.spaceBetween,
-            children: [if (leading != null) leading!, clear],
+            children: [?leading, clear],
           );
         }
         return Row(
-          children: [if (leading != null) leading!, const Spacer(), clear],
+          children: [?leading, const Spacer(), clear],
         );
       },
     );

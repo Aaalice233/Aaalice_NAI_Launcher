@@ -366,8 +366,8 @@ class DanbooruCompletionSource implements CompletionSource {
     'category': value.category.value,
     'postCount': value.postCount,
     'matchKind': value.matchKind.name,
-    if (value.relatedScore case final score?) 'relatedScore': score,
-    if (value.cooccurrenceCount case final count?) 'cooccurrenceCount': count,
+    'relatedScore': ?value.relatedScore,
+    'cooccurrenceCount': ?value.cooccurrenceCount,
   };
 
   static List<CompletionCandidate> _decodeCandidates(List<dynamic> payload) {

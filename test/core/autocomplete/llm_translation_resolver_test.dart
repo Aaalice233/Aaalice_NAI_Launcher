@@ -171,7 +171,7 @@ class _FakeAutocompleteCacheDatabase extends AutocompleteCacheDatabase {
     reads.add(List.unmodifiable(tags));
     return {
       for (final tag in tags)
-        if (cached[tag] case final value?) tag: value,
+        tag: ?cached[tag],
     };
   }
 

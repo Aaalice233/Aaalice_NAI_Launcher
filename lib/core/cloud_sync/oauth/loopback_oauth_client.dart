@@ -420,8 +420,7 @@ final class LoopbackCloudDriveOAuthClient
     try {
       final fields = <String, String>{
         'client_id': _config.clientId,
-        if (_config.clientSecret case final clientSecret?)
-          'client_secret': clientSecret,
+        'client_secret': ?_config.clientSecret,
         'code': code,
         'code_verifier': request.codeVerifier,
         'redirect_uri': redirectUri.toString(),
@@ -452,8 +451,7 @@ final class LoopbackCloudDriveOAuthClient
     try {
       final fields = <String, String>{
         'client_id': _config.clientId,
-        if (_config.clientSecret case final clientSecret?)
-          'client_secret': clientSecret,
+        'client_secret': ?_config.clientSecret,
         'refresh_token': refreshToken,
         'grant_type': 'refresh_token',
         'scope': _config.scopes.join(' '),

@@ -23,7 +23,7 @@ class VertexJwtAssertionSigner {
     final header = {
       'alg': 'RS256',
       'typ': 'JWT',
-      if (credential.privateKeyId case final kid?) 'kid': kid,
+      'kid': ?credential.privateKeyId,
     };
     final claims = {
       'iss': credential.clientEmail,

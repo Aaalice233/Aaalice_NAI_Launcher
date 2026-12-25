@@ -164,7 +164,7 @@ class _EditorCanvasState extends State<EditorCanvas>
                   // renderNotifier 由 CustomPainter 内部监听
                   return ValueListenableBuilder<String?>(
                     valueListenable: widget.state.toolNotifier,
-                    builder: (context, _, __) {
+                    builder: (context, _, _) {
                       // Alt 模式或拾色器工具时都显示拾色器界面
                       final isColorPicker = _inputHandler.isColorPickerActive;
                       final cursorPosition = _inputHandler.cursorPosition;

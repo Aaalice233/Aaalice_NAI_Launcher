@@ -250,7 +250,7 @@ abstract final class ReplicationTaskGenerationSnapshot {
     QueuedFocusedInpaint? focused,
   }) => {
     'schemaVersion': schemaVersion,
-    if (batchSize != null) 'batchSize': batchSize,
+    'batchSize': ?batchSize,
     if (focused != null) 'focused': _encodeFocused(focused),
     'params': params.toJson(),
     'transient': {

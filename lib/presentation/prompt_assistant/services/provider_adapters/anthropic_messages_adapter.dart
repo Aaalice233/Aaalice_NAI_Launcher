@@ -406,8 +406,7 @@ class AnthropicMessagesAdapter extends PromptAssistantProviderAdapter {
                       if (toolMsg.text.trim().isNotEmpty)
                         {'type': 'text', 'text': toolMsg.text},
                       for (final image in images)
-                        if (_encodeAnthropicImage(image) case final encoded?)
-                          encoded,
+                        ?_encodeAnthropicImage(image),
                     ],
               'is_error': toolMsg.isError,
             });

@@ -76,7 +76,7 @@ void main() {
       final transitionBuilder =
           theme.pageTransitionsTheme.builders[TargetPlatform.windows]!;
       final route = PageRouteBuilder<void>(
-        pageBuilder: (_, __, ___) => const SizedBox(),
+        pageBuilder: (_, _, _) => const SizedBox(),
       );
       const child = SizedBox(key: ValueKey('reduced-motion-child'));
       late Widget transition;

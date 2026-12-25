@@ -1016,7 +1016,7 @@ const _characterGenderFlags = {'f': 'female', 'm': 'male'};
 
 Set<String> _initialCharacterState(Set<String> globalState, String gender) {
   final genderFlag = _characterGenderFlags[gender];
-  return {...globalState, if (genderFlag != null) genderFlag};
+  return {...globalState, ?genderFlag};
 }
 
 // The asset never declares that nolegs cancels the legs/feet flags that

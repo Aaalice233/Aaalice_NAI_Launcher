@@ -170,7 +170,7 @@ final class ImageUpscaleService {
         final sourceSize = NaiResolutionAdapter.readImageSize(source);
         return _readContract.buildResult(
           [image],
-          exports: {if (export != null) image.id: export},
+          exports: {image.id: ?export},
           extra: {
             'backend': settings.backend.name,
             'upscaler': _kindWireName(kind),

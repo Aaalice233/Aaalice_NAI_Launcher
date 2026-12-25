@@ -33,7 +33,7 @@ class CloudSyncToolbox {
         'complete before returning.',
     parameters: toolboxObject(),
     executionModeOverride: ToolExecutionMode.sequential,
-    executeWithControl: (_, __, signal, ___) => _executePush(signal),
+    executeWithControl: (_, _, signal, _) => _executePush(signal),
   );
 
   Future<AgentToolResult> _executePush(AbortSignal? signal) async {

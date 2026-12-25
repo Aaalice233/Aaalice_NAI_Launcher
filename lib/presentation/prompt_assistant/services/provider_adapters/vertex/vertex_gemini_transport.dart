@@ -62,7 +62,7 @@ class VertexGeminiTransport extends GeminiTransport {
         endpoint,
         queryParameters: {
           'pageSize': 200,
-          if (pageToken != null) 'pageToken': pageToken,
+          'pageToken': ?pageToken,
         },
         options: Options(
           headers: headers,

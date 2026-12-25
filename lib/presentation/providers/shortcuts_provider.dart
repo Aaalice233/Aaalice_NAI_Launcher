@@ -141,7 +141,7 @@ ShortcutConfig resolveDispatchShortcutConfig(
   return configAsync.when(
     data: (config) => config,
     loading: () => _defaultDispatchConfig,
-    error: (_, __) => _defaultDispatchConfig,
+    error: (_, _) => _defaultDispatchConfig,
   );
 }
 
@@ -175,7 +175,7 @@ List<String> shortcutConflicts(
     data: (config) =>
         config.findConflicts(shortcut, context: context, excludeId: excludeId),
     loading: () => [],
-    error: (_, __) => [],
+    error: (_, _) => [],
   );
 }
 
@@ -189,7 +189,7 @@ String? effectiveShortcut(Ref ref, String id) {
       return config.getEffectiveShortcut(id);
     },
     loading: () => null,
-    error: (_, __) => null,
+    error: (_, _) => null,
   );
 }
 
@@ -200,7 +200,7 @@ Map<ShortcutContext, List<ShortcutBinding>> shortcutsByContext(Ref ref) {
   return configAsync.when(
     data: (config) => config.getBindingsByContext(),
     loading: () => {},
-    error: (_, __) => {},
+    error: (_, _) => {},
   );
 }
 
@@ -214,7 +214,7 @@ List<ShortcutBinding> searchShortcuts(Ref ref, String query) {
       return config.search(query);
     },
     loading: () => [],
-    error: (_, __) => [],
+    error: (_, _) => [],
   );
 }
 
