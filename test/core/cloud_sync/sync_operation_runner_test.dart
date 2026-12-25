@@ -34,8 +34,8 @@ void main() {
 
   String publishedId() => SnapshotHead.decode(backend.head!.bytes).snapshotId;
 
-  /// Both devices were in sync until `there` removed one item, changed another
-  /// and pushed.
+  /// Both devices were in sync until `there` removed one item, changed
+  /// another, added a third and pushed.
   Future<(SyncTestDevice, SyncTestDevice)> divergedDevices() async {
     final here = device('here', _shared);
     final there = device('there', _shared);
@@ -43,7 +43,8 @@ void main() {
     await there.coordinator.downloadRemote();
     there.items
       ..remove('removed')
-      ..['changed'] = 'there';
+      ..['changed'] = 'there'
+      ..['new'] = 'there';
     await there.coordinator.uploadLocal();
     return (here, there);
   }
@@ -206,7 +207,11 @@ void main() {
           ..remove('added');
         await here.coordinator.synchronize();
 
-        expect(here.items, {'changed': 'there', 'kept': 'after'});
+        expect(here.items, {
+          'changed': 'there',
+          'kept': 'after',
+          'new': 'there',
+        });
         expect(await cloudItems(), here.items);
       });
 
@@ -371,19 +376,28 @@ void main() {
 
     for (final killed in [false, true]) {
       final ending = killed ? 'a second crash' : 'a lost connection';
+
+      /// Rolls the half-written data back, then stops again.
+      Future<void> stopAfterRollback(SyncTestDevice device) async {
+        if (killed) {
+          return killAtHeadRead(
+            device,
+            () => true,
+            device.coordinator.uploadLocal,
+          );
+        }
+        backend.offline = () => true;
+        await expectLater(
+          device.coordinator.uploadLocal(),
+          throwsA(_networkFailure),
+        );
+        backend.offline = null;
+      }
+
       test('leaves edits alone after a rollback and $ending', () async {
         final (here, _) = await divergedDevices();
         await here.crashWhileWriting(here.coordinator.downloadRemote);
-        if (killed) {
-          await killAtHeadRead(here, () => true, here.coordinator.uploadLocal);
-        } else {
-          backend.offline = () => true;
-          await expectLater(
-            here.coordinator.uploadLocal(),
-            throwsA(_networkFailure),
-          );
-          backend.offline = null;
-        }
+        await stopAfterRollback(here);
         expect(here.items, _shared);
 
         here.items['changed'] = 'edited';
@@ -392,7 +406,50 @@ void main() {
         expect(here.items, {..._shared, 'changed': 'edited'});
         expect(await cloudItems(), here.items);
       });
+
+      test('stays published after a rollback and $ending', () async {
+        final (here, _) = await divergedDevices();
+        here.items
+          ..['kept'] = 'before'
+          ..['added'] = 'before';
+        final before = {...here.items};
+        await here.crashWhileWriting(here.coordinator.synchronize);
+        await stopAfterRollback(here);
+        expect(here.items, before);
+
+        here.items
+          ..['kept'] = 'after'
+          ..remove('added');
+        await here.coordinator.synchronize();
+
+        expect(here.items, {
+          'changed': 'there',
+          'kept': 'after',
+          'new': 'there',
+        });
+        expect(await cloudItems(), here.items);
+      });
     }
+
+    test('is undone when a pull is cancelled', () async {
+      final (here, _) = await divergedDevices();
+      here.items['added'] = 'never pushed';
+      final before = {...here.items};
+      final token = OperationToken();
+
+      await expectLater(
+        here.coordinator.downloadRemote(
+          token: token,
+          onProgress: (progress) {
+            if (progress.phase == SyncPhase.applying) token.cancel();
+          },
+        ),
+        throwsA(isA<OperationCancelledException>()),
+      );
+
+      expect(here.items, before);
+      expect(await here.journal.read(), isNull);
+    });
 
     test('gives way once another device has moved on', () async {
       final (here, there) = await divergedDevices();
@@ -405,27 +462,24 @@ void main() {
       expect(here.items, there.items);
     });
 
-    test('keeps later edits when only its last check failed', () async {
-      final (here, _) = await divergedDevices();
+    test('is kept when only its last check failed', () async {
+      final (here, there) = await divergedDevices();
       backend.offline = () => here.items['changed'] == 'there';
       await expectLater(
         here.coordinator.downloadRemote(),
         throwsA(_networkFailure),
       );
       backend.offline = null;
-      expect(here.items, {'changed': 'there', 'kept': 'v1'});
+      expect(here.items, there.items);
 
       here.items
         ..['changed'] = 'edited'
         ..['removed'] = 'back again';
+      final edited = {...here.items};
       await here.coordinator.uploadLocal();
 
-      expect(here.items, {
-        'changed': 'edited',
-        'kept': 'v1',
-        'removed': 'back again',
-      });
-      expect(await cloudItems(), here.items);
+      expect(here.items, edited);
+      expect(await cloudItems(), edited);
     });
   });
 }
