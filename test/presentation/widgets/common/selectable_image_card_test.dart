@@ -547,7 +547,7 @@ void main() {
       expect(find.text('图生图'), findsOneWidget);
       expect(find.text('风格迁移'), findsOneWidget);
       expect(find.text('精准参考'), findsOneWidget);
-      expect(find.text('创建水印副本…'), findsOneWidget);
+      expect(find.text('水印与打码…'), findsOneWidget);
       expect(find.text('发送到智能体'), findsOneWidget);
       expect(find.byType(ProContextMenu), findsOneWidget);
       expect(

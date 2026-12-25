@@ -107,6 +107,11 @@ class UpscaleWorkflowSettings {
     );
   }
 
+  /// 执行前是否要先知道 ComfyUI 装了哪些放大模型；RTX 模块不用挑模型。
+  bool get needsComfyModelList =>
+      backend == UpscaleBackend.comfyui &&
+      comfyModule != ComfyUpscaleModule.rtx;
+
   String get comfySeedvr2Model => comfySeedvr2ModelForBackend(null);
 
   String comfySeedvr2ModelForBackend(ComfySeedvr2Backend? backend) {

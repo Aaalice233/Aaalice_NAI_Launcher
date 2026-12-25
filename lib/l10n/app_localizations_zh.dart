@@ -717,18 +717,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_generationAutoContinueSubtitle =>
-      '开启后队列会自动跑完，×N 张数会逐张连续生成，失败后自动重试。关闭时每次点击只发 1 个请求，队列每完成一条就停下等你继续，失败后不自动重试。';
+      '开启后队列会自动跑完，×N 张数会逐张连续生成，NovelAI 批量放大会逐张连续处理，生成失败后自动重试。关闭时每次点击只发 1 个请求，队列每完成一条、批量放大每完成一张就停下等你继续，失败后不自动重试。';
 
   @override
   String get settings_autoContinueConfirmTitle => '打开自动连续生成？';
 
   @override
   String get settings_autoContinueConfirmUnlimited =>
-      'NovelAI 要求每一次生成都由人操作发起，不允许循环或批量自动生成。打开后，队列、×N 张数和失败重试会在你不操作时连续发出请求，账号可能因此被限制或封禁。\n\n如果仍要打开，建议同时限制生图频率，让请求之间留出间隔。这只能减少短时间内的请求，不能免除风险。';
+      'NovelAI 要求每一次生成都由人操作发起，不允许循环或批量自动生成。打开后，队列、×N 张数、批量放大和失败重试会在你不操作时连续发出请求，账号可能因此被限制或封禁。\n\n如果仍要打开，建议同时限制生图频率，让请求之间留出间隔。这只能减少短时间内的请求，不能免除风险。';
 
   @override
   String settings_autoContinueConfirmLimited(int seconds) {
-    return 'NovelAI 要求每一次生成都由人操作发起，不允许循环或批量自动生成。打开后，队列、×N 张数和失败重试会在你不操作时连续发出请求，账号可能因此被限制或封禁。\n\n生图频率已限制：两次请求之间至少间隔 $seconds 秒。这只能减少短时间内的请求，不能免除风险。';
+    return 'NovelAI 要求每一次生成都由人操作发起，不允许循环或批量自动生成。打开后，队列、×N 张数、批量放大和失败重试会在你不操作时连续发出请求，账号可能因此被限制或封禁。\n\n生图频率已限制：两次请求之间至少间隔 $seconds 秒。这只能减少短时间内的请求，不能免除风险。';
   }
 
   @override
@@ -10768,7 +10768,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_limitGenerationIntervalSubtitle =>
-      '开启后，上一次生图结束到下一次开始至少间隔设定秒数。手动点击、批次、自动重试、队列、智能体和 Krita 都受限，不受保护模式开关影响；放大、导演工具和 Vibe 编码不受限。';
+      '开启后，上一次生图结束到下一次开始至少间隔设定秒数。手动点击、批次、自动重试、队列、智能体、Krita 和 NovelAI 批量放大都受限，不受保护模式开关影响；单张放大、导演工具和 Vibe 编码不受限。';
 
   @override
   String get settings_generationIntervalTitle => '生图间隔';
@@ -12351,6 +12351,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get comfyTask_errorConnectionUnavailable => 'ComfyUI 连接不可用';
+
+  @override
+  String get comfyTask_errorConnectionLost => '与 ComfyUI 的连接已断开';
 
   @override
   String get comfyTask_errorExecutionFailedGeneric => 'ComfyUI 执行失败';
@@ -14887,26 +14890,40 @@ class AppLocalizationsZh extends AppLocalizations {
   String get agentSettings_profileImported => '智能体配置已导入';
 
   @override
-  String get settings_watermarkTitle => '水印';
+  String get settings_derivativeSubtitle =>
+      '完全在本地制作打码或加水印的副本，不改动原图；两种处理可以同时使用。';
 
   @override
-  String get settings_watermarkSubtitle => '完全在本地创建水印副本，不改动原图';
+  String get settings_derivativeEnable => '启用水印与打码工具';
 
   @override
-  String get settings_watermarkEnable => '启用水印工具';
+  String get settings_derivativeEnableHint => '在图片菜单、详情页和多选操作中显示入口。';
 
   @override
-  String get settings_watermarkPreserveMetadata => '水印副本保留元数据';
+  String get settings_derivativeAddWatermark => '默认添加水印';
 
   @override
-  String get settings_watermarkPreserveMetadataHint =>
+  String get settings_derivativeAddWatermarkHint => '打开编辑器时直接带上已保存的水印，仍可临时关闭。';
+
+  @override
+  String get settings_derivativePickImages => '选择图片处理…';
+
+  @override
+  String get settings_derivativeEditDefaults => '编辑默认样式';
+
+  @override
+  String get settings_derivativeConfigMigrated => '旧版水印或打码配置已升级，请保存以确认当前默认样式。';
+
+  @override
+  String get settings_derivativeConfigCorrupted =>
+      '水印或打码配置无法读取，当前显示安全默认值；保存后才会替换损坏数据。';
+
+  @override
+  String get derivative_preserveMetadata => '副本保留元数据';
+
+  @override
+  String get derivative_preserveMetadataHint =>
       '关闭时清除 PNG 文本、EXIF、NovelAI 隐写数据、提示词和种子；开启时把原图中受支持的元数据安全写入新 PNG。';
-
-  @override
-  String get settings_watermarkEditDefault => '编辑默认水印';
-
-  @override
-  String get settings_watermarkCreateFromImage => '选择图片并创建水印副本…';
 
   @override
   String get settings_watermarkLayoutByOrientation => '按图片方向分别记忆布局';
@@ -14916,23 +14933,42 @@ class AppLocalizationsZh extends AppLocalizations {
       '文字和样式共用，竖图、方图与横图分别保存位置。';
 
   @override
-  String get settings_watermarkConfigMigrated => '旧版水印配置已迁移供检查，请保存以确认当前默认方案。';
+  String get derivative_action => '水印与打码…';
 
   @override
-  String get settings_watermarkConfigCorrupted =>
-      '水印配置无法读取，当前显示安全默认值；保存后才会替换损坏数据。';
+  String get derivative_actionDownload => '下载后加水印或打码…';
 
   @override
-  String get watermark_actionCreate => '创建水印副本…';
+  String get derivative_editorTitle => '水印与打码';
 
   @override
-  String get watermark_actionRegenerate => '重新生成水印副本…';
+  String get derivative_toolMosaic => '打码';
 
   @override
-  String get watermark_actionDownloadCreate => '下载并添加水印…';
+  String get derivative_toolWatermark => '水印';
 
   @override
-  String get watermark_editorTitle => '水印编辑器';
+  String get derivative_addWatermark => '添加水印';
+
+  @override
+  String get derivative_addWatermarkHint => '关闭后副本不带水印，已调好的水印样式会保留。';
+
+  @override
+  String get derivative_skipWatermark => '当前图片不加水印';
+
+  @override
+  String get derivative_applyRegionsToAll => '把区域用到全部图片';
+
+  @override
+  String get derivative_sharedStyleHint => '样式由全部图片共用；打码区域和“不加水印”逐张设置。';
+
+  @override
+  String derivative_imagePosition(int current, int total) {
+    return '第 $current / $total 张';
+  }
+
+  @override
+  String get derivative_output => '输出';
 
   @override
   String get watermark_textLayer => '文字';
@@ -14969,6 +15005,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get watermark_font => '字体';
+
+  @override
+  String get watermark_color => '文字颜色';
 
   @override
   String get watermark_chooseLogo => '选择 Logo';
@@ -15062,6 +15101,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get watermark_layoutUniversal => '通用布局';
 
   @override
+  String get watermark_content => '水印内容';
+
+  @override
+  String get watermark_placement => '大小与位置';
+
+  @override
   String get watermark_layoutPortrait => '竖图布局';
 
   @override
@@ -15071,79 +15116,104 @@ class AppLocalizationsZh extends AppLocalizations {
   String get watermark_layoutLandscape => '横图布局';
 
   @override
-  String get watermark_metadataRemoved => '将按“安全与分享”设置清除副本元数据。';
+  String get derivative_saveDefaults => '设为默认';
 
   @override
-  String get watermark_metadataPreserved => '会把原图中受支持的元数据写入新副本。';
+  String get derivative_defaultsSaved => '默认样式已更新';
 
   @override
-  String get watermark_setDefault => '设为默认';
+  String get derivative_saveCopy => '保存副本';
 
   @override
-  String get watermark_defaultSaved => '默认水印已更新';
+  String derivative_saveCopies(int count) {
+    return '保存 $count 张副本';
+  }
 
   @override
-  String get watermark_saveCopy => '保存副本';
+  String get derivative_nothingToSave => '还没有可保存的内容：先画出打码区域，或打开水印。';
 
   @override
-  String get watermark_saving => '正在渲染原始分辨率图片…';
+  String get derivative_previewFailed => '无法生成打码预览。';
 
   @override
-  String get watermark_saved => '水印副本已保存';
+  String get derivative_copyTitle => '这张图片已经处理过';
 
   @override
-  String get watermark_share => '分享';
+  String derivative_copyContent(String applied) {
+    return '它已带有：$applied。在副本上继续会叠加新的处理；从原图重做则需要重新打码和加水印。';
+  }
 
   @override
-  String get watermark_open => '打开';
+  String get derivative_originalMissing => '关联的原图已不在原来的位置，重做前需要重新选择。';
 
   @override
-  String get watermark_undo => '撤销';
+  String get derivative_redoFromOriginal => '从原图重做';
 
   @override
-  String get watermark_reset => '重置';
+  String get derivative_continueOnCopy => '在副本上继续';
+
+  @override
+  String derivative_unredactedTitle(int count) {
+    return '有 $count 张图片没有打码';
+  }
+
+  @override
+  String derivative_unredactedWatermarked(int count) {
+    return '其中 $count 张只会加上水印。';
+  }
+
+  @override
+  String derivative_unredactedSkipped(int count) {
+    return '其中 $count 张没有任何处理，不会生成副本。';
+  }
+
+  @override
+  String get derivative_saveAnyway => '仍然保存';
+
+  @override
+  String get derivative_watermarkUnavailable => '水印还加不上';
+
+  @override
+  String get derivative_saveRedactionOnly => '只保存打码';
+
+  @override
+  String get derivative_saved => '副本已保存';
+
+  @override
+  String get derivative_openCopy => '打开';
 
   @override
   String get watermark_noLayer => '保存前请启用文字或 Logo。';
 
   @override
-  String watermark_failed(Object error) {
-    return '无法创建水印副本：$error';
-  }
+  String get derivative_failed => '无法创建副本，请检查图片后重试。';
 
   @override
-  String get watermark_failedGeneric => '无法创建水印副本，请检查图片后重试。';
+  String get derivative_systemGalleryFailed => '副本已保存在 Aaalice 中，但未能添加到系统图库。';
 
   @override
-  String get watermark_systemGalleryExportFailed =>
-      '副本已保存在 Aaalice 中，但未能添加到系统图库。';
+  String get derivative_galleryIndexFailed => '副本已保存，但图库未能刷新；重新打开图库即可重试。';
 
   @override
-  String get watermark_galleryRefreshFailed => '副本已保存，但图库未能刷新；重新打开图库即可重试。';
-
-  @override
-  String get watermark_sourceMissing => '找不到原图，请重新选择原图后再生成水印。';
-
-  @override
-  String get watermark_chooseOriginal => '选择原图';
+  String get derivative_chooseOriginal => '选择原图';
 
   @override
   String get watermark_dragHint => '拖动所选图层；方向键可精细移动，按住 Shift 可加大步长。';
 
   @override
-  String get watermark_moveLeft => '向左移动图层';
+  String get derivative_moveLeft => '向左移动';
 
   @override
-  String get watermark_moveRight => '向右移动图层';
+  String get derivative_moveRight => '向右移动';
 
   @override
-  String get watermark_moveUp => '向上移动图层';
+  String get derivative_moveUp => '向上移动';
 
   @override
-  String get watermark_moveDown => '向下移动图层';
+  String get derivative_moveDown => '向下移动';
 
   @override
-  String get watermark_sourceLoadFailed =>
+  String get derivative_sourceLoadFailed =>
       '无法打开此图片。请确认文件是有效的静态 PNG、JPEG、WebP 或 BMP 图片后重试。';
 
   @override
@@ -15263,63 +15333,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tagMode_drag => '长按标签并拖动排序';
 
   @override
-  String get settings_mosaicTitle => '打码与隐私遮挡';
-
-  @override
-  String get settings_mosaicSubtitle => '用马赛克、模糊、纯色遮挡、矩形、椭圆和自由画笔制作隐私安全副本。';
-
-  @override
-  String get settings_mosaicEnable => '启用打码功能';
-
-  @override
-  String get settings_mosaicPreserveMetadata => '保留支持的生成元数据';
-
-  @override
-  String get settings_mosaicPreserveMetadataHint =>
-      '用于隐私发布时建议关闭，避免提示词、种子等信息随图片保留。';
-
-  @override
   String get settings_mosaicRememberStyle => '记住上次打码样式';
 
   @override
   String get settings_mosaicRememberStyleHint => '保存副本后自动复用最近一次的效果参数。';
 
   @override
-  String get settings_mosaicCreateFromImage => '选择图片并创建打码副本';
+  String get derivative_defaultsTitle => '默认水印与打码样式';
 
   @override
-  String get settings_mosaicEditDefault => '编辑默认打码样式';
+  String get derivative_sourceMissing => '找不到图片文件';
 
   @override
-  String get settings_mosaicConfigCorrupted => '保存的打码配置无效，请先保存安全默认值后再启用。';
-
-  @override
-  String get settings_mosaicConfigMigrated => '打码配置已升级，请保存一次以完成迁移。';
-
-  @override
-  String get mosaic_actionCreate => '创建打码副本';
-
-  @override
-  String get mosaic_actionRegenerate => '重新创建打码副本';
-
-  @override
-  String get mosaic_editorTitle => '打码编辑器';
-
-  @override
-  String get mosaic_defaultsTitle => '默认打码样式';
-
-  @override
-  String get mosaic_sourceMissing => '找不到原图';
-
-  @override
-  String get mosaic_sourceMissingHint =>
-      '当前图片看起来是打码副本，但关联原图已不存在。请手动选择原图，避免重复叠加打码。';
-
-  @override
-  String get mosaic_chooseOriginal => '选择原图';
-
-  @override
-  String get mosaic_sourceLoadFailed => '无法载入图片，请选择其他静态图片或重试。';
+  String get derivative_sourceMissingHint => '文件已不在原来的位置，可以重新选择图片继续。';
 
   @override
   String get mosaic_drawTool => '遮罩绘制工具';
@@ -15388,6 +15414,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mosaic_regions => '打码区域';
 
   @override
+  String get mosaic_selectedRegion => '当前区域';
+
+  @override
   String get mosaic_noRegions => '还没有打码区域。可在预览图上拖动绘制，或使用上方按钮添加。';
 
   @override
@@ -15422,46 +15451,153 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mosaic_canvasHint => '在空白处拖动绘制；区域可选择、移动、缩放、锁定、复制或暂时禁用。';
 
   @override
-  String get mosaic_noRegionError => '请至少添加并启用一个打码区域后再保存。';
+  String get derivative_saving => '正在保存…';
 
   @override
-  String get mosaic_defaultSaved => '默认打码样式已保存。';
+  String get imageBatch_title => '批量处理';
 
   @override
-  String get mosaic_saveDefaults => '设为默认';
+  String get imageBatch_upscaleTitle => '批量放大';
 
   @override
-  String get mosaic_saveCopy => '保存打码副本';
+  String get imageBatch_enhanceTitle => '批量 DLSSNR 图像增强';
 
   @override
-  String get mosaic_saving => '正在保存…';
+  String get imageBatch_watermarkTitle => '批量水印与打码';
 
   @override
-  String get mosaic_saved => '打码副本已保存';
+  String get imageBatch_toolsMenu => '图片处理';
 
   @override
-  String get mosaic_open => '打开';
+  String get imageBatch_output => '结果另存到本地图库，不改动原图。';
 
   @override
-  String get mosaic_share => '分享';
+  String get imageBatch_outputWithHistory => '结果另存到本地图库，并加入生成历史，不改动原图。';
 
   @override
-  String get mosaic_failedGeneric => '无法创建打码副本。';
+  String imageBatch_leftOutOfHistory(int count) {
+    return '$count 张结果没有加入生成历史，只存进了本地图库；历史已满时，请先保存其中最旧的图片。';
+  }
 
   @override
-  String get mosaic_galleryRefreshFailed => '文件已保存，但本地图库刷新失败。';
+  String imageBatch_cost(int cost) {
+    return '预计消耗 $cost Anlas';
+  }
 
   @override
-  String get mosaic_systemGalleryExportFailed => '应用内副本已保存，但导出到系统相册失败。';
+  String get imageBatch_costFree => '都在 Opus 免费范围内，不消耗 Anlas';
 
   @override
-  String get mosaic_undo => '撤销';
+  String get imageBatch_costCalculating => '正在计算费用…';
 
   @override
-  String get mosaic_redo => '重做';
+  String imageBatch_skippedSources(int count) {
+    return '$count 张读不出来或超过 NovelAI 的放大尺寸上限，不会处理。';
+  }
 
   @override
-  String get mosaic_reset => '重置';
+  String get imageBatch_oneByOneNotice => 'NovelAI 要求每次请求都由人发起，所以每点一次只放大一张。';
+
+  @override
+  String get imageBatch_allowContinuous => '允许自动连续…';
+
+  @override
+  String get imageBatch_continuousNotice => '已允许自动连续，会逐张发送；一旦出错就停下，不会自动重发。';
+
+  @override
+  String imageBatch_start(int count) {
+    return '开始处理 $count 张';
+  }
+
+  @override
+  String get imageBatch_startFirst => '放大第一张';
+
+  @override
+  String get imageBatch_next => '放大下一张';
+
+  @override
+  String get imageBatch_stop => '停止';
+
+  @override
+  String get imageBatch_stopping => '正在停止…';
+
+  @override
+  String get imageBatch_stoppingAfterCurrent => '请求已经发出，这张完成后停止…';
+
+  @override
+  String imageBatch_progress(int done, int total) {
+    return '已完成 $done / $total';
+  }
+
+  @override
+  String imageBatch_failedCount(int count) {
+    return '$count 张失败';
+  }
+
+  @override
+  String imageBatch_remainingCount(int count) {
+    return '还有 $count 张没有处理';
+  }
+
+  @override
+  String get imageBatch_closeHint => '关掉这个面板也会继续，可以从导航里的“批量处理”回来查看。';
+
+  @override
+  String imageBatch_continueRemaining(int count) {
+    return '继续处理剩余 $count 张';
+  }
+
+  @override
+  String imageBatch_retryFailed(int count) {
+    return '重试失败的 $count 张';
+  }
+
+  @override
+  String get imageBatch_discardRest => '不再处理';
+
+  @override
+  String get imageBatch_statusPending => '等待处理';
+
+  @override
+  String get imageBatch_statusRunning => '正在处理…';
+
+  @override
+  String imageBatch_statusSaved(int width, int height) {
+    return '已保存 · $width × $height';
+  }
+
+  @override
+  String imageBatch_waitingForInterval(int seconds) {
+    return '按生图间隔等待，还有 $seconds 秒';
+  }
+
+  @override
+  String imageBatch_finishedToast(String title, int count) {
+    return '$title：$count 张已存到本地图库';
+  }
+
+  @override
+  String imageBatch_pausedToast(String title, int done, int total) {
+    return '$title：已完成 $done / $total，打开“批量处理”查看或继续';
+  }
+
+  @override
+  String get imageBatch_alreadyRunning => '已有批量任务在进行，完成或停止后才能开始新的。';
+
+  @override
+  String get imageBatch_unsavedResults => '上一批还有结果没存进图库，请先重试保存，或选择“不再处理”。';
+
+  @override
+  String get imageBatch_saveFailed => '结果没能写进图库；重试会直接补存，不用重新处理。';
+
+  @override
+  String get imageBatch_sourceUnreadable => '读不出这张图片的文件';
+
+  @override
+  String get imageBatch_sourceTooLarge => '超过 NovelAI 的放大尺寸上限';
+
+  @override
+  String get imageBatch_noResult => '没有得到放大结果';
 
   @override
   String get promptAssistant_concurrencyMode => '并发模式';
@@ -16664,18 +16800,18 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settings_generationAutoContinueSubtitle =>
-      '開啟後佇列會自動跑完，×N 張數會逐張連續生成，失敗後自動重試。關閉時每次點選只發 1 個請求，佇列每完成一條就停下等你繼續，失敗後不自動重試。';
+      '開啟後佇列會自動跑完，×N 張數會逐張連續生成，NovelAI 批次放大會逐張連續處理，生成失敗後自動重試。關閉時每次點選只發 1 個請求，佇列每完成一條、批次放大每完成一張就停下等你繼續，失敗後不自動重試。';
 
   @override
   String get settings_autoContinueConfirmTitle => '開啟自動連續生成？';
 
   @override
   String get settings_autoContinueConfirmUnlimited =>
-      'NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n如果仍要開啟，建議同時限制生圖頻率，讓請求之間留出間隔。這只能減少短時間內的請求，不能免除風險。';
+      'NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數、批次放大和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n如果仍要開啟，建議同時限制生圖頻率，讓請求之間留出間隔。這只能減少短時間內的請求，不能免除風險。';
 
   @override
   String settings_autoContinueConfirmLimited(int seconds) {
-    return 'NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n生圖頻率已限制：兩次請求之間至少間隔 $seconds 秒。這只能減少短時間內的請求，不能免除風險。';
+    return 'NovelAI 要求每一次生成都由人操作發起，不允許迴圈或批次自動生成。開啟後，佇列、×N 張數、批次放大和失敗重試會在你不操作時連續發出請求，帳號可能因此被限制或封禁。\n\n生圖頻率已限制：兩次請求之間至少間隔 $seconds 秒。這只能減少短時間內的請求，不能免除風險。';
   }
 
   @override
@@ -26716,7 +26852,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get settings_limitGenerationIntervalSubtitle =>
-      '開啟後，上一次生圖結束到下一次開始至少間隔設定秒數。手動點選、批次、自動重試、佇列、智慧體和 Krita 都受限，不受保護模式開關影響；放大、導演工具和 Vibe 編碼不受限。';
+      '開啟後，上一次生圖結束到下一次開始至少間隔設定秒數。手動點選、批次、自動重試、佇列、智慧體、Krita 和 NovelAI 批次放大都受限，不受保護模式開關影響；單張放大、導演工具和 Vibe 編碼不受限。';
 
   @override
   String get settings_generationIntervalTitle => '生圖間隔';
@@ -28299,6 +28435,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get comfyTask_errorConnectionUnavailable => 'ComfyUI 連線不可用';
+
+  @override
+  String get comfyTask_errorConnectionLost => '與 ComfyUI 的連線已中斷';
 
   @override
   String get comfyTask_errorExecutionFailedGeneric => 'ComfyUI 執行失敗';
@@ -30836,26 +30975,40 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get agentSettings_profileImported => '智慧體設定已匯入';
 
   @override
-  String get settings_watermarkTitle => '浮水印';
+  String get settings_derivativeSubtitle =>
+      '完全在本機製作打碼或加浮水印的副本，不修改原圖；兩種處理可以同時使用。';
 
   @override
-  String get settings_watermarkSubtitle => '完全在本機建立浮水印副本，不修改原圖';
+  String get settings_derivativeEnable => '啟用浮水印與打碼工具';
 
   @override
-  String get settings_watermarkEnable => '啟用浮水印工具';
+  String get settings_derivativeEnableHint => '在圖片選單、詳細頁和多選操作中顯示入口。';
 
   @override
-  String get settings_watermarkPreserveMetadata => '浮水印副本保留中繼資料';
+  String get settings_derivativeAddWatermark => '預設加入浮水印';
 
   @override
-  String get settings_watermarkPreserveMetadataHint =>
+  String get settings_derivativeAddWatermarkHint => '開啟編輯器時直接帶上已儲存的浮水印，仍可暫時關閉。';
+
+  @override
+  String get settings_derivativePickImages => '選擇圖片處理…';
+
+  @override
+  String get settings_derivativeEditDefaults => '編輯預設樣式';
+
+  @override
+  String get settings_derivativeConfigMigrated => '舊版浮水印或打碼設定已升級，請儲存以確認目前預設樣式。';
+
+  @override
+  String get settings_derivativeConfigCorrupted =>
+      '浮水印或打碼設定無法讀取，目前顯示安全預設值；儲存後才會取代損壞資料。';
+
+  @override
+  String get derivative_preserveMetadata => '副本保留中繼資料';
+
+  @override
+  String get derivative_preserveMetadataHint =>
       '關閉時清除 PNG 文字、EXIF、NovelAI 隱寫資料、提示詞和種子；開啟時把原圖中支援的中繼資料安全寫入新 PNG。';
-
-  @override
-  String get settings_watermarkEditDefault => '編輯預設浮水印';
-
-  @override
-  String get settings_watermarkCreateFromImage => '選擇圖片並建立浮水印副本…';
 
   @override
   String get settings_watermarkLayoutByOrientation => '依圖片方向分別記憶版面';
@@ -30865,23 +31018,42 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
       '文字和樣式共用，直向、方形與橫向圖片分別儲存位置。';
 
   @override
-  String get settings_watermarkConfigMigrated => '舊版浮水印設定已遷移供檢查，請儲存以確認目前預設方案。';
+  String get derivative_action => '浮水印與打碼…';
 
   @override
-  String get settings_watermarkConfigCorrupted =>
-      '浮水印設定無法讀取，目前顯示安全預設值；儲存後才會取代損壞資料。';
+  String get derivative_actionDownload => '下載後加浮水印或打碼…';
 
   @override
-  String get watermark_actionCreate => '建立浮水印副本…';
+  String get derivative_editorTitle => '浮水印與打碼';
 
   @override
-  String get watermark_actionRegenerate => '重新產生浮水印副本…';
+  String get derivative_toolMosaic => '打碼';
 
   @override
-  String get watermark_actionDownloadCreate => '下載並加入浮水印…';
+  String get derivative_toolWatermark => '浮水印';
 
   @override
-  String get watermark_editorTitle => '浮水印編輯器';
+  String get derivative_addWatermark => '加入浮水印';
+
+  @override
+  String get derivative_addWatermarkHint => '關閉後副本不帶浮水印，已調好的浮水印樣式會保留。';
+
+  @override
+  String get derivative_skipWatermark => '目前圖片不加浮水印';
+
+  @override
+  String get derivative_applyRegionsToAll => '把區域套用到全部圖片';
+
+  @override
+  String get derivative_sharedStyleHint => '樣式由全部圖片共用；打碼區域和「不加浮水印」逐張設定。';
+
+  @override
+  String derivative_imagePosition(int current, int total) {
+    return '第 $current / $total 張';
+  }
+
+  @override
+  String get derivative_output => '輸出';
 
   @override
   String get watermark_textLayer => '文字';
@@ -30918,6 +31090,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get watermark_font => '字型';
+
+  @override
+  String get watermark_color => '文字顏色';
 
   @override
   String get watermark_chooseLogo => '選擇 Logo';
@@ -31011,6 +31186,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get watermark_layoutUniversal => '通用版面';
 
   @override
+  String get watermark_content => '浮水印內容';
+
+  @override
+  String get watermark_placement => '大小與位置';
+
+  @override
   String get watermark_layoutPortrait => '直向版面';
 
   @override
@@ -31020,79 +31201,104 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get watermark_layoutLandscape => '橫向版面';
 
   @override
-  String get watermark_metadataRemoved => '將依「安全性與分享」設定清除副本中繼資料。';
+  String get derivative_saveDefaults => '設為預設';
 
   @override
-  String get watermark_metadataPreserved => '會把原圖中支援的中繼資料寫入新副本。';
+  String get derivative_defaultsSaved => '預設樣式已更新';
 
   @override
-  String get watermark_setDefault => '設為預設';
+  String get derivative_saveCopy => '儲存副本';
 
   @override
-  String get watermark_defaultSaved => '預設浮水印已更新';
+  String derivative_saveCopies(int count) {
+    return '儲存 $count 張副本';
+  }
 
   @override
-  String get watermark_saveCopy => '儲存副本';
+  String get derivative_nothingToSave => '還沒有可儲存的內容：先畫出打碼區域，或開啟浮水印。';
 
   @override
-  String get watermark_saving => '正在渲染原始解析度圖片…';
+  String get derivative_previewFailed => '無法產生打碼預覽。';
 
   @override
-  String get watermark_saved => '浮水印副本已儲存';
+  String get derivative_copyTitle => '這張圖片已經處理過';
 
   @override
-  String get watermark_share => '分享';
+  String derivative_copyContent(String applied) {
+    return '它已帶有：$applied。在副本上繼續會疊加新的處理；從原圖重做則需要重新打碼和加浮水印。';
+  }
 
   @override
-  String get watermark_open => '開啟';
+  String get derivative_originalMissing => '關聯的原圖已不在原來的位置，重做前需要重新選擇。';
 
   @override
-  String get watermark_undo => '復原';
+  String get derivative_redoFromOriginal => '從原圖重做';
 
   @override
-  String get watermark_reset => '重設';
+  String get derivative_continueOnCopy => '在副本上繼續';
+
+  @override
+  String derivative_unredactedTitle(int count) {
+    return '有 $count 張圖片沒有打碼';
+  }
+
+  @override
+  String derivative_unredactedWatermarked(int count) {
+    return '其中 $count 張只會加上浮水印。';
+  }
+
+  @override
+  String derivative_unredactedSkipped(int count) {
+    return '其中 $count 張沒有任何處理，不會產生副本。';
+  }
+
+  @override
+  String get derivative_saveAnyway => '仍然儲存';
+
+  @override
+  String get derivative_watermarkUnavailable => '浮水印還加不上';
+
+  @override
+  String get derivative_saveRedactionOnly => '只儲存打碼';
+
+  @override
+  String get derivative_saved => '副本已儲存';
+
+  @override
+  String get derivative_openCopy => '開啟';
 
   @override
   String get watermark_noLayer => '儲存前請啟用文字或 Logo。';
 
   @override
-  String watermark_failed(Object error) {
-    return '無法建立浮水印副本：$error';
-  }
+  String get derivative_failed => '無法建立副本，請檢查圖片後再試一次。';
 
   @override
-  String get watermark_failedGeneric => '無法建立浮水印副本，請檢查圖片後再試一次。';
+  String get derivative_systemGalleryFailed => '副本已儲存在 Aaalice 中，但無法加入系統圖庫。';
 
   @override
-  String get watermark_systemGalleryExportFailed =>
-      '副本已儲存在 Aaalice 中，但無法加入系統圖庫。';
+  String get derivative_galleryIndexFailed => '副本已儲存，但圖庫無法重新整理；重新開啟圖庫即可重試。';
 
   @override
-  String get watermark_galleryRefreshFailed => '副本已儲存，但圖庫無法重新整理；重新開啟圖庫即可重試。';
-
-  @override
-  String get watermark_sourceMissing => '找不到原圖，請重新選擇原圖後再產生浮水印。';
-
-  @override
-  String get watermark_chooseOriginal => '選擇原圖';
+  String get derivative_chooseOriginal => '選擇原圖';
 
   @override
   String get watermark_dragHint => '拖曳所選圖層；方向鍵可精細移動，按住 Shift 可加大步長。';
 
   @override
-  String get watermark_moveLeft => '向左移動圖層';
+  String get derivative_moveLeft => '向左移動';
 
   @override
-  String get watermark_moveRight => '向右移動圖層';
+  String get derivative_moveRight => '向右移動';
 
   @override
-  String get watermark_moveUp => '向上移動圖層';
+  String get derivative_moveUp => '向上移動';
 
   @override
-  String get watermark_moveDown => '向下移動圖層';
+  String get derivative_moveDown => '向下移動';
 
   @override
-  String get watermark_sourceLoadFailed =>
+  String get derivative_sourceLoadFailed =>
       '無法開啟此圖片。請確認檔案是有效的靜態 PNG、JPEG、WebP 或 BMP 圖片後再試一次。';
 
   @override
@@ -31213,63 +31419,19 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get tagMode_drag => '長按標籤並拖動排序';
 
   @override
-  String get settings_mosaicTitle => '打碼與隱私遮擋';
-
-  @override
-  String get settings_mosaicSubtitle => '用馬賽克、模糊、純色遮擋、矩形、橢圓和自由畫筆製作隱私安全副本。';
-
-  @override
-  String get settings_mosaicEnable => '啟用打碼功能';
-
-  @override
-  String get settings_mosaicPreserveMetadata => '保留支援的生成中繼資料';
-
-  @override
-  String get settings_mosaicPreserveMetadataHint =>
-      '用於隱私分享時建議關閉，避免提示詞、種子等資訊隨圖片保留。';
-
-  @override
   String get settings_mosaicRememberStyle => '記住上次打碼樣式';
 
   @override
   String get settings_mosaicRememberStyleHint => '儲存副本後自動沿用最近一次的效果參數。';
 
   @override
-  String get settings_mosaicCreateFromImage => '選擇圖片並建立打碼副本';
+  String get derivative_defaultsTitle => '預設浮水印與打碼樣式';
 
   @override
-  String get settings_mosaicEditDefault => '編輯預設打碼樣式';
+  String get derivative_sourceMissing => '找不到圖片檔案';
 
   @override
-  String get settings_mosaicConfigCorrupted => '儲存的打碼設定無效，請先儲存安全預設值後再啟用。';
-
-  @override
-  String get settings_mosaicConfigMigrated => '打碼設定已升級，請儲存一次以完成遷移。';
-
-  @override
-  String get mosaic_actionCreate => '建立打碼副本';
-
-  @override
-  String get mosaic_actionRegenerate => '重新建立打碼副本';
-
-  @override
-  String get mosaic_editorTitle => '打碼編輯器';
-
-  @override
-  String get mosaic_defaultsTitle => '預設打碼樣式';
-
-  @override
-  String get mosaic_sourceMissing => '找不到原圖';
-
-  @override
-  String get mosaic_sourceMissingHint =>
-      '目前圖片看起來是打碼副本，但關聯原圖已不存在。請手動選擇原圖，避免重複疊加打碼。';
-
-  @override
-  String get mosaic_chooseOriginal => '選擇原圖';
-
-  @override
-  String get mosaic_sourceLoadFailed => '無法載入圖片，請選擇其他靜態圖片或重試。';
+  String get derivative_sourceMissingHint => '檔案已不在原來的位置，可以重新選擇圖片繼續。';
 
   @override
   String get mosaic_drawTool => '遮罩繪製工具';
@@ -31338,6 +31500,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get mosaic_regions => '打碼區域';
 
   @override
+  String get mosaic_selectedRegion => '目前區域';
+
+  @override
   String get mosaic_noRegions => '還沒有打碼區域。可在預覽圖上拖曳繪製，或使用上方按鈕新增。';
 
   @override
@@ -31372,46 +31537,153 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get mosaic_canvasHint => '在空白處拖曳繪製；區域可選擇、移動、縮放、鎖定、複製或暫時停用。';
 
   @override
-  String get mosaic_noRegionError => '請至少新增並啟用一個打碼區域後再儲存。';
+  String get derivative_saving => '正在儲存…';
 
   @override
-  String get mosaic_defaultSaved => '預設打碼樣式已儲存。';
+  String get imageBatch_title => '批次處理';
 
   @override
-  String get mosaic_saveDefaults => '設為預設';
+  String get imageBatch_upscaleTitle => '批次放大';
 
   @override
-  String get mosaic_saveCopy => '儲存打碼副本';
+  String get imageBatch_enhanceTitle => '批次 DLSSNR 圖像增強';
 
   @override
-  String get mosaic_saving => '正在儲存…';
+  String get imageBatch_watermarkTitle => '批次浮水印與打碼';
 
   @override
-  String get mosaic_saved => '打碼副本已儲存';
+  String get imageBatch_toolsMenu => '圖片處理';
 
   @override
-  String get mosaic_open => '開啟';
+  String get imageBatch_output => '結果另存到本地圖庫，不改動原圖。';
 
   @override
-  String get mosaic_share => '分享';
+  String get imageBatch_outputWithHistory => '結果另存到本地圖庫，並加入生成歷史，不改動原圖。';
 
   @override
-  String get mosaic_failedGeneric => '無法建立打碼副本。';
+  String imageBatch_leftOutOfHistory(int count) {
+    return '$count 張結果沒有加入生成歷史，只存進了本地圖庫；歷史已滿時，請先儲存其中最舊的圖片。';
+  }
 
   @override
-  String get mosaic_galleryRefreshFailed => '檔案已儲存，但本機圖庫重新整理失敗。';
+  String imageBatch_cost(int cost) {
+    return '預計消耗 $cost Anlas';
+  }
 
   @override
-  String get mosaic_systemGalleryExportFailed => '應用程式內副本已儲存，但匯出至系統相簿失敗。';
+  String get imageBatch_costFree => '都在 Opus 免費範圍內，不消耗 Anlas';
 
   @override
-  String get mosaic_undo => '復原';
+  String get imageBatch_costCalculating => '正在計算費用…';
 
   @override
-  String get mosaic_redo => '重做';
+  String imageBatch_skippedSources(int count) {
+    return '$count 張讀不出來或超過 NovelAI 的放大尺寸上限，不會處理。';
+  }
 
   @override
-  String get mosaic_reset => '重設';
+  String get imageBatch_oneByOneNotice => 'NovelAI 要求每次請求都由人發起，所以每點一次只放大一張。';
+
+  @override
+  String get imageBatch_allowContinuous => '允許自動連續…';
+
+  @override
+  String get imageBatch_continuousNotice => '已允許自動連續，會逐張發送；一旦出錯就停下，不會自動重發。';
+
+  @override
+  String imageBatch_start(int count) {
+    return '開始處理 $count 張';
+  }
+
+  @override
+  String get imageBatch_startFirst => '放大第一張';
+
+  @override
+  String get imageBatch_next => '放大下一張';
+
+  @override
+  String get imageBatch_stop => '停止';
+
+  @override
+  String get imageBatch_stopping => '正在停止…';
+
+  @override
+  String get imageBatch_stoppingAfterCurrent => '請求已經發出，這張完成後停止…';
+
+  @override
+  String imageBatch_progress(int done, int total) {
+    return '已完成 $done / $total';
+  }
+
+  @override
+  String imageBatch_failedCount(int count) {
+    return '$count 張失敗';
+  }
+
+  @override
+  String imageBatch_remainingCount(int count) {
+    return '還有 $count 張沒有處理';
+  }
+
+  @override
+  String get imageBatch_closeHint => '關掉這個面板也會繼續，可以從導覽裡的「批次處理」回來查看。';
+
+  @override
+  String imageBatch_continueRemaining(int count) {
+    return '繼續處理剩餘 $count 張';
+  }
+
+  @override
+  String imageBatch_retryFailed(int count) {
+    return '重試失敗的 $count 張';
+  }
+
+  @override
+  String get imageBatch_discardRest => '不再處理';
+
+  @override
+  String get imageBatch_statusPending => '等待處理';
+
+  @override
+  String get imageBatch_statusRunning => '正在處理…';
+
+  @override
+  String imageBatch_statusSaved(int width, int height) {
+    return '已儲存 · $width × $height';
+  }
+
+  @override
+  String imageBatch_waitingForInterval(int seconds) {
+    return '依生圖間隔等待，還有 $seconds 秒';
+  }
+
+  @override
+  String imageBatch_finishedToast(String title, int count) {
+    return '$title：$count 張已存到本地圖庫';
+  }
+
+  @override
+  String imageBatch_pausedToast(String title, int done, int total) {
+    return '$title：已完成 $done / $total，開啟「批次處理」查看或繼續';
+  }
+
+  @override
+  String get imageBatch_alreadyRunning => '已有批次任務在進行，完成或停止後才能開始新的。';
+
+  @override
+  String get imageBatch_unsavedResults => '上一批還有結果沒存進圖庫，請先重試儲存，或選擇「不再處理」。';
+
+  @override
+  String get imageBatch_saveFailed => '結果沒能寫進圖庫；重試會直接補存，不用重新處理。';
+
+  @override
+  String get imageBatch_sourceUnreadable => '讀不出這張圖片的檔案';
+
+  @override
+  String get imageBatch_sourceTooLarge => '超過 NovelAI 的放大尺寸上限';
+
+  @override
+  String get imageBatch_noResult => '沒有得到放大結果';
 
   @override
   String get promptAssistant_concurrencyMode => '並行模式';

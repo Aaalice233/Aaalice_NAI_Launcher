@@ -35,7 +35,7 @@ class _Img2ImgPanelState extends ConsumerState<Img2ImgPanel> {
       previous,
       next,
     ) {
-      if (previous?.isRunning != true) return;
+      if (previous?.isRunning != true || !next.announces) return;
       if (next.status == NovelAiUpscaleTaskStatus.completed) {
         AppToast.success(context, context.l10n.img2img_novelAiUpscaleComplete);
       } else if (next.status == NovelAiUpscaleTaskStatus.failed &&

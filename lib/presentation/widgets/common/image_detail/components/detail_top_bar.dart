@@ -1,14 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../../core/mosaic/mosaic_derivative_registry.dart';
-import '../../../../../core/storage/local_storage_service.dart';
 import '../../../../../core/utils/localization_extension.dart';
-import '../../../../../core/watermark/watermark_derivative_registry.dart';
 import '../../../../../data/models/gallery/local_image_record.dart';
+import '../../../../providers/derivative_tools_settings_provider.dart';
 import '../../../../providers/local_gallery_provider.dart';
-import '../../../../providers/mosaic_settings_provider.dart';
-import '../../../../providers/watermark_settings_provider.dart';
 import '../../animated_favorite_button.dart';
 import '../../card_action_buttons.dart';
 import '../../menu_action_label.dart';
@@ -30,8 +26,7 @@ class DetailTopBar extends StatelessWidget {
   final VoidCallback? onSaveAs;
   final VoidCallback? onCopyImage;
   final VoidCallback? onShare;
-  final VoidCallback? onWatermark;
-  final VoidCallback? onMosaic;
+  final VoidCallback? onWatermarkMosaic;
   final VoidCallback? onSendToImg2Img;
   final VoidCallback? onSendToReversePrompt;
   final VoidCallback? onAddToAlbum;
@@ -54,8 +49,7 @@ class DetailTopBar extends StatelessWidget {
     this.onSaveAs,
     this.onCopyImage,
     this.onShare,
-    this.onWatermark,
-    this.onMosaic,
+    this.onWatermarkMosaic,
     this.onSendToImg2Img,
     this.onSendToReversePrompt,
     this.onAddToAlbum,
@@ -137,8 +131,7 @@ class DetailTopBar extends StatelessWidget {
                 onSaveAs: onSaveAs,
                 onCopyImage: onCopyImage,
                 onShare: onShare,
-                onWatermark: onWatermark,
-                onMosaic: onMosaic,
+                onWatermarkMosaic: onWatermarkMosaic,
                 onSendToImg2Img: onSendToImg2Img,
                 onSendToReversePrompt: onSendToReversePrompt,
                 onAddToAlbum: onAddToAlbum,
@@ -162,8 +155,7 @@ enum _DetailOverflowAction {
   imageToImage,
   reversePrompt,
   copy,
-  watermark,
-  mosaic,
+  watermarkMosaic,
   addToAlbum,
   toggleZoomLock,
 }
@@ -180,8 +172,7 @@ class _DetailTopBarActions extends ConsumerWidget {
     this.onSaveAs,
     this.onCopyImage,
     this.onShare,
-    this.onWatermark,
-    this.onMosaic,
+    this.onWatermarkMosaic,
     this.onSendToImg2Img,
     this.onSendToReversePrompt,
     this.onAddToAlbum,
@@ -199,8 +190,7 @@ class _DetailTopBarActions extends ConsumerWidget {
   final VoidCallback? onSaveAs;
   final VoidCallback? onCopyImage;
   final VoidCallback? onShare;
-  final VoidCallback? onWatermark;
-  final VoidCallback? onMosaic;
+  final VoidCallback? onWatermarkMosaic;
   final VoidCallback? onSendToImg2Img;
   final VoidCallback? onSendToReversePrompt;
   final VoidCallback? onAddToAlbum;
@@ -228,30 +218,10 @@ class _DetailTopBarActions extends ConsumerWidget {
     bool veryCompact,
   ) {
     final l10n = context.l10n;
-    final watermarkEnabled = ref.watch(
-      watermarkSettingsProvider.select((state) => state.configuration.enabled),
-    );
-    final isWatermarkDerivative =
-        watermarkEnabled &&
-        currentImage is LocalImageDetailData &&
-        WatermarkDerivativeRegistry(
-          ref.read(localStorageServiceProvider),
-        ).isDerivative(currentImage.identifier);
-    final watermarkLabel = isWatermarkDerivative
-        ? l10n.watermark_actionRegenerate
-        : l10n.watermark_actionCreate;
-    final mosaicEnabled = ref.watch(
-      mosaicSettingsProvider.select((state) => state.configuration.enabled),
-    );
-    final isMosaicDerivative =
-        mosaicEnabled &&
-        currentImage is LocalImageDetailData &&
-        MosaicDerivativeRegistry(
-          ref.read(localStorageServiceProvider),
-        ).isDerivative(currentImage.identifier);
-    final mosaicLabel = isMosaicDerivative
-        ? l10n.mosaic_actionRegenerate
-        : l10n.mosaic_actionCreate;
+    final onWatermarkMosaic =
+        ref.watch(derivativeToolsSettingsProvider.select((s) => s.enabled))
+        ? this.onWatermarkMosaic
+        : null;
     final favorite = currentImage.showFavoriteButton && onFavoriteToggle != null
         ? _buildFavorite(ref)
         : null;
@@ -349,20 +319,12 @@ class _DetailTopBarActions extends ConsumerWidget {
               title: Text(l10n.localGallery_addToAlbum),
             ),
           ),
-        if (watermarkEnabled && onWatermark != null)
+        if (onWatermarkMosaic != null)
           PopupMenuItem(
-            value: _DetailOverflowAction.watermark,
+            value: _DetailOverflowAction.watermarkMosaic,
             child: ListTile(
               leading: const Icon(Icons.branding_watermark_outlined),
-              title: Text(watermarkLabel),
-            ),
-          ),
-        if (mosaicEnabled && onMosaic != null)
-          PopupMenuItem(
-            value: _DetailOverflowAction.mosaic,
-            child: ListTile(
-              leading: const Icon(Icons.grid_on_rounded),
-              title: Text(mosaicLabel),
+              title: Text(l10n.derivative_action),
             ),
           ),
       ];
@@ -433,11 +395,8 @@ class _DetailTopBarActions extends ConsumerWidget {
                   case _DetailOverflowAction.copy:
                     onCopyImage?.call();
                     break;
-                  case _DetailOverflowAction.watermark:
-                    onWatermark?.call();
-                    break;
-                  case _DetailOverflowAction.mosaic:
-                    onMosaic?.call();
+                  case _DetailOverflowAction.watermarkMosaic:
+                    onWatermarkMosaic?.call();
                     break;
                   case _DetailOverflowAction.addToAlbum:
                     onAddToAlbum?.call();
@@ -484,20 +443,14 @@ class _DetailTopBarActions extends ConsumerWidget {
             onPressed: onShare,
             tooltip: l10n.common_share,
           ),
-        if (watermarkEnabled && onWatermark != null)
+        if (onWatermarkMosaic != null)
           IconButton(
             icon: const Icon(
               Icons.branding_watermark_outlined,
               color: Colors.white,
             ),
-            onPressed: onWatermark,
-            tooltip: watermarkLabel,
-          ),
-        if (mosaicEnabled && onMosaic != null)
-          IconButton(
-            icon: const Icon(Icons.grid_on_rounded, color: Colors.white),
-            onPressed: onMosaic,
-            tooltip: mosaicLabel,
+            onPressed: onWatermarkMosaic,
+            tooltip: l10n.derivative_action,
           ),
         if (hasMetadata && onReuseMetadata != null)
           IconButton(

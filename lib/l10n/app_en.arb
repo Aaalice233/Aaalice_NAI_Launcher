@@ -290,10 +290,10 @@
   "settings_generationAllowCancel": "Allow cancelling generation",
   "settings_generationAllowCancelSubtitle": "When on, a running generation can be cancelled, and the next one within 10 seconds waits first. When off, a generation always runs to its end.",
   "settings_generationAutoContinue": "Allow automatic continuous generation",
-  "settings_generationAutoContinueSubtitle": "When on, the queue runs to its end, ×N counts generate one after another, and failures are retried. When off, each click sends one request, the queue stops after every task until you continue, and failures are not retried.",
+  "settings_generationAutoContinueSubtitle": "When on, the queue runs to its end, ×N counts generate one after another, NovelAI batch upscaling keeps going, and failed generations are retried. When off, each click sends one request, the queue and batch upscaling stop after every item until you continue, and failures are not retried.",
   "settings_autoContinueConfirmTitle": "Turn on automatic continuous generation?",
-  "settings_autoContinueConfirmUnlimited": "NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nIf you still want it, limit the generation frequency as well so that requests are spaced out. This only reduces bursts of requests; it does not remove the risk.",
-  "settings_autoContinueConfirmLimited": "NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nGeneration frequency is limited: at least {seconds} seconds between requests. This only reduces bursts of requests; it does not remove the risk.",
+  "settings_autoContinueConfirmUnlimited": "NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, batch upscaling, and retries keep sending requests without you, which can get your account restricted or banned.\n\nIf you still want it, limit the generation frequency as well so that requests are spaced out. This only reduces bursts of requests; it does not remove the risk.",
+  "settings_autoContinueConfirmLimited": "NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, batch upscaling, and retries keep sending requests without you, which can get your account restricted or banned.\n\nGeneration frequency is limited: at least {seconds} seconds between requests. This only reduces bursts of requests; it does not remove the risk.",
   "@settings_autoContinueConfirmLimited": {
     "placeholders": {
       "seconds": {
@@ -5378,7 +5378,7 @@
   "settings_highAnlasCostThresholdHelper": "Show a confirmation when the estimated single generation cost reaches or exceeds this value.",
   "settings_generationFrequencySection": "Generation Frequency",
   "settings_limitGenerationIntervalTitle": "Limit generation frequency",
-  "settings_limitGenerationIntervalSubtitle": "Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, and Krita, whether or not protection mode is on. Upscaling, director tools, and Vibe encoding are not limited.",
+  "settings_limitGenerationIntervalSubtitle": "Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, Krita, and NovelAI batch upscaling, whether or not protection mode is on. Single-image upscaling, director tools, and Vibe encoding are not limited.",
   "settings_generationIntervalTitle": "Generation interval",
   "settings_generationIntervalValue": "{seconds} seconds",
   "@settings_generationIntervalValue": {
@@ -6239,6 +6239,7 @@
 
   "comfyTask_errorConnectionFailed": "Unable to connect to the ComfyUI server",
   "comfyTask_errorConnectionUnavailable": "The ComfyUI connection is unavailable",
+  "comfyTask_errorConnectionLost": "The connection to ComfyUI was lost",
   "comfyTask_errorExecutionFailedGeneric": "ComfyUI execution failed",
   "comfyTask_errorExecutionFailed": "ComfyUI execution failed: {error}",
   "@comfyTask_errorExecutionFailed": {
@@ -7339,21 +7340,41 @@
   "agentSettings_missingSkill": "Skill not currently available: {skill}",
   "@agentSettings_missingSkill": {"placeholders":{"skill":{"type":"String"}}},
   "agentSettings_profileImported": "Agent profile imported",
-  "settings_watermarkTitle": "Watermark",
-  "settings_watermarkSubtitle": "Create local watermarked copies without changing the original",
-  "settings_watermarkEnable": "Enable watermark tool",
-  "settings_watermarkPreserveMetadata": "Keep metadata in watermark copies",
-  "settings_watermarkPreserveMetadataHint": "Off removes PNG text, EXIF, NovelAI stealth data, prompts, and seeds. On safely writes supported source metadata into the new PNG.",
-  "settings_watermarkEditDefault": "Edit default watermark",
-  "settings_watermarkCreateFromImage": "Choose an image and create a watermarked copy…",
+  "settings_derivativeSubtitle": "Create redacted or watermarked copies locally without changing the original. Both can be used on the same copy.",
+  "settings_derivativeEnable": "Enable watermark & redaction tools",
+  "settings_derivativeEnableHint": "Shows the entry in image menus, the detail view, and multi-select actions.",
+  "settings_derivativeAddWatermark": "Add the watermark by default",
+  "settings_derivativeAddWatermarkHint": "Opens the editor with the saved watermark already on. You can still turn it off for a copy.",
+  "settings_derivativePickImages": "Choose images to process…",
+  "settings_derivativeEditDefaults": "Edit default style",
+  "settings_derivativeConfigMigrated": "Older watermark or redaction settings were upgraded. Save to confirm the current default style.",
+  "settings_derivativeConfigCorrupted": "The watermark or redaction settings could not be read. Safe defaults are shown; save to replace the damaged data.",
+  "derivative_preserveMetadata": "Keep metadata in copies",
+  "derivative_preserveMetadataHint": "Off removes PNG text, EXIF, NovelAI stealth data, prompts, and seeds. On safely writes supported source metadata into the new PNG.",
   "settings_watermarkLayoutByOrientation": "Remember layouts by image orientation",
   "settings_watermarkLayoutByOrientationHint": "Share text and style, but keep separate portrait, square, and landscape placement.",
-  "settings_watermarkConfigMigrated": "Older watermark settings were migrated for review. Save to confirm the current default.",
-  "settings_watermarkConfigCorrupted": "The watermark settings could not be read. Safe defaults are shown; save to replace the damaged data.",
-  "watermark_actionCreate": "Create watermarked copy…",
-  "watermark_actionRegenerate": "Recreate watermarked copy…",
-  "watermark_actionDownloadCreate": "Download and add watermark…",
-  "watermark_editorTitle": "Watermark editor",
+  "derivative_action": "Watermark & redact…",
+  "derivative_actionDownload": "Download, then watermark or redact…",
+  "derivative_editorTitle": "Watermark & redaction",
+  "derivative_toolMosaic": "Redaction",
+  "derivative_toolWatermark": "Watermark",
+  "derivative_addWatermark": "Add watermark",
+  "derivative_addWatermarkHint": "When off, copies carry no watermark. The watermark style you set up is kept.",
+  "derivative_skipWatermark": "No watermark on this image",
+  "derivative_applyRegionsToAll": "Use these regions on every image",
+  "derivative_sharedStyleHint": "All images share this style. Regions and “No watermark” are set per image.",
+  "derivative_imagePosition": "Image {current} of {total}",
+  "@derivative_imagePosition": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_output": "Output",
   "watermark_textLayer": "Text",
   "watermark_logoLayer": "Logo",
   "watermark_enableLayer": "Show layer",
@@ -7366,6 +7387,7 @@
   "watermark_alignCenter": "Align center",
   "watermark_alignRight": "Align right",
   "watermark_font": "Font",
+  "watermark_color": "Text color",
   "watermark_chooseLogo": "Choose logo",
   "watermark_replaceLogo": "Replace logo",
   "watermark_logoMissing": "The saved logo is missing. Choose it again before saving.",
@@ -7396,34 +7418,76 @@
   "watermark_ratioSquare": "Square",
   "watermark_ratioLandscape": "Landscape",
   "watermark_layoutUniversal": "Universal layout",
+  "watermark_content": "Watermark content",
+  "watermark_placement": "Size & position",
   "watermark_layoutPortrait": "Portrait layout",
   "watermark_layoutSquare": "Square layout",
   "watermark_layoutLandscape": "Landscape layout",
-  "watermark_metadataRemoved": "Metadata will be removed according to Safety & Sharing settings.",
-  "watermark_metadataPreserved": "Supported source metadata will be written into the new copy.",
-  "watermark_setDefault": "Set as default",
-  "watermark_defaultSaved": "Default watermark updated",
-  "watermark_saveCopy": "Save copy",
-  "watermark_saving": "Rendering full-resolution image…",
-  "watermark_saved": "Watermarked copy saved",
-  "watermark_share": "Share",
-  "watermark_open": "Open",
-  "watermark_undo": "Undo",
-  "watermark_reset": "Reset",
+  "derivative_saveDefaults": "Set as default",
+  "derivative_defaultsSaved": "Default style updated",
+  "derivative_saveCopy": "Save copy",
+  "derivative_saveCopies": "Save {count} copies",
+  "@derivative_saveCopies": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_nothingToSave": "Nothing to save yet. Draw a redaction region or turn on the watermark first.",
+  "derivative_previewFailed": "The redaction preview could not be created.",
+  "derivative_copyTitle": "This image is already a processed copy",
+  "derivative_copyContent": "It already has: {applied}. Continuing adds to this copy. Starting over from the original means redacting and watermarking again.",
+  "@derivative_copyContent": {
+    "placeholders": {
+      "applied": {
+        "type": "String"
+      }
+    }
+  },
+  "derivative_originalMissing": "The linked original is no longer in its original location, so you need to choose it again to start over.",
+  "derivative_redoFromOriginal": "Start over from original",
+  "derivative_continueOnCopy": "Continue on this copy",
+  "derivative_unredactedTitle": "{count} images have no redaction",
+  "@derivative_unredactedTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_unredactedWatermarked": "{count} of them will only get the watermark.",
+  "@derivative_unredactedWatermarked": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_unredactedSkipped": "{count} of them have nothing applied and will be skipped.",
+  "@derivative_unredactedSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_saveAnyway": "Save anyway",
+  "derivative_watermarkUnavailable": "The watermark isn't ready",
+  "derivative_saveRedactionOnly": "Save redaction only",
+  "derivative_saved": "Copy saved",
+  "derivative_openCopy": "Open",
   "watermark_noLayer": "Enable text or logo before saving.",
-  "watermark_failed": "Could not create watermark copy: {error}",
-  "@watermark_failed": {"placeholders":{"error":{}}},
-  "watermark_failedGeneric": "Could not create the watermarked copy. Check the image and try again.",
-  "watermark_systemGalleryExportFailed": "The copy was saved in Aaalice, but could not be added to the system gallery.",
-  "watermark_galleryRefreshFailed": "The copy was saved, but the gallery could not refresh. Reopen the gallery to retry.",
-  "watermark_sourceMissing": "The original image is missing. Choose it again to recreate the watermark.",
-  "watermark_chooseOriginal": "Choose original image",
+  "derivative_failed": "Could not create the copy. Check the image and try again.",
+  "derivative_systemGalleryFailed": "The copy was saved in Aaalice, but could not be added to the system gallery.",
+  "derivative_galleryIndexFailed": "The copy was saved, but the gallery could not refresh. Reopen the gallery to retry.",
+  "derivative_chooseOriginal": "Choose original image",
   "watermark_dragHint": "Drag the selected layer. Arrow keys move precisely; hold Shift for larger steps.",
-  "watermark_moveLeft": "Move layer left",
-  "watermark_moveRight": "Move layer right",
-  "watermark_moveUp": "Move layer up",
-  "watermark_moveDown": "Move layer down",
-  "watermark_sourceLoadFailed": "This image could not be opened. Check that it is a valid, static PNG, JPEG, WebP, or BMP image, then try again.",
+  "derivative_moveLeft": "Move left",
+  "derivative_moveRight": "Move right",
+  "derivative_moveUp": "Move up",
+  "derivative_moveDown": "Move down",
+  "derivative_sourceLoadFailed": "This image could not be opened. Check that it is a valid, static PNG, JPEG, WebP, or BMP image, then try again.",
   "watermark_autoPlacement": "Auto placement",
   "watermark_autoPlacementHint": "The anchor you set is preferred; when another corner is clearly cleaner, the whole watermark is mirrored there.",
   "watermark_autoPlacementKept": "Auto placement: kept at the preferred position",
@@ -7462,25 +7526,11 @@
   "tagMode_dictionaryAction": "Open dictionary settings",
   "tagMode_group": "Prompt group",
   "tagMode_drag": "Long press and drag to reorder",
-  "settings_mosaicTitle": "Redaction & mosaic",
-  "settings_mosaicSubtitle": "Create privacy-safe image copies with pixelation, blur, solid covers, shapes, and a freehand brush.",
-  "settings_mosaicEnable": "Enable redaction tools",
-  "settings_mosaicPreserveMetadata": "Preserve supported generation metadata",
-  "settings_mosaicPreserveMetadataHint": "For privacy-sensitive sharing, keeping this off is recommended.",
   "settings_mosaicRememberStyle": "Remember the last redaction style",
   "settings_mosaicRememberStyleHint": "Automatically reuse the most recently saved effect settings.",
-  "settings_mosaicCreateFromImage": "Create a redacted copy from an image",
-  "settings_mosaicEditDefault": "Edit default redaction style",
-  "settings_mosaicConfigCorrupted": "The saved redaction configuration is invalid. Save the safe defaults before enabling it.",
-  "settings_mosaicConfigMigrated": "The redaction configuration was upgraded. Save it once to finish migration.",
-  "mosaic_actionCreate": "Create redacted copy",
-  "mosaic_actionRegenerate": "Recreate redacted copy",
-  "mosaic_editorTitle": "Redaction editor",
-  "mosaic_defaultsTitle": "Default redaction style",
-  "mosaic_sourceMissing": "Original image not found",
-  "mosaic_sourceMissingHint": "This appears to be a redacted derivative, but its original image is unavailable. Choose the original manually to avoid stacking effects.",
-  "mosaic_chooseOriginal": "Choose original image",
-  "mosaic_sourceLoadFailed": "The source image could not be loaded. Choose another static image or try again.",
+  "derivative_defaultsTitle": "Default watermark & redaction style",
+  "derivative_sourceMissing": "Image file not found",
+  "derivative_sourceMissingHint": "The file is no longer in its original location. You can choose the image again to continue.",
   "mosaic_drawTool": "Mask drawing tool",
   "mosaic_shapeRectangle": "Rectangle",
   "mosaic_shapeEllipse": "Ellipse",
@@ -7503,6 +7553,7 @@
   "mosaic_invertMaskHint": "Inverts the mask: selected regions remain visible and everything outside is redacted.",
   "mosaic_showLabels": "Show region numbers",
   "mosaic_regions": "Regions",
+  "mosaic_selectedRegion": "Selected region",
   "mosaic_noRegions": "No regions yet. Drag on the preview or add one with the buttons above.",
   "mosaic_regionEnabled": "Region enabled",
   "mosaic_regionLocked": "Lock region",
@@ -7514,20 +7565,153 @@
   "mosaic_delete": "Delete region",
   "mosaic_keyboardHint": "Keyboard: arrows move, Shift+arrows move faster, Delete removes, Ctrl+D duplicates, Ctrl+Z/Y undo/redo.",
   "mosaic_canvasHint": "Draw on empty space. Select, move, resize, lock, duplicate, or disable any region.",
-  "mosaic_noRegionError": "Add at least one enabled redaction region before saving.",
-  "mosaic_defaultSaved": "Default redaction style saved.",
-  "mosaic_saveDefaults": "Save as default",
-  "mosaic_saveCopy": "Save redacted copy",
-  "mosaic_saving": "Saving…",
-  "mosaic_saved": "Redacted copy saved",
-  "mosaic_open": "Open",
-  "mosaic_share": "Share",
-  "mosaic_failedGeneric": "The redacted copy could not be created.",
-  "mosaic_galleryRefreshFailed": "The file was saved, but the local gallery could not be refreshed.",
-  "mosaic_systemGalleryExportFailed": "The app copy was saved, but system gallery export failed.",
-  "mosaic_undo": "Undo",
-  "mosaic_redo": "Redo",
-  "mosaic_reset": "Reset",
+  "derivative_saving": "Saving…",
+  "imageBatch_title": "Batch processing",
+  "imageBatch_upscaleTitle": "Batch upscale",
+  "imageBatch_enhanceTitle": "Batch DLSSNR image enhancement",
+  "imageBatch_watermarkTitle": "Batch watermark & redaction",
+  "imageBatch_toolsMenu": "Process images",
+  "imageBatch_output": "Results are saved to your Local Library as new files. The originals stay untouched.",
+  "imageBatch_outputWithHistory": "Results are saved to your Local Library as new files and added to the history. The originals stay untouched.",
+  "imageBatch_leftOutOfHistory": "Not added to the history: {count}. They are only in your Local Library. If the history is full, save its oldest image first.",
+  "@imageBatch_leftOutOfHistory": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_cost": "Estimated cost: {cost} Anlas",
+  "@imageBatch_cost": {
+    "placeholders": {
+      "cost": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_costFree": "Free with Opus, no Anlas needed",
+  "imageBatch_costCalculating": "Calculating the cost…",
+  "imageBatch_skippedSources": "{count} images can’t be read or exceed NovelAI’s size limit for upscaling, so they will be skipped.",
+  "@imageBatch_skippedSources": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_oneByOneNotice": "NovelAI requires a person to start every request, so each click upscales one image.",
+  "imageBatch_allowContinuous": "Allow continuous requests…",
+  "imageBatch_continuousNotice": "Continuous requests are allowed, so images are sent one after another. Any error stops the batch, and nothing is resent automatically.",
+  "imageBatch_start": "Process {count} images",
+  "@imageBatch_start": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_startFirst": "Upscale the first image",
+  "imageBatch_next": "Upscale the next image",
+  "imageBatch_stop": "Stop",
+  "imageBatch_stopping": "Stopping…",
+  "imageBatch_stoppingAfterCurrent": "The request is already sent. Stopping after this image…",
+  "imageBatch_progress": "{done} of {total} done",
+  "@imageBatch_progress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_failedCount": "{count} failed",
+  "@imageBatch_failedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_remainingCount": "{count} not processed yet",
+  "@imageBatch_remainingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_closeHint": "You can close this panel and it keeps running. Come back any time from “Batch processing” in the navigation.",
+  "imageBatch_continueRemaining": "Continue with {count} remaining",
+  "@imageBatch_continueRemaining": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_retryFailed": "Retry {count} failed",
+  "@imageBatch_retryFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_discardRest": "Discard the rest",
+  "imageBatch_statusPending": "Waiting",
+  "imageBatch_statusRunning": "Processing…",
+  "imageBatch_statusSaved": "Saved · {width} × {height}",
+  "@imageBatch_statusSaved": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      },
+      "height": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_waitingForInterval": "Waiting {seconds}s for the generation interval",
+  "@imageBatch_waitingForInterval": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_finishedToast": "{title}: {count} images saved to your Local Library",
+  "@imageBatch_finishedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_pausedToast": "{title}: {done} of {total} done. Open “Batch processing” to check or continue.",
+  "@imageBatch_pausedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_alreadyRunning": "A batch is already in progress. Finish or stop it before starting another.",
+  "imageBatch_unsavedResults": "The previous batch still has results that were not saved. Retry saving them, or choose “Discard the rest”.",
+  "imageBatch_saveFailed": "The result could not be written to the library. Retrying only saves it again, without reprocessing.",
+  "imageBatch_sourceUnreadable": "This image file could not be read",
+  "imageBatch_sourceTooLarge": "Exceeds NovelAI’s size limit for upscaling",
+  "imageBatch_noResult": "No upscaled image was returned",
   "promptAssistant_concurrencyMode": "Concurrency mode",
   "promptAssistant_concurrencyAuto": "Automatic",
   "promptAssistant_concurrencyManual": "Manual",

@@ -3,8 +3,9 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/derivatives/derivative_copy_renderer.dart';
+import '../../core/derivatives/derivative_render.dart';
 import '../../core/utils/image_share_sanitizer.dart';
-import '../../core/watermark/watermark_render_service.dart';
 import 'share_image_settings_provider.dart';
 import 'watermark_settings_provider.dart';
 
@@ -33,7 +34,7 @@ final copyDragWatermarkProvider = Provider<ShareImageTransform?>((ref) {
     cacheKey: cacheKey,
     apply: (image, {required stripMetadata}) async {
       if (state.loadIssue != null) {
-        throw const WatermarkRenderException(
+        throw const DerivativeRenderException(
           'The saved watermark settings cannot be loaded. Save the defaults again.',
         );
       }
@@ -41,12 +42,14 @@ final copyDragWatermarkProvider = Provider<ShareImageTransform?>((ref) {
       final logo = state.configuration.logoStyle.enabled
           ? await logoService.readValidated(logoPath ?? '')
           : null;
-      final result = await WatermarkRenderService.render(
-        WatermarkRenderRequest(
+      final result = await DerivativeCopyRenderer.render(
+        DerivativeRenderRequest(
           sourceBytes: image.bytes,
           sourceFileName: image.fileName,
-          settings: state.configuration,
-          logoBytes: logo,
+          watermark: DerivativeWatermarkLayer(
+            settings: state.configuration,
+            logoBytes: logo,
+          ),
           // The editor's own preservation setting must not override sharing.
           preserveMetadata: !stripMetadata,
         ),

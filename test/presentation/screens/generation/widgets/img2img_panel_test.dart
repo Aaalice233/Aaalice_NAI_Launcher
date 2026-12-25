@@ -493,6 +493,49 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
     });
 
+    testWidgets('批量放大的每张结果不在生成页逐张提示', (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          localStorageServiceProvider.overrideWith(
+            (ref) => _MemoryLocalStorageService(),
+          ),
+          novelAiUpscaleTaskProvider.overrideWith(
+            _TestNovelAiUpscaleTaskNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            locale: Locale('zh'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Scaffold(body: Img2ImgPanel()),
+          ),
+        ),
+      );
+      final task =
+          container.read(novelAiUpscaleTaskProvider.notifier)
+              as _TestNovelAiUpscaleTaskNotifier;
+      final l10n = lookupAppLocalizations(const Locale('zh'));
+
+      for (final announces in [false, true]) {
+        task.start(announces: announces);
+        await tester.pump();
+        task.complete(announces: announces);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(
+          find.text(l10n.img2img_novelAiUpscaleComplete),
+          announces ? findsOneWidget : findsNothing,
+        );
+      }
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('浅色主题下展开面板不应出现贴在面板底色上的近白色文字', (tester) async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
@@ -578,9 +621,17 @@ class _TestNovelAiUpscaleTaskNotifier extends NovelAiUpscaleTaskNotifier {
   @override
   NovelAiUpscaleTaskState build() => const NovelAiUpscaleTaskState();
 
-  void start() {
-    state = const NovelAiUpscaleTaskState(
+  void start({bool announces = true}) {
+    state = NovelAiUpscaleTaskState(
       status: NovelAiUpscaleTaskStatus.running,
+      announces: announces,
+    );
+  }
+
+  void complete({required bool announces}) {
+    state = NovelAiUpscaleTaskState(
+      status: NovelAiUpscaleTaskStatus.completed,
+      announces: announces,
     );
   }
 }
