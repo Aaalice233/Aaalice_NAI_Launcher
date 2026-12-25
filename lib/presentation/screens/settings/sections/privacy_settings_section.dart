@@ -327,6 +327,7 @@ class _NumberEditorFormState extends State<_NumberEditorForm> {
             labelText: widget.label,
             suffixText: widget.suffix,
             helperText: widget.helperText,
+            helperMaxLines: 12,
             border: const OutlineInputBorder(),
           ),
         ),

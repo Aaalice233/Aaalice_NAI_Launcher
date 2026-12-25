@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
@@ -216,6 +217,41 @@ void main() {
     expect(find.text('随机 30–36 秒'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (size, textScale) in [
+    (const Size(1000, 2000), 1.0),
+    (const Size(320, 568), 3.0),
+  ]) {
+    testWidgets('${size.width.toInt()} 宽、${textScale}x 文本下数字编辑器的说明不截断', (
+      tester,
+    ) async {
+      await pumpSection(tester, size: size, textScale: textScale);
+      final l10n = lookupAppLocalizations(const Locale('zh'));
+      for (final (toggle, entry, helper) in [
+        ('保护模式', 'Anlas 警告阈值', l10n.settings_highAnlasCostThresholdHelper),
+        ('限制生图频率', '生图间隔', l10n.settings_generationIntervalHelper),
+      ]) {
+        for (final target in [toggle, entry]) {
+          await tester.ensureVisible(find.text(target));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(target));
+          await tester.pumpAndSettle();
+        }
+
+        expect(
+          tester
+              .renderObject<RenderParagraph>(find.text(helper))
+              .didExceedMaxLines,
+          isFalse,
+          reason: entry,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.ensureVisible(find.text('取消'));
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+      }
+    });
+  }
 
   testWidgets('保护模式卡片保留整卡点击并控制子设置', (tester) async {
     await pumpSection(tester);
