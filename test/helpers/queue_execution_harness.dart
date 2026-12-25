@@ -1,13 +1,16 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
+import 'package:nai_launcher/core/network/generation_rate_limit_provider.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/core/storage/queue_state_storage.dart';
 import 'package:nai_launcher/core/storage/replication_queue_storage.dart';
+import 'package:nai_launcher/data/datasources/remote/nai_generation_pacer.dart';
 import 'package:nai_launcher/data/models/character/character_prompt.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart'
     show ImageParams;
@@ -21,7 +24,6 @@ import 'package:nai_launcher/presentation/providers/krita/krita_bridge_notifier.
 import 'package:nai_launcher/presentation/providers/notification_settings_provider.dart';
 import 'package:nai_launcher/presentation/providers/queue_execution_provider.dart';
 import 'package:nai_launcher/presentation/providers/replication_queue_provider.dart';
-import 'package:nai_launcher/presentation/providers/share_image_settings_provider.dart';
 
 // 队列执行引擎测试共用：受控生成、可插闸门的队列存储与 fakeAsync 驱动
 
@@ -47,20 +49,26 @@ ConfiguredLocalStorageService queueRetries(int count) =>
 class QueueRun {
   QueueRun(
     this.async, {
-    required List<String> prompts,
+    List<String> prompts = const [],
+    List<ReplicationTask>? tasks,
     double taskIntervalSeconds = 0,
     FailureHandlingStrategy strategy = FailureHandlingStrategy.skip,
     LocalStorageService? localStorage,
     bool autoStart = true,
+    bool autoContinue = true,
     List<Override> extraOverrides = const [],
-  }) : tasks = [
-         for (final prompt in prompts) ReplicationTask.create(prompt: prompt),
-       ] {
+  }) : tasks =
+           tasks ??
+           [
+             for (final prompt in prompts)
+               ReplicationTask.create(prompt: prompt),
+           ] {
     container = buildControlledQueueContainer(
-      tasks,
+      this.tasks,
       generation,
       localStorage: localStorage,
-      replicationQueue: () => GatedReplicationQueueNotifier(tasks),
+      replicationQueue: () => GatedReplicationQueueNotifier(this.tasks),
+      autoContinue: autoContinue,
       extraOverrides: extraOverrides,
     );
     execution.setStrategyForTest(strategy);
@@ -68,7 +76,7 @@ class QueueRun {
     if (!autoStart) return;
     execution.startQueue();
     flush();
-    expect(started, [prompts.first]);
+    expect(started, [this.tasks.first.prompt]);
   }
 
   final FakeAsync async;
@@ -114,6 +122,7 @@ List<Override> queueEngineOverrides(
   ImageGenerationNotifier generation, {
   LocalStorageService? localStorage,
   ReplicationQueueNotifier Function()? replicationQueue,
+  bool autoContinue = true,
 }) => [
   replicationQueueStorageProvider.overrideWithValue(
     MemoryReplicationQueueStorage(),
@@ -135,13 +144,20 @@ List<Override> queueEngineOverrides(
   ),
   imageGenerationNotifierProvider.overrideWith(() => generation),
   kritaBridgeNotifierProvider.overrideWith(TestKritaBridgeNotifier.new),
+  autoContinueOverride(autoContinue),
 ];
+
+Override autoContinueOverride(bool allowed) =>
+    generationAutoContinueAllowedProvider.overrideWith(
+      () => TestAutoContinueNotifier(allowed),
+    );
 
 ProviderContainer buildControlledQueueContainer(
   List<ReplicationTask> tasks,
   ImageGenerationNotifier generation, {
   LocalStorageService? localStorage,
   ReplicationQueueNotifier Function()? replicationQueue,
+  bool autoContinue = true,
   List<Override> extraOverrides = const [],
 }) {
   return ProviderContainer(
@@ -151,6 +167,7 @@ ProviderContainer buildControlledQueueContainer(
         generation,
         localStorage: localStorage,
         replicationQueue: replicationQueue,
+        autoContinue: autoContinue,
       ),
       queueExecutionNotifierProvider.overrideWith(
         TestQueueExecutionNotifier.new,
@@ -259,6 +276,7 @@ ProviderContainer buildQueueStartContainer(
         () => generationNotifier ?? TestImageGenerationNotifier(),
       ),
       kritaBridgeNotifierProvider.overrideWith(KritaBridgeNotifier.new),
+      autoContinueOverride(true),
       ...extraOverrides,
     ],
   );
@@ -276,21 +294,30 @@ class QueueTestAuthNotifier extends AuthNotifier {
       state = const AuthState(status: AuthStatus.unauthenticated);
 }
 
-/// 开启保护模式的生成间隔，冷却时钟随 fakeAsync 前进
-List<Override> protectedGenerationInterval(FakeAsync async) => [
-  shareImageSettingsProvider.overrideWith(_ProtectedIntervalSettings.new),
-  generationCooldownClockProvider.overrideWithValue(
+class TestAutoContinueNotifier extends GenerationAutoContinueAllowedNotifier {
+  TestAutoContinueNotifier(this.initial);
+
+  final bool initial;
+
+  @override
+  bool build() => initial;
+
+  @override
+  Future<void> set(bool value) async => state = value;
+}
+
+/// 限制生图频率为 5 秒，时钟随 fakeAsync 前进
+List<Override> limitedGenerationInterval(FakeAsync async) => [
+  generationRateLimitProvider.overrideWith(_FiveSecondRateLimit.new),
+  naiGenerationPacerClockProvider.overrideWithValue(
     () => DateTime.utc(2026).add(async.elapsed),
   ),
 ];
 
-class _ProtectedIntervalSettings extends ShareImageSettingsNotifier {
+class _FiveSecondRateLimit extends GenerationRateLimitNotifier {
   @override
-  ShareImageSettings build() => const ShareImageSettings(
-    protectionMode: true,
-    limitGenerationInterval: true,
-    generationIntervalSeconds: 5,
-  );
+  GenerationRateLimit build() =>
+      const GenerationRateLimit(enabled: true, intervalSeconds: 5);
 }
 
 /// 冷却由用例直接开关，等待按真实实现的节拍轮询。
@@ -303,7 +330,7 @@ class ScriptedCooldownNotifier extends GenerationCooldownNotifier {
   void release() => state = const GenerationCooldownState();
 
   @override
-  bool tryStartGeneration() => !state.isActive;
+  bool canStartGeneration() => !state.isActive;
 
   @override
   Future<void> waitUntilAvailable() async {
@@ -445,8 +472,8 @@ class QueueTestGenerationParamsNotifier extends GenerationParamsNotifier {
   Future<void> saveGenerationState() async {}
 }
 
-// 与真实生成层同序：同步置忙 → 登录检查 → 冷却开始计时 → 准备（可挂起）→ 进入 generating，
-// 并像真实实现一样返回这次调用自己的结局
+// 与真实生成层同序：同步置忙 → 登录检查 → 间隔检查 → 准备（可挂起）→ 进入 generating，
+// 请求结束后开始计间隔，并像真实实现一样返回这次调用自己的结局
 class ControlledImageGenerationNotifier extends ImageGenerationNotifier {
   final List<String> startedPrompts = [];
   final List<_ControlledGenerationInvocation> _invocations = [];
@@ -515,6 +542,8 @@ class ControlledImageGenerationNotifier extends ImageGenerationNotifier {
       return unentered;
     }
     startedPrompts.add(params.prompt);
+    // 间隔已查过，这里同步拿到发送权
+    unawaited(_pacer.takeTurn(invocation, CancelToken()));
     state = state.copyWith(status: GenerationStatus.generating);
     _startSignals[index].complete();
 
@@ -542,7 +571,7 @@ class ControlledImageGenerationNotifier extends ImageGenerationNotifier {
       return const GenerationAuthRequired();
     }
     await Future<void>.value();
-    if (!ref.read(generationCooldownProvider.notifier).tryStartGeneration()) {
+    if (!ref.read(generationCooldownProvider.notifier).canStartGeneration()) {
       return const GenerationCooldownActive();
     }
     await preparationGate?.future;
@@ -571,6 +600,11 @@ class ControlledImageGenerationNotifier extends ImageGenerationNotifier {
     if (!invocation.settled.isCompleted) invocation.settled.complete();
   }
 
+  NaiGenerationPacer get _pacer => ref.read(naiGenerationPacerProvider);
+
+  void _endRequest(_ControlledGenerationInvocation invocation) =>
+      _pacer.endTurn(invocation, restartsInterval: true);
+
   Future<void> waitForStart(int index) => _startSignals[index].future;
 
   /// 与真实生成层的本地拒绝一致：写入失败状态并返回带错误码的结局
@@ -589,7 +623,10 @@ class ControlledImageGenerationNotifier extends ImageGenerationNotifier {
     final settled = invocation == null
         ? !state.isGenerating
         : invocation.ended != null;
-    if (!settled) invocation?.cancelled = true;
+    if (!settled && invocation != null) {
+      invocation.cancelled = true;
+      _endRequest(invocation);
+    }
     _activeInvocation = null;
     state = state.copyWith(
       status: settled ? state.status : GenerationStatus.cancelled,
@@ -601,12 +638,14 @@ class ControlledImageGenerationNotifier extends ImageGenerationNotifier {
 
   void complete(int index) {
     expect(_invocations[index], same(_activeInvocation));
+    _endRequest(_invocations[index]);
     _invocations[index].ended = const GenerationRunCompleted();
     state = state.copyWith(status: GenerationStatus.completed);
   }
 
   void fail(int index, {String message = 'controlled failure'}) {
     expect(_invocations[index], same(_activeInvocation));
+    _endRequest(_invocations[index]);
     _invocations[index].ended = GenerationRunFailed(message);
     state = state.copyWith(
       status: GenerationStatus.error,
@@ -616,6 +655,7 @@ class ControlledImageGenerationNotifier extends ImageGenerationNotifier {
 
   void emitCancelled(int index) {
     expect(_invocations[index], same(_activeInvocation));
+    _endRequest(_invocations[index]);
     _invocations[index].ended = const GenerationRunCancelled();
     state = state.copyWith(
       status: GenerationStatus.cancelled,

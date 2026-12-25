@@ -62,17 +62,8 @@ class GenerationExecutionService {
       );
     }
 
-    // 生成间隔冷却中 generate() 会静默跳过，必须先等冷却结束。
-    final cooldown = _ref.read(generationCooldownProvider);
-    if (cooldown.isActive) {
-      onUpdate?.call(
-        agentToolTextResult(
-          'Waiting for generation cooldown (${cooldown.remainingSeconds}s)...',
-        ),
-      );
-      await _ref.read(generationCooldownProvider.notifier).waitUntilAvailable();
-      throwIfAborted(signal);
-    }
+    // 生图间隔没过时 generate() 直接返回冷却中，必须先等它过去。
+    await _waitForInterval(signal, onUpdate);
 
     try {
       onUpdate?.call(agentToolTextResult('Generating $count image(s)...'));
@@ -95,6 +86,12 @@ class GenerationExecutionService {
           // 实时转发生成页进度（第几张/共几张 + 百分比）到工具活动卡片。
           final state = _ref.read(imageGenerationNotifierProvider);
           if (state.status != GenerationStatus.generating) {
+            return;
+          }
+          final cooldown = _ref.read(generationCooldownProvider);
+          if (cooldown.isHoldingRequest) {
+            _reportInterval(cooldown.remainingSeconds, onUpdate);
+            lastProgress = -1;
             return;
           }
           final percent = (state.progress * 100).round();
@@ -231,6 +228,28 @@ class GenerationExecutionService {
     return outcomes;
   }
 
+  Future<void> _waitForInterval(
+    AbortSignal? signal,
+    AgentToolUpdateCallback? onUpdate,
+  ) async {
+    final cooldown = _ref.read(generationCooldownProvider.notifier);
+    while (!cooldown.canStartGeneration()) {
+      _reportInterval(
+        _ref.read(generationCooldownProvider).remainingSeconds,
+        onUpdate,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      throwIfAborted(signal);
+    }
+  }
+
+  void _reportInterval(int seconds, AgentToolUpdateCallback? onUpdate) =>
+      onUpdate?.call(
+        agentToolTextResult(
+          'Waiting for the minimum generation interval (${seconds}s)...',
+        ),
+      );
+
   /// 排队等待：生成页忙时等其结束；空闲立即通过（不空转）。
   Future<bool> _waitIfBusy({
     required Duration timeout,
@@ -254,8 +273,8 @@ class GenerationExecutionService {
 
   /// 等待刚触发的 generation invocation 真正结束。
   ///
-  /// 基础超时随 [expectedImages] 放宽；生成推进中（进度签名变化）自动
-  /// 续期，因此大批量不会因固定时限被误判超时。
+  /// 基础超时随 [expectedImages] 放宽；生成推进中（进度签名变化）或在等
+  /// 生图间隔时自动续期，因此大批量不会因固定时限被误判超时。
   Future<GenerationOutcome?> _waitForCompletion({
     required Future<GenerationOutcome> invocation,
     required int expectedImages,
@@ -308,7 +327,8 @@ class GenerationExecutionService {
         final signature =
             '${state.currentImage}/${state.totalImages}/'
             '${(state.progress * 100).round()}';
-        if (signature != lastSignature) {
+        if (signature != lastSignature ||
+            _ref.read(generationCooldownProvider).isHoldingRequest) {
           lastSignature = signature;
           deadline = DateTime.now().add(const Duration(seconds: 180));
         }

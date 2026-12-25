@@ -3,10 +3,17 @@ import '../../../core/agent/agent_types.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../data/models/queue/replication_task.dart';
 import '../../../data/models/queue/replication_task_generation_snapshot.dart';
+import '../../providers/generation/generation_auto_continue_setting_provider.dart';
 import '../../providers/queue_execution_provider.dart';
 import '../../providers/replication_queue_provider.dart';
 import 'defined_agent_tool.dart';
 import 'generation_preparation_runtime.dart';
+
+/// 没开自动连续生成时交代给智能体的队列行为。
+const queueRunsOneTaskNote =
+    'Automatic continuous generation is off in the launcher: the queue runs '
+    'one task, then pauses until the user continues it. Do not resume it in a '
+    'loop.';
 
 class GenerationQueueTaskService {
   GenerationQueueTaskService(this._ref);
@@ -108,6 +115,7 @@ class GenerationQueueTaskService {
         started = switch (result) {
           QueueStartResult.started => 'started',
           QueueStartResult.busy => 'busy (already running)',
+          QueueStartResult.paused => 'paused (waiting for the user to resume)',
           QueueStartResult.empty => 'empty',
           QueueStartResult.authRequired => 'authentication required',
         };
@@ -125,6 +133,8 @@ class GenerationQueueTaskService {
         },
         'queue_pending': queue.count,
         'queue_started': started,
+        if (!_ref.read(generationAutoContinueAllowedProvider))
+          'execution_note': queueRunsOneTaskNote,
       });
     } catch (error, stackTrace) {
       AppLogger.e(

@@ -87,6 +87,7 @@ void main() {
     expect(find.text('复制/拖拽时移除全部元数据'), findsOneWidget);
     expect(find.text('复制/拖拽时添加水印'), findsOneWidget);
     expect(find.textContaining('添加水印不会清除元数据'), findsOneWidget);
+    expect(find.text('生图频率'), findsOneWidget);
     expect(find.text('限制生图频率'), findsOneWidget);
     expect(find.text('生图间隔'), findsOneWidget);
     expect(find.text('打码与隐私遮挡'), findsOneWidget);
@@ -257,19 +258,39 @@ void main() {
       ),
     );
     expect(stripTile.onChanged, isNull);
+  });
 
-    final intervalSwitch = tester.widget<SwitchListTile>(
-      find.ancestor(
-        of: find.text('限制生图频率'),
-        matching: find.byType(SwitchListTile),
-      ),
+  testWidgets('限制生图频率自成一卡，保护模式关闭时也能打开和改间隔', (tester) async {
+    await pumpSection(tester);
+    final frequencyCard = find.ancestor(
+      of: find.text('限制生图频率'),
+      matching: find.byType(SettingsCard),
     );
-    expect(intervalSwitch.onChanged, isNull);
-
-    final intervalTile = tester.widget<ListTile>(
+    expect(
+      find.descendant(of: frequencyCard, matching: find.text('生图间隔')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: frequencyCard, matching: find.text('保护功能')),
+      findsNothing,
+    );
+    final box = Hive.box(StorageKeys.settingsBox);
+    ListTile intervalTile() => tester.widget<ListTile>(
       find.ancestor(of: find.text('生图间隔'), matching: find.byType(ListTile)),
     );
-    expect(intervalTile.onTap, isNull);
+    expect(intervalTile().onTap, isNull);
+
+    await tester.ensureVisible(find.text('限制生图频率'));
+    await tester.tap(find.text('限制生图频率'));
+    await tester.pumpAndSettle();
+    expect(box.get(StorageKeys.protectionLimitGenerationInterval), isTrue);
+    expect(box.get(StorageKeys.protectionMode), isNull);
+    expect(intervalTile().onTap, isNotNull);
+
+    await tester.tap(find.text('限制生图频率'));
+    await tester.pumpAndSettle();
+    expect(box.get(StorageKeys.protectionLimitGenerationInterval), isFalse);
+    expect(intervalTile().onTap, isNull);
   });
 
   testWidgets('在线画廊黑名单与全部主设置卡片宽度一致', (tester) async {
@@ -284,7 +305,7 @@ void main() {
       of: blacklistPanel,
       matching: find.byType(Card),
     );
-    expect(settingsCards, findsNWidgets(5));
+    expect(settingsCards, findsNWidgets(6));
     expect(blacklistCard, findsOneWidget);
     expect(
       find.descendant(of: blacklistPanel, matching: find.byType(Card)),
@@ -323,15 +344,5 @@ class _TestShareImageSettingsNotifier extends ShareImageSettingsNotifier {
   @override
   Future<void> setHighAnlasCostThreshold(int value) async {
     state = state.copyWith(highAnlasCostThreshold: value);
-  }
-
-  @override
-  Future<void> setLimitGenerationInterval(bool value) async {
-    state = state.copyWith(limitGenerationInterval: value);
-  }
-
-  @override
-  Future<void> setGenerationIntervalSeconds(int value) async {
-    state = state.copyWith(generationIntervalSeconds: value);
   }
 }

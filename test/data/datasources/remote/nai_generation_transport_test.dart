@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/network/nai_api_endpoint_service.dart';
+import 'package:nai_launcher/data/datasources/remote/nai_generation_pacer.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_generation_transport.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_upload_cache.dart';
 
@@ -290,6 +291,152 @@ void main() {
         expect(adapter.sent, 0);
 
         expectNextRequestSent(async, sentBefore: 0);
+      });
+    });
+  });
+
+  group('with a minimum interval', () {
+    const interval = Duration(seconds: 5);
+
+    void drive(void Function(FakeAsync async) body) => fakeAsync((async) {
+      transport = NaiGenerationTransport(
+        Dio()..httpClientAdapter = adapter,
+        NaiApiEndpointService(),
+        null,
+        _quietPeriod,
+        NaiGenerationPacer(
+          readInterval: () => interval,
+          now: () => DateTime.utc(2026).add(async.elapsed),
+        ),
+      );
+      body(async);
+    });
+
+    void expectNextRequestAfter(Duration wait, FakeAsync async) {
+      final sentBefore = adapter.sent;
+      sendZip();
+      async.elapse(wait - _tick);
+      expect(adapter.sent, sentBefore);
+
+      async.elapse(_tick);
+      expect(adapter.sent, sentBefore + 1);
+    }
+
+    void respondZip(int index, FakeAsync async, {int status = 200}) {
+      adapter.respond(index, ResponseBody.fromBytes(const [0x50], status));
+      async.elapse(Duration.zero);
+    }
+
+    test('the next request waits from the end of the response', () {
+      drive((async) {
+        sendZip();
+        async.elapse(const Duration(seconds: 20));
+        respondZip(0, async);
+
+        expectNextRequestAfter(interval, async);
+      });
+    });
+
+    test('a stream holds its turn until it is read to the end', () {
+      drive((async) {
+        final stream = sendStream();
+        async.elapse(Duration.zero);
+        final body = adapter.respondWithStream(0);
+        async.elapse(Duration.zero);
+        stream.response!.data!.stream.listen((_) {});
+
+        sendZip();
+        async.elapse(const Duration(minutes: 1));
+        expect(adapter.sent, 1);
+
+        body.close();
+        async.elapse(Duration.zero);
+        transport.completeRequest(stream.request);
+        async.elapse(interval);
+        expect(adapter.sent, 2);
+      });
+    });
+
+    test('a request the server refused counts as well', () {
+      drive((async) {
+        sendZip();
+        async.elapse(Duration.zero);
+        respondZip(0, async, status: 500);
+
+        expectNextRequestAfter(interval, async);
+      });
+    });
+
+    test('a request that never reached the server does not count', () {
+      drive((async) {
+        sendZip();
+        async.elapse(Duration.zero);
+        adapter.fail(0, DioExceptionType.connectionError);
+        async.elapse(Duration.zero);
+
+        sendZip();
+        async.elapse(Duration.zero);
+        expect(adapter.sent, 2);
+      });
+    });
+
+    test('a refusal resent in another form is still the same generation', () {
+      drive((async) {
+        final stream = sendStream();
+        async.elapse(Duration.zero);
+        adapter.respond(0, ResponseBody.fromBytes(const [], 405));
+        async.elapse(Duration.zero);
+        expect(stream.failure, isA<DioException>());
+        transport
+          ..discountRequest(stream.request)
+          ..completeRequest(stream.request);
+
+        sendZip();
+        async.elapse(Duration.zero);
+        expect(adapter.sent, 2);
+      });
+    });
+
+    test('waiting ahead of sending takes the turn only once', () {
+      drive((async) {
+        sendZip();
+        async.elapse(Duration.zero);
+        respondZip(0, async);
+
+        final request = transport.beginRequest();
+        var hasTurn = false;
+        transport.waitForTurn(request).then((_) => hasTurn = true);
+        async.elapse(interval);
+        expect(hasTurn, isTrue);
+        expect(adapter.sent, 1);
+
+        transport.sendZip(_requestData, request);
+        async.elapse(Duration.zero);
+        expect(adapter.sent, 2);
+      });
+    });
+
+    test('cancelling a held request sends nothing and frees the turn', () {
+      drive((async) {
+        sendZip();
+        async.elapse(Duration.zero);
+        respondZip(0, async);
+
+        final held = sendZip();
+        async.elapse(const Duration(seconds: 2));
+        transport.cancelCurrentRequest();
+        async.elapse(Duration.zero);
+        expect(held.failure, _isCancellation);
+
+        expectNextRequestAfter(interval - const Duration(seconds: 2), async);
+      });
+    });
+
+    test('a cut-off request still holds the next one for longer', () {
+      drive((async) {
+        orphanOne(async);
+
+        expectNextRequestAfter(_quietPeriod, async);
       });
     });
   });

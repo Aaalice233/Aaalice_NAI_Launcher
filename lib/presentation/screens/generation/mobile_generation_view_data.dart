@@ -1,9 +1,10 @@
+import '../../providers/generation/generation_cooldown_provider.dart';
 import '../../providers/generation/image_generation_selectors.dart';
 
 class MobileGenerationViewData {
   const MobileGenerationViewData({
     required this.batchStatus,
-    required this.cooldownRemainingSeconds,
+    required this.cooldown,
     required this.isPromptMaximized,
     required this.isSelectionMode,
     required this.isFixedTagsOverlayVisible,
@@ -23,7 +24,7 @@ class MobileGenerationViewData {
   });
 
   final GenerationButtonViewData batchStatus;
-  final int cooldownRemainingSeconds;
+  final GenerationCooldownState cooldown;
   final bool isPromptMaximized;
   final bool isSelectionMode;
   final bool isFixedTagsOverlayVisible;

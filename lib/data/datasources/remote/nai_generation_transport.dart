@@ -9,6 +9,7 @@ import '../../../core/network/browser_multipart_body.dart';
 import '../../../core/network/dio_error_response_parser.dart';
 import '../../../core/network/nai_api_endpoint_service.dart';
 import '../../../core/utils/app_logger.dart';
+import 'nai_generation_pacer.dart';
 import 'nai_generation_upload.dart';
 import 'nai_image_upload_cache.dart';
 
@@ -36,6 +37,9 @@ class NaiGenerationRequest {
   final CancelToken cancelToken;
   final NaiGenerationCancellationLease? lease;
   _ServerSide _serverSide = _ServerSide.idle;
+
+  /// Whether the next request has to keep its distance from this one.
+  bool _restartsInterval = false;
 }
 
 enum _ServerSide { idle, generating, orphaned }
@@ -46,6 +50,7 @@ class NaiGenerationTransport {
     this._endpointService, [
     this._uploadCache,
     this._orphanQuietPeriod = orphanQuietPeriod,
+    this._pacer,
   ]);
 
   /// NovelAI holds the account's only slot until an orphaned request finishes.
@@ -59,6 +64,9 @@ class NaiGenerationTransport {
 
   /// Without it every request carries the bytes of all its images.
   final NaiImageUploadCache? _uploadCache;
+
+  /// Without it requests are sent as soon as they are made.
+  final NaiGenerationPacer? _pacer;
   final Set<NaiGenerationRequest> _activeRequests = {};
   NaiGenerationRequest? _currentRequest;
 
@@ -88,6 +96,7 @@ class NaiGenerationTransport {
   }
 
   void completeRequest(NaiGenerationRequest request) {
+    _pacer?.endTurn(request, restartsInterval: request._restartsInterval);
     _activeRequests.remove(request);
     if (identical(_currentRequest, request)) _currentRequest = null;
     final lease = request.lease;
@@ -135,12 +144,24 @@ class NaiGenerationTransport {
     lease._currentRequest = null;
   }
 
+  /// Holds [request] until it may be sent. Sending does this too; a caller
+  /// waits here first to keep the hold outside its own bookkeeping.
+  Future<void> waitForTurn(NaiGenerationRequest request) async {
+    await _pacer?.takeTurn(request, request.cancelToken);
+    await _waitOutQuietPeriod(request.cancelToken);
+  }
+
+  /// NovelAI refused [request] without generating anything, so its resend in
+  /// another form is still the same generation.
+  void discountRequest(NaiGenerationRequest request) =>
+      request._restartsInterval = false;
+
   Future<Response<Uint8List>> sendZip(
     Map<String, dynamic> requestData,
     NaiGenerationRequest request, {
     void Function(int, int)? onProgress,
   }) async {
-    await _waitOutQuietPeriod(request.cancelToken);
+    await waitForTurn(request);
     final upload = await _prepareUpload(requestData);
     final response = await _sendRestoringCacheMisses(
       upload,
@@ -166,7 +187,7 @@ class NaiGenerationTransport {
     Map<String, dynamic> requestData,
     NaiGenerationRequest request,
   ) async {
-    await _waitOutQuietPeriod(request.cancelToken);
+    await waitForTurn(request);
     final upload = await _prepareUpload(requestData);
     final response = await _sendRestoringCacheMisses(
       upload,
@@ -199,7 +220,9 @@ class NaiGenerationTransport {
   ) async {
     // Cancelled while the upload was prepared: nothing reaches the server.
     if (request.cancelToken.isCancelled) throw request.cancelToken.cancelError!;
-    request._serverSide = _ServerSide.generating;
+    request
+      .._serverSide = _ServerSide.generating
+      .._restartsInterval = true;
     try {
       return await post();
     } on DioException catch (error) {
@@ -211,7 +234,11 @@ class NaiGenerationTransport {
           'ImgGen',
         );
       }
-      if (status != null || _neverReachedServer(error)) {
+      if (_neverReachedServer(error)) {
+        request
+          .._serverSide = _ServerSide.idle
+          .._restartsInterval = false;
+      } else if (status != null) {
         request._serverSide = _ServerSide.idle;
       } else {
         _orphan(request);

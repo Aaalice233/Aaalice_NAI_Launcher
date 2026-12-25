@@ -911,6 +911,7 @@ Future<ProviderContainer> _pumpBillingControls(
         storage: _MemoryLocalStorageService({
           StorageKeys.protectionMode: true,
           StorageKeys.protectionHighAnlasCostThreshold: threshold,
+          StorageKeys.generationAutoContinueAllowed: true,
         }),
         subscription: subscription,
         imageGeneration: () => generation,

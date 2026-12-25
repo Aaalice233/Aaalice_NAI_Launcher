@@ -4,6 +4,7 @@ import '../../providers/queue_execution_provider.dart';
 
 Map<String, dynamic> queueExecutionJson(QueueExecutionState state) => {
   'status': state.status.name,
+  if (state.awaitingContinue) 'awaiting_user_continue': true,
   'current_task_id': state.currentTaskId,
   'completed_count': state.completedCount,
   'failed_count': state.failedCount,

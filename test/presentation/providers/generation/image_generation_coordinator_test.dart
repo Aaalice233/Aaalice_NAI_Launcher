@@ -202,6 +202,110 @@ void main() {
     });
   }
 
+  group('when requests may no longer follow on their own', () {
+    late _MockNAIImageGenerationApiService apiService;
+    late List<Duration> delays;
+    late bool allowed;
+    late int requests;
+
+    setUp(() {
+      apiService = _MockNAIImageGenerationApiService();
+      delays = [];
+      allowed = true;
+      requests = 0;
+    });
+
+    void answerStream(ImageStreamChunk Function() answer) => when(
+      () => apiService.generateImageStream(
+        any(),
+        focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
+        minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
+        focusedSelectionRect: any(named: 'focusedSelectionRect'),
+      ),
+    ).thenAnswer((_) {
+      requests++;
+      return Stream.value(answer());
+    });
+
+    Future<List<GenerationEvent>> run({
+      int batchCount = 1,
+      int batchSize = 1,
+      bool requestEachImage = false,
+      bool streamPreviewEnabled = true,
+    }) {
+      final coordinator = ImageGenerationCoordinator(
+        apiService: apiService,
+        delay: (duration) async => delays.add(duration),
+        mayContinue: () => allowed,
+      );
+      final command = GenerationCommand(
+        runId: 1,
+        params: const ImageParams(prompt: 'test'),
+        batchCount: batchCount,
+        batchSize: batchSize,
+        prepareBatch: (_, params) async => params,
+        requestEachImage: requestEachImage,
+        streamPreviewEnabled: streamPreviewEnabled,
+        cancellableFallback: false,
+      );
+      return coordinator.execute(command, coordinator.start(command)).toList();
+    }
+
+    for (final requestEachImage in [false, true]) {
+      final layout = requestEachImage ? 'image' : 'batch';
+      test('the run ends with the $layout in progress', () async {
+        answerStream(() {
+          if (requests == 2) allowed = false;
+          return ImageStreamChunk.complete(Uint8List.fromList([requests]));
+        });
+
+        final events = await run(
+          batchCount: requestEachImage ? 1 : 5,
+          batchSize: requestEachImage ? 5 : 1,
+          requestEachImage: requestEachImage,
+        );
+
+        expect(requests, 2);
+        expect((events.last as GenerationCompleted).images, hasLength(2));
+      });
+    }
+
+    test('a failed stream is not retried', () async {
+      answerStream(() {
+        allowed = false;
+        return ImageStreamChunk.error('API_ERROR_500');
+      });
+
+      final events = await run(batchCount: 3);
+
+      expect(requests, 1);
+      expect(delays, isEmpty);
+      expect(events.last, isA<GenerationFailed>());
+    });
+
+    test('a failed request without streaming is not retried', () async {
+      when(
+        () => apiService.generateImage(
+          any(),
+          onProgress: any(named: 'onProgress'),
+          focusedInpaintEnabled: any(named: 'focusedInpaintEnabled'),
+          minimumContextMegaPixels: any(named: 'minimumContextMegaPixels'),
+          focusedSelectionRect: any(named: 'focusedSelectionRect'),
+        ),
+      ).thenAnswer((_) async {
+        requests++;
+        if (requests == 2) allowed = false;
+        throw StateError('server unavailable');
+      });
+
+      final events = await run(streamPreviewEnabled: false);
+
+      expect(requests, 2);
+      expect(delays, const [Duration(seconds: 1)]);
+      expect(events.last, isA<GenerationFailed>());
+    });
+  });
+
   test(
     'cancel before an empty stream ends prevents fallback request',
     () async {

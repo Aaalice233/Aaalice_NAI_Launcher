@@ -283,12 +283,33 @@
   "settings_integrationConnectionSection": "Connection and availability",
   "settings_generationInputSection": "Input",
   "settings_generationOutputSection": "Image Output",
-  "settings_generationRetrySection": "Retry on Failure",
+  "settings_generationContinuousSection": "Continuous Generation",
   "settings_generationFeedbackSection": "Completion Alert",
   "settings_generationStreamPreview": "Streaming preview",
   "settings_generationStreamPreviewSubtitle": "Show intermediate images while generating. Turn this off to wait for the final image instead.",
   "settings_generationAllowCancel": "Allow cancelling generation",
   "settings_generationAllowCancelSubtitle": "When on, a running generation can be cancelled, and the next one within 10 seconds waits first. When off, a generation always runs to its end.",
+  "settings_generationAutoContinue": "Allow automatic continuous generation",
+  "settings_generationAutoContinueSubtitle": "When on, the queue runs to its end, ×N counts generate one after another, and failures are retried. When off, each click sends one request, the queue stops after every task until you continue, and failures are not retried.",
+  "settings_autoContinueConfirmTitle": "Turn on automatic continuous generation?",
+  "settings_autoContinueConfirmUnlimited": "NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nIf you still want it, limit the generation frequency as well so that requests are spaced out. This only reduces bursts of requests; it does not remove the risk.",
+  "settings_autoContinueConfirmLimited": "NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, and retries keep sending requests without you, which can get your account restricted or banned.\n\nGeneration frequency is limited: at least {seconds} seconds between requests. This only reduces bursts of requests; it does not remove the risk.",
+  "@settings_autoContinueConfirmLimited": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_autoContinueConfirmLimitOption": "Also limit generation frequency (at least {seconds} seconds apart)",
+  "@settings_autoContinueConfirmLimitOption": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_autoContinueConfirmAction": "Turn on anyway",
   "settings_alphaModeTitle": "Alpha mode for transparent images",
   "settings_alphaModeStraight": "Straight",
   "settings_alphaModePremultiplied": "Premultiplied",
@@ -458,6 +479,15 @@
       "seconds": {}
     }
   },
+  "generation_cancelWaiting": "Cancel (waiting {seconds}s)",
+  "@generation_cancelWaiting": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "generation_autoContinueOffHint": "Automatic continuous generation is off, so each click sends one request. You can turn it on in Settings > Generation.",
   "generation_generating": "Generating...",
   "generation_cancelGeneration": "Cancel Generation",
   "generation_skipCurrentBatch": "Skip Current Batch",
@@ -4032,6 +4062,9 @@
   "queue_startExecution": "Start Queue",
   "queue_pauseExecution": "Pause Queue",
   "queue_resumeExecution": "Resume Queue",
+  "queue_generateNext": "Generate Next",
+  "queue_awaitingContinue": "Waiting for You",
+  "queue_manualModeHint": "Automatic continuous generation is off. The queue stops after each task until you continue. You can turn it on in Settings > Generation.",
   "queue_generationBusy": "Another generation task is running. Start the queue after it finishes",
   "queue_clearQueue": "Clear Queue",
   "queue_clearQueueConfirm": "Are you sure you want to clear all queue tasks? This action cannot be undone.",
@@ -4130,7 +4163,7 @@
   },
 
 
-  "settings_queueRetryCount": "Retry Count",
+  "settings_queueRetryCount": "Retries on Failure",
   "settings_queueRetryInterval": "Retry Interval",
   "settings_showRandomPromptTools": "Show random prompt tools",
   "settings_showRandomPromptToolsSubtitle": "Show the Random Prompt button and Random Mode toggle on the generation page",
@@ -5320,7 +5353,7 @@
   },
   "settings_defaultHivePath": "Default (%APPDATA%/NAI_Launcher/hive/)",
   "settings_protectionMode": "Protection Mode",
-  "settings_protectionModeSubtitle": "Protect local assets, shared copies, and high-cost or high-frequency generation operations through the options below. Turning this off keeps the option values but disables them.",
+  "settings_protectionModeSubtitle": "Protect local assets, shared copies, and high-cost generation operations through the options below. Turning this off keeps the option values but disables them.",
   "settings_protectionFeatures": "Protection Features",
   "settings_copyDragWatermarkTitle": "Add watermark when copying or dragging",
   "settings_copyDragWatermarkSubtitle": "Use the saved default watermark. Adding a watermark does not remove metadata. To remove it, enable \"Remove all metadata when copying or dragging\" above.",
@@ -5343,8 +5376,9 @@
   "settings_setHighAnlasCostThresholdTitle": "Set Anlas Warning Threshold",
   "settings_threshold": "Threshold",
   "settings_highAnlasCostThresholdHelper": "Show a confirmation when the estimated single generation cost reaches or exceeds this value.",
+  "settings_generationFrequencySection": "Generation Frequency",
   "settings_limitGenerationIntervalTitle": "Limit generation frequency",
-  "settings_limitGenerationIntervalSubtitle": "Require the configured minimum time between generation starts. The Generate button is disabled during the cooldown.",
+  "settings_limitGenerationIntervalSubtitle": "Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, and Krita, whether or not protection mode is on. Upscaling, director tools, and Vibe encoding are not limited.",
   "settings_generationIntervalTitle": "Generation interval",
   "settings_generationIntervalValue": "{seconds} seconds",
   "@settings_generationIntervalValue": {
@@ -5353,7 +5387,7 @@
     }
   },
   "settings_setGenerationIntervalTitle": "Set Generation Interval",
-  "settings_generationIntervalHelper": "Enter 1–3600 seconds. The cooldown starts when generation begins.",
+  "settings_generationIntervalHelper": "Enter 1–3600 seconds, counted from the end of the previous generation.",
   "settings_selectLocalOnnxTaggerFolder": "Select ONNX tagger model folder",
   "settings_localOnnxTaggerFolderSaved": "ONNX tagger model folder saved",
   "settings_localOnnxTaggerFolder": "Local ONNX tagger model",

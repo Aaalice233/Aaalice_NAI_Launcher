@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/network/generation_rate_limit_provider.dart';
 import '../../../../core/utils/localization_extension.dart';
 import '../../../../data/models/mosaic/mosaic_settings.dart';
 import '../../../../data/models/watermark/watermark_settings.dart';
@@ -18,8 +19,8 @@ import '../widgets/settings_page_layout.dart';
 
 /// 安全与分享设置板块
 ///
-/// 集中管理保护模式（分享脱敏、危险操作确认、高消耗警告等）
-/// 与在线画廊内容屏蔽。
+/// 集中管理保护模式（分享脱敏、危险操作确认、高消耗警告等）、
+/// 生图频率与在线画廊内容屏蔽。
 class PrivacySettingsSection extends ConsumerStatefulWidget {
   const PrivacySettingsSection({super.key});
 
@@ -76,24 +77,27 @@ class _PrivacySettingsSectionState
   }
 
   Future<void> _editGenerationInterval() async {
-    final settings = ref.read(shareImageSettingsProvider);
+    final rateLimit = ref.read(generationRateLimitProvider);
     final result = await _showNumberEditor(
       title: context.l10n.settings_setGenerationIntervalTitle,
-      initialValue: settings.generationIntervalSeconds.toString(),
+      initialValue: rateLimit.intervalSeconds.toString(),
       label: context.l10n.settings_generationIntervalTitle,
       suffix: context.l10n.unit_seconds,
       helperText: context.l10n.settings_generationIntervalHelper,
-      isValid: (value) => value >= 1 && value <= 3600,
+      isValid: (value) =>
+          value >= GenerationRateLimit.minIntervalSeconds &&
+          value <= GenerationRateLimit.maxIntervalSeconds,
     );
     if (result == null) return;
     await ref
-        .read(shareImageSettingsProvider.notifier)
-        .setGenerationIntervalSeconds(result);
+        .read(generationRateLimitProvider.notifier)
+        .setIntervalSeconds(result);
   }
 
   @override
   Widget build(BuildContext context) {
     final shareSettings = ref.watch(shareImageSettingsProvider);
+    final rateLimit = ref.watch(generationRateLimitProvider);
     final watermarkState = ref.watch(watermarkSettingsProvider);
     final watermarkSettings = watermarkState.configuration;
     final watermarkControlsEnabled = watermarkState.loadIssue == null;
@@ -235,38 +239,38 @@ class _PrivacySettingsSectionState
                     ? _editHighAnlasThreshold
                     : null,
               ),
+            ],
+          ),
+        ),
+        SettingsCard(
+          title: context.l10n.settings_generationFrequencySection,
+          icon: Icons.schedule_outlined,
+          child: Column(
+            children: [
               SwitchListTile(
                 secondary: const Icon(Icons.timer_outlined),
                 title: Text(context.l10n.settings_limitGenerationIntervalTitle),
                 subtitle: Text(
                   context.l10n.settings_limitGenerationIntervalSubtitle,
                 ),
-                value: shareSettings.limitGenerationInterval,
-                onChanged: shareSettings.protectionMode
-                    ? (value) async {
-                        await ref
-                            .read(shareImageSettingsProvider.notifier)
-                            .setLimitGenerationInterval(value);
-                      }
-                    : null,
+                value: rateLimit.enabled,
+                onChanged: (value) async {
+                  await ref
+                      .read(generationRateLimitProvider.notifier)
+                      .setEnabled(value);
+                },
               ),
               ListTile(
-                enabled:
-                    shareSettings.protectionMode &&
-                    shareSettings.limitGenerationInterval,
+                enabled: rateLimit.enabled,
                 leading: const Icon(Icons.hourglass_bottom_outlined),
                 title: Text(context.l10n.settings_generationIntervalTitle),
                 subtitle: Text(
                   context.l10n.settings_generationIntervalValue(
-                    shareSettings.generationIntervalSeconds,
+                    rateLimit.intervalSeconds,
                   ),
                 ),
                 trailing: const Icon(Icons.chevron_right),
-                onTap:
-                    shareSettings.protectionMode &&
-                        shareSettings.limitGenerationInterval
-                    ? _editGenerationInterval
-                    : null,
+                onTap: rateLimit.enabled ? _editGenerationInterval : null,
               ),
             ],
           ),

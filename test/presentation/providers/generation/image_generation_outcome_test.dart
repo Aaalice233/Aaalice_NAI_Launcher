@@ -378,7 +378,7 @@ class _HeldCooldown extends GenerationCooldownNotifier {
       const GenerationCooldownState(remainingSeconds: 5);
 
   @override
-  bool tryStartGeneration() => false;
+  bool canStartGeneration() => false;
 }
 
 class _ThrowingVibeParamsNotifier extends GenerationParamsNotifier {
