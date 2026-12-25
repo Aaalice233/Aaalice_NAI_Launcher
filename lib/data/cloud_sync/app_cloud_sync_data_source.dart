@@ -783,8 +783,19 @@ class AppCloudSyncDataSource
   Future<void> deleteUploadArtifact(String operationId, String name) =>
       _operations.deleteArtifact(operationId, name);
 
-  Future<void> _ensureStartupMaintenance() =>
-      _startupMaintenance ??= _operations.collectUnreferencedBlobs();
+  Future<void> _ensureStartupMaintenance() async {
+    final maintenance = _startupMaintenance ??= _operations
+        .collectUnreferencedBlobs();
+    try {
+      await maintenance;
+    } catch (_) {
+      // A file held by another program must not fail the rest of the session.
+      if (identical(_startupMaintenance, maintenance)) {
+        _startupMaintenance = null;
+      }
+      rethrow;
+    }
+  }
 
   Future<void> _writePreviewMetadata(
     File destination,

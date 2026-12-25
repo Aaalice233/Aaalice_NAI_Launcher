@@ -1018,6 +1018,19 @@ void main() {
     },
   );
 
+  test('startup maintenance is repeated after it failed', () async {
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([_Adapter()]),
+      root: root,
+    );
+    final damaged = Directory('${root.path}/staging/damaged');
+    await File('${damaged.path}/refs/1.ref').create(recursive: true);
+    await expectLater(source.captureLocal(), throwsA(anything));
+    await damaged.delete(recursive: true);
+
+    await expectLater(source.captureLocal(), completes);
+  });
+
   test(
     'startup maintenance never removes a blob reused for a download',
     () async {
