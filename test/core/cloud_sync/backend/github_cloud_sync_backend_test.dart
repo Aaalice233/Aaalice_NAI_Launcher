@@ -506,6 +506,31 @@ void main() {
     },
   );
 
+  test('a shortened history is not passed off as complete', () async {
+    final api = FakeGitHubApi(
+      initialFiles: {
+        for (var index = 0; index < 5; index++)
+          'cloud/snapshots/s$index.json': Uint8List.fromList([index]),
+      },
+    )..maxListedEntries = 3;
+
+    await expectLater(
+      _backend(api).listSnapshotIds(),
+      throwsA(isA<CloudUnreadableResponseException>()),
+    );
+  });
+
+  test('a folder named like a manifest is no backup', () async {
+    final api = FakeGitHubApi(
+      initialFiles: {
+        'cloud/snapshots/s1.json': Uint8List.fromList([1]),
+        'cloud/snapshots/s2.json/notes': Uint8List.fromList([2]),
+      },
+    );
+
+    expect(await _backend(api).listSnapshotIds(), ['s1']);
+  });
+
   group('files stored by an interrupted upload', () {
     final objects = [
       for (var index = 0; index < 3; index++)

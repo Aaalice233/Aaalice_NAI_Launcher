@@ -454,12 +454,18 @@ class GitHubCloudSyncBackend
       directory,
       where: (name) => name.endsWith('.json'),
     );
-    final ids =
-        manifests.entries.keys
-            .map(CloudObjectNaming.snapshotIdFromManifestName)
-            .whereType<String>()
-            .toList()
-          ..sort((a, b) => b.compareTo(a));
+    if (!manifests.isComplete) {
+      // GitHub leaves out the end of the list, which is the newest history.
+      throw const CloudUnreadableResponseException(
+        CloudBackendErrorKind.invalidResponse,
+        'GitHub 快照清单被截断，无法列出最近的历史备份。',
+      );
+    }
+    final ids = [
+      for (final MapEntry(key: name, value: entry) in manifests.entries.entries)
+        if (!entry.isDirectory)
+          ?CloudObjectNaming.snapshotIdFromManifestName(name),
+    ]..sort((a, b) => b.compareTo(a));
     return ids.take(limit).toList(growable: false);
   }
 
