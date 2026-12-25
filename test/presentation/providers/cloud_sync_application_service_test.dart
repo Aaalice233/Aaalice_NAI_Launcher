@@ -384,6 +384,36 @@ void main() {
     },
   );
 
+  test('a pushed backup counts its items like the loaded history', () async {
+    final fixture = await _Fixture.create();
+    addTearDown(fixture.dispose);
+    fixture.source.snapshot = CloudSyncSnapshotData([
+      ...fixture.source.snapshot.records.values,
+      CloudSyncRecord(
+        id: 'removed',
+        kind: 'settings',
+        binary: false,
+        deleted: true,
+      ),
+    ]);
+    await fixture.service.connect(
+      const CloudSyncConnectRequest(
+        connection: CloudSyncConnectionDraft(
+          backend: CloudSyncBackendKind.oneDrive,
+          accountId: 'history-test-account',
+          path: 'aaalice-sync',
+        ),
+        dataKinds: {CloudSyncDataKind.settings},
+      ),
+    );
+
+    await fixture.service.pushNow();
+    expect(fixture.states.last.snapshots.single.objectCount, 1);
+
+    await fixture.service.refreshHistory();
+    expect(fixture.states.last.snapshots.single.objectCount, 1);
+  });
+
   test('cloud drives use plain snapshots without a key workflow', () async {
     const driveDraft = CloudSyncConnectionDraft(
       backend: CloudSyncBackendKind.oneDrive,
@@ -715,7 +745,7 @@ class _MemorySource implements CloudSyncDataSource {
         ),
       ]);
 
-  final CloudSyncSnapshotData snapshot;
+  CloudSyncSnapshotData snapshot;
   final Map<String, CloudSyncSnapshotData> stages = {};
   final Map<String, Uint8List> artifacts = {};
   final Map<String, CloudSyncSnapshotData?> recoveryPoints = {};
