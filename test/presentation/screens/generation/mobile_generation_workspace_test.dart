@@ -328,7 +328,7 @@ Widget _workspace({
                 currentImage: 0,
                 totalImages: 0,
               ),
-              cooldownRemainingSeconds: 0,
+              cooldown: const GenerationCooldownState(),
               isPromptMaximized: isMaximized,
               isSelectionMode: false,
               isFixedTagsOverlayVisible: false,

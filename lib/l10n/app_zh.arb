@@ -283,12 +283,33 @@
   "settings_integrationConnectionSection": "连接与可用性",
   "settings_generationInputSection": "输入",
   "settings_generationOutputSection": "图像输出",
-  "settings_generationRetrySection": "失败重试",
+  "settings_generationContinuousSection": "连续生成",
   "settings_generationFeedbackSection": "完成提醒",
   "settings_generationStreamPreview": "流式预览",
   "settings_generationStreamPreviewSubtitle": "生成时显示中间图像；关闭后将直接等待最终图像。",
   "settings_generationAllowCancel": "允许取消生成",
   "settings_generationAllowCancelSubtitle": "开启后生成中可以取消，取消后 10 秒内的下一次生成会先等待；关闭时只能等生成结束。",
+  "settings_generationAutoContinue": "允许自动连续生成",
+  "settings_generationAutoContinueSubtitle": "开启后队列会自动跑完，×N 张数会逐张连续生成，失败后自动重试。关闭时每次点击只发 1 个请求，队列每完成一条就停下等你继续，失败后不自动重试。",
+  "settings_autoContinueConfirmTitle": "打开自动连续生成？",
+  "settings_autoContinueConfirmUnlimited": "NovelAI 要求每一次生成都由人操作发起，不允许循环或批量自动生成。打开后，队列、×N 张数和失败重试会在你不操作时连续发出请求，账号可能因此被限制或封禁。\n\n如果仍要打开，建议同时限制生图频率，让请求之间留出间隔。这只能减少短时间内的请求，不能免除风险。",
+  "settings_autoContinueConfirmLimited": "NovelAI 要求每一次生成都由人操作发起，不允许循环或批量自动生成。打开后，队列、×N 张数和失败重试会在你不操作时连续发出请求，账号可能因此被限制或封禁。\n\n生图频率已限制：两次请求之间至少间隔 {seconds} 秒。这只能减少短时间内的请求，不能免除风险。",
+  "@settings_autoContinueConfirmLimited": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_autoContinueConfirmLimitOption": "同时限制生图频率（至少间隔 {seconds} 秒）",
+  "@settings_autoContinueConfirmLimitOption": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_autoContinueConfirmAction": "仍要打开",
   "settings_alphaModeTitle": "透明图像 Alpha 模式",
   "settings_alphaModeStraight": "直通（Straight）",
   "settings_alphaModePremultiplied": "预乘（Premultiplied）",
@@ -448,6 +469,15 @@
       "seconds": {}
     }
   },
+  "generation_cancelWaiting": "取消（等待 {seconds} 秒）",
+  "@generation_cancelWaiting": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "generation_autoContinueOffHint": "自动连续生成已关闭，每次点击只发 1 个请求。可在「设置 > 生成」中打开。",
   "generation_generating": "生成中...",
   "generation_cancelGeneration": "取消生成",
   "generation_skipCurrentBatch": "跳过当前批次",
@@ -4044,6 +4074,9 @@
   "queue_startExecution": "开始队列",
   "queue_pauseExecution": "暂停队列",
   "queue_resumeExecution": "继续队列",
+  "queue_generateNext": "生成下一条",
+  "queue_awaitingContinue": "等待继续",
+  "queue_manualModeHint": "自动连续生成已关闭，每完成一条就停下等你继续。可在「设置 > 生成」中打开。",
   "queue_generationBusy": "当前有其他生成任务正在执行，请稍后再开始队列",
   "queue_clearQueue": "清空队列",
   "queue_clearQueueConfirm": "确定要清空所有队列任务吗？此操作不可撤销。",
@@ -4142,8 +4175,8 @@
   },
 
 
-  "settings_queueRetryCount": "重试次数",
-  "settings_queueRetryInterval": "重试间隔",
+  "settings_queueRetryCount": "失败重试次数",
+  "settings_queueRetryInterval": "失败重试间隔",
   "settings_showRandomPromptTools": "显示随机提示词工具",
   "settings_showRandomPromptToolsSubtitle": "在生成页显示“随机提示词”按钮和“抽卡模式”开关",
   "settings_enablePromptWeightScroll": "滚轮调整提示词权重",
@@ -5092,7 +5125,7 @@
   },
   "settings_defaultHivePath": "默认 (%APPDATA%/NAI_Launcher/hive/)",
   "settings_protectionMode": "保护模式",
-  "settings_protectionModeSubtitle": "开启后按下方子项保护本地资产、分享副本、高消耗和高频生图操作；关闭时保留子项配置但不生效。",
+  "settings_protectionModeSubtitle": "开启后按下方子项保护本地资产、分享副本和高消耗生图操作；关闭时保留子项配置但不生效。",
   "settings_protectionFeatures": "保护功能",
   "settings_copyDragWatermarkTitle": "复制/拖拽时添加水印",
   "settings_copyDragWatermarkSubtitle": "使用已保存的默认水印方案。添加水印不会清除元数据；如需清除，请开启上方“复制/拖拽时移除全部元数据”。",
@@ -5115,8 +5148,9 @@
   "settings_setHighAnlasCostThresholdTitle": "设置 Anlas 警告阈值",
   "settings_threshold": "阈值",
   "settings_highAnlasCostThresholdHelper": "当单次生成预计消耗达到或超过该值时弹出确认。",
+  "settings_generationFrequencySection": "生图频率",
   "settings_limitGenerationIntervalTitle": "限制生图频率",
-  "settings_limitGenerationIntervalSubtitle": "开启后，两次生图开始时间必须至少间隔设定秒数；冷却期间生图按钮不可点击。",
+  "settings_limitGenerationIntervalSubtitle": "开启后，上一次生图结束到下一次开始至少间隔设定秒数。手动点击、批次、自动重试、队列、智能体和 Krita 都受限，不受保护模式开关影响；放大、导演工具和 Vibe 编码不受限。",
   "settings_generationIntervalTitle": "生图间隔",
   "settings_generationIntervalValue": "{seconds} 秒",
   "@settings_generationIntervalValue": {
@@ -5125,7 +5159,7 @@
     }
   },
   "settings_setGenerationIntervalTitle": "设置生图间隔",
-  "settings_generationIntervalHelper": "可设置 1–3600 秒，从开始执行生图时计时。",
+  "settings_generationIntervalHelper": "可设置 1–3600 秒，从上一次生图结束时开始计时。",
   "settings_selectLocalOnnxTaggerFolder": "选择 ONNX tagger 模型文件夹",
   "settings_localOnnxTaggerFolderSaved": "ONNX tagger 模型文件夹已保存",
   "settings_localOnnxTaggerFolder": "本地 ONNX tagger 模型",

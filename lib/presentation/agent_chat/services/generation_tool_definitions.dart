@@ -163,7 +163,9 @@ class GenerationToolDefinitions {
             'DIFFERENT prompts, call this tool once per prompt instead. '
             '"prompt" is required; write English danbooru-style tags. '
             '(2) "count" = how many variations of the SAME prompt; minimum '
-            '1, maximum $generationToolMaxGenerateCount. It maps 1:1 to the app '
+            '1, maximum $generationToolMaxGenerateCount. More than 1 is '
+            'rejected while the user keeps automatic continuous generation '
+            'off, which is the default. It maps 1:1 to the app '
             '"generation count" setting and runs on the app-native batch '
             'pipeline as sequential requests (an HTTP 429 stops the run at '
             'once and nothing is resent; never call again to retry it, tell '
@@ -311,7 +313,9 @@ class GenerationToolDefinitions {
             'requests use generate_image instead. Requirements: "prompt" '
             'is required; "count" 1-50, capped by the queue\'s remaining '
             'capacity (tool reports an error when full); "auto_start" '
-            'starts the queue after adding (default true). Queue outputs '
+            'starts the queue after adding (default true). While automatic '
+            'continuous generation is off (the default) the queue runs one '
+            'task and then waits for the user. Queue outputs '
             'do NOT appear automatically; get_recent_images can retrieve '
             'them later.',
         parameters: const {

@@ -1,121 +1,249 @@
-import 'dart:io';
+import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken;
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_ce/hive_ce.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
+import 'package:nai_launcher/core/network/generation_rate_limit_provider.dart';
+import 'package:nai_launcher/core/storage/local_storage_service.dart';
+import 'package:nai_launcher/data/datasources/remote/nai_generation_pacer.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart';
 import 'package:nai_launcher/data/services/auth_provider.dart';
 import 'package:nai_launcher/presentation/providers/image_generation_provider.dart';
-import 'package:nai_launcher/presentation/providers/share_image_settings_provider.dart';
+
+import '../../helpers/memory_local_storage.dart';
 
 void main() {
-  late Directory hiveDir;
+  late MemoryLocalStorage storage;
 
-  setUpAll(() async {
-    hiveDir = Directory.systemTemp.createTempSync('generation_cooldown_hive_');
-    Hive.init(hiveDir.path);
-    await Hive.openBox(StorageKeys.settingsBox);
+  setUp(() => storage = MemoryLocalStorage());
+
+  void setLimit({required bool enabled, int seconds = 10}) {
+    storage.values[StorageKeys.protectionLimitGenerationInterval] = enabled;
+    storage.values[StorageKeys.protectionGenerationIntervalSeconds] = seconds;
+  }
+
+  void drive(void Function(FakeAsync async, ProviderContainer container) body) {
+    fakeAsync((async) {
+      final container = ProviderContainer(
+        overrides: [
+          localStorageServiceProvider.overrideWithValue(storage),
+          authNotifierProvider.overrideWith(_AuthenticatedAuthNotifier.new),
+          naiGenerationPacerClockProvider.overrideWithValue(
+            () => DateTime.utc(2026, 7, 27, 12).add(async.elapsed),
+          ),
+        ],
+      );
+      try {
+        body(async, container);
+      } finally {
+        container.dispose();
+        async.flushMicrotasks();
+      }
+    });
+  }
+
+  Object startRequest(ProviderContainer container) {
+    final request = Object();
+    unawaited(
+      container
+          .read(naiGenerationPacerProvider)
+          .takeTurn(request, CancelToken()),
+    );
+    return request;
+  }
+
+  void endRequest(ProviderContainer container, Object request) => container
+      .read(naiGenerationPacerProvider)
+      .endTurn(request, restartsInterval: true);
+
+  GenerationCooldownState cooldownOf(ProviderContainer container) =>
+      container.read(generationCooldownProvider);
+
+  bool canStart(ProviderContainer container) =>
+      container.read(generationCooldownProvider.notifier).canStartGeneration();
+
+  test('倒计时从生图结束开始，过了设定秒数才能再开始', () {
+    setLimit(enabled: true);
+    drive((async, container) {
+      container.listen(generationCooldownProvider, (_, _) {});
+      final request = startRequest(container);
+      async.elapse(const Duration(seconds: 30));
+      expect(cooldownOf(container).isActive, isFalse);
+
+      endRequest(container, request);
+      expect(cooldownOf(container).remainingSeconds, 10);
+      expect(canStart(container), isFalse);
+
+      async.elapse(const Duration(milliseconds: 9500));
+      expect(cooldownOf(container).remainingSeconds, 1);
+      expect(canStart(container), isFalse);
+
+      async.elapse(const Duration(milliseconds: 500));
+      expect(cooldownOf(container).isActive, isFalse);
+      expect(canStart(container), isTrue);
+    });
   });
 
-  setUp(() async {
-    await Hive.box(StorageKeys.settingsBox).clear();
-  });
+  test('只看限制生图频率自己的开关，不看保护模式', () {
+    for (final protectionMode in [false, true]) {
+      for (final limited in [false, true]) {
+        storage = MemoryLocalStorage()
+          ..values[StorageKeys.protectionMode] = protectionMode;
+        setLimit(enabled: limited, seconds: 30);
+        drive((async, container) {
+          endRequest(container, startRequest(container));
 
-  tearDownAll(() async {
-    await Hive.close();
-    if (await hiveDir.exists()) {
-      await hiveDir.delete(recursive: true);
+          expect(
+            cooldownOf(container).remainingSeconds,
+            limited ? 30 : 0,
+            reason: '保护模式 $protectionMode，限制生图频率 $limited',
+          );
+        });
+      }
     }
   });
 
-  test('rejects starts until the configured interval has elapsed', () async {
-    var now = DateTime.utc(2026, 7, 27, 12);
-    final container = ProviderContainer(
-      overrides: [generationCooldownClockProvider.overrideWithValue(() => now)],
-    );
-    addTearDown(container.dispose);
+  test('生图刚结束时打开限制或改间隔，倒计时立即跟上', () {
+    setLimit(enabled: false);
+    drive((async, container) {
+      container.listen(generationCooldownProvider, (_, _) {});
+      endRequest(container, startRequest(container));
+      expect(cooldownOf(container).isActive, isFalse);
 
-    final settings = container.read(shareImageSettingsProvider.notifier);
-    await settings.setProtectionMode(true);
-    await settings.setLimitGenerationInterval(true);
-    await settings.setGenerationIntervalSeconds(10);
+      final limit = container.read(generationRateLimitProvider.notifier);
+      limit.setEnabled(true);
+      async.flushMicrotasks();
+      expect(cooldownOf(container).remainingSeconds, 10);
 
-    final cooldown = container.read(generationCooldownProvider.notifier);
-    expect(cooldown.tryStartGeneration(), isTrue);
-    expect(container.read(generationCooldownProvider).remainingSeconds, 10);
-    expect(cooldown.tryStartGeneration(), isFalse);
+      limit.setIntervalSeconds(4);
+      async.flushMicrotasks();
+      expect(cooldownOf(container).remainingSeconds, 4);
 
-    now = now.add(const Duration(seconds: 9));
-    expect(cooldown.tryStartGeneration(), isFalse);
-    expect(container.read(generationCooldownProvider).remainingSeconds, 1);
-
-    now = now.add(const Duration(seconds: 1));
-    expect(cooldown.tryStartGeneration(), isTrue);
+      limit.setEnabled(false);
+      async.flushMicrotasks();
+      expect(cooldownOf(container).isActive, isFalse);
+    });
   });
 
-  test('master switch and feature switch both gate the cooldown', () async {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final settings = container.read(shareImageSettingsProvider.notifier);
-    final cooldown = container.read(generationCooldownProvider.notifier);
-
-    await settings.setGenerationIntervalSeconds(30);
-    expect(cooldown.tryStartGeneration(), isTrue);
-    expect(container.read(generationCooldownProvider).isActive, isFalse);
-
-    await settings.setProtectionMode(true);
-    expect(cooldown.tryStartGeneration(), isTrue);
-    expect(container.read(generationCooldownProvider).isActive, isFalse);
-
-    await settings.setLimitGenerationInterval(true);
-    expect(cooldown.tryStartGeneration(), isTrue);
-    expect(container.read(generationCooldownProvider).remainingSeconds, 30);
+  test('重启后接着上次生图结束的时间倒数', () {
+    setLimit(enabled: true, seconds: 20);
+    storage.values[StorageKeys.generationLastEndedAt] = DateTime.utc(
+      2026,
+      7,
+      27,
+      11,
+      59,
+      53,
+    ).millisecondsSinceEpoch;
+    drive((async, container) {
+      expect(cooldownOf(container).remainingSeconds, 13);
+    });
   });
 
-  test('restores an active cooldown from storage', () async {
-    final now = DateTime.utc(2026, 7, 27, 12);
-    final box = Hive.box(StorageKeys.settingsBox);
-    await box.put(StorageKeys.protectionMode, true);
-    await box.put(StorageKeys.protectionLimitGenerationInterval, true);
-    await box.put(StorageKeys.protectionGenerationIntervalSeconds, 20);
-    await box.put(
-      StorageKeys.protectionLastGenerationStartedAt,
-      now.subtract(const Duration(seconds: 7)).millisecondsSinceEpoch,
-    );
+  test('间隔执行者重建后倒计时接着走', () {
+    setLimit(enabled: true);
+    drive((async, container) {
+      container.listen(generationCooldownProvider, (_, _) {});
+      endRequest(container, startRequest(container));
+      async.flushMicrotasks();
 
-    final container = ProviderContainer(
-      overrides: [generationCooldownClockProvider.overrideWithValue(() => now)],
-    );
-    addTearDown(container.dispose);
+      container.invalidate(naiGenerationPacerProvider);
+      expect(cooldownOf(container).remainingSeconds, 10);
 
-    expect(container.read(generationCooldownProvider).remainingSeconds, 13);
+      async.elapse(const Duration(seconds: 3));
+      expect(cooldownOf(container).remainingSeconds, 7);
+    });
   });
 
-  test('image generation rejects a second start during cooldown', () async {
-    final now = DateTime.utc(2026, 7, 27, 12);
-    final container = ProviderContainer(
-      overrides: [
-        authNotifierProvider.overrideWith(_AuthenticatedAuthNotifier.new),
-        generationCooldownClockProvider.overrideWithValue(() => now),
-      ],
-    );
-    addTearDown(container.dispose);
+  test('有请求在等间隔时标记为等待中，发出后清除', () {
+    setLimit(enabled: true);
+    drive((async, container) {
+      container.listen(generationCooldownProvider, (_, _) {});
+      endRequest(container, startRequest(container));
 
-    final settings = container.read(shareImageSettingsProvider.notifier);
-    await settings.setProtectionMode(true);
-    await settings.setLimitGenerationInterval(true);
-    await settings.setGenerationIntervalSeconds(10);
-    container.read(generationCooldownProvider.notifier).tryStartGeneration();
+      startRequest(container);
+      expect(cooldownOf(container).isHoldingRequest, isTrue);
 
-    await container
-        .read(imageGenerationNotifierProvider.notifier)
-        .generate(const ImageParams(prompt: '1girl'));
+      async.elapse(const Duration(seconds: 10));
+      expect(cooldownOf(container).isHoldingRequest, isFalse);
+    });
+  });
 
-    expect(
-      container.read(imageGenerationNotifierProvider).status,
-      GenerationStatus.idle,
-    );
+  test('等待可用在间隔过后返回', () {
+    setLimit(enabled: true);
+    drive((async, container) {
+      endRequest(container, startRequest(container));
+      var available = false;
+      container
+          .read(generationCooldownProvider.notifier)
+          .waitUntilAvailable()
+          .then((_) => available = true);
+
+      async.elapse(const Duration(milliseconds: 9900));
+      expect(available, isFalse);
+
+      async.elapse(const Duration(milliseconds: 250));
+      expect(available, isTrue);
+    });
+  });
+
+  test('间隔没过时再点生成会被拒绝', () {
+    setLimit(enabled: true);
+    drive((async, container) {
+      endRequest(container, startRequest(container));
+
+      GenerationOutcome? outcome;
+      container
+          .read(imageGenerationNotifierProvider.notifier)
+          .generate(const ImageParams(prompt: '1girl'))
+          .then((value) => outcome = value);
+      async.flushMicrotasks();
+
+      expect(outcome, isA<GenerationCooldownActive>());
+      expect(
+        container.read(imageGenerationNotifierProvider).status,
+        GenerationStatus.idle,
+      );
+    });
+  });
+
+  group('请求在等间隔时', () {
+    void expectCancellable(
+      ProviderContainer container, {
+      required bool cancellable,
+    }) => expect(container.read(generationCancellableProvider), cancellable);
+
+    // 智能体与 Krita 取消时，生成页可能不在前台，没有界面监听这个状态
+    for (final watched in [true, false]) {
+      final audience = watched ? '界面在监听' : '没有界面监听';
+      test('$audience：没开允许取消生成也能取消，发出后就不能了', () {
+        setLimit(enabled: true);
+        drive((async, container) {
+          if (watched) {
+            container.listen(generationCancellableProvider, (_, _) {});
+          }
+          endRequest(container, startRequest(container));
+          expectCancellable(container, cancellable: false);
+
+          startRequest(container);
+          async.flushMicrotasks();
+          expectCancellable(container, cancellable: true);
+
+          async.elapse(const Duration(seconds: 10));
+          expectCancellable(container, cancellable: false);
+        });
+      });
+    }
+
+    test('开了允许取消生成时一直能取消', () {
+      setLimit(enabled: true);
+      storage.values[StorageKeys.generationCancelAllowed] = true;
+      drive((async, container) {
+        expectCancellable(container, cancellable: true);
+      });
+    });
   });
 }
 

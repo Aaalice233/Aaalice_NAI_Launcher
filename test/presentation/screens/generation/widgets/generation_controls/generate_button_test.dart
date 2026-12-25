@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/cost_estimate_provider.dart';
+import 'package:nai_launcher/presentation/providers/generation/generation_cooldown_provider.dart';
 import 'package:nai_launcher/presentation/providers/generation/image_generation_selectors.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/generation_controls/generate_button.dart';
 import 'package:nai_launcher/presentation/widgets/common/anlas_cost_badge.dart';
@@ -33,7 +34,7 @@ void main() {
     required bool isGenerating,
     required bool showCancel,
     bool cancelAllowed = true,
-    int cooldownRemainingSeconds = 0,
+    GenerationCooldownState cooldown = const GenerationCooldownState(),
     GenerationButtonViewData batchStatus = _idleBatchStatus,
     VoidCallback? onGenerate,
     VoidCallback? onCancel,
@@ -57,7 +58,7 @@ void main() {
                 showCancel: showCancel,
                 cancelAllowed: cancelAllowed,
                 batchStatus: batchStatus,
-                cooldownRemainingSeconds: cooldownRemainingSeconds,
+                cooldown: cooldown,
                 onGenerate: onGenerate ?? () {},
                 onCancel: onCancel ?? () {},
                 onSkipCurrent: onSkipCurrent ?? () {},
@@ -136,7 +137,7 @@ void main() {
       tester,
       isGenerating: false,
       showCancel: false,
-      cooldownRemainingSeconds: 8,
+      cooldown: const GenerationCooldownState(remainingSeconds: 8),
       onGenerate: () => generateCalled = true,
     );
 
@@ -147,6 +148,27 @@ void main() {
     expect(button.onPressed, isNull);
     await tester.tap(find.byType(FilledButton));
     expect(generateCalled, isFalse);
+  });
+
+  testWidgets('held by the interval: cancel says how long the wait is', (
+    tester,
+  ) async {
+    var cancelCalled = false;
+    await pumpButton(
+      tester,
+      isGenerating: true,
+      showCancel: true,
+      cooldown: const GenerationCooldownState(
+        remainingSeconds: 8,
+        isHoldingRequest: true,
+      ),
+      onCancel: () => cancelCalled = true,
+    );
+
+    expect(find.text(l10n.generation_cancelWaiting(8)), findsOneWidget);
+
+    await tester.tap(find.byType(FilledButton));
+    expect(cancelCalled, isTrue);
   });
 
   testWidgets(

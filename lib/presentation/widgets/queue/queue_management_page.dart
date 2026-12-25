@@ -71,9 +71,11 @@ class _QueueManagementPageState extends ConsumerState<QueueManagementPage>
               icon: executionState.isPaused
                   ? Icons.play_arrow_rounded
                   : Icons.pause_rounded,
-              tooltip: executionState.isPaused
+              tooltip: !executionState.isPaused
+                  ? l10n.queue_pause
+                  : ref.watch(generationAutoContinueAllowedProvider)
                   ? l10n.queue_resume
-                  : l10n.queue_pause,
+                  : l10n.queue_generateNext,
               onPressed: () {
                 if (executionState.isPaused) {
                   ref.read(queueExecutionNotifierProvider.notifier).resume();

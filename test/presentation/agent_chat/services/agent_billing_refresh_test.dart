@@ -231,6 +231,7 @@ void main() {
               : QueueControlPreparationKind.start,
           taskIds: const ['task'],
           taskFingerprints: const ['fingerprint'],
+          autoContinues: true,
           estimatedAnlas: 0,
           billing: _opusWithQuota,
         ),

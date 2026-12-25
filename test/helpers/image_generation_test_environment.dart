@@ -17,7 +17,8 @@ class AuthenticatedAuthNotifier extends AuthNotifier {
   AuthState build() => const AuthState(status: AuthStatus.authenticated);
 }
 
-/// 为生成 notifier 准备临时 Hive 盒子与 mocktail 回退值，每个用例前把每次请求张数复位为 1。
+/// 为生成 notifier 准备临时 Hive 盒子与 mocktail 回退值，每个用例前把每次请求张数复位为 1、
+/// 自动连续生成复位为默认的关闭。
 void setUpImageGenerationTestEnvironment() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory hiveDirectory;
@@ -33,9 +34,9 @@ void setUpImageGenerationTestEnvironment() {
   });
 
   setUp(() async {
-    await Hive.box(
-      StorageKeys.settingsBox,
-    ).put(StorageKeys.imagesPerRequest, 1);
+    final settings = Hive.box(StorageKeys.settingsBox);
+    await settings.put(StorageKeys.imagesPerRequest, 1);
+    await settings.delete(StorageKeys.generationAutoContinueAllowed);
   });
 
   tearDownAll(() async {

@@ -35,7 +35,9 @@ Map<String, dynamic> generationPreparationProperties({
   },
   'count': {
     'type': 'integer',
-    'description': 'Variations of this prompt; omit for 1.',
+    'description':
+        'Variations of this prompt; omit for 1. generate rejects more than 1 '
+        'while the launcher does not allow automatic continuous generation.',
   },
   'seed': {
     'type': 'integer',

@@ -192,6 +192,8 @@ MCP 协议端点为 `http://127.0.0.1:<port>/mcp`，默认端口 `20624`（`McpS
 
 `upscale_image` 单次调用完成放大，不经准备阶段。`resource_ref` 与 `image_path` 二选一；`backend` 取 `novelai` 或 `comfyui`，省略时跟随生成页放大设置，`scale`（1–2）只对 ComfyUI 有效，两者都只作用于本次调用、不写回页面。NovelAI 按原图面积计费（Opus 640×640 以内免费），超过 3145728 像素直接拒绝；付费调用按调用时的估价走启动器审批，审批期间参数变化或费用高于报价时返回 `upscale_cost_changed`，需要重新调用。ComfyUI 本地免费执行，使用生成页选定的模块与模型，未在设置中启用时返回 `comfyui_disabled`。已有放大在执行时最多排队等待 300 秒，可随调用中止。结果保留原图元数据、加入生成历史并替换生成页当前显示，返回格式与生成结果相同；`save_path` 规则同上，但只能使用 `{id}`，放大结果没有种子。只想打开生成页的放大或增强面板让用户自己调整时，仍使用 `open_generation_image_workflow`。
 
+一次提交默认只发一个生图请求。启动器的“设置 → 生成 → 允许自动连续生成”关闭时（默认），`operation=generate` 的 `count` 大于 1 返回 `auto_continue_disabled`；队列仍可一次入队多条，但每次启动或恢复只跑一条，之后停在 `paused`（状态里带 `awaiting_user_continue`）等用户继续，`prepare_generation_queue_execution` 的估价也只含这一条。对已暂停的队列调用 `start_generation_queue` 返回 `queue_paused`，应改用 `resume_generation_queue`。设置过最短生图间隔时，工具会等间隔结束再发请求，`get_generation_status` 用 `waiting_for_interval_seconds` 报告剩余秒数。
+
 `generate_image` / `queue_image_task` 保留为兼容入口：不带 `preparation_id` 时只准备，费用为零也不会自动执行；带 ID 时提交已有快照，不必重传 `prompt`。`auto_start` 只表示队列提交入队后是否启动，不代表已经生成。应用内费用审批保持不变。
 
 只在任务需要现有参数时读取 `get_generation_settings` / `get_prompt_state`；`set_positive_prompt`、`update_generation_settings`、角色与源图工具是替用户改动生成页面，不是生图步骤，外部工具面在这些描述末尾统一注明；`get_application_context` 用于导航、画廊和队列状态，默认仅返回草稿摘要，`include_draft_details: true` 才包含完整草稿参数。MCP 文本与 `structuredContent` 继续保留同源兼容表示，不把协议载荷字节数直接当作模型 token 计费数。

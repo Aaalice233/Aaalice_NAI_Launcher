@@ -25,6 +25,12 @@ class DraggableNumberInput extends StatefulWidget {
   /// 步进值（拖拽时每移动多少像素增加1）
   final double dragSensitivity;
 
+  /// 关闭后只显示数值，不能编辑、拖拽或滚动
+  final bool enabled;
+
+  /// 关闭时点按的回调，用来说明为什么不能改
+  final VoidCallback? onDisabledTap;
+
   const DraggableNumberInput({
     super.key,
     required this.value,
@@ -33,6 +39,8 @@ class DraggableNumberInput extends StatefulWidget {
     this.max,
     this.prefix = '×',
     this.dragSensitivity = 20.0,
+    this.enabled = true,
+    this.onDisabledTap,
   });
 
   @override
@@ -58,6 +66,7 @@ class _DraggableNumberInputState extends State<DraggableNumberInput> {
   @override
   void didUpdateWidget(DraggableNumberInput oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _isEditing = _isDragging = false;
     if (oldWidget.value != widget.value && !_isEditing) {
       _editController.text = widget.value.toString();
     }
@@ -148,26 +157,41 @@ class _DraggableNumberInputState extends State<DraggableNumberInput> {
     }
   }
 
+  MouseCursor get _cursor {
+    if (!widget.enabled) {
+      return widget.onDisabledTap == null
+          ? SystemMouseCursors.basic
+          : SystemMouseCursors.click;
+    }
+    return _isEditing
+        ? SystemMouseCursors.text
+        : SystemMouseCursors.resizeLeftRight;
+  }
+
+  VoidCallback? get _onTap {
+    if (!widget.enabled) return widget.onDisabledTap;
+    return _isEditing ? null : _startEditing;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final primaryColor = theme.colorScheme.primary;
+    final enabled = widget.enabled;
+    final mutedColor = theme.colorScheme.onSurfaceVariant;
 
     return MouseRegion(
-      cursor: _isEditing
-          ? SystemMouseCursors.text
-          : SystemMouseCursors.resizeLeftRight,
+      cursor: _cursor,
       child: Listener(
         onPointerSignal: (event) {
-          if (event is PointerScrollEvent) {
+          if (enabled && event is PointerScrollEvent) {
             _onScroll(event);
           }
         },
         child: GestureDetector(
-          onTap: _isEditing ? null : _startEditing,
-          onHorizontalDragStart: _onDragStart,
-          onHorizontalDragUpdate: _onDragUpdate,
-          onHorizontalDragEnd: _onDragEnd,
+          onTap: _onTap,
+          onHorizontalDragStart: enabled ? _onDragStart : null,
+          onHorizontalDragUpdate: enabled ? _onDragUpdate : null,
+          onHorizontalDragEnd: enabled ? _onDragEnd : null,
           child: Container(
             constraints: BoxConstraints(
               minHeight: context.interactionPolicy.minimumControlExtent,
@@ -186,7 +210,7 @@ class _DraggableNumberInputState extends State<DraggableNumberInput> {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w500,
-                    color: primaryColor,
+                    color: enabled ? theme.colorScheme.primary : mutedColor,
                   ),
                 ),
                 const SizedBox(width: 2),
@@ -232,7 +256,9 @@ class _DraggableNumberInputState extends State<DraggableNumberInput> {
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: theme.colorScheme.onSurface,
+                          color: enabled
+                              ? theme.colorScheme.onSurface
+                              : mutedColor,
                         ),
                       ),
               ],

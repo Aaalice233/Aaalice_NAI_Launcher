@@ -24,7 +24,7 @@ class BatchSettingsButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final batchSize = ref.watch(imagesPerRequestProvider);
-    final batchCount = ref.watch(generationParamsNotifierProvider).nSamples;
+    final batchCount = ref.watch(generationRequestCountProvider);
     final l10n = context.l10n;
 
     void openSettings() => _showBatchSettingsDialog(
