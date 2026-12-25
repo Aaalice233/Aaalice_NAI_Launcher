@@ -118,14 +118,26 @@ class FocusedInpaintRequest {
     );
   }
 
+  /// 输入无法使用时抛 [InpaintPasteBackException]，由调用方保留服务端原图。
   ImageGenerationArtifact composeGeneratedImageArtifact(
     Uint8List generatedBytes,
     NovelAiInpaintMaskArtifacts maskArtifacts,
   ) {
-    final generated = img.decodeImage(generatedBytes);
-    final compositeMask = img.decodeImage(maskArtifacts.compositeMaskBytes);
-    if (generated == null || compositeMask == null) {
-      return ImageGenerationArtifact(displayImageBytes: generatedBytes);
+    final generated = decodeInpaintPasteBackInput(
+      generatedBytes,
+      InpaintPasteBackInput.generated,
+    );
+    final compositeMask = decodeInpaintPasteBackInput(
+      maskArtifacts.compositeMaskBytes,
+      InpaintPasteBackInput.mask,
+    );
+    if (compositeMask.width != targetWidth ||
+        compositeMask.height != targetHeight) {
+      throw InpaintPasteBackException.maskSizeMismatch(
+        compositeMask,
+        width: targetWidth,
+        height: targetHeight,
+      );
     }
 
     final requestGenerated =
@@ -136,10 +148,6 @@ class FocusedInpaintRequest {
             width: targetWidth,
             height: targetHeight,
           );
-    if (compositeMask.width != targetWidth ||
-        compositeMask.height != targetHeight) {
-      return ImageGenerationArtifact(displayImageBytes: generatedBytes);
-    }
 
     final requestPatch = InpaintMaskUtils.applyCompositeMaskToGeneratedImage(
       requestGenerated,

@@ -8,6 +8,7 @@ import 'package:nai_launcher/core/models/image_generation_artifact.dart';
 import 'package:nai_launcher/core/utils/inpaint_mask_utils.dart';
 import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart';
 
+import '../../helpers/corrupt_png.dart';
 import '../../helpers/image_pixel_matchers.dart';
 import '../../helpers/shared_compute_gate.dart';
 
@@ -950,6 +951,36 @@ void main() {
           isEmpty,
         );
       });
+    });
+
+    test('composeGeneratedImageArtifact names the input it cannot use', () {
+      Uint8List png(int size) => Uint8List.fromList(
+        img.encodePng(img.Image(width: size, height: size, numChannels: 4)),
+      );
+      final corrupt = corruptPngPixelData(png(8));
+      final garbage = Uint8List.fromList(List<int>.filled(64, 7));
+
+      for (final (source, mask, generated, reason) in [
+        (garbage, png(8), png(8), 'source image is unreadable'),
+        (png(8), corrupt, png(8), 'mask image is unreadable'),
+        (png(8), png(8), corrupt, 'generated image is unreadable'),
+        (png(8), png(4), png(8), 'mask is 4x4, expected 8x8'),
+      ]) {
+        expect(
+          () => InpaintMaskUtils.composeGeneratedImageArtifact(
+            normalizedSourceImage: source,
+            compositeMaskImage: mask,
+            generatedImage: generated,
+          ),
+          throwsA(
+            isA<InpaintPasteBackException>().having(
+              (error) => error.reason,
+              'reason',
+              reason,
+            ),
+          ),
+        );
+      }
     });
 
     test(

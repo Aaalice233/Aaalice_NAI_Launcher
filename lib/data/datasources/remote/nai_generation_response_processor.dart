@@ -256,7 +256,29 @@ class NaiGenerationResponseProcessor {
     );
   }
 
+  /// 贴回失败时退回服务端原图：结果已经付费，不能因本地合成出错而丢失。
   Future<ImageGenerationArtifact> composeImage(
+    Uint8List imageBytes,
+    NaiGenerationResponseContext context,
+  ) async {
+    try {
+      return await _pasteBack(imageBytes, context);
+    } catch (error, stackTrace) {
+      // 其他异常的文本可能带出图片元数据里的提示词，只记类型
+      final reason = error is InpaintPasteBackException
+          ? error.reason
+          : error.runtimeType;
+      AppLogger.e(
+        'Inpaint paste-back failed; keeping the server image: $reason',
+        null,
+        stackTrace,
+        'ImgGen',
+      );
+      return ImageGenerationArtifact(displayImageBytes: imageBytes);
+    }
+  }
+
+  Future<ImageGenerationArtifact> _pasteBack(
     Uint8List imageBytes,
     NaiGenerationResponseContext context,
   ) {

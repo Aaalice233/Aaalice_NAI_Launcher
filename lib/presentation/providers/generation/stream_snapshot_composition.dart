@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image/image.dart' as img;
 
-import '../../../core/utils/exif_orientation.dart';
 import '../../../core/utils/inpaint_mask_utils.dart';
 import '../../../core/utils/isolate_pool.dart';
 import '../../../core/utils/pica_lanczos_resizer.dart';
@@ -36,16 +35,25 @@ FocusedStreamPreviewPlacement? streamSnapshotPlacement(
 
 /// 把重绘预览帧按 placement 贴回源图并编码为 PNG。
 ///
-/// 无需合成或源图、预览无法解码时原样返回 [frame] 的预览字节。
+/// 无需合成时原样返回 [frame] 的预览字节；源图、预览或蒙版读不出来时抛
+/// [InpaintPasteBackException]，由调用方保留预览并记日志。
 Uint8List composeStreamSnapshot(StreamPreviewFrame frame) {
   final placement = streamSnapshotPlacement(frame);
   if (placement == null) return frame.bytes;
-  final source = ExifOrientation.decodeUpright(placement.sourceImage);
-  final generated = img.decodeImage(frame.bytes);
-  final mask = placement.maskImage == null
-      ? null
-      : img.decodeImage(placement.maskImage!);
-  if (source == null || generated == null) return frame.bytes;
+  final source = decodeInpaintPasteBackInput(
+    placement.sourceImage,
+    InpaintPasteBackInput.source,
+  );
+  final generated = decodeInpaintPasteBackInput(
+    frame.bytes,
+    InpaintPasteBackInput.generated,
+  );
+  final mask = placement.hasMask
+      ? decodeInpaintPasteBackInput(
+          placement.maskImage!,
+          InpaintPasteBackInput.mask,
+        )
+      : null;
   final x = (placement.xPercent * source.width)
       .round()
       .clamp(0, max(0, source.width - 1))

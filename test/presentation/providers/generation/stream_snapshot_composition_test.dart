@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:nai_launcher/core/utils/inpaint_mask_utils.dart';
 import 'package:nai_launcher/data/models/image/image_stream_chunk.dart';
 import 'package:nai_launcher/presentation/providers/generation/stream_snapshot_composition.dart';
 
@@ -126,21 +127,38 @@ void main() {
       );
     });
 
-    test('falls back to the preview bytes when the source cannot decode', () {
-      final bytes = _noisePng(width: 16, height: 16, seed: 7);
-      final frame = StreamPreviewFrame(
-        bytes: bytes,
-        placement: FocusedStreamPreviewPlacement(
-          sourceImage: Uint8List.fromList(List<int>.filled(64, 7)),
-          maskImage: _softMaskPng(width: 16, height: 16),
-          xPercent: 0,
-          yPercent: 0,
-          widthPercent: 1,
-          heightPercent: 1,
-        ),
-      );
+    test('names the input that cannot decode', () {
+      final png = _noisePng(width: 16, height: 16, seed: 7);
+      final garbage = Uint8List.fromList(List<int>.filled(64, 7));
 
-      expect(composeStreamSnapshot(frame), same(bytes));
+      for (final (source, preview, mask, input) in [
+        (garbage, png, png, InpaintPasteBackInput.source),
+        (png, garbage, png, InpaintPasteBackInput.generated),
+        (png, png, garbage, InpaintPasteBackInput.mask),
+      ]) {
+        final frame = StreamPreviewFrame(
+          bytes: preview,
+          placement: FocusedStreamPreviewPlacement(
+            sourceImage: source,
+            maskImage: mask,
+            xPercent: 0,
+            yPercent: 0,
+            widthPercent: 1,
+            heightPercent: 1,
+          ),
+        );
+
+        expect(
+          () => composeStreamSnapshot(frame),
+          throwsA(
+            isA<InpaintPasteBackException>().having(
+              (error) => error.reason,
+              'reason',
+              '${input.name} image is unreadable',
+            ),
+          ),
+        );
+      }
     });
 
     test(

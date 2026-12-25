@@ -11,6 +11,7 @@ import '../isolate_pool.dart';
 import '../pica_lanczos_resizer.dart';
 import 'binary_mask.dart';
 import 'binary_mask_codec.dart';
+import 'inpaint_paste_back_input.dart';
 
 /// Inpaint 蒙版处理工具
 class InpaintMaskUtils {
@@ -627,26 +628,32 @@ class InpaintMaskUtils {
   /// [compositeMaskImage] must be the request-size soft mask derived from the
   /// same latent mask as the HTTP payload. Patch RGB remains unassociated; only
   /// alpha is multiplied so later compositing does not darken edges.
+  ///
+  /// Throws [InpaintPasteBackException] when an input cannot be used; callers
+  /// keep the server image instead.
   static ImageGenerationArtifact composeGeneratedImageArtifact({
     required Uint8List normalizedSourceImage,
     required Uint8List compositeMaskImage,
     required Uint8List generatedImage,
   }) {
-    img.Image? source;
-    img.Image? mask;
-    img.Image? generated;
-    try {
-      source = img.decodeImage(normalizedSourceImage);
-      mask = img.decodeImage(compositeMaskImage);
-      generated = img.decodeImage(generatedImage);
-    } catch (_) {
-      return ImageGenerationArtifact(displayImageBytes: generatedImage);
-    }
-    if (source == null || mask == null || generated == null) {
-      return ImageGenerationArtifact(displayImageBytes: generatedImage);
-    }
+    final source = decodeInpaintPasteBackInput(
+      normalizedSourceImage,
+      InpaintPasteBackInput.source,
+    );
+    final mask = decodeInpaintPasteBackInput(
+      compositeMaskImage,
+      InpaintPasteBackInput.mask,
+    );
+    final generated = decodeInpaintPasteBackInput(
+      generatedImage,
+      InpaintPasteBackInput.generated,
+    );
     if (source.width != mask.width || source.height != mask.height) {
-      return ImageGenerationArtifact(displayImageBytes: generatedImage);
+      throw InpaintPasteBackException.maskSizeMismatch(
+        mask,
+        width: source.width,
+        height: source.height,
+      );
     }
 
     final generatedCanvas =
