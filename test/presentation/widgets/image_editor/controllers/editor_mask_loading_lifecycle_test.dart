@@ -173,7 +173,7 @@ class _PendingMaskCommands extends Fake implements LayerCommands {
 class _UnusedCompressionController extends Fake
     implements EditorCompressionController {}
 
-class _MaskFilePicker extends FilePickerPlatform {
+class _MaskFilePicker extends FilePicker {
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -181,13 +181,13 @@ class _MaskFilePicker extends FilePickerPlatform {
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileLoading,
-    int compressionQuality = 0,
+    bool allowCompression = true,
+    int compressionQuality = 30,
     bool allowMultiple = false,
     bool withData = false,
     bool withReadStream = false,
     bool lockParentWindow = false,
     bool readSequential = false,
-    bool cancelUploadOnWindowBlur = true,
   }) async => FilePickerResult([
     PlatformFile(name: 'mask.png', size: _maskPng.length, bytes: _maskPng),
   ]);

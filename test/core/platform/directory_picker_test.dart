@@ -184,7 +184,7 @@ void main() {
 
 typedef _DirectoryPickCall = ({String? dialogTitle, bool lockParentWindow});
 
-class _RecordingDirectoryPicker extends FilePickerPlatform {
+class _RecordingDirectoryPicker extends FilePicker {
   _RecordingDirectoryPicker({required this.onPick});
 
   final Future<String?> Function({String? dialogTitle, bool lockParentWindow})

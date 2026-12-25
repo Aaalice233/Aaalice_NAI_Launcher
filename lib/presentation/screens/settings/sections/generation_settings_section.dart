@@ -109,7 +109,7 @@ class _GenerationSettingsSectionState
 
   Future<void> _selectCustomSound(NotificationSettingsNotifier notifier) async {
     try {
-      final result = await FilePicker.pickFiles(
+      final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['mp3', 'wav', 'ogg', 'm4a'],
       );

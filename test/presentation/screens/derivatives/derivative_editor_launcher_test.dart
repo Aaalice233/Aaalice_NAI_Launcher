@@ -413,7 +413,7 @@ void main() {
   });
 }
 
-class _PickedImage extends FilePickerPlatform {
+class _PickedImage extends FilePicker {
   _PickedImage(this.path);
 
   final String path;
@@ -425,13 +425,13 @@ class _PickedImage extends FilePickerPlatform {
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileLoading,
-    int compressionQuality = 0,
+    bool allowCompression = true,
+    int compressionQuality = 30,
     bool allowMultiple = false,
     bool withData = false,
     bool withReadStream = false,
     bool lockParentWindow = false,
     bool readSequential = false,
-    bool cancelUploadOnWindowBlur = true,
   }) async => FilePickerResult([
     PlatformFile(name: p.basename(path), size: 0, path: path),
   ]);

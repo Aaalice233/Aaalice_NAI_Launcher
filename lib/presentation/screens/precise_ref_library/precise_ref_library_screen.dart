@@ -109,7 +109,7 @@ class _PreciseRefLibraryScreenState
     if (_isPickingFile) return;
     setState(() => _isPickingFile = true);
     try {
-      final result = await FilePicker.pickFiles(
+      final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const [
           'png',

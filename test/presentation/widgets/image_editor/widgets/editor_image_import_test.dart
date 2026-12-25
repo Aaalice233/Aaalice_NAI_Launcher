@@ -101,7 +101,7 @@ void _selectFile(String name, Uint8List bytes) {
   );
 }
 
-class _PickedFile extends FilePickerPlatform {
+class _PickedFile extends FilePicker {
   _PickedFile(this.file);
 
   final PlatformFile file;
@@ -113,12 +113,12 @@ class _PickedFile extends FilePickerPlatform {
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileLoading,
-    int compressionQuality = 0,
+    bool allowCompression = true,
+    int compressionQuality = 30,
     bool allowMultiple = false,
     bool withData = false,
     bool withReadStream = false,
     bool lockParentWindow = false,
     bool readSequential = false,
-    bool cancelUploadOnWindowBlur = true,
   }) async => FilePickerResult([file]);
 }

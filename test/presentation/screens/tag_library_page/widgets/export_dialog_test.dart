@@ -210,7 +210,7 @@ String _readText(Archive archive, String name) {
 }
 
 /// 假写入器：捕获真实写出的归档内容，并以“用户取消”结束保存流程。
-class _CapturingSaveFilePicker extends FilePickerPlatform {
+class _CapturingSaveFilePicker extends FilePicker {
   _CapturingSaveFilePicker(this.exportsDirectory);
 
   final Directory exportsDirectory;

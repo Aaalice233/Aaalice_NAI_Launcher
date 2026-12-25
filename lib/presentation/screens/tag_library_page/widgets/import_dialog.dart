@@ -618,7 +618,7 @@ class _ImportDialogState extends ConsumerState<ImportDialog> {
 
   Future<void> _selectFile() async {
     final service = ref.read(tagLibraryIOServiceProvider);
-    final result = await FilePicker.pickFiles(
+    final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['zip'],
     );

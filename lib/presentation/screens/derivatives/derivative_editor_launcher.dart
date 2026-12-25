@@ -284,7 +284,7 @@ class DerivativeEditorLauncher {
 
   /// 取消选择时为空。
   static Future<List<String>> pickPaths({required bool allowMultiple}) async {
-    final picked = await FilePicker.pickFiles(
+    final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'bmp'],
       allowMultiple: allowMultiple,

@@ -5,11 +5,12 @@ Future<FilePickerResult?> pickImageFiles({
   bool allowMultiple = false,
   bool withData = false,
 }) {
-  return FilePicker.pickFiles(
+  return FilePicker.platform.pickFiles(
     type: FileType.image,
     allowMultiple: allowMultiple,
     withData: withData,
-    // 显式置零：确保插件不会在 Android/iOS 上重编码压缩原图
+    // 两项都关：插件改动任一参数语义都不会恢复压缩
+    allowCompression: false,
     compressionQuality: 0,
   );
 }

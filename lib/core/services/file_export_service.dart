@@ -259,7 +259,7 @@ class FileExportService {
     required String fileName,
     required List<String> allowedExtensions,
   }) async {
-    final outputPath = await FilePicker.saveFile(
+    final outputPath = await FilePicker.platform.saveFile(
       dialogTitle: dialogTitle,
       fileName: fileName,
       type: FileType.custom,

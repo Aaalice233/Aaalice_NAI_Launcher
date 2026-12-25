@@ -852,7 +852,7 @@ Future<ProviderContainer> _openPrecisePanel(
 Uint8List _validPngBytes({required int width, required int height}) =>
     Uint8List.fromList(img.encodePng(img.Image(width: width, height: height)));
 
-class _FakeFilePicker extends FilePickerPlatform {
+class _FakeFilePicker extends FilePicker {
   _FakeFilePicker(this.result);
 
   final FilePickerResult? result;
@@ -866,13 +866,13 @@ class _FakeFilePicker extends FilePickerPlatform {
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileLoading,
-    int compressionQuality = 0,
+    bool allowCompression = true,
+    int compressionQuality = 30,
     bool allowMultiple = false,
     bool withData = false,
     bool withReadStream = false,
     bool lockParentWindow = false,
     bool readSequential = false,
-    bool cancelUploadOnWindowBlur = true,
   }) async {
     lastType = type;
     lastAllowMultiple = allowMultiple;

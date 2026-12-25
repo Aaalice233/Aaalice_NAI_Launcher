@@ -244,7 +244,7 @@ class LocalGalleryActionCoordinator {
     final fileName = 'images_${DateTime.now().millisecondsSinceEpoch}.zip';
     String? desktopOutputPath;
     if (!PlatformCapabilities.current.supportsDocumentFileExport) {
-      final outputPath = await FilePicker.saveFile(
+      final outputPath = await FilePicker.platform.saveFile(
         dialogTitle: _context().l10n.localGallery_saveZipArchive,
         fileName: fileName,
         type: FileType.custom,

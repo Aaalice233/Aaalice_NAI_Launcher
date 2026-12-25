@@ -585,7 +585,7 @@ class _VibeExportDialogState extends ConsumerState<VibeExportDialog> {
 
   Future<void> _pickCarrierImage() async {
     try {
-      final result = await FilePicker.pickFiles(
+      final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['png'],
         dialogTitle: context.l10n.vibe_export_selectPngImage,

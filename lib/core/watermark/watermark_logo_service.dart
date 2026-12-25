@@ -25,7 +25,7 @@ class WatermarkLogoService {
   static const _maxPixels = 32000000;
 
   Future<String?> pickAndImport({String? dialogTitle}) async {
-    final result = await FilePicker.pickFiles(
+    final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: _extensions,
       allowMultiple: false,

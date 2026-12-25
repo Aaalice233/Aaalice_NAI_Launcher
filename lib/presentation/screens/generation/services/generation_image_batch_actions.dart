@@ -133,7 +133,7 @@ class GenerationImageBatchActions {
     final fileName = '$defaultName.zip';
     String? desktopOutputPath;
     if (!PlatformCapabilities.current.supportsDocumentFileExport) {
-      final outputPath = await FilePicker.saveFile(
+      final outputPath = await FilePicker.platform.saveFile(
         dialogTitle: context.l10n.localGallery_saveZipArchive,
         fileName: fileName,
         type: FileType.custom,

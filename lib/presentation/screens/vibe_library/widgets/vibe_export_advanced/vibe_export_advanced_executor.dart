@@ -47,7 +47,7 @@ class VibeExportAdvancedExecutor {
   static Future<VibeCarrierPngPickResult> pickCarrierPngImage({
     required AppLocalizations l10n,
   }) async {
-    final result = await FilePicker.pickFiles(
+    final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['png'],
       dialogTitle: l10n.vibe_export_selectPngImage,

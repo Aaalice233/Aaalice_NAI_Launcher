@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-// 直接调用 FilePicker.getDirectoryPath 会绕过 Windows 原生主窗口线程与单飞防重入保护
+// 直接调用 FilePicker.platform.getDirectoryPath 会绕过 Windows 原生主窗口线程与单飞防重入保护
 void main() {
   const allowedFile = 'lib/core/platform/directory_picker.dart';
 
@@ -29,7 +29,7 @@ void main() {
   test('识别规则跳过注释，只命中代码里的 .getDirectoryPath(', () {
     expect(
       _directoryPickerLines(
-        'FilePicker.getDirectoryPath(dialogTitle: "x")',
+        'FilePicker.platform.getDirectoryPath(dialogTitle: "x")',
       ),
       [1],
     );
@@ -41,7 +41,7 @@ void main() {
     );
     expect(_directoryPickerLines('/// 调用 [getDirectoryPath('), isEmpty);
     expect(
-      _directoryPickerLines('  // FilePicker.getDirectoryPath('),
+      _directoryPickerLines('  // FilePicker.platform.getDirectoryPath('),
       isEmpty,
     );
     expect(
