@@ -28,20 +28,14 @@ class SecureStorageService {
     : _storage =
           storage ??
           const FlutterSecureStorage(
-            // 首次访问时把旧版 EncryptedSharedPreferences 的数据迁到新加密方式。
-            // 不能开 migrateWithBackup：旧库键名是加密的，开了会被当成全新安装，老用户全部读到 null
-            // 关闭 resetOnError，避免瞬时 KeyStore 错误清空 Token
-            aOptions: AndroidOptions(
-              resetOnError: false,
-              migrateOnAlgorithmChange: true,
-            ),
+            aOptions: AndroidOptions(encryptedSharedPreferences: true),
             lOptions: LinuxOptions(),
             // Windows: 使用默认配置
             wOptions: WindowsOptions(),
-            // macOS: 使用传统 login keychain（usesDataProtectionKeychain: false）。
+            // macOS: 使用传统 login keychain（useDataProtectionKeyChain: false）。
             // data protection keychain 需要 keychain-access-groups entitlement，
             // 而该 entitlement 要求开发者证书签名，ad-hoc 无证书时无法构建。
-            mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+            mOptions: MacOsOptions(useDataProtectionKeyChain: false),
           );
 
   // ==================== Access Token ====================
