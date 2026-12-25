@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import '../color_channel_normalizer.dart';
 import '../exif_orientation.dart';
 
 enum InpaintPasteBackInput { source, mask, generated }
@@ -24,7 +25,7 @@ class InpaintPasteBackException implements Exception {
   String toString() => 'InpaintPasteBackException: $reason';
 }
 
-/// 按显示方向解码，读不出来时抛 [InpaintPasteBackException]。
+/// 解码成贴回代码能按 0..255 逐像素读写的图，读不出来时抛 [InpaintPasteBackException]。
 img.Image decodeInpaintPasteBackInput(
   Uint8List bytes,
   InpaintPasteBackInput input,
@@ -39,5 +40,5 @@ img.Image decodeInpaintPasteBackInput(
     );
   }
   if (decoded == null) throw InpaintPasteBackException.unreadable(input);
-  return decoded;
+  return ColorChannelNormalizer.toByteChannels(decoded);
 }

@@ -1195,7 +1195,11 @@ class InpaintMaskUtils {
       throw ArgumentError('Generated image must fit inside the source image');
     }
 
-    final result = source.convert(numChannels: 4, noAnimation: true);
+    // convert 的 noAnimation 在格式已匹配时不生效，动图会整段写进结果
+    final result = img.Image.from(
+      source,
+      noAnimation: true,
+    ).convert(format: img.Format.uint8, numChannels: 4);
     for (var y = 0; y < generated.height; y++) {
       for (var x = 0; x < generated.width; x++) {
         final maskAlpha = compositeMask.getPixel(x, y).a.toInt();

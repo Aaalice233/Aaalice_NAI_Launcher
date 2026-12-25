@@ -20,6 +20,14 @@ abstract final class ColorChannelNormalizer {
     return channels < 4 ? image.convert(numChannels: 4) : image;
   }
 
+  /// 供按 0..255 直接读写通道的代码使用：在 [normalize] 之上把其他位深与调色板也展开成 8 位。
+  static img.Image toByteChannels(img.Image image) {
+    final color = normalize(image);
+    return color.format == img.Format.uint8 && !color.hasPalette
+        ? color
+        : color.convert(format: img.Format.uint8, numChannels: 4);
+  }
+
   static bool _readsOpaqueWithoutAlpha(img.Format format) =>
       format == img.Format.uint8 || format == img.Format.float32;
 

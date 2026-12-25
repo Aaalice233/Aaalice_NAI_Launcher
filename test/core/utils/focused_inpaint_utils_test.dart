@@ -745,6 +745,50 @@ void main() {
       expect(detect(opaquePng, 191, 256, crop: fixedCrop), isFalse);
     });
 
+    for (final layout in [RawPngLayout.rgb16, RawPngLayout.palette4]) {
+      test('composeGeneratedImageArtifact pastes onto ${layout.name}', () {
+        const width = 256;
+        const height = 128;
+        final source = RawPngFixture(layout, width: width, height: height);
+        final mask = Uint8List(width * height);
+        for (var y = 32; y < 96; y++) {
+          mask.fillRange(y * width + 160, y * width + 224, 1);
+        }
+        final request = FocusedInpaintUtils.prepareRequest(
+          sourceImage: source.encode(),
+          maskImage: InpaintMaskUtils.encodeBinaryMask(mask, width, height),
+          contextCrop: const Rect.fromLTWH(128, 0, 128, 128),
+          minContextMegaPixels: 32,
+        )!;
+        final generated = img.Image(
+          width: request.targetWidth,
+          height: request.targetHeight,
+        )..clear(img.ColorRgb8(200, 110, 40));
+
+        final display = img.decodePng(
+          request
+              .composeGeneratedImageArtifact(
+                Uint8List.fromList(img.encodePng(generated, level: 1)),
+                InpaintMaskUtils.prepareNovelAiInpaintMaskArtifacts(
+                  request.requestMaskImage,
+                  targetWidth: request.targetWidth,
+                  targetHeight: request.targetHeight,
+                ),
+              )
+              .displayImageBytes,
+        )!;
+
+        expect(display.getPixel(192, 64).toList(), [200, 110, 40, 255]);
+        for (final pixel in display) {
+          if (pixel.x >= 128) continue;
+          final (r, g, b) = source.rgbAt(pixel.x, pixel.y);
+          if (pixel.r != r || pixel.g != g || pixel.b != b || pixel.a != 255) {
+            fail('Pixel ${pixel.x},${pixel.y} is ${pixel.toList()}');
+          }
+        }
+      });
+    }
+
     test('prepareRequest should prefer explicit focused selection rect', () {
       final source = img.Image(width: 1000, height: 1000);
       img.fill(source, color: img.ColorRgb8(0, 0, 0));

@@ -10,6 +10,7 @@ import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart
 
 import '../../helpers/corrupt_png.dart';
 import '../../helpers/image_pixel_matchers.dart';
+import '../../helpers/raw_png_fixture.dart';
 import '../../helpers/shared_compute_gate.dart';
 
 void main() {
@@ -951,6 +952,72 @@ void main() {
           isEmpty,
         );
       });
+    });
+
+    for (final layout in RawPngLayout.values) {
+      test('composeGeneratedImageArtifact pastes onto ${layout.name}', () {
+        final base = RawPngFixture(layout, width: 48, height: 8);
+        // 左侧保留、中间半透明过渡、右侧整片替换
+        final mask = img.Image(width: 48, height: 8, numChannels: 4);
+        for (final pixel in mask) {
+          final alpha = switch (pixel.x) {
+            < 16 => 0,
+            < 32 => 128,
+            _ => 255,
+          };
+          pixel.setRgba(alpha, alpha, alpha, alpha);
+        }
+        final generated = img.Image(width: 48, height: 8)
+          ..clear(img.ColorRgb8(200, 110, 40));
+
+        final result = InpaintMaskUtils.composeGeneratedImageArtifact(
+          normalizedSourceImage: base.encode(),
+          compositeMaskImage: Uint8List.fromList(img.encodePng(mask)),
+          generatedImage: Uint8List.fromList(img.encodePng(generated)),
+        );
+
+        final expected = img.Image(width: 48, height: 8, numChannels: 4);
+        for (final pixel in expected) {
+          final (r, g, b) = base.rgbAt(pixel.x, pixel.y);
+          final weight = mask.getPixel(pixel.x, pixel.y).a / 255;
+          int blend(int kept, int redrawn) =>
+              (kept * (1 - weight) + redrawn * weight).round();
+          pixel.setRgba(blend(r, 200), blend(g, 110), blend(b, 40), 255);
+        }
+        expectPixelsWithin(
+          img.decodePng(result.displayImageBytes)!,
+          expected,
+          tolerance: inpaintQuantizationTolerance,
+        );
+      });
+    }
+
+    test('composeGeneratedImageArtifact keeps only the first source frame', () {
+      img.Image frame(int level) =>
+          img.Image(width: 8, height: 8, numChannels: 4)
+            ..clear(img.ColorRgba8(level, level, level, 255));
+      final animation = frame(40)..addFrame(frame(90));
+      final mask = img.Image(width: 8, height: 8, numChannels: 4)
+        ..setPixelRgba(4, 4, 255, 255, 255, 255);
+
+      for (final (name, source) in [
+        ('apng', img.encodePng(animation)),
+        ('gif', img.encodeGif(animation)),
+      ]) {
+        expect(img.decodeImage(source)!.numFrames, 2, reason: name);
+
+        final display = img.decodePng(
+          InpaintMaskUtils.composeGeneratedImageArtifact(
+            normalizedSourceImage: source,
+            compositeMaskImage: Uint8List.fromList(img.encodePng(mask)),
+            generatedImage: Uint8List.fromList(img.encodePng(frame(200))),
+          ).displayImageBytes,
+        )!;
+
+        expect(display.numFrames, 1, reason: name);
+        expect(display.getPixel(0, 0).r.toInt(), 40, reason: name);
+        expect(display.getPixel(4, 4).r.toInt(), 200, reason: name);
+      }
     });
 
     test('composeGeneratedImageArtifact names the input it cannot use', () {
