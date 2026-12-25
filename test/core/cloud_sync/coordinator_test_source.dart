@@ -1,0 +1,161 @@
+import 'package:nai_launcher/core/cloud_sync/data_source.dart';
+import 'package:nai_launcher/core/cloud_sync/snapshot_layout.dart';
+
+class MemorySyncSource
+    implements
+        CloudSyncDataSource,
+        CloudSyncPreviewStore,
+        CloudObjectVerificationDataSource,
+        CloudSyncLayoutStore {
+  MemorySyncSource(this.local);
+  CloudSyncSnapshotData local;
+  CloudSyncSnapshotData? base;
+  CloudSyncSnapshotData? staged;
+  int rollbacks = 0;
+  String? savedSnapshotId;
+  bool failSaveBaseOnce = false;
+  bool failCompleteOnce = false;
+  int captureCount = 0;
+  Future<void> Function()? beforeApply;
+  final List<CloudSyncSnapshotData?> stagedRecoveryPoints = [];
+  final Map<String, CloudSyncSnapshotData> stages = {};
+  final Map<String, CloudSyncSnapshotData?> recoveryPoints = {};
+  final Map<String, CloudSyncSnapshotData?> baseRecoveryPoints = {};
+  CloudSyncPreparedPreview? syncPreview;
+  final Map<String, CloudSyncPreparedRestore> restorePreviews = {};
+  Map<String, String> verifiedObjects = {};
+  SnapshotLayout? layout;
+
+  @override
+  Future<Map<String, String>> readVerifiedCloudObjects() async =>
+      Map.of(verifiedObjects);
+
+  @override
+  Future<void> appendVerifiedCloudObjects(Map<String, String> revisions) async {
+    verifiedObjects.addAll(revisions);
+  }
+
+  @override
+  Future<void> writeVerifiedCloudObjects(Map<String, String> revisions) async {
+    verifiedObjects = Map.of(revisions);
+  }
+
+  @override
+  Future<SnapshotLayout?> readLayout() async => layout;
+
+  @override
+  Future<void> writeLayout(SnapshotLayout layout) async {
+    this.layout = layout;
+  }
+
+  @override
+  Future<void> saveSyncPreview(CloudSyncPreparedPreview preview) async {
+    syncPreview = preview;
+  }
+
+  @override
+  Future<CloudSyncPreparedPreview?> readSyncPreview() async => syncPreview;
+
+  @override
+  Future<void> deleteSyncPreview() async => syncPreview = null;
+
+  @override
+  Future<void> saveRestorePreview(
+    String snapshotId,
+    CloudSyncPreparedRestore preview,
+  ) async {
+    restorePreviews[snapshotId] = preview;
+  }
+
+  @override
+  Future<CloudSyncPreparedRestore?> readRestorePreview(
+    String snapshotId,
+  ) async => restorePreviews[snapshotId];
+
+  @override
+  Future<void> deleteRestorePreviews() async => restorePreviews.clear();
+
+  @override
+  Future<CloudSyncSnapshotData> captureLocal() async {
+    captureCount++;
+    return local;
+  }
+
+  @override
+  Future<CloudSyncSnapshotData?> readBase() async => base;
+  @override
+  Future<void> stage(
+    String operationId,
+    CloudSyncSnapshotData snapshot, {
+    CloudSyncSnapshotData? recoveryPoint,
+  }) async {
+    staged = snapshot;
+    stagedRecoveryPoints.add(recoveryPoint);
+    stages[operationId] = snapshot;
+    recoveryPoints[operationId] = recoveryPoint;
+    baseRecoveryPoints[operationId] = base;
+  }
+
+  @override
+  Future<CloudSyncSnapshotData> readStaged(String operationId) async =>
+      stages[operationId]!;
+  @override
+  Future<String> stagedFingerprint(String operationId) async =>
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  @override
+  Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) async =>
+      recoveryPoints[operationId];
+  @override
+  Future<void> apply(String operationId) async {
+    await beforeApply?.call();
+    local = staged!;
+  }
+
+  @override
+  Future<void> rollback(String operationId) async {
+    rollbacks++;
+    staged = null;
+    stages.remove(operationId);
+    recoveryPoints.remove(operationId);
+    baseRecoveryPoints.remove(operationId);
+  }
+
+  @override
+  Future<void> rollbackForRecovery(String operationId) async {
+    rollbacks++;
+    final recovery = recoveryPoints[operationId];
+    if (recovery != null) local = recovery;
+  }
+
+  @override
+  Future<void> restoreBaseForRecovery(String operationId) async {
+    if (!baseRecoveryPoints.containsKey(operationId)) {
+      throw StateError('base recovery state is missing');
+    }
+    base = baseRecoveryPoints[operationId];
+  }
+
+  @override
+  Future<void> saveBase(
+    CloudSyncSnapshotData snapshot,
+    String snapshotId,
+  ) async {
+    if (failSaveBaseOnce) {
+      failSaveBaseOnce = false;
+      throw StateError('simulated base write crash');
+    }
+    base = snapshot;
+    savedSnapshotId = snapshotId;
+  }
+
+  @override
+  Future<void> completeOperation(String operationId) async {
+    if (failCompleteOnce) {
+      failCompleteOnce = false;
+      throw StateError('simulated operation cleanup failure');
+    }
+    stages.remove(operationId);
+    recoveryPoints.remove(operationId);
+    baseRecoveryPoints.remove(operationId);
+  }
+}

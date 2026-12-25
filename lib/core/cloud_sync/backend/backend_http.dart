@@ -15,6 +15,19 @@ typedef BackendHttpSleeper = Future<void> Function(Duration duration);
 typedef BackendHttpJitter = Duration Function(Duration delay, int attempt);
 typedef BackendHttpRetryResponse = bool Function(Response<Uint8List> response);
 
+/// Consumes a successful response while it arrives instead of buffering it.
+class BackendHttpBodyReader {
+  const BackendHttpBodyReader({required this.maxBytes, required this.read});
+
+  final int maxBytes;
+
+  /// Runs once per attempt and must start from a clean state, because a retry
+  /// replays the body. Returning early aborts the rest of the download.
+  final Future<void> Function(Stream<Uint8List> body) read;
+}
+
+typedef _ReceivedResponse = ({Response<Uint8List> response, int receivedBytes});
+
 class BackendHttp {
   BackendHttp({
     Dio? dio,
@@ -34,6 +47,8 @@ class BackendHttp {
   final BackendHttpSleeper _sleeper;
   final BackendHttpJitter _jitter;
 
+  static const _slowestUploadBytesPerSecond = 16 * 1024;
+
   var _concurrentRequests = 0;
   var _maxConcurrentRequests = 0;
 
@@ -45,6 +60,7 @@ class BackendHttp {
     CancelToken? cancelToken,
     int maxResponseBytes = 1024 * 1024,
     CloudBackendErrorKind tooLargeKind = CloudBackendErrorKind.invalidResponse,
+    BackendHttpBodyReader? bodyReader,
     bool? retryable,
     BackendHttpRetryResponse? retryResponse,
     bool followRedirects = true,
@@ -63,15 +79,7 @@ class BackendHttp {
       removeOperationListener = operation.addCancellationListener(
         () => linked.cancel(const OperationCancelledException()),
       );
-      if (cancelToken != null) {
-        if (cancelToken.isCancelled) {
-          linked.cancel(cancelToken.cancelError);
-        } else {
-          unawaited(
-            cancelToken.whenCancel.then<void>((error) => linked.cancel(error)),
-          );
-        }
-      }
+      if (cancelToken != null) _forwardCancellation(cancelToken, linked);
     }
 
     final normalizedMethod = method.toUpperCase();
@@ -93,9 +101,9 @@ class BackendHttp {
       const maxAttempts = 3;
       for (var attempt = 1; ; attempt++) {
         final startedAt = observesRequest ? _clock() : null;
-        Response<Uint8List> response;
+        _ReceivedResponse received;
         try {
-          response = await _request(
+          received = await _request(
             normalizedMethod,
             uri,
             headers: headers,
@@ -103,6 +111,7 @@ class BackendHttp {
             cancelToken: effectiveCancelToken,
             maxResponseBytes: maxResponseBytes,
             tooLargeKind: tooLargeKind,
+            bodyReader: bodyReader,
             receiveTimeout: receiveTimeout,
             redirectsRemaining: followRedirects ? 5 : 0,
             returnRedirectResponse: !followRedirects,
@@ -144,6 +153,7 @@ class BackendHttp {
           Error.throwWithStackTrace(error, stackTrace);
         }
 
+        final response = received.response;
         final retry =
             mayRetry &&
             attempt < maxAttempts &&
@@ -155,7 +165,7 @@ class BackendHttp {
           attempt: attempt,
           statusCode: response.statusCode,
           requestBytes: requestBytes,
-          responseBytes: response.data?.length ?? 0,
+          responseBytes: received.receivedBytes,
           retry: retry,
           startedAt: startedAt,
         );
@@ -180,6 +190,29 @@ class BackendHttp {
   }
 
   static const _transientStatuses = {408, 425, 429, 500, 502, 503, 504};
+
+  static void _forwardCancellation(CancelToken source, CancelToken target) {
+    if (source.isCancelled) {
+      target.cancel(source.cancelError);
+      return;
+    }
+    unawaited(
+      source.whenCancel.then<void>((error) {
+        if (!target.isCancelled) target.cancel(error);
+      }),
+    );
+  }
+
+  /// Dio applies the send timeout to the whole request body, so a fixed value
+  /// would reject every large object on a slow uplink.
+  static Duration _sendTimeout(Object? data) {
+    final bytes = switch (data) {
+      final Uint8List value => value.length,
+      final String value => value.length,
+      _ => 0,
+    };
+    return Duration(seconds: 30 + bytes ~/ _slowestUploadBytesPerSecond);
+  }
 
   Future<void> _waitBeforeRetry(
     Duration duration,
@@ -273,7 +306,7 @@ class BackendHttp {
     }
   }
 
-  Future<Response<Uint8List>> _request(
+  Future<_ReceivedResponse> _request(
     String method,
     Uri uri, {
     Map<String, String>? headers,
@@ -281,33 +314,39 @@ class BackendHttp {
     CancelToken? cancelToken,
     required int maxResponseBytes,
     required CloudBackendErrorKind tooLargeKind,
+    required BackendHttpBodyReader? bodyReader,
     required Duration receiveTimeout,
     required int redirectsRemaining,
     required bool returnRedirectResponse,
   }) async {
+    final attempt = CancelToken();
+    if (cancelToken != null) _forwardCancellation(cancelToken, attempt);
     try {
       final streamed = await dio.request<ResponseBody>(
         uri.toString(),
         data: data,
-        cancelToken: cancelToken,
+        cancelToken: attempt,
         options: Options(
           method: method,
           headers: headers,
           responseType: ResponseType.stream,
           followRedirects: false,
           validateStatus: (_) => true,
-          sendTimeout: const Duration(seconds: 30),
+          sendTimeout: _sendTimeout(data),
           receiveTimeout: receiveTimeout,
         ),
       );
-      final response = await _bufferResponse(
+      final received = await _receive(
         streamed,
         maxResponseBytes: maxResponseBytes,
         tooLargeKind: tooLargeKind,
+        bodyReader: bodyReader,
+        abort: attempt.cancel,
       );
+      final response = received.response;
       final status = response.statusCode ?? 0;
       if ({301, 302, 303, 307, 308}.contains(status)) {
-        if (returnRedirectResponse) return response;
+        if (returnRedirectResponse) return received;
         final location = response.headers.value('location');
         if (location == null || redirectsRemaining == 0) {
           throw CloudBackendException(
@@ -335,12 +374,13 @@ class BackendHttp {
           cancelToken: cancelToken,
           maxResponseBytes: maxResponseBytes,
           tooLargeKind: tooLargeKind,
+          bodyReader: bodyReader,
           receiveTimeout: receiveTimeout,
           redirectsRemaining: redirectsRemaining - 1,
           returnRedirectResponse: false,
         );
       }
-      return response;
+      return received;
     } on CloudBackendException {
       rethrow;
     } on DioException catch (error) {
@@ -362,15 +402,14 @@ class BackendHttp {
     _ => '网络请求失败，请检查网络、代理和服务地址后重试。',
   };
 
-  Future<Response<Uint8List>> _bufferResponse(
+  Future<_ReceivedResponse> _receive(
     Response<ResponseBody> response, {
     required int maxResponseBytes,
     required CloudBackendErrorKind tooLargeKind,
+    required BackendHttpBodyReader? bodyReader,
+    required void Function() abort,
   }) async {
     if (maxResponseBytes < 0) throw ArgumentError.value(maxResponseBytes);
-    final declared = int.tryParse(
-      response.headers.value('content-length') ?? '',
-    );
     final status = response.statusCode ?? 0;
     final method = response.requestOptions.method.toUpperCase();
     final responseMustBeBodyless =
@@ -379,40 +418,70 @@ class BackendHttp {
         status == 304 ||
         (status >= 100 && status < 200);
     if (responseMustBeBodyless) {
-      final body = response.data;
-      if (body != null) {
-        final subscription = body.stream.listen((_) {});
-        await subscription.cancel();
-      }
-      return _copyResponse(response, Uint8List(0));
-    }
-    if (declared != null && declared > maxResponseBytes) {
-      final body = response.data;
-      if (body != null) {
-        final subscription = body.stream.listen((_) {});
-        await subscription.cancel();
-      }
-      throw CloudBackendException(
-        tooLargeKind,
-        '服务器响应超过允许的大小上限。',
-        statusCode: response.statusCode,
+      await _discardBody(response);
+      return (
+        response: _copyResponse(response, Uint8List(0)),
+        receivedBytes: 0,
       );
     }
-    final builder = BytesBuilder(copy: false);
-    var received = 0;
-    await for (final chunk
-        in response.data?.stream ?? const Stream<Uint8List>.empty()) {
-      received += chunk.length;
-      if (received > maxResponseBytes) {
+    final reader = status >= 200 && status < 300 ? bodyReader : null;
+    final maxBytes = reader?.maxBytes ?? maxResponseBytes;
+    final tooLarge = CloudUnreadableResponseException(
+      tooLargeKind,
+      '服务器响应超过允许的大小上限。',
+      statusCode: response.statusCode,
+    );
+    final declared = int.tryParse(
+      response.headers.value('content-length') ?? '',
+    );
+    var receivedBytes = 0;
+    var finished = false;
+    Stream<Uint8List> body() async* {
+      try {
+        await for (final chunk
+            in response.data?.stream ?? const Stream<Uint8List>.empty()) {
+          receivedBytes += chunk.length;
+          if (receivedBytes > maxBytes) throw tooLarge;
+          yield chunk;
+        }
+      } on IOException catch (error) {
+        // Dio wraps failures only until the headers arrive.
         throw CloudBackendException(
-          tooLargeKind,
-          '服务器响应超过允许的大小上限。',
-          statusCode: response.statusCode,
+          CloudBackendErrorKind.network,
+          _networkMessage(DioExceptionType.unknown),
+          cause: error,
         );
       }
-      builder.add(chunk);
+      finished = true;
     }
-    return _copyResponse(response, builder.takeBytes());
+
+    try {
+      if (declared != null && declared > maxBytes) {
+        await _discardBody(response);
+        throw tooLarge;
+      }
+      final builder = BytesBuilder(copy: false);
+      if (reader == null) {
+        await for (final chunk in body()) {
+          builder.add(chunk);
+        }
+      } else {
+        await reader.read(body());
+      }
+      return (
+        response: _copyResponse(response, builder.takeBytes()),
+        receivedBytes: receivedBytes,
+      );
+    } finally {
+      // Dio keeps downloading after its stream loses the listener; only a
+      // cancelled token closes the connection.
+      if (!finished) abort();
+    }
+  }
+
+  static Future<void> _discardBody(Response<ResponseBody> response) async {
+    final subscription = response.data?.stream.listen((_) {});
+    await subscription?.cancel();
   }
 
   static Response<Uint8List> _copyResponse(

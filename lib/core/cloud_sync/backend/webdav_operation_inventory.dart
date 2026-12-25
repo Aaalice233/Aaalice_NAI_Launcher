@@ -1,15 +1,17 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:crypto/crypto.dart';
-import 'package:xml/xml.dart';
 
 import '../operation.dart';
 import '../telemetry.dart';
+import '../telemetry_log.dart';
 import 'backend_http.dart';
 import 'cloud_object_inventory_verifier.dart';
+import 'cloud_object_locator.dart';
 import 'cloud_object_naming.dart';
 import 'cloud_sync_backend.dart';
+import 'webdav_entity_tag.dart';
+import 'webdav_multistatus_parser.dart';
+import 'webdav_propfind.dart';
+import 'webdav_status.dart';
 
 /// Reads one strict, operation-scoped inventory of immutable WebDAV objects.
 class WebDavOperationInventory {
@@ -19,6 +21,7 @@ class WebDavOperationInventory {
     required this.objects,
     required this.verifiedObjectProofs,
     required this.proofFor,
+    this.entityTagOf = strongEntityTag,
   });
 
   final BackendHttp http;
@@ -27,13 +30,10 @@ class WebDavOperationInventory {
   final Map<String, String> verifiedObjectProofs;
   final String Function(String objectId, String etag) proofFor;
 
-  static final Uint8List _properties = Uint8List.fromList(
-    utf8.encode(
-      '<?xml version="1.0"?><d:propfind xmlns:d="DAV:">'
-      '<d:prop><d:resourcetype/><d:getetag/>'
-      '<d:getcontentlength/></d:prop></d:propfind>',
-    ),
-  );
+  /// Reads a listed ETag. Null unless it pins the content of the file.
+  final String? Function(String? value) entityTagOf;
+
+  static const _properties = ['resourcetype', 'getetag', 'getcontentlength'];
 
   Future<CloudObjectInventoryResult> findExisting(
     Map<String, int> expectedObjects, {
@@ -43,117 +43,37 @@ class WebDavOperationInventory {
     CloudObjectInventoryProgressCallback? onProgress,
   }) async {
     if (expectedObjects.isEmpty) return CloudObjectInventoryResult.empty();
-    final response = await http.request(
-      'PROPFIND',
-      objects,
-      headers: {
-        ...headers,
-        'Depth': '1',
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      data: _properties,
-      maxResponseBytes: maxCloudListingResponseBytes,
+    final located = await _locate(
+      expectedObjects,
+      maxConcurrentItems: maxConcurrentItems,
+      token: token,
+      onProgress: onProgress,
     );
-    if (response.statusCode == 404) {
-      return CloudObjectInventoryResult.empty();
-    }
-    if (response.statusCode != 207) {
-      throw _invalid('读取 WebDAV 对象清单失败（HTTP ${response.statusCode ?? 0}）。');
-    }
+    final candidates = [
+      for (final MapEntry(key: objectId, value: object) in located.entries)
+        CloudObjectInventoryCandidate(
+          objectId: objectId,
+          size: expectedObjects[objectId]!,
+          revision: object.etag,
+          verificationRevision: proofFor(objectId, object.etag),
+        ),
+    ];
 
-    final candidates = <CloudObjectInventoryCandidate>[];
-    final urisByObjectId = <String, Uri>{};
-    try {
-      final document = XmlDocument.parse(BackendHttp.rawTextOf(response));
-      final seenNames = <String>{};
-      for (final item in document.findAllElements(
-        'response',
-        namespace: 'DAV:',
-      )) {
-        final href = item
-            .getElement('href', namespace: 'DAV:')
-            ?.innerText
-            .trim();
-        if (href == null || href.isEmpty) {
-          throw _invalid('WebDAV 对象清单包含空 href。');
-        }
-        final resolved = _resolveSafeHref(href);
-        if (_sameResource(resolved, objects)) continue;
-        final name = _directChildName(resolved);
-        CloudObjectNaming.validateId(name);
-        if (!seenNames.add(name)) {
-          throw _invalid('WebDAV 对象清单包含重复对象。');
-        }
-
-        final properties = _successfulProperties(item);
-        if (properties == null) continue;
-        final resourceType = properties.getElement(
-          'resourcetype',
-          namespace: 'DAV:',
-        );
-        if (resourceType == null) {
-          throw _invalid('WebDAV 对象清单缺少 resourcetype。');
-        }
-        if (resourceType
-            .findElements('collection', namespace: 'DAV:')
-            .isNotEmpty) {
-          continue;
-        }
-        final lengthText = properties
-            .getElement('getcontentlength', namespace: 'DAV:')
-            ?.innerText
-            .trim();
-        final length = lengthText == null ? null : int.tryParse(lengthText);
-        if (length == null || length < 0) {
-          throw _invalid('WebDAV 对象清单包含非法 getcontentlength。');
-        }
-        final expectedLength = expectedObjects[name];
-        if (expectedLength == null) continue;
-        if (length != expectedLength) {
-          throw const CloudBackendException(
-            CloudBackendErrorKind.conflict,
-            '远端同名对象的大小与本地内容不一致。',
-          );
-        }
-        final etag = properties
-            .getElement('getetag', namespace: 'DAV:')
-            ?.innerText
-            .trim();
-        if (!_isStrongEtag(etag)) continue;
-        urisByObjectId[name] = resolved;
-        candidates.add(
-          CloudObjectInventoryCandidate(
-            objectId: name,
-            size: length,
-            revision: etag!,
-            verificationRevision: proofFor(name, etag),
-          ),
-        );
-      }
-    } on CloudBackendException {
-      rethrow;
-    } catch (_) {
-      throw _invalid('WebDAV 返回了无法解析的对象清单。');
-    }
-
-    final effectiveTrustedRevisions = {...trustedRevisions};
-    for (final candidate in candidates) {
-      if (verifiedObjectProofs[candidate.objectId] ==
-          candidate.verificationRevision) {
-        effectiveTrustedRevisions[candidate.objectId] =
-            candidate.verificationRevision;
-      }
-    }
-    final result = await verifyCloudObjectInventory(
+    return verifyCloudObjectInventory(
       candidates: candidates,
-      trustedRevisions: effectiveTrustedRevisions,
+      isTrusted: (candidate) => _proofsOf(
+        candidate.objectId,
+        trustedRevisions,
+      ).contains(candidate.verificationRevision),
+      onVerified: (candidate) => verifiedObjectProofs[candidate.objectId] =
+          candidate.verificationRevision,
       maxConcurrentItems: maxConcurrentItems,
       token: token,
       onProgress: onProgress,
       verify: (candidate) async {
         final content = await http.request(
           'GET',
-          urisByObjectId[candidate.objectId]!,
+          located[candidate.objectId]!.uri,
           headers: {...headers, 'If-Match': candidate.revision},
           maxResponseBytes: maxCloudObjectResponseBytes,
         );
@@ -167,21 +87,162 @@ class WebDavOperationInventory {
           throw _invalid('读取 WebDAV 不可变对象失败（HTTP ${content.statusCode ?? 0}）。');
         }
         CloudSyncTelemetry.recordHashPass();
-        if (sha256.convert(BackendHttp.bytesOf(content)).toString() !=
-            candidate.objectId) {
-          throw const CloudBackendException(
-            CloudBackendErrorKind.conflict,
-            'WebDAV 已存在内容不一致的不可变对象。',
-          );
-        }
+        return sha256.convert(BackendHttp.bytesOf(content)).toString() ==
+            candidate.objectId;
       },
     );
-    verifiedObjectProofs.addAll(result.verifiedRevisions);
-    return result;
   }
 
+  /// Finds objects that still have the ETag under which their bytes were last
+  /// checked, for servers that may ignore conditions. It downloads nothing, and
+  /// on a server that never lists files every object is simply checked again.
+  Future<CloudObjectInventoryResult> findUnchanged(
+    Map<String, int> expectedObjects, {
+    required Map<String, String> trustedRevisions,
+    required int maxConcurrentItems,
+    OperationToken? token,
+    CloudObjectInventoryProgressCallback? onProgress,
+  }) async {
+    final checked = Map.of(expectedObjects)
+      ..removeWhere(
+        (objectId, _) => !_proofsOf(
+          objectId,
+          trustedRevisions,
+        ).any((proof) => proof.startsWith(proofFor(objectId, ''))),
+      );
+    if (checked.isEmpty) return CloudObjectInventoryResult.empty();
+    final Map<String, _RemoteObject> located;
+    try {
+      located = await _locate(
+        checked,
+        maxConcurrentItems: maxConcurrentItems,
+        token: token,
+        onProgress: onProgress,
+      );
+    } on CloudBackendException catch (error) {
+      // Checking again downloads the whole backup, which an outage does not
+      // call for. Some servers refuse nothing but listings, though.
+      if (error.isOutage && error.kind != CloudBackendErrorKind.authorization) {
+        rethrow;
+      }
+      logCloudSyncMetrics(
+        'Unable to look for unchanged WebDAV objects: '
+        'kind=${error.kind.name}, status=${error.statusCode ?? 'none'}',
+      );
+      return CloudObjectInventoryResult.empty();
+    }
+    final unchanged = {
+      for (final MapEntry(key: objectId, value: object) in located.entries)
+        if (proofFor(objectId, object.etag) case final proof
+            when _proofsOf(objectId, trustedRevisions).contains(proof))
+          objectId: proof,
+    };
+    verifiedObjectProofs.addAll(unchanged);
+    return CloudObjectInventoryResult(
+      existingObjectIds: unchanged.keys.toSet(),
+      verifiedRevisions: unchanged,
+    );
+  }
+
+  Set<String> _proofsOf(
+    String objectId,
+    Map<String, String> trustedRevisions,
+  ) => {?trustedRevisions[objectId], ?verifiedObjectProofs[objectId]};
+
+  Future<Map<String, _RemoteObject>> _locate(
+    Map<String, int> expectedObjects, {
+    required int maxConcurrentItems,
+    required OperationToken? token,
+    required CloudObjectInventoryProgressCallback? onProgress,
+  }) => locateCloudObjects<_RemoteObject>(
+    expectedIds: expectedObjects.keys,
+    maxConcurrentItems: maxConcurrentItems,
+    token: token,
+    onProgress: onProgress,
+    readListing: (maxFiles) => _readListing(expectedObjects, maxFiles),
+    lookUp: (objectId) => _lookUp(objectId, expectedObjects[objectId]!),
+  );
+
+  Future<CloudObjectListing<_RemoteObject>> _readListing(
+    Map<String, int> expectedObjects,
+    int maxFiles,
+  ) async {
+    final listing = await _propfind.list(
+      objects,
+      properties: _properties,
+      start: () => (seen: <String>{}, found: <String, _RemoteObject>{}),
+      add: (inventory, resource) {
+        final uri = _resolveSafeHref(resource.href);
+        if (_sameResource(uri, objects)) return true;
+        final name = _objectIdOf(uri);
+        if (name == null) return true;
+        if (!inventory.seen.add(name)) {
+          throw _invalid('WebDAV 对象清单包含重复对象。');
+        }
+        if (expectedObjects[name] case final expectedLength?) {
+          final object = _remoteObject(uri, resource, expectedLength);
+          if (object != null) inventory.found[name] = object;
+        }
+        return inventory.seen.length < maxFiles;
+      },
+    );
+    if (listing.status == 404) {
+      return const CloudObjectListing({}, isComplete: true);
+    }
+    if (listing.status != 207) throw _failure(listing.status);
+    return CloudObjectListing(
+      listing.value.found,
+      isComplete: listing.isComplete,
+    );
+  }
+
+  Future<_RemoteObject?> _lookUp(String objectId, int expectedLength) async {
+    final lookup = await _propfind.lookUp(
+      objects.resolve(Uri.encodeComponent(objectId)),
+      properties: _properties,
+    );
+    if (lookup.status == 404) return null;
+    if (lookup.status != 207) throw _failure(lookup.status);
+    if (lookup.value.length != 1) {
+      throw _invalid('WebDAV 没有返回所查询对象的属性。');
+    }
+    final resource = lookup.value.single;
+    final uri = _resolveSafeHref(resource.href);
+    if (_objectIdOf(uri) != objectId) {
+      throw _invalid('WebDAV 返回了其他对象的属性。');
+    }
+    return _remoteObject(uri, resource, expectedLength);
+  }
+
+  /// Null when the file cannot stand in for an upload: it is a directory, only
+  /// a part of what an interrupted upload sent, or lacks an ETag that pins its
+  /// content.
+  _RemoteObject? _remoteObject(
+    Uri uri,
+    WebDavResource resource,
+    int expectedLength,
+  ) {
+    final properties = resource.properties;
+    if (properties == null) return null;
+    final isCollection = properties.isCollection;
+    if (isCollection == null) {
+      throw _invalid('WebDAV 对象清单缺少 resourcetype。');
+    }
+    if (isCollection) return null;
+    final length = properties.contentLength;
+    if (length == null || length < 0) {
+      throw _invalid('WebDAV 对象清单包含非法 getcontentlength。');
+    }
+    if (length != expectedLength) return null;
+    final etag = entityTagOf(properties.etag);
+    return etag == null ? null : (uri: uri, etag: etag);
+  }
+
+  WebDavPropfind get _propfind => WebDavPropfind(http: http, headers: headers);
+
   Uri _resolveSafeHref(String href) {
-    final parsed = Uri.parse(href);
+    final parsed = href.isEmpty ? null : Uri.tryParse(href);
+    if (parsed == null) throw _invalid('WebDAV 对象清单包含空或非法 href。');
     final resolved = objects.resolveUri(parsed);
     if (resolved.scheme != objects.scheme ||
         resolved.host != objects.host ||
@@ -194,41 +255,18 @@ class WebDavOperationInventory {
     return resolved;
   }
 
-  String _directChildName(Uri uri) {
-    final collectionPath = objects.path.endsWith('/')
-        ? objects.path
-        : '${objects.path}/';
-    if (!uri.path.startsWith(collectionPath)) {
-      throw _invalid('WebDAV 对象清单包含越界 href。');
-    }
-    final encodedName = uri.path.substring(collectionPath.length);
-    if (encodedName.isEmpty || encodedName.contains('/')) {
-      throw _invalid('WebDAV 对象清单包含非直接子对象 href。');
-    }
-    final name = Uri.decodeComponent(encodedName);
-    if (name.isEmpty || name == '.' || name == '..' || name.contains('/')) {
-      throw _invalid('WebDAV 对象清单包含非法 href。');
-    }
-    return name;
+  /// Null for anything else in the folder, like the conflict copy of a sync
+  /// client.
+  String? _objectIdOf(Uri uri) {
+    final isChild =
+        uri.path.startsWith(objects.path) &&
+        uri.path.lastIndexOf('/', uri.path.length - 2) ==
+            objects.path.length - 1;
+    if (!isChild) throw _invalid('WebDAV 对象清单包含越界 href。');
+    // Uri.parse has already decoded every character that an id may contain.
+    final name = uri.path.substring(objects.path.length);
+    return CloudObjectNaming.isValidId(name) ? name : null;
   }
-
-  static XmlElement? _successfulProperties(XmlElement item) {
-    for (final propstat in item.findElements('propstat', namespace: 'DAV:')) {
-      final status = propstat
-          .getElement('status', namespace: 'DAV:')
-          ?.innerText;
-      if (status != null &&
-          RegExp(r'HTTP/\S+\s+200(?:\s|$)').hasMatch(status)) {
-        return propstat.getElement('prop', namespace: 'DAV:');
-      }
-    }
-    return null;
-  }
-
-  static bool _isStrongEtag(String? etag) =>
-      etag != null &&
-      !etag.startsWith('W/') &&
-      RegExp(r'^"[^"\r\n]*"$').hasMatch(etag);
 
   static bool _sameResource(Uri first, Uri second) =>
       first.scheme == second.scheme &&
@@ -237,6 +275,14 @@ class WebDavOperationInventory {
       first.path.replaceFirst(RegExp(r'/$'), '') ==
           second.path.replaceFirst(RegExp(r'/$'), '');
 
+  static CloudBackendException _failure(int status) => CloudBackendException(
+    webDavErrorKind(status),
+    '读取 WebDAV 对象清单失败（HTTP $status）。',
+    statusCode: status,
+  );
+
   static CloudBackendException _invalid(String message) =>
       CloudBackendException(CloudBackendErrorKind.invalidResponse, message);
 }
+
+typedef _RemoteObject = ({Uri uri, String etag});

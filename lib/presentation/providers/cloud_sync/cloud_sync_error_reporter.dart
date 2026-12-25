@@ -45,6 +45,9 @@ class CloudSyncErrorReporter {
 }
 
 String cloudSyncErrorMessage(Object error) => switch (error) {
+  // An overloaded service, or Nutstore once its request limit is used up.
+  CloudBackendException(statusCode: 503) =>
+    'backend.${CloudBackendErrorKind.rateLimited.name}',
   CloudBackendException(kind: final kind) => 'backend.${kind.name}',
   CloudDriveOAuthException(
     code: CloudDriveOAuthFailureCode.authorizationFailed,

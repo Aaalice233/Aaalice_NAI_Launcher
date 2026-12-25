@@ -127,16 +127,9 @@ class CloudSyncSecuritySection extends ConsumerWidget {
     if (confirmed != true || !context.mounted) return;
     try {
       await action();
-    } catch (_) {
+    } catch (error) {
       if (!context.mounted) return;
-      final message = ProviderScope.containerOf(
-        context,
-      ).read(cloudSyncUiStateProvider).error;
-      if (message != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
-      }
+      showCloudSyncActionError(context, error);
     }
   }
 }

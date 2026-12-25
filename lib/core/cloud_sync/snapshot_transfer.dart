@@ -7,8 +7,10 @@ import 'bounded_transfer_scheduler.dart';
 import 'data_source.dart';
 import 'models.dart';
 import 'operation.dart';
+import 'snapshot_layout.dart';
 import 'sync_types.dart';
 import 'telemetry.dart';
+import 'verified_object_log.dart';
 
 class CloudSnapshotTransfer {
   const CloudSnapshotTransfer({
@@ -29,24 +31,42 @@ class CloudSnapshotTransfer {
     OperationToken token,
     SyncProgressCallback? onProgress,
   ) async {
-    final read = await backend.readSnapshotManifest(head.snapshotId);
-    if (read == null) {
-      throw const CloudFormatException('snapshot manifest is missing');
+    final manifest = await readPublishedManifest(head, token);
+    final snapshot = await downloadManifest(manifest, token, onProgress);
+    if (dataSource case final CloudSyncLayoutStore store) {
+      await store.writeLayout(
+        SnapshotLayout.of(manifest, pageStarts: manifest.pageStarts),
+      );
     }
-    head.verifyManifest(read.bytes);
-    return _decodeAndDownload(head.snapshotId, read.bytes, token, onProgress);
+    return snapshot;
   }
 
   Future<CloudSyncSnapshotData> downloadId(
     String snapshotId,
     OperationToken token,
     SyncProgressCallback? onProgress,
+  ) async => downloadManifest(
+    await _resolveManifest(snapshotId, await _readManifest(snapshotId), token),
+    token,
+    onProgress,
+  );
+
+  /// The manifest that [head] refers to, in exactly the form it was published.
+  Future<SnapshotManifest> readPublishedManifest(
+    SnapshotHead head,
+    OperationToken token,
   ) async {
+    final bytes = await _readManifest(head.snapshotId);
+    head.verifyManifest(bytes);
+    return _resolveManifest(head.snapshotId, bytes, token);
+  }
+
+  Future<Uint8List> _readManifest(String snapshotId) async {
     final read = await backend.readSnapshotManifest(snapshotId);
     if (read == null) {
       throw const CloudFormatException('snapshot manifest is missing');
     }
-    return _decodeAndDownload(snapshotId, read.bytes, token, onProgress);
+    return read.bytes;
   }
 
   Future<CloudSyncSnapshotData> downloadManifest(
@@ -54,76 +74,123 @@ class CloudSnapshotTransfer {
     OperationToken token,
     SyncProgressCallback? onProgress,
   ) async {
-    final objectSizes = {
+    final sizes = {
       for (final ref in manifest.records)
         if (!ref.deleted) ref.objectId!: ref.size!,
     };
-    final transportSizes = {...objectSizes};
-    for (final pack in manifest.packs.entries) {
-      var length = 0;
-      for (final id in pack.value) {
-        length += transportSizes.remove(id)!;
-      }
-      transportSizes[pack.key] = length;
-    }
-    final entries = transportSizes.entries.toList(growable: false);
-    final total = transportSizes.values.fold<int>(0, (sum, size) => sum + size);
+    final transfers = _transfersOf(manifest, sizes);
+    final total = transfers.fold<int>(0, (sum, item) => sum + item.bytes);
     var bytesCompleted = 0;
     var objectsCompleted = 0;
     onProgress?.call(
       SyncProgress(
         phase: SyncPhase.downloading,
-        objectsTotal: entries.length,
+        objectsTotal: transfers.length,
         bytesTotal: total,
       ),
     );
 
-    final scheduler = BoundedTransferScheduler(
-      maxConcurrentItems: _transferConcurrency,
-      maxBytesInFlight: _transferLimits.maxBytesInFlight,
-    );
-    final downloaded = await scheduler
-        .run<MapEntry<String, int>, _DownloadedObject>(
-          items: [
-            for (final entry in entries)
-              BoundedTransferItem(value: entry, bytes: entry.value),
-          ],
-          token: token,
-          transfer: (entry) async {
-            final object = await _readObject(entry.key, entry.value);
-            bytesCompleted += entry.value;
-            objectsCompleted++;
-            onProgress?.call(
-              SyncProgress(
-                phase: SyncPhase.downloading,
-                objectId: entry.key,
-                objectsCompleted: objectsCompleted,
-                objectsTotal: entries.length,
-                bytesCompleted: bytesCompleted,
-                bytesTotal: total,
-              ),
-            );
-            return object;
-          },
-        );
+    final objects = <String, _DownloadedObject>{};
+    final proofs = VerifiedObjectLog.connect(backend, dataSource);
+    try {
+      await _scheduler.run<_Transfer, void>(
+        items: [
+          for (final item in transfers)
+            BoundedTransferItem(value: item, bytes: item.bytes),
+        ],
+        token: token,
+        transfer: (item) async {
+          objects.addAll(await _readMembers(item, sizes, token, proofs));
+          bytesCompleted += item.bytes;
+          objectsCompleted++;
+          onProgress?.call(
+            SyncProgress(
+              phase: SyncPhase.downloading,
+              objectId: item.objectId,
+              objectsCompleted: objectsCompleted,
+              objectsTotal: transfers.length,
+              bytesCompleted: bytesCompleted,
+              bytesTotal: total,
+            ),
+          );
+        },
+      );
+    } finally {
+      await proofs?.flush();
+    }
     onProgress?.call(
       SyncProgress(
         phase: SyncPhase.verifying,
-        objectsCompleted: entries.length,
-        objectsTotal: entries.length,
+        objectsCompleted: transfers.length,
+        objectsTotal: transfers.length,
         bytesCompleted: total,
         bytesTotal: total,
       ),
     );
-    final objects = <String, _DownloadedObject>{
-      for (var index = 0; index < entries.length; index++)
-        entries[index].key: downloaded[index],
-    };
-    await _expandPacks(manifest, objects, objectSizes, token);
     return _buildSnapshot(manifest, objects);
   }
 
-  Future<_DownloadedObject> _readObject(String id, int size) async {
+  static List<_Transfer> _transfersOf(
+    SnapshotManifest manifest,
+    Map<String, int> sizes,
+  ) {
+    final packed = {for (final members in manifest.packs.values) ...members};
+    return [
+      for (final MapEntry(key: packId, value: members)
+          in manifest.packs.entries)
+        (
+          objectId: packId,
+          members: members,
+          bytes: members.fold(0, (sum, id) => sum + sizes[id]!),
+        ),
+      for (final MapEntry(key: id, value: size) in sizes.entries)
+        if (!packed.contains(id)) (objectId: id, members: [id], bytes: size),
+    ];
+  }
+
+  /// Returns the objects that travel together. A pack is only downloaded when
+  /// one of its members is not here yet, and is not kept itself.
+  Future<Map<String, _DownloadedObject>> _readMembers(
+    _Transfer transfer,
+    Map<String, int> sizes,
+    OperationToken token,
+    VerifiedObjectLog? proofs,
+  ) async {
+    final objects = <String, _DownloadedObject>{};
+    for (final id in transfer.members) {
+      await token.checkpoint();
+      final local = await _resolveLocally(id, sizes[id]!);
+      if (local != null) objects[id] = local;
+    }
+    if (objects.length == transfer.members.length) return objects;
+
+    final read = await backend.readObject(transfer.objectId);
+    if (read == null) {
+      throw CloudFormatException('object ${transfer.objectId} is missing');
+    }
+    await proofs?.add(transfer.objectId);
+    if (read.bytes.length != transfer.bytes) {
+      throw CloudFormatException(
+        'object ${transfer.objectId} failed size or SHA-256 validation',
+      );
+    }
+    var offset = 0;
+    for (final id in transfer.members) {
+      await token.checkpoint();
+      final size = sizes[id]!;
+      if (!objects.containsKey(id)) {
+        objects[id] = await _materializeObject(
+          id,
+          size,
+          Uint8List.sublistView(read.bytes, offset, offset + size),
+        );
+      }
+      offset += size;
+    }
+    return objects;
+  }
+
+  Future<_DownloadedObject?> _resolveLocally(String id, int size) async {
     if (dataSource case final CloudSyncLocalPayloadResolver resolver) {
       final payload = await resolver.resolveLocalPayload(
         expectedLength: size,
@@ -134,9 +201,7 @@ class CloudSnapshotTransfer {
         return _DownloadedObject(payload: payload, bytes: null);
       }
     }
-    final read = await backend.readObject(id);
-    if (read == null) throw CloudFormatException('object $id is missing');
-    return _materializeObject(id, size, read.bytes);
+    return null;
   }
 
   Future<_DownloadedObject> _materializeObject(
@@ -167,27 +232,6 @@ class CloudSnapshotTransfer {
       throw const CloudFormatException(
         'materialized payload identity mismatch',
       );
-    }
-  }
-
-  Future<void> _expandPacks(
-    SnapshotManifest manifest,
-    Map<String, _DownloadedObject> objects,
-    Map<String, int> objectSizes,
-    OperationToken token,
-  ) async {
-    for (final pack in manifest.packs.entries) {
-      await token.checkpoint();
-      final object = objects.remove(pack.key)!;
-      final bytes = object.bytes ?? await object.payload!.readBytes();
-      var offset = 0;
-      for (final id in pack.value) {
-        await token.checkpoint();
-        final size = objectSizes[id]!;
-        final member = Uint8List.sublistView(bytes, offset, offset + size);
-        offset += size;
-        objects[id] = await _materializeObject(id, size, member);
-      }
     }
   }
 
@@ -237,18 +281,49 @@ class CloudSnapshotTransfer {
     return true;
   }
 
-  Future<CloudSyncSnapshotData> _decodeAndDownload(
+  Future<SnapshotManifest> _resolveManifest(
     String snapshotId,
     List<int> encodedManifest,
     OperationToken token,
-    SyncProgressCallback? onProgress,
   ) async {
-    final manifest = SnapshotManifest.decode(encodedManifest);
-    if (manifest.snapshotId != snapshotId) {
+    final document = SnapshotManifestDocument.decode(encodedManifest);
+    if (document.snapshotId != snapshotId) {
       throw const CloudFormatException('snapshot manifest identity mismatch');
     }
-    return downloadManifest(manifest, token, onProgress);
+    return document.resolve((pages) => _readManifestPages(pages, token));
   }
+
+  Future<List<Uint8List>> _readManifestPages(
+    List<SnapshotManifestPageRef> pages,
+    OperationToken token,
+  ) async {
+    final read = await _scheduler.run<SnapshotManifestPageRef, Uint8List>(
+      items: [
+        for (final page in pages)
+          BoundedTransferItem(value: page, bytes: page.size),
+      ],
+      token: token,
+      transfer: (page) async {
+        final read = await backend.readObject(page.objectId);
+        if (read == null) {
+          throw CloudFormatException(
+            'manifest page ${page.objectId} is missing',
+          );
+        }
+        return read.bytes;
+      },
+    );
+    await VerifiedObjectLog.connect(
+      backend,
+      dataSource,
+    )?.addAll([for (final page in pages) page.objectId]);
+    return read;
+  }
+
+  BoundedTransferScheduler get _scheduler => BoundedTransferScheduler(
+    maxConcurrentItems: _transferConcurrency,
+    maxBytesInFlight: _transferLimits.maxBytesInFlight,
+  );
 
   int get _transferConcurrency {
     final requested = backend is ConcurrentCloudObjectUploadBackend
@@ -258,6 +333,10 @@ class CloudSnapshotTransfer {
     return requested.clamp(1, _transferLimits.maxConcurrentItems);
   }
 }
+
+/// One remote object and the record objects it holds, in the order of its
+/// bytes: every member of a pack, or just itself.
+typedef _Transfer = ({String objectId, List<String> members, int bytes});
 
 final class _DownloadedObject {
   const _DownloadedObject({required this.payload, required this.bytes});

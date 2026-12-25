@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -14,6 +15,8 @@ import 'package:nai_launcher/core/cloud_sync/bounded_transfer_scheduler.dart';
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 import 'package:nai_launcher/core/cloud_sync/journal.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
+import 'package:nai_launcher/core/cloud_sync/snapshot_layout.dart';
+import 'package:nai_launcher/core/cloud_sync/snapshot_object_packer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_uploader.dart';
 import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 
@@ -34,13 +37,19 @@ Future<void> runCloudSyncBenchmark(List<String> args) async {
     schedulerBudgets.add(await _runSchedulerBudgetScenario(limits));
   }
 
-  for (final count in const [1, 10, 100, 1000]) {
+  for (final (count, payloadBytes) in const [
+    (1, 256),
+    (10, 256),
+    (100, 256),
+    (1000, 256),
+    (100, SnapshotObjectPacker.smallResourceBytes + 1),
+  ]) {
     for (final changed in {0, 1, count < 10 ? count : 10, count}) {
       results.add(
         await _runChangedObjectScenario(
           recordCount: count,
           changedCount: changed,
-          payloadBytes: 256,
+          payloadBytes: payloadBytes,
         ),
       );
     }
@@ -107,16 +116,9 @@ Future<List<Map<String, Object?>>> _runProviderProtocolSmoke() async {
         'commit': {'sha': 'commit-sha'},
       });
     }
-    if (path.endsWith('/git/commits/commit-sha')) {
-      return _ProtocolResponse.json(200, {
-        'tree': {'sha': 'tree-sha'},
-      });
-    }
-    if (path.endsWith('/git/trees/tree-sha')) {
-      return _ProtocolResponse.json(200, {
-        'truncated': false,
-        'tree': <Object?>[],
-      });
+    if (path.endsWith('/HEAD.json') &&
+        request.uri.queryParameters['ref'] == 'commit-sha') {
+      return const _ProtocolResponse(status: 404);
     }
     throw StateError('Unexpected GitHub request: ${request.method} $path');
   });
@@ -253,7 +255,7 @@ Future<Map<String, Object?>> _runChangedObjectScenario({
 }) async {
   final backend = _BenchmarkBackend();
   final dataSource = _BenchmarkDataSource();
-  final uploader = ResumableSnapshotUploader(
+  final uploader = SnapshotUploader(
     backend: backend,
     dataSource: dataSource,
     now: DateTime.now,
@@ -298,16 +300,26 @@ Future<Map<String, Object?>> _runChangedObjectScenario({
   watch.stop();
   final uploaded = backend.objectPutCalls - putsBefore;
   final logicalCalls = backend.logicalCalls - callsBefore;
-  if (uploaded != changedCount) {
+  // Small payloads share a pack. The members of a changed one are read to name
+  // it and again when the pack itself is read; an unchanged one stays unread.
+  final packed =
+      recordCount > 1 &&
+      payloadBytes <= SnapshotObjectPacker.smallResourceBytes;
+  final expectedUploads = packed ? min(changedCount, 1) : changedCount;
+  final expectedReads = packed
+      ? (2 * recordCount + 1) * expectedUploads
+      : changedCount;
+  final expectedHashPasses = packed ? expectedUploads : 0;
+  if (uploaded != expectedUploads) {
     throw StateError(
-      'Expected $changedCount changed object writes, observed $uploaded '
-      '(N=$recordCount, bytes=$payloadBytes)',
+      'Expected $expectedUploads object writes, observed $uploaded '
+      '(N=$recordCount, C=$changedCount, bytes=$payloadBytes)',
     );
   }
-  if (logicalCalls != changedCount + 3) {
+  if (logicalCalls != expectedUploads + 3) {
     throw StateError(
-      'Expected C + 3 logical backend calls, observed $logicalCalls '
-      '(N=$recordCount, C=$changedCount)',
+      'Expected ${expectedUploads + 3} logical backend calls, observed '
+      '$logicalCalls (N=$recordCount, C=$changedCount)',
     );
   }
   if (backend.peakTransferBytes > defaultCloudTransferBytesInFlight) {
@@ -315,21 +327,22 @@ Future<Map<String, Object?>> _runChangedObjectScenario({
       'Transfer byte budget exceeded: ${backend.peakTransferBytes}',
     );
   }
-  if (metrics!.payloadReads != changedCount) {
+  if (metrics!.payloadReads != expectedReads) {
     throw StateError(
-      'Expected each changed payload to be read once: '
-      'expected=$changedCount actual=${metrics!.payloadReads}',
+      'Only changed payloads may be read: '
+      'expected=$expectedReads actual=${metrics!.payloadReads} '
+      '(N=$recordCount, C=$changedCount)',
     );
   }
-  if (metrics!.hashPasses != 0) {
+  if (metrics!.hashPasses != expectedHashPasses) {
     throw StateError(
       'Verified prepared payloads must not be hashed again during transfer: '
-      'actual=${metrics!.hashPasses}',
+      'expected=$expectedHashPasses actual=${metrics!.hashPasses}',
     );
   }
 
   return {
-    'label': label ?? 'N=$recordCount/C=$changedCount',
+    'label': label ?? 'N=$recordCount/C=$changedCount/$payloadBytes B',
     'recordCount': recordCount,
     'changedCount': changedCount,
     'payloadBytes': payloadBytes,
@@ -429,7 +442,7 @@ Stream<List<int>> _payloadStream(int index, int revision, int length) async* {
 }
 
 Future<void> _upload({
-  required ResumableSnapshotUploader uploader,
+  required SnapshotUploader uploader,
   required _BenchmarkBackend backend,
   required _BenchmarkDataSource dataSource,
   required CloudSyncSnapshotData snapshot,
@@ -445,7 +458,7 @@ Future<void> _upload({
     expectedRevision: backend.headRevision,
     uploadRequired: true,
   );
-  journal = await uploader.resume(
+  journal = await uploader.upload(
     journal: journal,
     snapshot: snapshot,
     token: OperationToken(),
@@ -601,30 +614,16 @@ final class _BenchmarkBackend
   }
 }
 
-final class _BenchmarkDataSource implements CloudSyncDataSource {
-  final Map<String, Map<String, Uint8List>> artifacts = {};
+final class _BenchmarkDataSource
+    implements CloudSyncDataSource, CloudSyncLayoutStore {
+  SnapshotLayout? _layout;
   int checkpoints = 0;
 
   @override
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  ) async {
-    artifacts.putIfAbsent(operationId, () => {})[name] = Uint8List.fromList(
-      bytes,
-    );
-  }
+  Future<SnapshotLayout?> readLayout() async => _layout;
 
   @override
-  Future<List<int>?> readUploadArtifact(
-    String operationId,
-    String name,
-  ) async => artifacts[operationId]?[name];
-
-  @override
-  Future<void> deleteUploadArtifact(String operationId, String name) async =>
-      artifacts[operationId]?.remove(name);
+  Future<void> writeLayout(SnapshotLayout layout) async => _layout = layout;
 
   @override
   Future<CloudSyncSnapshotData> captureLocal() =>
@@ -645,6 +644,9 @@ final class _BenchmarkDataSource implements CloudSyncDataSource {
   Future<String> stagedFingerprint(String operationId) =>
       throw UnsupportedError('benchmark');
   @override
+  Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) =>
+      throw UnsupportedError('benchmark');
+  @override
   Future<void> apply(String operationId) => throw UnsupportedError('benchmark');
   @override
   Future<void> rollback(String operationId) =>
@@ -659,8 +661,8 @@ final class _BenchmarkDataSource implements CloudSyncDataSource {
   Future<void> saveBase(CloudSyncSnapshotData snapshot, String snapshotId) =>
       throw UnsupportedError('benchmark');
   @override
-  Future<void> completeOperation(String operationId) async =>
-      artifacts.remove(operationId);
+  Future<void> completeOperation(String operationId) =>
+      throw UnsupportedError('benchmark');
 }
 
 String digest(List<int> bytes) => sha256.convert(bytes).toString();

@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'package:xml/xml.dart';
 
 import '../operation.dart';
 import '../telemetry.dart';
@@ -14,9 +13,12 @@ import 'cloud_sync_backend.dart';
 import 'webdav_backend_config.dart';
 import 'webdav_capability_probe.dart';
 import 'webdav_collection_ensurer.dart';
+import 'webdav_entity_tag.dart';
 import 'webdav_etag_reader.dart';
 import 'webdav_namespace_cleaner.dart';
 import 'webdav_operation_inventory.dart';
+import 'webdav_propfind.dart';
+import 'webdav_status.dart';
 
 class WebDavCloudSyncBackend
     implements
@@ -68,14 +70,16 @@ class WebDavCloudSyncBackend
   late final WebDavCollectionEnsurer _collections;
   final String namespace;
   CloudBackendMode? _verifiedMode;
-  final Map<String, String> _verifiedObjectProofs = {};
-
-  @override
-  int get maxConcurrentObjectUploads =>
-      _verifiedMode == CloudBackendMode.manualBackupOnly ? 1 : 4;
-  String get _verificationScope => sha256
+  late final String _verificationScope = sha256
       .convert(utf8.encode('$_baseUri\n$_authorization\n$namespace'))
       .toString();
+  final Map<String, String> _verifiedObjectProofs = {};
+
+  /// Whether conditions may be ignored, so that every write is read back.
+  bool get _isManual => _verifiedMode == CloudBackendMode.manualBackupOnly;
+
+  @override
+  int get maxConcurrentObjectUploads => _isManual ? 1 : 4;
   Map<String, String> get _headers => {
     'Authorization': _authorization,
     'Accept-Encoding': 'identity',
@@ -136,20 +140,14 @@ class WebDavCloudSyncBackend
       _objectUri(objectId),
       maxBytes: maxCloudObjectResponseBytes,
     );
-    if (read != null &&
-        CloudObjectNaming.isContentAddressedId(objectId) &&
-        _sha256(read.bytes) != objectId) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.conflict,
-        'WebDAV 不可变对象内容与对象标识不一致。',
-      );
-    }
-    // Manual-backup reads may carry weak or synthesized revisions; only strong
-    // ETags can pin bytes for the inventory.
-    if (read != null &&
-        CloudObjectNaming.isContentAddressedId(objectId) &&
-        _verifiedMode != CloudBackendMode.manualBackupOnly) {
-      _verifiedObjectProofs[objectId] = _proofFor(objectId, read.revision);
+    if (read != null && CloudObjectNaming.isContentAddressedId(objectId)) {
+      if (_sha256(read.bytes) != objectId) {
+        throw const CloudBackendException(
+          CloudBackendErrorKind.conflict,
+          'WebDAV 不可变对象内容与对象标识不一致。',
+        );
+      }
+      _rememberProof(objectId, read.entityTag);
     }
     return read;
   }
@@ -163,9 +161,9 @@ class WebDavCloudSyncBackend
   String _proofFor(String objectId, String etag) =>
       'webdav:$_verificationScope:${_objectUri(objectId)}:$etag';
 
-  void _rememberProof(String? objectId, String etag) {
-    if (objectId == null) return;
-    _verifiedObjectProofs[objectId] = _proofFor(objectId, etag);
+  void _rememberProof(String? objectId, String? entityTag) {
+    if (objectId == null || entityTag == null) return;
+    _verifiedObjectProofs[objectId] = _proofFor(objectId, entityTag);
   }
 
   @override
@@ -188,21 +186,29 @@ class WebDavCloudSyncBackend
         );
       }
     }
-    // Manual-backup providers cannot prove immutable-create CAS. Keep every
-    // object on the conservative GET -> PUT -> GET path instead of treating a
-    // listing entry as proof that an upload can be skipped.
-    if (_verifiedMode == CloudBackendMode.manualBackupOnly ||
-        expectedObjects.isEmpty) {
-      return CloudObjectInventoryResult.empty();
-    }
-    await _ensureCollection(_objects);
-    return WebDavOperationInventory(
+    if (expectedObjects.isEmpty) return CloudObjectInventoryResult.empty();
+    final inventory = WebDavOperationInventory(
       http: _http,
       headers: _headers,
       objects: _objects,
       verifiedObjectProofs: _verifiedObjectProofs,
       proofFor: _proofFor,
-    ).findExisting(
+      entityTagOf: _isManual ? comparableEntityTag : strongEntityTag,
+    );
+    if (_isManual) {
+      // These servers cannot prove immutable-create CAS, so a listing entry is
+      // no proof by itself. Whatever was not checked before stays on the
+      // conservative GET -> PUT -> GET path.
+      return inventory.findUnchanged(
+        expectedObjects,
+        trustedRevisions: trustedRevisions,
+        token: token,
+        onProgress: onProgress,
+        maxConcurrentItems: maxConcurrentObjectUploads,
+      );
+    }
+    await _ensureCollection(_objects);
+    return inventory.findExisting(
       expectedObjects,
       trustedRevisions: trustedRevisions,
       token: token,
@@ -248,57 +254,92 @@ class WebDavCloudSyncBackend
     );
   }
 
+  /// An object is named after its content. Anything else under that name is what
+  /// an interrupted upload left behind and gets replaced.
   Future<CloudCommitResult> _putImmutable(
     Uri uri,
     Uint8List bytes, {
     required String sha256,
     required int maxBytes,
     String? proofObjectId,
+  }) => (_isManual ? _putAndReadBack : _putConditionally)(
+    uri,
+    bytes,
+    sha256: sha256,
+    maxBytes: maxBytes,
+    proofObjectId: proofObjectId,
+  );
+
+  Future<CloudCommitResult> _putAndReadBack(
+    Uri uri,
+    Uint8List bytes, {
+    required String sha256,
+    required int maxBytes,
+    required String? proofObjectId,
   }) async {
-    if (_verifiedMode == CloudBackendMode.manualBackupOnly) {
-      final existing = await _get(uri, maxBytes: maxBytes);
-      if (existing != null) {
-        if (_sha256(existing.bytes) == sha256) {
-          return CloudCommitResult(revision: existing.revision);
-        }
+    final existing = await _get(uri, maxBytes: maxBytes);
+    if (existing != null) {
+      if (_sha256(existing.bytes) == sha256) {
+        _rememberProof(proofObjectId, existing.entityTag);
+        return CloudCommitResult(revision: existing.revision);
+      }
+      if (proofObjectId != sha256) {
         throw const CloudBackendException(
           CloudBackendErrorKind.conflict,
           '手动备份目标已存在同名但内容不同的数据。',
         );
       }
-      final response = await _http.request(
-        'PUT',
-        uri,
-        headers: _headers,
-        data: bytes,
-        // The path is the verified SHA-256 of these immutable bytes, so
-        // replaying the same PUT after a transient failure cannot change valid
-        // content. The post-write GET remains the final integrity check.
-        retryable: true,
-      );
-      _expect(response, const {200, 201, 204}, action: '上传手动备份对象');
-      final stored = await _get(uri, maxBytes: maxBytes);
-      if (stored == null || _sha256(stored.bytes) != sha256) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.invalidResponse,
-          '手动备份对象写入后无法验证。',
-        );
-      }
-      return CloudCommitResult(revision: stored.revision);
     }
     final response = await _http.request(
       'PUT',
       uri,
-      headers: {..._headers, 'If-None-Match': '*'},
+      headers: _headers,
       data: bytes,
+      // The path is the verified SHA-256 of these immutable bytes, so
+      // replaying the same PUT after a transient failure cannot change valid
+      // content. The post-write GET remains the final integrity check.
       retryable: true,
     );
+    _expect(response, const {200, 201, 204}, action: '上传手动备份对象');
+    final stored = await _get(uri, maxBytes: maxBytes);
+    if (stored == null || _sha256(stored.bytes) != sha256) {
+      throw const CloudBackendException(
+        CloudBackendErrorKind.invalidResponse,
+        '手动备份对象写入后无法验证。',
+      );
+    }
+    _rememberProof(proofObjectId, stored.entityTag);
+    return CloudCommitResult(revision: stored.revision);
+  }
+
+  Future<CloudCommitResult> _putConditionally(
+    Uri uri,
+    Uint8List bytes, {
+    required String sha256,
+    required int maxBytes,
+    required String? proofObjectId,
+  }) async {
+    Future<Response<Uint8List>> put(Map<String, String> condition) =>
+        _http.request(
+          'PUT',
+          uri,
+          headers: {..._headers, ...condition},
+          data: bytes,
+          retryable: true,
+        );
+
+    var response = await put(const {'If-None-Match': '*'});
     if (response.statusCode == 412) {
       final existing = await _get(uri, maxBytes: maxBytes);
       if (existing != null && _sha256(existing.bytes) == sha256) {
-        _rememberProof(proofObjectId, existing.revision);
+        _rememberProof(proofObjectId, existing.entityTag);
         return CloudCommitResult(revision: existing.revision);
       }
+      if (existing != null && proofObjectId == sha256) {
+        response = await put({'If-Match': existing.revision});
+      }
+    }
+    if (response.statusCode == 412) {
       throw const CloudBackendException(
         CloudBackendErrorKind.conflict,
         '远端已存在同名但内容不同的不可变数据。',
@@ -307,9 +348,9 @@ class WebDavCloudSyncBackend
     }
     _expect(response, const {200, 201, 204}, action: '上传对象');
     // Only the PUT response pins our bytes; a later PROPFIND ETag cannot.
-    final writtenEtag = _strongEtag(response.headers.value('etag'));
-    if (writtenEtag != null) _rememberProof(proofObjectId, writtenEtag);
-    final revision = writtenEtag ?? _strongEtag(await _readEtag(uri));
+    final writtenEtag = strongEntityTag(response.headers.value('etag'));
+    _rememberProof(proofObjectId, writtenEtag);
+    final revision = writtenEtag ?? strongEntityTag(await _readEtag(uri));
     if (revision == null) {
       throw const CloudBackendException(
         CloudBackendErrorKind.invalidResponse,
@@ -342,7 +383,7 @@ class WebDavCloudSyncBackend
   }) async {
     _checkUploadSize(bytes, maxBytes);
     await _ensureCollection(_root);
-    if (_verifiedMode == CloudBackendMode.manualBackupOnly) {
+    if (_isManual) {
       final response = await _http.request(
         'PUT',
         uri,
@@ -378,8 +419,8 @@ class WebDavCloudSyncBackend
     }
     _expect(response, const {200, 201, 204}, action: '提交 $label');
     final revision =
-        _strongEtag(response.headers.value('etag')) ??
-        _strongEtag(await _readEtag(uri));
+        strongEntityTag(response.headers.value('etag')) ??
+        strongEntityTag(await _readEtag(uri));
     if (revision == null) {
       throw CloudBackendException(
         CloudBackendErrorKind.invalidResponse,
@@ -392,72 +433,26 @@ class WebDavCloudSyncBackend
   @override
   Future<List<String>> listSnapshotIds({int limit = 20}) async {
     if (limit <= 0) return const [];
-    final response = await _http.request(
-      'PROPFIND',
+    final listing = await WebDavPropfind(http: _http, headers: _headers).list(
       _snapshots,
-      headers: {
-        ..._headers,
-        'Depth': '1',
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      data: utf8.encode(
-        '<?xml version="1.0"?><d:propfind xmlns:d="DAV:">'
-        '<d:prop><d:resourcetype/></d:prop></d:propfind>',
-      ),
-      maxResponseBytes: maxCloudListingResponseBytes,
-    );
-    if (response.statusCode == 404) return const [];
-    _expect(response, const {207}, action: '读取快照历史');
-    try {
-      final document = XmlDocument.parse(BackendHttp.rawTextOf(response));
-      final ids = <String>[];
-      for (final item in document.findAllElements(
-        'response',
-        namespace: 'DAV:',
-      )) {
-        final href = item
-            .getElement('href', namespace: 'DAV:')
-            ?.innerText
-            .trim();
-        if (href == null || href.isEmpty) continue;
-        XmlElement? properties;
-        for (final propstat in item.findElements(
-          'propstat',
-          namespace: 'DAV:',
-        )) {
-          final status = propstat
-              .getElement('status', namespace: 'DAV:')
-              ?.innerText;
-          if (status != null && status.contains(' 200 ')) {
-            properties = propstat.getElement('prop', namespace: 'DAV:');
-            break;
-          }
-        }
-        if (properties == null ||
-            properties
-                    .getElement('resourcetype', namespace: 'DAV:')
-                    ?.findElements('collection', namespace: 'DAV:')
-                    .isNotEmpty ==
-                true) {
-          continue;
-        }
-        final path = Uri.parse(href).path;
-        final name = Uri.decodeComponent(
-          path.endsWith('/')
-              ? path.substring(0, path.length - 1).split('/').last
-              : path.split('/').last,
+      properties: const ['resourcetype'],
+      start: () => <String>[],
+      add: (ids, resource) {
+        final path = Uri.tryParse(resource.href)?.path;
+        final properties = resource.properties;
+        if (path == null || properties == null) return true;
+        if (properties.isCollection ?? false) return true;
+        final snapshotId = CloudObjectNaming.snapshotIdFromManifestName(
+          path.split('/').last,
         );
-        final snapshotId = CloudObjectNaming.snapshotIdFromManifestName(name);
         if (snapshotId != null) ids.add(snapshotId);
-      }
-      ids.sort((a, b) => b.compareTo(a));
-      return ids.take(limit).toList(growable: false);
-    } catch (_) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.invalidResponse,
-        'WebDAV 返回了无法解析的 PROPFIND XML。',
-      );
-    }
+        return true;
+      },
+    );
+    if (listing.status == 404) return const [];
+    _expectStatus(listing.status, const {207}, action: '读取快照历史');
+    final ids = listing.value..sort((a, b) => b.compareTo(a));
+    return ids.take(limit).toList(growable: false);
   }
 
   @override
@@ -468,11 +463,12 @@ class WebDavCloudSyncBackend
       root: _root,
       objects: _objects,
       snapshots: _snapshots,
+      maxConcurrentItems: maxConcurrentObjectUploads,
     ).clean();
     _verifiedObjectProofs.clear();
   }
 
-  Future<CloudObjectRead?> _get(Uri uri, {required int maxBytes}) async {
+  Future<_StoredFile?> _get(Uri uri, {required int maxBytes}) async {
     final response = await _http.request(
       'GET',
       uri,
@@ -484,23 +480,23 @@ class WebDavCloudSyncBackend
     // conflict is impossible here because this is an unconditional GET.
     if (response.statusCode == 404 || response.statusCode == 409) return null;
     _expect(response, const {200}, action: '下载对象');
-    final rawRevision = response.headers.value('etag');
-    final revision = _verifiedMode == CloudBackendMode.manualBackupOnly
-        ? rawRevision?.trim()
-        : _strongEtag(rawRevision);
-    if ((revision == null || revision.isEmpty) &&
-        _verifiedMode != CloudBackendMode.manualBackupOnly) {
+    final bytes = BackendHttp.bytesOf(response);
+    final etag = response.headers.value('etag')?.trim() ?? '';
+    if (_isManual) {
+      return _StoredFile(
+        bytes: bytes,
+        revision: etag.isEmpty ? _sha256(bytes) : etag,
+        entityTag: comparableEntityTag(etag),
+      );
+    }
+    final entityTag = strongEntityTag(etag);
+    if (entityTag == null) {
       throw const CloudBackendException(
         CloudBackendErrorKind.invalidResponse,
         '下载响应缺少强 ETag。',
       );
     }
-    return CloudObjectRead(
-      bytes: BackendHttp.bytesOf(response),
-      revision: revision == null || revision.isEmpty
-          ? _sha256(BackendHttp.bytesOf(response))
-          : revision,
-    );
+    return _StoredFile(bytes: bytes, revision: entityTag, entityTag: entityTag);
   }
 
   Future<void> _ensureCollection(Uri uri) async {
@@ -524,20 +520,12 @@ class WebDavCloudSyncBackend
     Response<Uint8List> response,
     Set<int> accepted, {
     required String action,
-  }) {
-    final status = response.statusCode ?? 0;
+  }) => _expectStatus(response.statusCode ?? 0, accepted, action: action);
+
+  void _expectStatus(int status, Set<int> accepted, {required String action}) {
     if (accepted.contains(status)) return;
-    final kind = switch (status) {
-      401 => CloudBackendErrorKind.authentication,
-      403 => CloudBackendErrorKind.authorization,
-      404 => CloudBackendErrorKind.notFound,
-      409 || 412 => CloudBackendErrorKind.conflict,
-      413 || 507 => CloudBackendErrorKind.quota,
-      429 => CloudBackendErrorKind.rateLimited,
-      _ => CloudBackendErrorKind.invalidResponse,
-    };
     throw CloudBackendException(
-      kind,
+      webDavErrorKind(status),
       '$action失败（HTTP $status）。',
       statusCode: status,
     );
@@ -574,15 +562,6 @@ class WebDavCloudSyncBackend
     return sha256.convert(bytes).toString();
   }
 
-  static String? _strongEtag(String? value) {
-    final normalized = value?.trim();
-    return normalized != null &&
-            !normalized.startsWith('W/') &&
-            RegExp(r'^"[^"\r\n]*"$').hasMatch(normalized)
-        ? normalized
-        : null;
-  }
-
   static bool _sameBytes(List<int> first, List<int> second) =>
       first.length == second.length &&
       _sha256(Uint8List.fromList(first)) == _sha256(Uint8List.fromList(second));
@@ -590,11 +569,22 @@ class WebDavCloudSyncBackend
   static void _checkUploadSize(Uint8List bytes, int maxBytes) {
     if (bytes.length > maxBytes) {
       throw const CloudBackendException(
-        CloudBackendErrorKind.quota,
+        CloudBackendErrorKind.payloadTooLarge,
         '上传内容超过云同步允许的大小上限。',
       );
     }
   }
+}
+
+class _StoredFile extends CloudObjectRead {
+  const _StoredFile({
+    required super.bytes,
+    required super.revision,
+    required this.entityTag,
+  });
+
+  /// Null when the server sent nothing that pins these bytes.
+  final String? entityTag;
 }
 
 final class _WebDavTelemetryInterceptor extends Interceptor {

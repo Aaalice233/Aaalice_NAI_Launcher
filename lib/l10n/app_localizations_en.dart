@@ -14835,8 +14835,12 @@ class AppLocalizationsEn extends AppLocalizations {
       'The cloud storage does not have enough free space.';
 
   @override
+  String get cloudSync_errorPayloadTooLarge =>
+      'One of the backup files exceeds the allowed size and could not be uploaded.';
+
+  @override
   String get cloudSync_errorRateLimited =>
-      'The storage service is receiving too many requests. Try again later.';
+      'The storage service is busy or receiving too many requests. Try again later.';
 
   @override
   String get cloudSync_errorRedirect =>

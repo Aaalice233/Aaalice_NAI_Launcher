@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crypto/crypto.dart';
+import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/cloud_sync.dart';
 import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
@@ -44,20 +45,22 @@ void main() {
       );
       final snapshot = await writer.captureLocal();
       final backend = CoordinatorTestBackend();
-      await ResumableSnapshotUploader(
+      await SnapshotUploader(
         backend: backend,
         dataSource: writer,
         now: () => DateTime.utc(2026),
-      ).resume(
+      ).upload(
         journal: uploadJournal(),
         snapshot: snapshot,
         token: OperationToken(),
         checkpoint: (_) async {},
       );
       final head = SnapshotHead.decode((await backend.readHead())!.bytes);
-      final manifest = SnapshotManifest.decode(
-        (await backend.readSnapshotManifest(head.snapshotId))!.bytes,
-      );
+      final manifest =
+          SnapshotManifestDocument.decode(
+                (await backend.readSnapshotManifest(head.snapshotId))!.bytes,
+              )
+              as SnapshotManifest;
       expect(manifest.packs, hasLength(1));
       final readerRoot = Directory('${root.path}/reader');
       final reader = AppCloudSyncDataSource(
@@ -88,6 +91,103 @@ void main() {
       }
     },
   );
+
+  test('a paged upload repeated after a restart reaches a reader', () async {
+    final backend = CoordinatorTestBackend();
+    final kept = PortableSyncRecord(
+      adapterId: 'test-adapter',
+      id: 'kept',
+      kind: 'item',
+    );
+    final everything = [
+      kept,
+      for (var index = 0; index < 30; index++)
+        PortableSyncRecord(
+          adapterId: 'test-adapter',
+          id: 'removed-$index',
+          kind: 'item',
+          data: {'path': '$index'.padRight(30000, '/')},
+        ),
+    ];
+    final writer = _LargeTombstoneAdapter()..exported = everything;
+    final reader = _LargeTombstoneAdapter()..exported = everything;
+    // A new source per call, so nothing survives in memory.
+    SyncCoordinator device(String name, _Adapter adapter) => SyncCoordinator(
+      backend: backend,
+      dataSource: AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: Directory('${root.path}/$name'),
+      ),
+      journalStore: JournalStore(File('${root.path}/$name/journal.json')),
+    );
+
+    await device('writer', writer).uploadLocal();
+    writer.exported = [kept];
+    backend.loseFirstObjectResponse = true;
+    await expectLater(
+      device('writer', writer).uploadLocal(),
+      throwsA(isA<CloudBackendException>()),
+    );
+    await device('writer', writer).uploadLocal();
+    expect(
+      SnapshotHead.decode(backend.head!.bytes).version,
+      cloudSyncPagedSchemaVersion,
+    );
+
+    await device('reader', reader).downloadRemote();
+    expect(reader.applied, hasLength(30));
+    expect(reader.applied.every((record) => record.deleted), isTrue);
+  });
+
+  test('an oversized draft left on disk by an earlier release is neither '
+      'published nor kept', () async {
+    final adapter = _Adapter()
+      ..exported = [
+        _portable('test-adapter', 'asset', [1]),
+      ];
+    AppCloudSyncDataSource open() => AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final interrupted = open();
+    await interrupted.stage('interrupted', await interrupted.captureLocal());
+    final draft = File('${root.path}/upload/interrupted/manifest.json');
+    final draftBytes = Uint8List(maxCloudManifestReadBytes + 1);
+    await draft.writeAsBytes(draftBytes);
+    final journal = JournalStore(File('${root.path}/journal.json'));
+    await journal.write(
+      SyncJournal(
+        operationId: 'interrupted',
+        operation: JournalOperation.uploadLocal,
+        phase: JournalPhase.uploadingManifest,
+        updatedAt: DateTime.utc(2025),
+        snapshotId: 'interrupted',
+        targetFingerprint: await interrupted.stagedFingerprint('interrupted'),
+        expectedRevision: null,
+        uploadRequired: true,
+        manifestSha256: sha256.convert(draftBytes).toString(),
+      ),
+    );
+
+    adapter.exported = [
+      _portable('test-adapter', 'asset', [2]),
+    ];
+    final backend = CoordinatorTestBackend();
+    final outcome = await SyncCoordinator(
+      backend: backend,
+      dataSource: open(),
+      journalStore: journal,
+    ).uploadLocal();
+
+    expect(
+      SnapshotHead.decode(backend.head!.bytes).snapshotId,
+      outcome.snapshotId,
+    );
+    expect(backend.objects, contains(sha256.convert([2]).toString()));
+    expect(backend.objects, isNot(contains(sha256.convert([1]).toString())));
+    expect(await journal.read(), isNull);
+    expect(await draft.parent.exists(), isFalse);
+  });
 
   test('verified remote object revisions survive reconstruction', () async {
     final registry = CloudSyncDataAdapterRegistry([_Adapter()]);
@@ -719,7 +819,10 @@ void main() {
         target.records.values.where((record) => record.payload != null).length,
       );
 
-      await applying.writeUploadArtifact('durable-op', 'object-0.bin', [7, 8]);
+      expect(
+        await Directory('${root.path}/upload/durable-op').exists(),
+        isTrue,
+      );
       await applying.completeOperation('durable-op');
       expect(
         await Directory('${root.path}/staging/durable-op').exists(),
@@ -963,6 +1066,49 @@ void main() {
     },
   );
 
+  test('startup maintenance is repeated after it failed', () async {
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([_Adapter()]),
+      root: root,
+    );
+    final damaged = Directory('${root.path}/staging/damaged');
+    await File('${damaged.path}/refs/1.ref').create(recursive: true);
+    await expectLater(source.captureLocal(), throwsA(anything));
+    await damaged.delete(recursive: true);
+
+    await expectLater(source.captureLocal(), completes);
+  });
+
+  test(
+    'startup maintenance never removes a blob reused for a download',
+    () async {
+      final registry = CloudSyncDataAdapterRegistry([_Adapter()]);
+      const bytes = [9, 8, 7];
+      final digest = sha256.convert(bytes).toString();
+      await AppCloudSyncDataSource(
+        registry: registry,
+        root: root,
+      ).materializeRemotePayload(
+        bytes,
+        expectedLength: bytes.length,
+        expectedSha256: digest,
+      );
+      await File(
+        '${root.path}/blobs/$digest',
+      ).setLastModified(DateTime.now().subtract(const Duration(days: 8)));
+
+      final rebuilt = AppCloudSyncDataSource(registry: registry, root: root);
+      final reused = await rebuilt.resolveLocalPayload(
+        expectedLength: bytes.length,
+        expectedSha256: digest,
+      );
+      await rebuilt.captureLocal();
+
+      // Without a reusable copy the caller downloads the object again.
+      expect(await reused?.readBytes() ?? bytes, bytes);
+    },
+  );
+
   test(
     'apply skips unchanged live records and sends only changed records',
     () async {
@@ -1079,6 +1225,14 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
             openRead: source.resource!.openRead,
           ),
   );
+}
+
+/// Needs only a few deletions to overflow one manifest document.
+class _LargeTombstoneAdapter extends _Adapter {
+  @override
+  Map<String, Object?> tombstoneData(PortableSyncRecord record) => {
+    'path': record.data['path'],
+  };
 }
 
 PortableSyncRecord _portable(String adapterId, String id, List<int> bytes) =>

@@ -16,12 +16,17 @@ class CloudObjectInventoryCandidate {
   final String verificationRevision;
 }
 
+/// Accepts candidates that [isTrusted] recognizes and downloads the others
+/// through [verify], which tells whether the stored bytes are the object.
+/// [onVerified] runs as soon as one is accepted, so that a failure halfway
+/// keeps everything checked before it.
 Future<CloudObjectInventoryResult> verifyCloudObjectInventory({
   required Iterable<CloudObjectInventoryCandidate> candidates,
-  required Map<String, String> trustedRevisions,
+  required bool Function(CloudObjectInventoryCandidate candidate) isTrusted,
   required int maxConcurrentItems,
-  required Future<void> Function(CloudObjectInventoryCandidate candidate)
+  required Future<bool> Function(CloudObjectInventoryCandidate candidate)
   verify,
+  required void Function(CloudObjectInventoryCandidate candidate) onVerified,
   OperationToken? token,
   CloudObjectInventoryProgressCallback? onProgress,
 }) async {
@@ -30,9 +35,10 @@ Future<CloudObjectInventoryResult> verifyCloudObjectInventory({
     return cancellation.runInScope(
       () => verifyCloudObjectInventory(
         candidates: candidates,
-        trustedRevisions: trustedRevisions,
+        isTrusted: isTrusted,
         maxConcurrentItems: maxConcurrentItems,
         verify: verify,
+        onVerified: onVerified,
         token: cancellation,
         onProgress: onProgress,
       ),
@@ -57,6 +63,26 @@ Future<CloudObjectInventoryResult> verifyCloudObjectInventory({
     );
   }
 
+  void settle(
+    CloudObjectInventoryCandidate candidate, {
+    required bool isValid,
+  }) {
+    completedObjects++;
+    completedBytes += candidate.size;
+    if (!isValid) return;
+    verifiedRevisions[candidate.objectId] = candidate.verificationRevision;
+    onVerified(candidate);
+  }
+
+  reportProgress();
+  final untrusted = <CloudObjectInventoryCandidate>[];
+  for (final item in items) {
+    if (isTrusted(item)) {
+      settle(item, isValid: true);
+    } else {
+      untrusted.add(item);
+    }
+  }
   reportProgress();
   final limits = cloudTransferPlatformLimits;
   final scheduler = BoundedTransferScheduler(
@@ -65,20 +91,14 @@ Future<CloudObjectInventoryResult> verifyCloudObjectInventory({
   );
   await scheduler.run<CloudObjectInventoryCandidate, void>(
     items: [
-      for (final item in items)
+      for (final item in untrusted)
         BoundedTransferItem(value: item, bytes: item.size),
     ],
     token: cancellation,
     transfer: (candidate) async {
       await cancellation.checkpoint();
-      if (trustedRevisions[candidate.objectId] !=
-          candidate.verificationRevision) {
-        await verify(candidate);
-      }
+      settle(candidate, isValid: await verify(candidate));
       await cancellation.checkpoint();
-      verifiedRevisions[candidate.objectId] = candidate.verificationRevision;
-      completedObjects++;
-      completedBytes += candidate.size;
       reportProgress();
     },
   );

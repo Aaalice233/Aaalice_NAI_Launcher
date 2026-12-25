@@ -7,6 +7,7 @@ import 'cloud_namespace.dart';
 import '../operation.dart';
 import '../telemetry.dart';
 import 'cloud_object_inventory_verifier.dart';
+import 'cloud_object_locator.dart';
 import 'cloud_object_naming.dart';
 import 'cloud_sync_backend.dart';
 import 'onedrive_api_client.dart';
@@ -116,46 +117,34 @@ class OneDriveCloudSyncBackend
     }
 
     await _ensureObjectsDirectory();
-    final children = await _api.listChildren(_objectsPath);
-    final byName = <String, OneDriveItem>{};
-    for (final item in children) {
-      if (!_sha256FileName.hasMatch(item.name)) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.conflict,
-          'OneDrive objects 目录包含非法对象文件名。',
-        );
-      }
-      if (item.isFolder || byName.containsKey(item.name)) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.conflict,
-          'OneDrive objects 目录包含重复对象或同名目录。',
-        );
-      }
-      byName[item.name] = item;
-    }
-
-    final candidates = <CloudObjectInventoryCandidate>[];
-    final listedItems = <String, OneDriveItem>{};
-    for (final entry in expectedObjects.entries) {
-      final item = byName[entry.key];
-      if (item == null) continue;
-      candidates.add(_inventoryCandidate(entry.key, entry.value, item));
-      listedItems[entry.key] = item;
-    }
-    final result = await verifyCloudObjectInventory(
+    final located = await locateCloudObjects<OneDriveItem>(
+      expectedIds: expectedObjects.keys,
+      maxConcurrentItems: maxConcurrentObjectUploads,
+      token: token,
+      onProgress: onProgress,
+      readListing: (maxFiles) => _readListing(expectedObjects, maxFiles),
+      lookUp: _lookUpObject,
+    );
+    final candidates = [
+      for (final MapEntry(key: objectId, value: item) in located.entries)
+        _inventoryCandidate(objectId, expectedObjects[objectId]!, item),
+    ];
+    return verifyCloudObjectInventory(
       candidates: candidates,
-      trustedRevisions: _effectiveTrustedRevisions(
-        candidates,
-        listedItems,
-        trustedRevisions,
+      isTrusted: (candidate) => _isTrusted(
+        candidate,
+        located[candidate.objectId]!,
+        trustedRevisions[candidate.objectId],
       ),
+      onVerified: (candidate) => _verifiedObjectProofs[candidate.objectId] =
+          candidate.verificationRevision,
       maxConcurrentItems: maxConcurrentObjectUploads,
       token: token,
       onProgress: onProgress,
       verify: (candidate) async {
         final bytes = await _downloadListedObject(
           candidate.objectId,
-          listedItems[candidate.objectId]!,
+          located[candidate.objectId]!,
         );
         if (_hashBytes(bytes) != candidate.objectId) {
           throw const CloudBackendException(
@@ -163,10 +152,49 @@ class OneDriveCloudSyncBackend
             'OneDrive 已存在内容不一致的不可变对象。',
           );
         }
+        return true;
       },
     );
-    _verifiedObjectProofs.addAll(result.verifiedRevisions);
-    return result;
+  }
+
+  Future<CloudObjectListing<OneDriveItem>> _readListing(
+    Map<String, int> expectedObjects,
+    int maxFiles,
+  ) async {
+    final seen = <String>{};
+    final found = <String, OneDriveItem>{};
+    await for (final page in _api.childPages(_objectsPath)) {
+      for (final item in page) {
+        if (!_sha256FileName.hasMatch(item.name)) {
+          throw const CloudBackendException(
+            CloudBackendErrorKind.conflict,
+            'OneDrive objects 目录包含非法对象文件名。',
+          );
+        }
+        if (item.isFolder || !seen.add(item.name)) {
+          throw const CloudBackendException(
+            CloudBackendErrorKind.conflict,
+            'OneDrive objects 目录包含重复对象或同名目录。',
+          );
+        }
+        if (expectedObjects.containsKey(item.name)) found[item.name] = item;
+      }
+      if (seen.length >= maxFiles) {
+        return CloudObjectListing(found, isComplete: false);
+      }
+    }
+    return CloudObjectListing(found, isComplete: true);
+  }
+
+  Future<OneDriveItem?> _lookUpObject(String objectId) async {
+    final item = await _api.metadata('$_objectsPath/$objectId');
+    if (item != null && (item.isFolder || item.name != objectId)) {
+      throw const CloudBackendException(
+        CloudBackendErrorKind.conflict,
+        'OneDrive objects 目录中的同名项目不是备份对象。',
+      );
+    }
+    return item;
   }
 
   CloudObjectInventoryCandidate _inventoryCandidate(
@@ -195,25 +223,17 @@ class OneDriveCloudSyncBackend
     );
   }
 
-  Map<String, String> _effectiveTrustedRevisions(
-    List<CloudObjectInventoryCandidate> candidates,
-    Map<String, OneDriveItem> listedItems,
-    Map<String, String> trustedRevisions,
-  ) {
-    final effective = {...trustedRevisions};
-    for (final candidate in candidates) {
-      final listed = listedItems[candidate.objectId]!;
+  bool _isTrusted(
+    CloudObjectInventoryCandidate candidate,
+    OneDriveItem item,
+    String? storedProof,
+  ) =>
+      storedProof == candidate.verificationRevision ||
       // Stored proofs may be keyed by eTag; they stay valid only while that
       // eTag is unchanged, since it pins the exact bytes that were verified.
-      final legacyProof = _proof(listed.id!, listed.eTag);
-      if (_verifiedObjectProofs[candidate.objectId] ==
-              candidate.verificationRevision ||
-          trustedRevisions[candidate.objectId] == legacyProof) {
-        effective[candidate.objectId] = candidate.verificationRevision;
-      }
-    }
-    return effective;
-  }
+      storedProof == _proof(item.id!, item.eTag) ||
+      _verifiedObjectProofs[candidate.objectId] ==
+          candidate.verificationRevision;
 
   static String _proof(String itemId, String revision) =>
       'onedrive:$itemId:$revision';
@@ -306,16 +326,16 @@ class OneDriveCloudSyncBackend
   @override
   Future<List<String>> listSnapshotIds({int limit = 20}) async {
     if (limit <= 0) return const [];
-    final children = await _api.listChildren('$namespace/snapshots');
-    final ids =
-        children
-            .where((item) => !item.isFolder)
-            .map(
-              (item) => CloudObjectNaming.snapshotIdFromManifestName(item.name),
-            )
-            .whereType<String>()
-            .toList()
-          ..sort((first, second) => second.compareTo(first));
+    final ids = <String>[];
+    await for (final page in _api.childPages('$namespace/snapshots')) {
+      for (final item in page) {
+        final snapshotId = item.isFolder
+            ? null
+            : CloudObjectNaming.snapshotIdFromManifestName(item.name);
+        if (snapshotId != null) ids.add(snapshotId);
+      }
+    }
+    ids.sort((first, second) => second.compareTo(first));
     return ids.take(limit).toList(growable: false);
   }
 
@@ -541,7 +561,7 @@ class OneDriveCloudSyncBackend
   static void _checkSize(Uint8List bytes, int maxBytes) {
     if (bytes.length > maxBytes) {
       throw const CloudBackendException(
-        CloudBackendErrorKind.quota,
+        CloudBackendErrorKind.payloadTooLarge,
         '上传内容超过云同步协议允许的大小上限。',
       );
     }

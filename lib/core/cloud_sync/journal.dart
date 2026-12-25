@@ -4,14 +4,24 @@ import 'dart:io';
 
 import 'models.dart';
 
+/// Interrupted uploads of published releases can leave a journal far above the
+/// 1 MiB those releases read back.
+const _maxJournalReadBytes = 16 * 1024 * 1024;
+
 enum JournalOperation { synchronize, uploadLocal, restore, downloadRemote }
 
 enum JournalPhase {
   prepared,
   uploadingObjects,
   uploadingManifest,
+
+  /// HEAD may already hold the snapshot; local data is still untouched.
   committingHead,
+
+  /// Local data may be half written.
   applyStarted,
+
+  /// Local data is complete; only the merge base is missing.
   savingBase,
   rollbackStarted,
   completed,
@@ -69,6 +79,8 @@ class SyncJournal {
   final String targetFingerprint;
   final String? expectedRevision;
   final bool uploadRequired;
+
+  /// Only written by earlier releases; stored objects are found remotely.
   final List<String> completedObjectIds;
   final String? manifestSha256;
   final String? error;
@@ -78,7 +90,6 @@ class SyncJournal {
 
   SyncJournal copyWith({
     JournalPhase? phase,
-    List<String>? completedObjectIds,
     String? manifestSha256,
     Object? error,
     StackTrace? stackTrace,
@@ -92,7 +103,7 @@ class SyncJournal {
     targetFingerprint: targetFingerprint,
     expectedRevision: expectedRevision,
     uploadRequired: uploadRequired,
-    completedObjectIds: completedObjectIds ?? this.completedObjectIds,
+    completedObjectIds: completedObjectIds,
     manifestSha256: manifestSha256 ?? this.manifestSha256,
     error: error?.toString() ?? this.error,
     stackTrace: stackTrace?.toString() ?? this.stackTrace,
@@ -219,7 +230,7 @@ class JournalStore {
     if (!await file.exists()) return null;
     try {
       final bytes = await file.readAsBytes();
-      if (bytes.length > 1024 * 1024) {
+      if (bytes.length > _maxJournalReadBytes) {
         throw const CloudFormatException('journal is too large');
       }
       return SyncJournal.fromJson(jsonDecode(utf8.decode(bytes)));

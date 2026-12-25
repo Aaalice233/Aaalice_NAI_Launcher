@@ -25592,10 +25592,16 @@ abstract class AppLocalizations {
   /// **'The cloud storage does not have enough free space.'**
   String get cloudSync_errorQuota;
 
+  /// No description provided for @cloudSync_errorPayloadTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'One of the backup files exceeds the allowed size and could not be uploaded.'**
+  String get cloudSync_errorPayloadTooLarge;
+
   /// No description provided for @cloudSync_errorRateLimited.
   ///
   /// In en, this message translates to:
-  /// **'The storage service is receiving too many requests. Try again later.'**
+  /// **'The storage service is busy or receiving too many requests. Try again later.'**
   String get cloudSync_errorRateLimited;
 
   /// No description provided for @cloudSync_errorRedirect.

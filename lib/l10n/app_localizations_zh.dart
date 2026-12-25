@@ -14184,7 +14184,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloudSync_errorQuota => '云存储空间不足。';
 
   @override
-  String get cloudSync_errorRateLimited => '云存储请求过于频繁，请稍后重试。';
+  String get cloudSync_errorPayloadTooLarge => '有一个备份文件超过允许的大小，无法上传。';
+
+  @override
+  String get cloudSync_errorRateLimited => '云存储繁忙或请求过于频繁，请稍后重试。';
 
   @override
   String get cloudSync_errorRedirect => '服务商将请求重定向到不受信任的地址，操作已停止。';
@@ -30133,7 +30136,10 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get cloudSync_errorQuota => '雲端儲存空間不足。';
 
   @override
-  String get cloudSync_errorRateLimited => '雲端儲存要求過於頻繁，請稍後重試。';
+  String get cloudSync_errorPayloadTooLarge => '有一個備份檔案超過允許的大小，無法上傳。';
+
+  @override
+  String get cloudSync_errorRateLimited => '雲端儲存忙碌或要求過於頻繁，請稍後重試。';
 
   @override
   String get cloudSync_errorRedirect => '服務商將要求重新導向至不受信任的位址，操作已停止。';

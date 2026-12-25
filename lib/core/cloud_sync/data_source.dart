@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as hashes;
 
 import 'models.dart';
+import 'snapshot_layout.dart';
 import 'telemetry.dart';
 
 typedef CloudPayloadReader = Stream<List<int>> Function();
@@ -187,6 +188,10 @@ abstract interface class CloudSyncDataSource {
   /// Stable digest of the complete staged target index.
   Future<String> stagedFingerprint(String operationId);
 
+  /// Reads the local data captured for [stage], or null when the operation
+  /// never applies anything locally.
+  Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId);
+
   Future<void> apply(String operationId);
 
   Future<void> rollback(String operationId);
@@ -202,17 +207,8 @@ abstract interface class CloudSyncDataSource {
 
   Future<void> saveBase(CloudSyncSnapshotData snapshot, String snapshotId);
 
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  );
-
-  Future<List<int>?> readUploadArtifact(String operationId, String name);
-
-  Future<void> deleteUploadArtifact(String operationId, String name);
-
-  /// Removes staging, recovery, and pending upload material.
+  /// Removes staging and recovery material, along with anything earlier
+  /// releases kept for a pending upload.
   Future<void> completeOperation(String operationId);
 }
 
@@ -221,7 +217,19 @@ abstract interface class CloudSyncDataSource {
 abstract interface class CloudObjectVerificationDataSource {
   Future<Map<String, String>> readVerifiedCloudObjects();
 
+  /// Adds to the cache at a cost that does not depend on its size.
+  Future<void> appendVerifiedCloudObjects(Map<String, String> revisions);
+
+  /// Replaces the whole cache.
   Future<void> writeVerifiedCloudObjects(Map<String, String> revisions);
+}
+
+/// Optional record of how the last known backup is divided, which lets the next
+/// one reuse its packs and manifest pages. Losing it only costs traffic.
+abstract interface class CloudSyncLayoutStore {
+  Future<SnapshotLayout?> readLayout();
+
+  Future<void> writeLayout(SnapshotLayout layout);
 }
 
 /// Optional hook for data sources that must augment a captured local recovery

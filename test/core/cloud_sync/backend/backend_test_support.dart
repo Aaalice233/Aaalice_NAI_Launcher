@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -14,6 +15,26 @@ class TestHttpResponse {
   final int status;
   final Object body;
   final Map<String, List<String>> headers;
+
+  /// Sockets deliver a large body in pieces of at most [pieceBytes].
+  ResponseBody toResponseBody({int pieceBytes = 64 * 1024}) {
+    final bytes = switch (body) {
+      final String text => utf8.encode(text),
+      final body => Uint8List.fromList(body as List<int>),
+    };
+    return ResponseBody(
+      Stream.fromIterable([
+        for (var start = 0; start < bytes.length; start += pieceBytes)
+          Uint8List.sublistView(
+            bytes,
+            start,
+            min(start + pieceBytes, bytes.length),
+          ),
+      ]),
+      status,
+      headers: headers,
+    );
+  }
 }
 
 class RecordingAdapter implements HttpClientAdapter {
@@ -29,22 +50,72 @@ class RecordingAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
-    final response = await handler(options);
-    return response.body is List<int>
-        ? ResponseBody.fromBytes(
-            response.body as List<int>,
-            response.status,
-            headers: response.headers,
-          )
-        : ResponseBody.fromString(
-            response.body as String,
-            response.status,
-            headers: response.headers,
-          );
+    return (await handler(options)).toResponseBody();
   }
 
   @override
   void close({bool force = false}) {}
+}
+
+/// Answers the requests chosen by [isUpload] with [rejection] and leaves the
+/// others to [api].
+class UploadRejectingAdapter implements HttpClientAdapter {
+  UploadRejectingAdapter(this.api, this.rejection, {required this.isUpload});
+
+  final HttpClientAdapter api;
+  final TestHttpResponse rejection;
+  final bool Function(RequestOptions request) isUpload;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => isUpload(options)
+      ? Future.value(rejection.toResponseBody())
+      : api.fetch(options, requestStream, cancelFuture);
+
+  @override
+  void close({bool force = false}) => api.close(force: force);
+}
+
+/// Loses the connection to [api] as soon as [uploadsLeft] uploads got through.
+class InterruptedConnection implements HttpClientAdapter {
+  InterruptedConnection(
+    this.api, {
+    required this.isUpload,
+    required this.isDownload,
+  });
+
+  final HttpClientAdapter api;
+  final bool Function(RequestOptions request) isUpload;
+  final bool Function(RequestOptions request) isDownload;
+  int? uploadsLeft;
+  int uploads = 0;
+  int downloads = 0;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    if (uploadsLeft case final left? when left <= 0) {
+      throw DioException.connectionError(
+        requestOptions: options,
+        reason: 'connection lost',
+      );
+    }
+    if (isUpload(options)) {
+      uploads++;
+      if (uploadsLeft case final left?) uploadsLeft = left - 1;
+    }
+    if (isDownload(options)) downloads++;
+    return api.fetch(options, requestStream, cancelFuture);
+  }
+
+  @override
+  void close({bool force = false}) => api.close(force: force);
 }
 
 String jsonBody(Object? value) => jsonEncode(value);
