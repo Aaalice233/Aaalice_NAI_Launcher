@@ -93,9 +93,8 @@ class WorkspaceCanvasStack extends StatelessWidget {
     final focusedSelectionState = session.focusedSelectionState;
     final focusAreaRect = focusedInpaintEnabled
         ? focusedSelectionState.resolveActiveRect(
-            previewPath: state.currentTool?.id == 'rect_selection'
-                ? state.previewPath
-                : null,
+            currentToolId: state.currentTool?.id,
+            previewPath: state.previewPath,
           )
         : null;
     final contextCrop = focusAreaRect == null
