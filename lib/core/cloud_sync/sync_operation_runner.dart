@@ -339,8 +339,7 @@ bool _mustRemainRecoverable(
   JournalPhase.savingBase => switch (error) {
     OperationCancelledException() => journal.uploadRequired,
     CloudBackendException(:final kind) =>
-      kind == CloudBackendErrorKind.network ||
-          kind == CloudBackendErrorKind.invalidResponse,
+      kind != CloudBackendErrorKind.conflict,
     _ => true,
   },
   JournalPhase.rollbackStarted || JournalPhase.completed => true,

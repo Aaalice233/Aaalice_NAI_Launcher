@@ -462,25 +462,41 @@ void main() {
       expect(here.items, there.items);
     });
 
-    test('is kept when only its last check failed', () async {
-      final (here, there) = await divergedDevices();
-      backend.offline = () => here.items['changed'] == 'there';
-      await expectLater(
-        here.coordinator.downloadRemote(),
-        throwsA(_networkFailure),
+    for (final failure in [
+      CloudBackendErrorKind.network,
+      CloudBackendErrorKind.rateLimited,
+    ]) {
+      test(
+        'is kept when only its last check failed: ${failure.name}',
+        () async {
+          final (here, there) = await divergedDevices();
+          backend
+            ..failure = failure
+            ..offline = () => here.items['changed'] == 'there';
+          await expectLater(
+            here.coordinator.downloadRemote(),
+            throwsA(
+              isA<CloudBackendException>().having(
+                (error) => error.kind,
+                'kind',
+                failure,
+              ),
+            ),
+          );
+          backend.offline = null;
+          expect(here.items, there.items);
+
+          here.items
+            ..['changed'] = 'edited'
+            ..['removed'] = 'back again';
+          final edited = {...here.items};
+          await here.coordinator.uploadLocal();
+
+          expect(here.items, edited);
+          expect(await cloudItems(), edited);
+        },
       );
-      backend.offline = null;
-      expect(here.items, there.items);
-
-      here.items
-        ..['changed'] = 'edited'
-        ..['removed'] = 'back again';
-      final edited = {...here.items};
-      await here.coordinator.uploadLocal();
-
-      expect(here.items, edited);
-      expect(await cloudItems(), edited);
-    });
+    }
   });
 }
 
