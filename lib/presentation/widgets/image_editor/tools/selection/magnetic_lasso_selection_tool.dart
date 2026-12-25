@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -237,6 +238,12 @@ class MagneticLassoSelectionTool extends BaseSelectionTool {
     state.clearPreview();
     return true;
   }
+
+  @override
+  ValueListenable<int> get pendingSteps => _anchorCount;
+
+  @override
+  void onUndoStep(EditorState state) => onDeleteKey(state);
 
   @override
   void onPointerCancel(EditorState state) {

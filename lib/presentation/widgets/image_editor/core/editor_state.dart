@@ -536,7 +536,15 @@ class EditorState extends ChangeNotifier {
 
   // ===== 撤销/重做 =====
 
+  bool get _hasPendingSteps =>
+      (toolManager.currentTool?.pendingSteps?.value ?? 0) > 0;
+
   bool undo() {
+    if (_hasPendingSteps) {
+      toolManager.currentTool!.onUndoStep(this);
+      return true;
+    }
+
     // 优先撤销选区
     if (toolManager.currentTool?.isSelectionTool == true &&
         selectionManager.canUndoSelection) {
@@ -548,6 +556,8 @@ class EditorState extends ChangeNotifier {
   }
 
   bool redo() {
+    if (_hasPendingSteps) return false;
+
     // 优先重做选区
     if (toolManager.currentTool?.isSelectionTool == true &&
         selectionManager.canRedoSelection) {
@@ -572,6 +582,7 @@ class EditorState extends ChangeNotifier {
   }
 
   bool get canUndo {
+    if (_hasPendingSteps) return true;
     if (toolManager.currentTool?.isSelectionTool == true) {
       return selectionManager.canUndoSelection || historyManager.canUndo;
     }
@@ -579,6 +590,7 @@ class EditorState extends ChangeNotifier {
   }
 
   bool get canRedo {
+    if (_hasPendingSteps) return false;
     if (toolManager.currentTool?.isSelectionTool == true) {
       return selectionManager.canRedoSelection || historyManager.canRedo;
     }

@@ -102,6 +102,18 @@ void main() {
     );
   });
 
+  testWidgets('undo and redo follow the selection history', (tester) async {
+    final (:state, source: _, mask: _) = createInpaintToolbarState();
+    await pumpToolbarHost(
+      tester,
+      size: const Size(360, 720),
+      policy: InteractionPolicy.touchFirst,
+      child: bottomBar(MobileToolbar(state: state)),
+    );
+
+    await expectHistoryActionsFollowSelection(tester, state);
+  });
+
   for (final width in const [320.0, 600.0]) {
     for (final textScale in const [1.0, 3.0]) {
       for (final locale in const [Locale('zh'), Locale('en')]) {

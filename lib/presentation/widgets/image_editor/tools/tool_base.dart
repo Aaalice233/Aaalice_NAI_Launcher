@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -100,6 +101,12 @@ abstract class EditorTool {
 
   /// 按 Esc；返回 true 表示工具已处理
   bool onEscape(EditorState state) => false;
+
+  /// 跨多次手势、尚未完成的操作已走的步数；没有这类操作的工具为空
+  ValueListenable<int>? get pendingSteps => null;
+
+  /// 步数大于零时撤销只退一步，不越过它改动之前的内容
+  void onUndoStep(EditorState state) {}
 
   /// 触屏双指落下；返回 true 时本次双指手势交给工具，否则照常平移缩放画布。
   /// [focal] 为文档坐标

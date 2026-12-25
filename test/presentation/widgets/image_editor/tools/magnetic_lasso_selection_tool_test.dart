@@ -296,6 +296,37 @@ void main() {
       expect(tool.onEscape(state), isFalse);
     });
 
+    test('undo walks back the path before any earlier selection', () {
+      final (state, tool) = createLassoTool(EdgeCostMap.build);
+      final earlier = Path()..addRect(const Rect.fromLTWH(0, 0, 12, 12));
+      state.setSelection(earlier);
+      state.setSelection(Path()..addRect(const Rect.fromLTWH(0, 0, 6, 6)));
+      state.undo();
+      expect(state.canRedo, isTrue);
+      final previous = state.selectionPath;
+
+      for (final point in const [
+        Offset(20, 20),
+        Offset(80, 20),
+        Offset(80, 80),
+      ]) {
+        lassoTap(state, point);
+      }
+      for (final remaining in const [2, 1, 0]) {
+        expect(state.canUndo, isTrue);
+        expect(state.canRedo, isFalse);
+        expect(state.redo(), isFalse);
+        expect(state.undo(), isTrue);
+        expect(tool.anchorCount, remaining);
+        expect(state.selectionPath, same(previous));
+      }
+      expect(state.previewPath, isNull);
+      expect(state.canRedo, isTrue);
+
+      expect(state.undo(), isTrue);
+      expect(state.selectionPath, isNull);
+    });
+
     test('Esc in the middle of a drag clears the whole path', () {
       final (state, tool) = createLassoTool(EdgeCostMap.build);
       final handler = _handler(state);

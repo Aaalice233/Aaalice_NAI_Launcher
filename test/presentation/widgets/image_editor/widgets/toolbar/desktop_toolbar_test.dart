@@ -35,6 +35,17 @@ void main() {
 
   final openMenuItems = find.byType(MenuItemButton);
 
+  testWidgets('undo and redo follow the selection history', (tester) async {
+    final (:state, source: _, mask: _) = createInpaintToolbarState();
+    await pumpToolbarHost(
+      tester,
+      size: const Size(400, 2000),
+      child: toolbarHost(DesktopToolbar(state: state)),
+    );
+
+    await expectHistoryActionsFollowSelection(tester, state);
+  });
+
   testWidgets('the inpaint group stays flat while other groups fold', (
     tester,
   ) async {
