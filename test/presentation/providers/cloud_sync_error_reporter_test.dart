@@ -30,14 +30,15 @@ void main() {
     },
   );
 
-  test('a used up request limit asks the user to wait', () {
+  test('a service that turns requests away asks the user to wait', () {
     CloudBackendException refused(CloudBackendErrorKind kind, int status) =>
         CloudBackendException(kind, '', statusCode: status);
 
     for (final error in [
       refused(CloudBackendErrorKind.rateLimited, 429),
-      // WebDAV services such as Nutstore.
+      // WebDAV services such as Nutstore, and GitHub.
       refused(CloudBackendErrorKind.invalidResponse, 503),
+      refused(CloudBackendErrorKind.network, 503),
     ]) {
       expect(cloudSyncErrorMessage(error), 'backend.rateLimited');
     }

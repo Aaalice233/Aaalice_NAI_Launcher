@@ -7177,7 +7177,7 @@
   "cloudSync_errorConflict": "云端数据已被其他设备更新，请先拉取最新数据再重试。",
   "cloudSync_errorQuota": "云存储空间不足。",
   "cloudSync_errorPayloadTooLarge": "有一个备份文件超过允许的大小，无法上传。",
-  "cloudSync_errorRateLimited": "云存储请求过于频繁，请稍后重试。",
+  "cloudSync_errorRateLimited": "云存储繁忙或请求过于频繁，请稍后重试。",
   "cloudSync_errorRedirect": "服务商将请求重定向到不受信任的地址，操作已停止。",
   "cloudSync_errorInvalidResponse": "服务商返回了无法验证的数据。",
   "cloudSync_errorNetwork": "无法连接云存储，请检查网络后重试。",

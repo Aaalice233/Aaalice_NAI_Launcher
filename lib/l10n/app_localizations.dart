@@ -25601,7 +25601,7 @@ abstract class AppLocalizations {
   /// No description provided for @cloudSync_errorRateLimited.
   ///
   /// In en, this message translates to:
-  /// **'The storage service is receiving too many requests. Try again later.'**
+  /// **'The storage service is busy or receiving too many requests. Try again later.'**
   String get cloudSync_errorRateLimited;
 
   /// No description provided for @cloudSync_errorRedirect.

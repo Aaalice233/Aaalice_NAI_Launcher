@@ -14840,7 +14840,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cloudSync_errorRateLimited =>
-      'The storage service is receiving too many requests. Try again later.';
+      'The storage service is busy or receiving too many requests. Try again later.';
 
   @override
   String get cloudSync_errorRedirect =>

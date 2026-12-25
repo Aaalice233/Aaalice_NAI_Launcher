@@ -14450,7 +14450,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get cloudSync_errorRateLimited =>
-      'ストレージサービスへのリクエストが多すぎます。しばらくしてから再試行してください。';
+      'ストレージサービスが混み合っているか、リクエストが多すぎます。しばらくしてから再試行してください。';
 
   @override
   String get cloudSync_errorRedirect => '信頼されていないアドレスへリダイレクトされたため、操作を停止しました。';
