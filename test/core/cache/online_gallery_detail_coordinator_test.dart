@@ -277,7 +277,7 @@ void main() {
       final newGate = Completer<GalleryDetail>();
       var calls = 0;
       final coordinator = OnlineGalleryDetailCoordinator(
-        loader: (_, __) => calls++ == 0 ? oldGate.future : newGate.future,
+        loader: (_, _) => calls++ == 0 ? oldGate.future : newGate.future,
       );
 
       final oldFuture = coordinator.request(item);

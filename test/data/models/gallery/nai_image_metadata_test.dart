@@ -561,7 +561,7 @@ void main() {
           updateSeed: (_) {},
           updateSteps: (_) {},
           updateScale: (_) {},
-          updateSize: (_, __) {},
+          updateSize: (_, _) {},
           updateSampler: (_) {},
           updateModel: (_) {},
           updateSmea: (_) {},
@@ -1367,7 +1367,7 @@ void main() {
         updateSeed: (_) {},
         updateSteps: (_) {},
         updateScale: (_) {},
-        updateSize: (_, __) {},
+        updateSize: (_, _) {},
         updateSampler: (_) {},
         updateModel: (model) {
           appliedModel = model;
@@ -1447,7 +1447,7 @@ void main() {
         updateSeed: (_) {},
         updateSteps: (_) {},
         updateScale: (_) {},
-        updateSize: (_, __) {},
+        updateSize: (_, _) {},
         updateSampler: (_) {},
         updateModel: (_) {},
         updateSmea: (_) {},
@@ -1573,10 +1573,10 @@ void main() {
           'Comment': jsonEncode({
             'prompt': '1girl',
             'uc': '',
-            if (model != null) 'model': model,
+            'model': ?model,
           }),
           'Software': 'NovelAI',
-          if (source != null) 'Source': source,
+          'Source': ?source,
         });
 
     test('a known fingerprint wins over the Comment model', () {
@@ -1811,7 +1811,7 @@ MetadataImportTarget _recordingTarget({
     updateSeed: (_) {},
     updateSteps: (_) {},
     updateScale: (_) {},
-    updateSize: (_, __) {},
+    updateSize: (_, _) {},
     updateSampler: (_) {},
     updateModel: (_) {},
     updateSmea: (_) {},

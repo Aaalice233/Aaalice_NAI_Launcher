@@ -66,7 +66,7 @@ class GalleryComparisonRouteData {
 GoRouter appRouter(Ref ref) {
   final authStateNotifier = ValueNotifier<int>(0);
 
-  ref.listen(authNotifierProvider.select((value) => value.status), (_, __) {
+  ref.listen(authNotifierProvider.select((value) => value.status), (_, _) {
     authStateNotifier.value++;
   });
   ref.onDispose(authStateNotifier.dispose);

@@ -640,7 +640,7 @@ void main() {
           naiUserInfoApiServiceProvider.overrideWithValue(apiService),
         ],
       );
-      container.listen(subscriptionNotifierProvider, (_, __) {});
+      container.listen(subscriptionNotifierProvider, (_, _) {});
       auth =
           container.read(authNotifierProvider.notifier)
               as _HydratedAuthNotifier;

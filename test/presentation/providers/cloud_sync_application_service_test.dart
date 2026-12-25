@@ -557,7 +557,7 @@ class _Fixture {
     final journal = JournalStore(File('${directory.path}/journal.json'));
     final service = CloudSyncApplicationService(
       backendFactory: (_) => effectiveBackend,
-      coordinatorFactory: (_, __, ___, ____) async {
+      coordinatorFactory: (_, _, _, _) async {
         return SyncCoordinator(
           backend: effectiveBackend,
           dataSource: source,

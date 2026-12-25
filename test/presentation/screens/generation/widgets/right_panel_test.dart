@@ -57,7 +57,7 @@ void main() {
               height: 640,
               child: ValueListenableBuilder<bool>(
                 valueListenable: isResizing,
-                builder: (_, value, __) => RightPanel(isResizing: value),
+                builder: (_, value, _) => RightPanel(isResizing: value),
               ),
             ),
           ),
@@ -100,7 +100,7 @@ void main() {
           home: Scaffold(
             body: ValueListenableBuilder<bool>(
               valueListenable: showPanel,
-              builder: (_, visible, __) => visible
+              builder: (_, visible, _) => visible
                   ? RightPanel(historyViewport: viewport)
                   : const SizedBox.shrink(),
             ),

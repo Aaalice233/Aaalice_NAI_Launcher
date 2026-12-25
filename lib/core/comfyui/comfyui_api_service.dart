@@ -159,7 +159,7 @@ class ComfyUIApiService {
         'image': MultipartFile.fromBytes(imageBytes, filename: filename),
         'overwrite': overwrite.toString(),
         'type': type,
-        if (subfolder != null) 'subfolder': subfolder,
+        'subfolder': ?subfolder,
       });
       final response = await _dio.post('/upload/image', data: formData);
       final data = response.data as Map<String, dynamic>;
@@ -194,7 +194,7 @@ class ComfyUIApiService {
         queryParameters: {
           'filename': filename,
           'type': type,
-          if (subfolder != null) 'subfolder': subfolder,
+          'subfolder': ?subfolder,
         },
         options: Options(responseType: ResponseType.bytes),
       );

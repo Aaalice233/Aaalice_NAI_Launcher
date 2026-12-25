@@ -49,7 +49,7 @@ void main() {
     final counter = _Counter();
     container.listen(
       imageGenerationNotifierProvider.select(selector),
-      (_, __) => counter.value++,
+      (_, _) => counter.value++,
     );
     return counter;
   }

@@ -26,12 +26,12 @@ class _UpscaleSettingsFieldsState extends ConsumerState<UpscaleSettingsFields> {
     super.initState();
     ref.listenManual<List<String>>(
       comfyUISeedvr2ModelsProvider,
-      (_, __) => _schedulePersistResolvedModel(),
+      (_, _) => _schedulePersistResolvedModel(),
       fireImmediately: true,
     );
     ref.listenManual<ImageWorkflowState>(
       imageWorkflowControllerProvider,
-      (_, __) => _schedulePersistResolvedModel(),
+      (_, _) => _schedulePersistResolvedModel(),
     );
   }
 

@@ -119,9 +119,9 @@ class ImageCardFrame extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     child,
-                    if (information != null) information!,
+                    ?information,
                     ...badges,
-                    if (actions != null) actions!,
+                    ?actions,
                     ...overlays,
                   ],
                 ),

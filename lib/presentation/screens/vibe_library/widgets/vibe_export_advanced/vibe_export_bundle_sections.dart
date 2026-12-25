@@ -169,7 +169,7 @@ class VibeExportInternalVibeList extends StatelessWidget {
                           child: Image.memory(
                             preview,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
+                            errorBuilder: (_, _, _) => Container(
                               color: theme.colorScheme.surfaceContainerHighest,
                               child: Icon(
                                 Icons.image,

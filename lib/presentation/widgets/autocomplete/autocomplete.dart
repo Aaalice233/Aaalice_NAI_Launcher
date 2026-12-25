@@ -1,5 +1,5 @@
 /// Unified local-first tag autocomplete widgets.
-library autocomplete;
+library;
 
 export 'autocomplete_config.dart';
 export 'autocomplete_wrapper.dart';

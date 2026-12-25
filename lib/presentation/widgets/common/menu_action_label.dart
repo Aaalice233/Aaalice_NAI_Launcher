@@ -66,7 +66,7 @@ class MenuActionLabel extends StatelessWidget {
             style: TextStyle(color: foreground, fontWeight: fontWeight),
           ),
         ),
-        if (trailing case final trailing?) trailing,
+        ?trailing,
       ],
     );
   }

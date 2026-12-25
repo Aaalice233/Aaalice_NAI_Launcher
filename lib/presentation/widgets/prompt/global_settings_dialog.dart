@@ -455,7 +455,7 @@ class _GlobalSettingsDialogState extends ConsumerState<GlobalSettingsDialog> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     weightField,
-                    if (deleteButton != null) deleteButton,
+                    ?deleteButton,
                   ],
                 ),
               ],
@@ -467,7 +467,7 @@ class _GlobalSettingsDialogState extends ConsumerState<GlobalSettingsDialog> {
               const SizedBox(width: 8),
               Expanded(child: details),
               weightField,
-              if (deleteButton != null) deleteButton,
+              ?deleteButton,
             ],
           );
         },

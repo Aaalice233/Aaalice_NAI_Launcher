@@ -156,7 +156,7 @@ class _FilmstripItem extends StatelessWidget {
                     source.thumbnail,
                   ),
                   fit: BoxFit.cover,
-                  onImageError: (_, __) {},
+                  onImageError: (_, _) {},
                 ),
                 if (regionCount > 0 || skipsWatermark)
                   Positioned(

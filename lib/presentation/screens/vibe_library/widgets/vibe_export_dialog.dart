@@ -115,7 +115,7 @@ class VibeExportDialog extends ConsumerStatefulWidget {
         ],
       ),
       dialogWidth: 650,
-      builder: (_, __) =>
+      builder: (_, _) =>
           VibeExportDialog(entries: entries, categories: categories),
     );
   }

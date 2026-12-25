@@ -34,15 +34,13 @@ Map<String, dynamic> _chatReasoningFields(
     AgentReasoningApi.deepSeek => {
       if (enabled || reasoning.sendWhenDisabled)
         'thinking': {'type': enabled ? 'enabled' : 'disabled'},
-      if (enabled)
-        if (reasoning.effort case final effort?) 'reasoning_effort': effort,
+      if (enabled) 'reasoning_effort': ?reasoning.effort,
     },
     // Pi 关闭思考时 reasoningEffort 为空，qwen 格式只在启用时发强度；
     // `off` 映射（如 qwen4-max 的 "none"）不会作为 reasoning_effort 发出。
     AgentReasoningApi.qwen => {
       'enable_thinking': enabled,
-      if (enabled)
-        if (reasoning.effort case final effort?) 'reasoning_effort': effort,
+      if (enabled) 'reasoning_effort': ?reasoning.effort,
     },
     AgentReasoningApi.openRouter => {
       if (enabled || reasoning.sendWhenDisabled)
@@ -51,7 +49,7 @@ Map<String, dynamic> _chatReasoningFields(
         },
     },
     AgentReasoningApi.openAiCompletions => {
-      if (reasoning.effort case final effort?) 'reasoning_effort': effort,
+      'reasoning_effort': ?reasoning.effort,
     },
     AgentReasoningApi.mistralPromptMode => {
       if (enabled) 'prompt_mode': 'reasoning',

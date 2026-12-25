@@ -113,7 +113,7 @@ class _ThumbnailSelectionPreviewState extends State<ThumbnailSelectionPreview> {
         _imageStream = null;
         _imageStreamListener = null;
       },
-      onError: (_, __) {
+      onError: (_, _) {
         if (stream != _imageStream) return;
         stream.removeListener(listener);
         _imageStream = null;
@@ -193,7 +193,7 @@ class _ThumbnailSelectionPreviewState extends State<ThumbnailSelectionPreview> {
               child: Image(
                 image: LocalFileImage(widget.imagePath),
                 fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => Center(
+                errorBuilder: (_, _, _) => Center(
                   child: Icon(
                     Icons.broken_image_outlined,
                     color: theme.colorScheme.onSurfaceVariant,

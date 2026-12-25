@@ -78,7 +78,7 @@ void main() {
       addTearDown(container.dispose);
       final subscription = container.listen<bool>(
         characterPositionCanvasProvider,
-        (_, __) {},
+        (_, _) {},
         fireImmediately: true,
       );
       addTearDown(subscription.close);
@@ -102,7 +102,7 @@ void main() {
         addTearDown(container.dispose);
         final subscription = container.listen<bool>(
           characterPositionCanvasProvider,
-          (_, __) {},
+          (_, _) {},
           fireImmediately: true,
         );
         addTearDown(subscription.close);
@@ -132,7 +132,7 @@ void main() {
       addTearDown(container.dispose);
       final subscription = container.listen<bool>(
         characterPositionCanvasProvider,
-        (_, __) {},
+        (_, _) {},
         fireImmediately: true,
       );
       addTearDown(subscription.close);
@@ -150,7 +150,7 @@ void main() {
       addTearDown(container.dispose);
       final subscription = container.listen<bool>(
         characterPositionCanvasProvider,
-        (_, __) {},
+        (_, _) {},
         fireImmediately: true,
       );
       addTearDown(subscription.close);

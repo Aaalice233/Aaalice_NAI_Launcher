@@ -180,7 +180,7 @@ class LayoutStateNotifier extends _$LayoutStateNotifier {
     // awaits `write` directly so its storage error remains observable.
     _mainNavRailPersistence = write.then<void>(
       (_) {},
-      onError: (Object _, StackTrace __) {},
+      onError: (Object _, StackTrace _) {},
     );
     await write;
   }

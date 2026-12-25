@@ -874,7 +874,7 @@ void main() {
       final latePage = Completer<GalleryPage>();
       final danbooru = _FakeGalleryAdapter(
         GallerySourceId.danbooru,
-        onSearch: (_, __) => latePage.future,
+        onSearch: (_, _) => latePage.future,
       );
       final safebooru = _FakeGalleryAdapter(
         GallerySourceId.safebooru,
@@ -902,7 +902,7 @@ void main() {
     var attempts = 0;
     final adapter = _FakeGalleryAdapter(
       GallerySourceId.danbooru,
-      onSearch: (_, __) async {
+      onSearch: (_, _) async {
         attempts++;
         throw const GallerySourceException(
           GallerySourceErrorCode.detailNotFound,

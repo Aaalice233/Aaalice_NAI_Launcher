@@ -288,7 +288,7 @@ Future<void> _cacheFileImage(WidgetTester tester, File file) async {
     final stream = LocalFileImage(file.path).resolve(ImageConfiguration.empty);
     late final ImageStreamListener listener;
     listener = ImageStreamListener(
-      (_, __) {
+      (_, _) {
         if (!completed.isCompleted) completed.complete();
         stream.removeListener(listener);
       },

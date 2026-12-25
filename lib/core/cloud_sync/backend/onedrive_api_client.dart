@@ -146,7 +146,7 @@ class OneDriveApiClient {
         unawaited(
           future.then<void>(
             (_) {},
-            onError: (Object _, StackTrace __) {
+            onError: (Object _, StackTrace _) {
               if (identical(_folderFutures[folderPath], future)) {
                 _folderFutures.remove(folderPath);
               }
@@ -216,7 +216,7 @@ class OneDriveApiClient {
     unawaited(
       future.then<void>(
         (_) {},
-        onError: (Object _, StackTrace __) {
+        onError: (Object _, StackTrace _) {
           if (identical(_appRootFuture, future)) _appRootFuture = null;
         },
       ),
@@ -250,7 +250,7 @@ class OneDriveApiClient {
       '${_itemEndpoint(path)}:/createUploadSession',
       action: '创建 OneDrive 上传会话',
       accepted: const {200, 201},
-      headers: {if (expectedETag != null) 'If-Match': expectedETag},
+      headers: {'If-Match': ?expectedETag},
       data: {
         'item': {
           '@microsoft.graph.conflictBehavior': expectedETag == null
@@ -625,7 +625,7 @@ class OneDriveApiClient {
     }
     final providerDetail = [
       if (codes.isNotEmpty) codes.join('/'),
-      if (providerMessage != null) providerMessage,
+      ?providerMessage,
     ].join(': ');
     return providerDetail.isEmpty
         ? '$action失败（HTTP $status）。'

@@ -228,7 +228,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    container.listen(subscriptionNotifierProvider, (_, __) {});
+    container.listen(subscriptionNotifierProvider, (_, _) {});
     final preparation = freePreparation();
 
     final estimated = await estimate(

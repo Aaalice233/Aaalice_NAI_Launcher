@@ -118,7 +118,7 @@ class FixedTagsLinkAnchor extends ConsumerWidget {
             ),
             onDragEnd: (_) => onDragClear(),
             onDragCompleted: onDragClear,
-            onDraggableCanceled: (_, __) => onDragClear(),
+            onDraggableCanceled: (_, _) => onDragClear(),
             feedback: Material(
               color: Colors.transparent,
               child: Icon(

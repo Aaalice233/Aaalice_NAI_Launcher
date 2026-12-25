@@ -123,7 +123,7 @@ class FixedTagsSidebarPaneHeader extends StatelessWidget {
                   ),
                 ),
               ),
-              if (trailing != null) trailing,
+              ?trailing,
             ],
           ),
         );

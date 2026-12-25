@@ -321,7 +321,7 @@ class QueueToolbox {
     label: 'Pause Generation Queue',
     description: 'Pause queue execution after the active request settles.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       final execution = _ref.read(queueExecutionNotifierProvider);
       if (!execution.isRunning && !execution.isReady) {
         return agentToolError('not_running', 'Queue is not running.');
@@ -350,7 +350,7 @@ class QueueToolbox {
     description:
         'Stop queue execution and preserve remaining pending tasks for later.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       await _ref.read(queueExecutionNotifierProvider.notifier).stopExecution();
       return agentToolJsonResult({'ok': true, 'status': 'stopped'});
     },
@@ -381,7 +381,7 @@ class QueueToolbox {
     description:
         'Move failed tasks back to pending until queue capacity is full.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       final ids = _ref
           .read(replicationQueueNotifierProvider)
           .failedTasks
@@ -404,7 +404,7 @@ class QueueToolbox {
     label: 'Clear Failed Queue Tasks',
     description: 'Permanently remove all failed task records.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       await _ref
           .read(queueExecutionNotifierProvider.notifier)
           .clearFailedTasks();
@@ -418,7 +418,7 @@ class QueueToolbox {
     description:
         'Remove completed task records from the current runtime history.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       _ref
           .read(replicationQueueNotifierProvider.notifier)
           .clearCompletedTasks();

@@ -679,7 +679,7 @@ class ProviderConfig {
     final formats = {
       if (rawFormats is Map<String, dynamic>)
         for (final entry in rawFormats.entries)
-          if (byName[entry.value] case final format?) entry.key: format,
+          entry.key: ?byName[entry.value],
     };
     final ids = json['modelReasoningFormatIds'];
     final rawVertex = json['vertex'];

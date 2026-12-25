@@ -71,7 +71,7 @@ class NovelAiVibeCodec {
       'identifier': singleIdentifier,
       'version': version,
       'type': type,
-      if (image != null) 'image': image,
+      'image': ?image,
       'id': id,
       'encodings': encodings,
       'name': name ?? vibe.displayName,
