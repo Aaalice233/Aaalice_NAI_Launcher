@@ -13,9 +13,8 @@ import '../../../core/utils/local_file_identity.dart';
 import '../../../core/utils/nai_resolution_adapter.dart';
 import '../../../data/models/gallery/local_image_record.dart';
 import '../../../data/services/image_metadata_service.dart';
+import '../../providers/derivative_tools_settings_provider.dart';
 import '../../providers/krita/krita_bridge_notifier.dart';
-import '../../providers/mosaic_settings_provider.dart';
-import '../../providers/watermark_settings_provider.dart';
 import '../../services/image_send_action_dispatcher.dart';
 import '../../utils/image_detail_opener.dart';
 import '../../widgets/common/image_card_context_menu.dart';
@@ -124,20 +123,13 @@ Future<void> _showAgentChatImageSendMenu({
   } catch (_) {
     // The remaining image actions stay available during service restoration.
   }
-  final watermarkEnabled = ref.read(
-    watermarkSettingsProvider.select((state) => state.configuration.enabled),
-  );
-  final mosaicEnabled = ref.read(
-    mosaicSettingsProvider.select((state) => state.configuration.enabled),
-  );
   await ImageCardContextMenu.show(
     context: context,
     position: position,
     actions: LocalImageContextMenu.buildSendActions(
       context,
       isKritaConnected: isKritaConnected,
-      watermarkEnabled: watermarkEnabled,
-      mosaicEnabled: mosaicEnabled,
+      derivativeToolsEnabled: ref.read(derivativeToolsSettingsProvider).enabled,
       onAction: (action) => ImageSendActionDispatcher.handle(
         context: context,
         ref: ref,

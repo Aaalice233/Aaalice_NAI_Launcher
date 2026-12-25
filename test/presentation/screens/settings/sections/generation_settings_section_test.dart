@@ -164,7 +164,7 @@ void main() {
       [29, 19],
     );
     final interval = _sliderNode('失败重试间隔');
-    expect(interval.value, endsWith('秒'));
+    expect(interval.value, '随机 1.0–1.2 秒');
     expect(find.text(interval.value), findsOneWidget);
 
     final count = _sliderNode('失败重试次数');

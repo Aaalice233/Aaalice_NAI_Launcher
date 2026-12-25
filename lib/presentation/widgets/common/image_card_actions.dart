@@ -5,21 +5,16 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/mosaic/mosaic_derivative_registry.dart';
 import '../../../core/platform/platform_capabilities.dart';
-import '../../../core/storage/local_storage_service.dart';
 import '../../../core/utils/image_share_sanitizer.dart';
 import '../../../core/utils/localization_extension.dart';
-import '../../../core/watermark/watermark_derivative_registry.dart';
 import '../../../l10n/app_localizations.dart';
-import '../../providers/mosaic_settings_provider.dart';
-import '../../providers/share_image_settings_provider.dart';
 import '../../providers/copy_drag_watermark_provider.dart';
-import '../../providers/watermark_settings_provider.dart';
-import '../../screens/mosaic/mosaic_editor_launcher.dart';
+import '../../providers/derivative_tools_settings_provider.dart';
+import '../../providers/share_image_settings_provider.dart';
+import '../../screens/derivatives/derivative_editor_launcher.dart';
 import '../../screens/dlss/dlss_enhancement_panel.dart';
 import '../../screens/dlss/dlss_error_view.dart';
-import '../../screens/watermark/watermark_editor_launcher.dart';
 import '../../utils/clipboard_image.dart';
 import 'app_toast.dart';
 import 'image_card_controller.dart';
@@ -142,28 +137,14 @@ class ImageCardActionCatalog {
       capabilities.onShareToDiscord,
       hover: false,
     );
-    if (coordinator.watermarkEnabled &&
+    if (coordinator.derivativeToolsEnabled &&
         (data.imageBytes != null ||
             (data.sourceFilePath?.isNotEmpty ?? false))) {
       add(
-        ImageCardActionId.createWatermark,
+        ImageCardActionId.watermarkMosaic,
         Icons.branding_watermark_outlined,
-        coordinator.isWatermarkDerivative
-            ? l10n.watermark_actionRegenerate
-            : l10n.watermark_actionCreate,
-        coordinator.openWatermarkEditor,
-      );
-    }
-    if (coordinator.mosaicEnabled &&
-        (data.imageBytes != null ||
-            (data.sourceFilePath?.isNotEmpty ?? false))) {
-      add(
-        ImageCardActionId.createMosaic,
-        Icons.grid_on_rounded,
-        coordinator.isMosaicDerivative
-            ? l10n.mosaic_actionRegenerate
-            : l10n.mosaic_actionCreate,
-        coordinator.openMosaicEditor,
+        l10n.derivative_action,
+        coordinator.openDerivativeEditor,
       );
     }
     add(
@@ -309,25 +290,14 @@ class ImageCardActionCoordinator {
     }
   }
 
-  bool get watermarkEnabled =>
-      ref.read(watermarkSettingsProvider).configuration.enabled;
+  bool get derivativeToolsEnabled =>
+      ref.read(derivativeToolsSettingsProvider).enabled;
 
-  bool get mosaicEnabled =>
-      ref.read(mosaicSettingsProvider).configuration.enabled;
-
-  bool get isWatermarkDerivative {
-    final path = _data.sourceFilePath;
-    if (path == null || path.isEmpty) return false;
-    return WatermarkDerivativeRegistry(
-      ref.read(localStorageServiceProvider),
-    ).isDerivative(path);
-  }
-
-  Future<void> openWatermarkEditor() async {
+  Future<void> openDerivativeEditor() async {
     final bytes = _data.imageBytes;
     final sourcePath = _data.sourceFilePath;
     if (sourcePath != null && sourcePath.isNotEmpty) {
-      await WatermarkEditorLauncher.openForLocalPath(
+      await DerivativeEditorLauncher.openForLocalPath(
         context: context,
         path: sourcePath,
         fallbackBytes: bytes,
@@ -335,34 +305,7 @@ class ImageCardActionCoordinator {
       return;
     }
     if (bytes == null) return;
-    await WatermarkEditorLauncher.open(
-      context: context,
-      sourceBytes: bytes,
-      sourceFileName: 'image_${(_data.index ?? 0) + 1}.png',
-    );
-  }
-
-  bool get isMosaicDerivative {
-    final path = _data.sourceFilePath;
-    if (path == null || path.isEmpty) return false;
-    return MosaicDerivativeRegistry(
-      ref.read(localStorageServiceProvider),
-    ).isDerivative(path);
-  }
-
-  Future<void> openMosaicEditor() async {
-    final bytes = _data.imageBytes;
-    final sourcePath = _data.sourceFilePath;
-    if (sourcePath != null && sourcePath.isNotEmpty) {
-      await MosaicEditorLauncher.openForLocalPath(
-        context: context,
-        path: sourcePath,
-        fallbackBytes: bytes,
-      );
-      return;
-    }
-    if (bytes == null) return;
-    await MosaicEditorLauncher.open(
+    await DerivativeEditorLauncher.open(
       context: context,
       sourceBytes: bytes,
       sourceFileName: 'image_${(_data.index ?? 0) + 1}.png',

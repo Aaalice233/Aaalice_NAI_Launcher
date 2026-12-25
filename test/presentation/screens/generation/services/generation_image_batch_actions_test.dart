@@ -39,6 +39,7 @@ void main() {
             builder: (context, ref, _) {
               actions = GenerationImageBatchActions(
                 context: context,
+                ref: ref,
                 images: images,
                 selection: ref.read(
                   generationImageCardSelectionProvider.notifier,

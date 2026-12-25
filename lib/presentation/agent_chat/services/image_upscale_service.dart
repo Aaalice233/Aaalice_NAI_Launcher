@@ -105,11 +105,11 @@ final class ImageUpscaleService {
     // ComfyUI 两个 provider 是 autoDispose，生成页未挂载时得订阅住拉取与执行全程。
     final keepAlive = [
       _ref.listen(comfyUITaskProvider, (_, _) {}),
-      _ref.listen(comfyUISeedvr2ModelsProvider, (_, _) {}),
+      if (settings.needsComfyModelList)
+        _ref.listen(comfyUISeedvr2ModelsProvider, (_, _) {}),
     ];
     try {
-      if (settings.backend == UpscaleBackend.comfyui &&
-          settings.comfyModule != ComfyUpscaleModule.rtx) {
+      if (settings.needsComfyModelList) {
         onUpdate?.call(
           agentToolTextResult('Loading ComfyUI upscale models...'),
         );

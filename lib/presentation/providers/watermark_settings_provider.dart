@@ -68,6 +68,14 @@ class WatermarkSettingsNotifier extends Notifier<WatermarkSettingsState> {
   Future<void> saveDefaults([WatermarkSettings? configuration]) =>
       _persistConfiguration(configuration ?? state.configuration);
 
+  /// 只存水印样式；编辑器打开后启用或元数据开关可能已经改过，不能用旧值盖回去。
+  Future<void> saveStyle(WatermarkSettings style) => _persistConfiguration(
+    style.copyWith(
+      enabled: state.configuration.enabled,
+      preserveMetadata: state.configuration.preserveMetadata,
+    ),
+  );
+
   Future<void> updateConfiguration(WatermarkSettings configuration) async {
     if (state.loadIssue != null) return;
     await _persistConfiguration(configuration);

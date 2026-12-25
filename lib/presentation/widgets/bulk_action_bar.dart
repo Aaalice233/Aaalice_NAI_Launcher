@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:nai_launcher/core/utils/localization_extension.dart';
+import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/themes/core/layered_surface_style.dart';
+import 'package:nai_launcher/presentation/utils/single_line_text_width.dart';
 
 /// 通用批量操作工具栏
 ///
@@ -50,6 +54,55 @@ class BulkActionBar extends StatelessWidget {
     this.deselectAllAvailableLabel,
   });
 
+  static const double _maxBadgeWidth = 180;
+  static const double _badgePadding = 12;
+
+  static TextStyle? _badgeTextStyle(ThemeData theme) =>
+      theme.textTheme.labelLarge?.copyWith(
+        color: theme.colorScheme.onPrimaryContainer,
+        fontWeight: FontWeight.w600,
+      );
+
+  String _selectAllText(AppLocalizations l10n) => isAllSelected
+      ? deselectAllLabel ?? l10n.common_deselectAll
+      : selectAllLabel ?? l10n.common_selectAll;
+
+  String _selectAllAvailableText(AppLocalizations l10n) =>
+      isAllAvailableSelected
+      ? deselectAllAvailableLabel ?? l10n.common_deselectAll
+      : selectAllAvailableLabel ?? l10n.common_selectAll;
+
+  /// 单行放下全部控件需要的宽度；带文字时左侧的全选按钮也带文字。
+  double _widthWith(BuildContext context, {required bool labelledActions}) {
+    final l10n = context.l10n;
+    double button(String label) => _ActionButton.widthFor(
+      context,
+      label: label,
+      compact: !labelledActions,
+    );
+    final badge = singleLineTextWidth(
+      context,
+      l10n.bulkAction_selectedCount(selectedCount),
+      _badgeTextStyle(Theme.of(context)),
+    );
+    var width =
+        _ActionButton.widthFor(context, label: '', compact: true) +
+        12 +
+        math.min(badge + _badgePadding * 2, _maxBadgeWidth) +
+        12 +
+        button(_selectAllText(l10n)) +
+        12 +
+        4;
+    if (onSelectAllAvailable != null) {
+      width += 8 + button(_selectAllAvailableText(l10n));
+    }
+    for (final (index, action) in actions.indexed) {
+      width += button(action.label);
+      if (index > 0) width += action.showDividerBefore ? 9 : 2;
+    }
+    return width;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -62,7 +115,9 @@ class BulkActionBar extends StatelessWidget {
       color: sectionSurfaceColor(theme.colorScheme),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          if (constraints.maxWidth < 700) {
+          if (constraints.maxWidth < 700 ||
+              _widthWith(context, labelledActions: false) >
+                  constraints.maxWidth) {
             return _CompactBulkActions(
               selectedCount: selectedCount,
               isAllSelected: isAllSelected,
@@ -79,7 +134,9 @@ class BulkActionBar extends StatelessWidget {
           }
 
           final showSelectionLabels = constraints.maxWidth >= 1180;
-          final compactActions = constraints.maxWidth < 1180;
+          final compactActions =
+              !showSelectionLabels ||
+              _widthWith(context, labelledActions: true) > constraints.maxWidth;
 
           return Row(
             children: [
@@ -94,10 +151,10 @@ class BulkActionBar extends StatelessWidget {
 
               // 选中数量徽章
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 180),
+                constraints: const BoxConstraints(maxWidth: _maxBadgeWidth),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
+                    horizontal: _badgePadding,
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
@@ -110,10 +167,7 @@ class BulkActionBar extends StatelessWidget {
                     l10n.bulkAction_selectedCount(selectedCount),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: theme.colorScheme.onPrimaryContainer,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: _badgeTextStyle(theme),
                   ),
                 ),
               ),
@@ -124,9 +178,7 @@ class BulkActionBar extends StatelessWidget {
                 icon: isAllSelected
                     ? Icons.indeterminate_check_box_outlined
                     : Icons.check_box_outlined,
-                label: isAllSelected
-                    ? deselectAllLabel ?? l10n.common_deselectAll
-                    : selectAllLabel ?? l10n.common_selectAll,
+                label: _selectAllText(l10n),
                 onPressed: onSelectAll,
                 compact: !showSelectionLabels,
                 isActive: isAllSelected,
@@ -137,9 +189,7 @@ class BulkActionBar extends StatelessWidget {
                   icon: isAllAvailableSelected
                       ? Icons.remove_done
                       : Icons.done_all,
-                  label: isAllAvailableSelected
-                      ? deselectAllAvailableLabel ?? l10n.common_deselectAll
-                      : selectAllAvailableLabel ?? l10n.common_selectAll,
+                  label: _selectAllAvailableText(l10n),
                   onPressed: onSelectAllAvailable,
                   compact: !showSelectionLabels,
                   isActive: isAllAvailableSelected,
@@ -378,6 +428,38 @@ class _ActionButton extends StatelessWidget {
     this.isActive = false,
   });
 
+  static const double _minWidth = 40;
+  static const double _iconSize = 18;
+  static const double _labelGap = 6;
+
+  static double _horizontalPadding({required bool compact}) =>
+      compact ? 10 : 11;
+
+  static TextStyle? _textStyle(ThemeData theme) =>
+      theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w500);
+
+  static double widthFor(
+    BuildContext context, {
+    required String label,
+    required bool compact,
+  }) {
+    final theme = Theme.of(context);
+    final content = compact
+        ? _iconSize
+        : _iconSize +
+              _labelGap +
+              singleLineTextWidth(context, label, _textStyle(theme));
+    // 触屏平台的按钮外侧会补足命中区
+    final minWidth = switch (theme.materialTapTargetSize) {
+      MaterialTapTargetSize.padded => kMinInteractiveDimension,
+      MaterialTapTargetSize.shrinkWrap => _minWidth,
+    };
+    return math.max(
+      minWidth,
+      content + _horizontalPadding(compact: compact) * 2,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -415,9 +497,12 @@ class _ActionButton extends StatelessWidget {
     }
 
     final style = ButtonStyle(
-      minimumSize: const WidgetStatePropertyAll(Size(40, 38)),
+      minimumSize: const WidgetStatePropertyAll(Size(_minWidth, 38)),
       padding: WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: compact ? 10 : 11, vertical: 8),
+        EdgeInsets.symmetric(
+          horizontal: _horizontalPadding(compact: compact),
+          vertical: 8,
+        ),
       ),
       foregroundColor: WidgetStateProperty.resolveWith(foreground),
       backgroundColor: WidgetStateProperty.resolveWith(background),
@@ -428,9 +513,7 @@ class _ActionButton extends StatelessWidget {
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
       side: const WidgetStatePropertyAll(BorderSide.none),
-      textStyle: WidgetStatePropertyAll(
-        theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w500),
-      ),
+      textStyle: WidgetStatePropertyAll(_textStyle(theme)),
       visualDensity: VisualDensity.standard,
     );
 
@@ -444,10 +527,10 @@ class _ActionButton extends StatelessWidget {
           children: [
             Icon(
               icon,
-              size: 18,
+              size: _iconSize,
               color: prominent || isDanger || isActive ? null : accentColor,
             ),
-            if (!compact) ...[const SizedBox(width: 6), Text(label)],
+            if (!compact) ...[const SizedBox(width: _labelGap), Text(label)],
           ],
         ),
       ),

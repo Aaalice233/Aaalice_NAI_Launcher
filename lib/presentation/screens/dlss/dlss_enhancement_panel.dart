@@ -14,9 +14,8 @@ import '../../widgets/common/image_comparison_view.dart';
 import '../../adaptive/window_size_class.dart';
 import 'dlss_error_view.dart';
 import 'dlss_preset_editor.dart';
-import '../settings/settings_screen.dart';
-import '../settings/settings_section.dart';
 import 'dlss_environment_card.dart';
+import 'dlss_settings_navigation.dart';
 
 Future<void> showDlssEnhancement(BuildContext context, Uint8List bytes) =>
     AdaptivePresenter.showForm<void>(
@@ -271,16 +270,7 @@ class _DlssEnhancementPanelState extends ConsumerState<DlssEnhancementPanel> {
         if (_running)
           TextButton(onPressed: _cancel, child: Text(l10n.common_cancel)),
         TextButton(
-          onPressed: _running
-              ? null
-              : () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const SettingsScreen(
-                      initialSection: SettingsSection.integrations,
-                      initiallyShowDlss: true,
-                    ),
-                  ),
-                ),
+          onPressed: _running ? null : () => openDlssSettings(context),
           child: Text(l10n.dlss_runtime),
         ),
       ],

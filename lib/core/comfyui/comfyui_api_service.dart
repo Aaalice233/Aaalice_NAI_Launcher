@@ -249,12 +249,23 @@ class ComfyUIApiService {
     }
   }
 
-  /// 中断当前执行
-  Future<void> interrupt() async {
+  /// 取消一个任务：还在排队就移出队列，正在执行才中断；不影响其他任务。
+  Future<void> cancelPrompt(String promptId) async {
     try {
-      await _dio.post('/interrupt');
+      await _dio.post(
+        '/queue',
+        data: {
+          'delete': [promptId],
+        },
+      );
+      final queue = await _dio.get<Map<String, dynamic>>('/queue');
+      final running = queue.data?['queue_running'] as List? ?? const [];
+      // 旧版 ComfyUI 的中断不认任务号，谁在执行就停掉谁
+      if (running.any((item) => (item as List)[1] == promptId)) {
+        await _dio.post('/interrupt', data: {'prompt_id': promptId});
+      }
     } catch (e) {
-      AppLogger.w('Interrupt failed: $e', _tag);
+      AppLogger.w('Failed to cancel prompt: $e', _tag);
     }
   }
 

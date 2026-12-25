@@ -84,7 +84,7 @@ void main() {
       ComfyUITaskStatus.uploading,
       ComfyUITaskStatus.cancelled,
     ]);
-    verify(fixture.api.interrupt).called(1);
+    verifyNever(() => fixture.api.cancelPrompt(any()));
     verifyNever(() => fixture.api.getObjectInfo());
   });
 
@@ -142,6 +142,95 @@ void main() {
     expect(fixture.submittedPrompts, 0);
     expect(dialog.read().status, ComfyUITaskStatus.cancelled);
   });
+
+  test('执行中取消不等服务器回应，迟到的消息也不再改状态', () async {
+    final fixture = _ConnectedTaskFixture();
+    final progress = StreamController<ComfyUIProgress>.broadcast();
+    addTearDown(progress.close);
+    fixture.progress = progress.stream;
+    final running = Completer<void>();
+    final dialog = fixture.container.listen(comfyUITaskProvider, (_, state) {
+      if (state.status == ComfyUITaskStatus.running) running.complete();
+    });
+    addTearDown(dialog.close);
+    final execution = fixture.execute(Future.value('input.png'));
+    await running.future;
+
+    fixture.notifier.cancel();
+
+    expect(await execution, isNull);
+    verify(() => fixture.api.cancelPrompt('test-prompt')).called(1);
+    progress.add(_completed);
+    await fixture.container.pump();
+    expect(dialog.read().status, ComfyUITaskStatus.cancelled);
+    verifyNever(
+      () => fixture.api.getOutputImages('test-prompt', allowedNodeIds: {}),
+    );
+  });
+
+  test('等待结果时连接断开，立即按断线失败', () async {
+    final fixture = _ConnectedTaskFixture()..progress = const Stream.empty();
+    final dialog = fixture.container.listen(comfyUITaskProvider, (_, _) {});
+    addTearDown(dialog.close);
+    final execution = fixture.execute(Future.value('input.png'));
+
+    fixture.socketClosed.complete();
+
+    expect(await execution, isNull);
+    expect(fixture.submittedPrompts, 1);
+    final state = dialog.read();
+    expect(state.status, ComfyUITaskStatus.failed);
+    expect(state.errorCode, ComfyUITaskErrorCode.connectionLost);
+  });
+
+  test('提交途中取消，拿到任务号后撤回', () async {
+    final fixture = _ConnectedTaskFixture();
+    final submitting = Completer<void>();
+    final submission = Completer<ComfyUIPromptResult>();
+    when(
+      () => fixture.api.queuePrompt(
+        workflow: any(named: 'workflow'),
+        clientId: 'test-client',
+      ),
+    ).thenAnswer((_) {
+      submitting.complete();
+      return submission.future;
+    });
+    final dialog = fixture.container.listen(comfyUITaskProvider, (_, _) {});
+    addTearDown(dialog.close);
+    final execution = fixture.execute(Future.value('input.png'));
+    await submitting.future;
+
+    fixture.notifier.cancel();
+    verifyNever(() => fixture.api.cancelPrompt(any()));
+    submission.complete(const ComfyUIPromptResult(promptId: 'late-prompt'));
+
+    expect(await execution, isNull);
+    verify(() => fixture.api.cancelPrompt('late-prompt')).called(1);
+    expect(dialog.read().status, ComfyUITaskStatus.cancelled);
+  });
+
+  test('连接途中取消，连不上也不算失败', () async {
+    final connected = Completer<bool>();
+    final container = ProviderContainer(
+      overrides: [
+        comfyUIConnectionProvider.overrideWith(
+          () => _GatedConnection(connected.future),
+        ),
+        comfyUIWorkflowsProvider.overrideWith(_EmptyWorkflows.new),
+      ],
+    );
+    addTearDown(container.dispose);
+    final dialog = container.listen(comfyUITaskProvider, (_, _) {});
+    final notifier = container.read(comfyUITaskProvider.notifier);
+    final execution = notifier.execute(templateId: 'img2img');
+
+    notifier.cancel();
+    connected.complete(false);
+
+    expect(await execution, isNull);
+    expect(dialog.read().status, ComfyUITaskStatus.cancelled);
+  });
 }
 
 final class _GatedConnection extends ComfyUIConnection {
@@ -162,6 +251,10 @@ final class _EmptyWorkflows extends ComfyUIWorkflows {
 }
 
 const _objectInfo = <String, dynamic>{'LoadImage': <String, dynamic>{}};
+const _completed = ComfyUIProgress(
+  promptId: 'test-prompt',
+  status: ComfyUITaskStatus.completed,
+);
 
 final class _ConnectedTaskFixture {
   _ConnectedTaskFixture() {
@@ -171,14 +264,8 @@ final class _ConnectedTaskFixture {
     when(() => manager.ws).thenReturn(ws);
     when(() => manager.clientId).thenReturn('test-client');
     when(() => ws.imageStream).thenAnswer((_) => const Stream.empty());
-    when(() => ws.progressStream).thenAnswer(
-      (_) => Stream.value(
-        const ComfyUIProgress(
-          promptId: 'test-prompt',
-          status: ComfyUITaskStatus.completed,
-        ),
-      ),
-    );
+    when(() => ws.progressStream).thenAnswer((_) => progress);
+    when(() => ws.closed).thenAnswer((_) => socketClosed.future);
     when(() => api.getObjectInfo()).thenAnswer((_) async => _objectInfo);
     when(
       () => api.queuePrompt(
@@ -192,7 +279,7 @@ final class _ConnectedTaskFixture {
     when(
       () => api.getOutputImages('test-prompt', allowedNodeIds: {}),
     ).thenAnswer((_) async => outputImages);
-    when(api.interrupt).thenAnswer((_) async {});
+    when(() => api.cancelPrompt(any())).thenAnswer((_) async {});
     container = ProviderContainer(
       overrides: [
         comfyUIConnectionProvider.overrideWith(() => _Connected(manager)),
@@ -209,6 +296,8 @@ final class _ConnectedTaskFixture {
   final outputImages = [
     Uint8List.fromList([42]),
   ];
+  Stream<ComfyUIProgress> progress = Stream.value(_completed);
+  final socketClosed = Completer<void>();
   int submittedPrompts = 0;
 
   ComfyUITask get notifier => container.read(comfyUITaskProvider.notifier);

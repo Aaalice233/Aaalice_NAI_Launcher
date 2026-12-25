@@ -5,8 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/models/image/image_stream_chunk.dart';
-import '../../providers/mosaic_settings_provider.dart';
-import '../../providers/watermark_settings_provider.dart';
+import '../../providers/derivative_tools_settings_provider.dart';
 import 'image_card_actions.dart';
 import 'image_card_context_menu.dart';
 import 'image_card_controller.dart';
@@ -272,12 +271,7 @@ class _SelectableImageCardState extends ConsumerState<SelectableImageCard>
       return ImageCardGenerating(data: data, controller: _controller);
     }
     final capabilities = _capabilities;
-    ref.watch(
-      watermarkSettingsProvider.select((state) => state.configuration.enabled),
-    );
-    ref.watch(
-      mosaicSettingsProvider.select((state) => state.configuration.enabled),
-    );
+    ref.watch(derivativeToolsSettingsProvider.select((s) => s.enabled));
     final coordinator = ImageCardActionCoordinator(
       context: context,
       ref: ref,

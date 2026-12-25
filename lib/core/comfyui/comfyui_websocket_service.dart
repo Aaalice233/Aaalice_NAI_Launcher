@@ -26,12 +26,16 @@ class ComfyUIWebSocketService {
 
   final _progressController = StreamController<ComfyUIProgress>.broadcast();
   final _imageController = StreamController<ComfyUIImageFrame>.broadcast();
+  final _closed = Completer<void>();
 
   /// 进度事件流
   Stream<ComfyUIProgress> get progressStream => _progressController.stream;
 
   /// 从 SaveImageWebsocket 接收的图像帧流（含预览/最终标记）
   Stream<ComfyUIImageFrame> get imageStream => _imageController.stream;
+
+  /// 连接断开后完成：服务器退出、重启、网络中断，或本端释放。之后不会再有进度。
+  Future<void> get closed => _closed.future;
 
   /// 当前追踪的 promptId
   String? _trackingPromptId;
@@ -53,17 +57,20 @@ class ComfyUIWebSocketService {
     AppLogger.i('Connecting to ${redactUriForLog(uri)}', _tag);
 
     try {
-      _channel = WebSocketChannel.connect(uri);
-      await _channel!.ready;
+      final channel = _channel = WebSocketChannel.connect(uri);
+      await channel.ready;
+      // 等待期间已经释放，通道也随之关闭
+      if (_disposed) return;
       AppLogger.i('WebSocket connected', _tag);
 
-      _subscription = _channel!.stream.listen(
+      _subscription = channel.stream.listen(
         _onMessage,
         onError: (error) {
           AppLogger.e('WebSocket error: $error', _tag);
         },
         onDone: () {
           AppLogger.i('WebSocket closed', _tag);
+          _markClosed();
         },
       );
     } catch (e) {
@@ -91,6 +98,11 @@ class ComfyUIWebSocketService {
     disconnect();
     _progressController.close();
     _imageController.close();
+    _markClosed();
+  }
+
+  void _markClosed() {
+    if (!_closed.isCompleted) _closed.complete();
   }
 
   void _onMessage(dynamic message) {

@@ -23,7 +23,8 @@
 | 设置与云备份 | [settings/](../../lib/presentation/screens/settings/)、[cloud_sync/](../../lib/presentation/screens/cloud_sync/) | 分类→详情、长表单、主题/语言、账户、选择内容、连接、预览/取消、进度/错误 |
 | Agent | [agent_chat/](../../lib/presentation/agent_chat/)、[agent_settings/](../../lib/presentation/agent_settings/) | 会话、Composer、模型/权限菜单、附件、工具结果、停止、长消息与滚动恢复 |
 | 队列 | [queue/](../../lib/presentation/widgets/queue/) | 列表、空态、编辑、排序、选择、取消与进度；启动任务受付费授权约束 |
-| 水印与 3D | [watermark/](../../lib/presentation/screens/watermark/)、[model3d_editor/](../../lib/presentation/widgets/model3d_editor/) | 画布、工具、参数、材质/资源选择、保存与退出 |
+| 水印打码与 3D | [derivatives/](../../lib/presentation/screens/derivatives/)、[model3d_editor/](../../lib/presentation/widgets/model3d_editor/) | 画布、工具、参数、材质/资源选择、批量图片条、保存与退出 |
+| 批量图片处理 | [image_batch/](../../lib/presentation/image_batch/) | 来源确认、放大/增强参数、进度、停止/继续/重试、关闭后从导航找回 |
 | 共享反馈与系统入口 | [common/](../../lib/presentation/widgets/common/)、[drop/](../../lib/presentation/widgets/drop/)、[metadata/](../../lib/presentation/widgets/metadata/)、[discord_share/](../../lib/presentation/widgets/discord_share/) | 提示、菜单、文件选择、拖放、元数据、分享提交前确认 |
 | 沉浸查看 | [slideshow_screen.dart](../../lib/presentation/screens/slideshow_screen.dart)、[image_comparison_screen.dart](../../lib/presentation/screens/image_comparison_screen.dart) | 翻页、缩放、元数据、操作显隐、返回、键鼠与触屏等价入口 |
 

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:nai_launcher/core/platform/platform_capabilities.dart';
 import 'package:nai_launcher/core/utils/image_share_sanitizer.dart';
 import 'package:nai_launcher/presentation/providers/copy_drag_watermark_provider.dart';
 import 'package:nai_launcher/core/shortcuts/shortcut_config.dart';
@@ -20,10 +21,12 @@ import 'package:nai_launcher/presentation/providers/history_click_behavior_provi
 import 'package:nai_launcher/presentation/providers/image_generation_provider.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/history_panel.dart';
+import 'package:nai_launcher/presentation/screens/generation/widgets/history_panel/history_panel_list.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_detail/components/detail_image_page.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_detail/components/detail_top_bar.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_card_hover_motion.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_detail/image_detail_viewer.dart';
+import 'package:nai_launcher/presentation/widgets/common/pro_context_menu.dart';
 import 'package:nai_launcher/presentation/widgets/common/selectable_image_card.dart';
 import 'package:nai_launcher/presentation/widgets/common/workspace_panel_header.dart';
 
@@ -765,16 +768,142 @@ void main() {
       });
     }
   });
+
+  group('多选处理', () {
+    tearDown(() => PlatformCapabilities.debugOverride = null);
+    const processing = ValueKey('history-batch-processing');
+
+    testWidgets('清空历史后留在预览里的图片，选中后底栏照样能处理', (tester) async {
+      final container = _createContainer(const []);
+      addTearDown(container.dispose);
+      final generation = container.read(
+        imageGenerationNotifierProvider.notifier,
+      );
+      generation.state = generation.state.copyWith(
+        displayImages: [_image('kept')],
+      );
+      await tester.pumpWidget(_cardActionApp(container));
+      await tester.pump();
+      container
+          .read(generationImageCardSelectionProvider.notifier)
+          .enterAndSelect('kept');
+      await tester.pump();
+
+      await tester.tap(
+        find.byKey(const ValueKey('history-batch-action-delete')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _pumpRoute(tester);
+      expect(find.widgetWithText(FilledButton, '删除'), findsOneWidget);
+    });
+
+    testWidgets('右键已选中的图片可直接批量放大与增强', (tester) async {
+      PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+        TargetPlatform.windows,
+      );
+      await _pumpSelection(tester);
+      await _openContextMenu(tester, find.byKey(const ValueKey('a')));
+
+      final labels = tester
+          .widget<ProContextMenu>(find.byType(ProContextMenu))
+          .items
+          .map((item) => item.label);
+      expect(labels, containsAll(['放大', 'DLSSNR 图像增强…', '保存', '删除']));
+      expect(labels, isNot(contains('图生图')));
+    });
+
+    testWidgets('底栏把几种处理收进一个菜单，菜单在按钮上方展开', (tester) async {
+      PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+        TargetPlatform.windows,
+      );
+      await _pumpSelection(tester);
+      final button = find.byKey(processing);
+      expect(
+        find.descendant(of: button, matching: find.text('图片处理 (2)')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('history-batch-action-upscale')),
+        findsNothing,
+      );
+      final buttonRect = tester.getRect(button);
+      await tester.tap(button, kind: PointerDeviceKind.mouse);
+      await _pumpRoute(tester);
+
+      final upscale = find.text('放大');
+      expect(upscale.hitTestable(), findsOneWidget);
+      expect(find.text('DLSSNR 图像增强…').hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(find.byType(ProContextMenu)).bottom,
+        lessThanOrEqualTo(buttonRect.top),
+        reason: '压住按钮时，鼠标会直接落在菜单项上',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('面板很矮时底栏可滚动到最后一个按钮，列表仍留出位置', (tester) async {
+      PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+        TargetPlatform.windows,
+      );
+      await _pumpSelection(tester, height: 220);
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byType(HistoryPanelList)).height,
+        greaterThan(40),
+      );
+
+      final delete = find.byKey(const ValueKey('history-batch-action-delete'));
+      expect(delete.hitTestable(), findsNothing);
+      await tester.ensureVisible(delete);
+      await tester.pumpAndSettle();
+      expect(delete.hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('只有一种处理可用时直接给出按钮', (tester) async {
+      PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+        TargetPlatform.android,
+      );
+      await _pumpSelection(tester);
+      expect(find.byKey(processing), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('history-batch-action-upscale')),
+          matching: find.text('放大 (2)'),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+}
+
+/// 选中两张图并打开历史面板。
+Future<ProviderContainer> _pumpSelection(
+  WidgetTester tester, {
+  double height = 640,
+}) async {
+  final container = _createContainer([_image('a'), _image('b')]);
+  addTearDown(container.dispose);
+  await tester.pumpWidget(_cardActionApp(container, height: height));
+  await tester.pump();
+  container.read(generationImageCardSelectionProvider.notifier)
+    ..enterAndSelect('a')
+    ..enterAndSelect('b');
+  await tester.pump();
+  return container;
 }
 
 /// 悬停效果要等拖拽文件就绪；卡片动作测试直接给出就绪快照。
-Widget _cardActionApp(ProviderContainer container, {double width = 320}) =>
-    _historyApp(
-      container,
-      width: width,
-      embedded: true,
-      preparationService: _ReadySharePreparation(),
-    );
+Widget _cardActionApp(
+  ProviderContainer container, {
+  double width = 320,
+  double height = 640,
+}) => _historyApp(
+  container,
+  width: width,
+  height: height,
+  embedded: true,
+  preparationService: _ReadySharePreparation(),
+);
 
 class _ReadySharePreparation extends ShareImagePreparationService {
   @override
@@ -938,6 +1067,7 @@ Widget _historyApp(
   ValueNotifier<bool>? visible,
   ShareImagePreparationService? preparationService,
   double width = 320,
+  double height = 640,
   bool embedded = false,
 }) {
   final previewFocusNode = container.read(generationPreviewFocusNodeProvider);
@@ -958,7 +1088,7 @@ Widget _historyApp(
             focusNode: previewFocusNode,
             child: SizedBox(
               width: width,
-              height: 640,
+              height: height,
               child: visible == null
                   ? HistoryPanel(
                       embedded: embedded,
