@@ -213,7 +213,7 @@ void main() {
     await tester.enterText(editor, '30');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
-    expect(find.text('30 秒'), findsOneWidget);
+    expect(find.text('随机 30–36 秒'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

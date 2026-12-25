@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../../../core/network/generation_rate_limit_provider.dart';
 import '../../../../core/utils/localization_extension.dart';
@@ -249,6 +250,9 @@ class _PrivacySettingsSectionState
                 subtitle: Text(
                   context.l10n.settings_generationIntervalValue(
                     rateLimit.intervalSeconds,
+                    NumberFormat(
+                      '0.#',
+                    ).format(rateLimit.longestIntervalSeconds),
                   ),
                 ),
                 trailing: const Icon(Icons.chevron_right),

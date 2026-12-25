@@ -11237,8 +11237,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settings_generationIntervalTitle => 'Generation interval';
 
   @override
-  String settings_generationIntervalValue(Object seconds) {
-    return '$seconds seconds';
+  String settings_generationIntervalValue(Object min, Object max) {
+    return 'Random $min–$max seconds';
   }
 
   @override
@@ -11246,7 +11246,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings_generationIntervalHelper =>
-      'Enter 1–3600 seconds, counted from the end of the previous generation.';
+      'Enter 1–3600 seconds, counted from the end of the previous generation. Each wait is randomly lengthened by up to 20%.';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder =>

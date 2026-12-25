@@ -19591,8 +19591,8 @@ abstract class AppLocalizations {
   /// No description provided for @settings_generationIntervalValue.
   ///
   /// In en, this message translates to:
-  /// **'{seconds} seconds'**
-  String settings_generationIntervalValue(Object seconds);
+  /// **'Random {min}–{max} seconds'**
+  String settings_generationIntervalValue(Object min, Object max);
 
   /// No description provided for @settings_setGenerationIntervalTitle.
   ///
@@ -19603,7 +19603,7 @@ abstract class AppLocalizations {
   /// No description provided for @settings_generationIntervalHelper.
   ///
   /// In en, this message translates to:
-  /// **'Enter 1–3600 seconds, counted from the end of the previous generation.'**
+  /// **'Enter 1–3600 seconds, counted from the end of the previous generation. Each wait is randomly lengthened by up to 20%.'**
   String get settings_generationIntervalHelper;
 
   /// No description provided for @settings_selectLocalOnnxTaggerFolder.

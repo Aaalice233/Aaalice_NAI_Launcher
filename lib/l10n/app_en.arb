@@ -5380,14 +5380,15 @@
   "settings_limitGenerationIntervalTitle": "Limit generation frequency",
   "settings_limitGenerationIntervalSubtitle": "Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, Krita, and NovelAI batch upscaling, whether or not protection mode is on. Single-image upscaling, director tools, and Vibe encoding are not limited.",
   "settings_generationIntervalTitle": "Generation interval",
-  "settings_generationIntervalValue": "{seconds} seconds",
+  "settings_generationIntervalValue": "Random {min}–{max} seconds",
   "@settings_generationIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_setGenerationIntervalTitle": "Set Generation Interval",
-  "settings_generationIntervalHelper": "Enter 1–3600 seconds, counted from the end of the previous generation.",
+  "settings_generationIntervalHelper": "Enter 1–3600 seconds, counted from the end of the previous generation. Each wait is randomly lengthened by up to 20%.",
   "settings_selectLocalOnnxTaggerFolder": "Select ONNX tagger model folder",
   "settings_localOnnxTaggerFolderSaved": "ONNX tagger model folder saved",
   "settings_localOnnxTaggerFolder": "Local ONNX tagger model",

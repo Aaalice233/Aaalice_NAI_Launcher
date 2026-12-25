@@ -5206,14 +5206,15 @@
   "settings_limitGenerationIntervalTitle": "限制生圖頻率",
   "settings_limitGenerationIntervalSubtitle": "開啟後，上一次生圖結束到下一次開始至少間隔設定秒數。手動點選、批次、自動重試、佇列、智慧體、Krita 和 NovelAI 批次放大都受限，不受保護模式開關影響；單張放大、導演工具和 Vibe 編碼不受限。",
   "settings_generationIntervalTitle": "生圖間隔",
-  "settings_generationIntervalValue": "{seconds} 秒",
+  "settings_generationIntervalValue": "隨機 {min}–{max} 秒",
   "@settings_generationIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_setGenerationIntervalTitle": "設定生圖間隔",
-  "settings_generationIntervalHelper": "可設定 1–3600 秒，從上一次生圖結束時開始計時。",
+  "settings_generationIntervalHelper": "可設定 1–3600 秒，從上一次生圖結束時開始計時。每次等待會隨機加長，最多兩成。",
   "settings_selectLocalOnnxTaggerFolder": "選擇 ONNX tagger 模型資料夾",
   "settings_localOnnxTaggerFolderSaved": "ONNX tagger 模型資料夾已儲存",
   "settings_localOnnxTaggerFolder": "本地 ONNX tagger 模型",

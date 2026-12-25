@@ -10774,15 +10774,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_generationIntervalTitle => '生图间隔';
 
   @override
-  String settings_generationIntervalValue(Object seconds) {
-    return '$seconds 秒';
+  String settings_generationIntervalValue(Object min, Object max) {
+    return '随机 $min–$max 秒';
   }
 
   @override
   String get settings_setGenerationIntervalTitle => '设置生图间隔';
 
   @override
-  String get settings_generationIntervalHelper => '可设置 1–3600 秒，从上一次生图结束时开始计时。';
+  String get settings_generationIntervalHelper =>
+      '可设置 1–3600 秒，从上一次生图结束时开始计时。每次等待会随机加长，最多两成。';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder => '选择 ONNX tagger 模型文件夹';
@@ -26858,15 +26859,16 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get settings_generationIntervalTitle => '生圖間隔';
 
   @override
-  String settings_generationIntervalValue(Object seconds) {
-    return '$seconds 秒';
+  String settings_generationIntervalValue(Object min, Object max) {
+    return '隨機 $min–$max 秒';
   }
 
   @override
   String get settings_setGenerationIntervalTitle => '設定生圖間隔';
 
   @override
-  String get settings_generationIntervalHelper => '可設定 1–3600 秒，從上一次生圖結束時開始計時。';
+  String get settings_generationIntervalHelper =>
+      '可設定 1–3600 秒，從上一次生圖結束時開始計時。每次等待會隨機加長，最多兩成。';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder => '選擇 ONNX tagger 模型資料夾';

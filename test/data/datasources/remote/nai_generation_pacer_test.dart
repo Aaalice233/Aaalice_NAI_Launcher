@@ -14,8 +14,12 @@ const _tick = Duration(milliseconds: 1);
 const _recheck = Duration(milliseconds: 250);
 
 void main() {
-  void drive(void Function(_Pace pace) body, {Duration interval = _interval}) {
-    fakeAsync((async) => body(_Pace(async, interval)));
+  void drive(
+    void Function(_Pace pace) body, {
+    Duration interval = _interval,
+    List<double>? jitters,
+  }) {
+    fakeAsync((async) => body(_Pace(async, interval, jitters)));
   }
 
   group('without an interval', () {
@@ -204,16 +208,101 @@ void main() {
     });
   });
 
+  group('with a random extension', () {
+    test('the wait stays between the interval and a fifth more', () {
+      for (final (jitter, wait) in [
+        (0.0, const Duration(seconds: 5)),
+        (0.5, const Duration(milliseconds: 5500)),
+        (1.0, const Duration(seconds: 6)),
+      ]) {
+        drive(jitters: [0, jitter], (pace) {
+          pace.request().end();
+          final next = pace.request();
+
+          pace.elapse(wait - _tick);
+          expect(next.hasTurn, isFalse, reason: 'jitter $jitter');
+
+          pace.elapse(_tick);
+          expect(next.hasTurn, isTrue, reason: 'jitter $jitter');
+        });
+      }
+    });
+
+    test('is drawn when a request ends, not each time it is read', () {
+      drive(jitters: [0, 0.5, 1], (pace) {
+        pace.request().end();
+        expect(pace.pacer.remaining, const Duration(milliseconds: 5500));
+        expect(pace.pacer.remaining, const Duration(milliseconds: 5500));
+
+        final next = pace.request();
+        pace.elapse(const Duration(seconds: 3));
+        expect(pace.pacer.remaining, const Duration(milliseconds: 2500));
+
+        pace.elapse(const Duration(milliseconds: 2500));
+        next.end();
+        expect(pace.pacer.remaining, const Duration(seconds: 6));
+      });
+    });
+
+    test('is kept when a request does not restart the interval', () {
+      drive(jitters: [0, 0.5], (pace) {
+        pace.request().end();
+        final unsent = pace.request();
+        pace.elapse(const Duration(milliseconds: 5500));
+        expect(unsent.hasTurn, isTrue);
+
+        unsent.end(restartsInterval: false);
+
+        expect(pace.request().hasTurn, isTrue);
+      });
+    });
+
+    test('scales with an interval changed while waiting', () {
+      drive(jitters: [0, 0.5], (pace) {
+        pace.request().end();
+        final waiting = pace.request();
+        pace.elapse(const Duration(seconds: 1));
+
+        pace.interval = const Duration(seconds: 10);
+        expect(pace.pacer.remaining, const Duration(seconds: 10));
+
+        pace.interval = const Duration(seconds: 2);
+        expect(pace.pacer.remaining, const Duration(milliseconds: 1200));
+
+        pace.interval = Duration.zero;
+        expect(pace.pacer.remaining, Duration.zero);
+        pace.elapse(_recheck);
+        expect(waiting.hasTurn, isTrue);
+      });
+    });
+
+    test('a clock set back waits the same lengthened interval once', () {
+      drive(jitters: [0, 0.5], (pace) {
+        pace.request().end();
+        pace.elapse(const Duration(seconds: 2));
+        pace.clockShift = const Duration(hours: -1);
+
+        expect(pace.pacer.remaining, const Duration(milliseconds: 5500));
+      });
+    });
+  });
+
   group('across restarts', () {
     late MemoryLocalStorage storage;
 
     setUp(() => storage = MemoryLocalStorage());
 
-    ProviderContainer launch(DateTime Function() now) {
+    ProviderContainer launch(
+      DateTime Function() now, {
+      double Function()? nextJitter,
+    }) {
       final container = ProviderContainer(
         overrides: [
           localStorageServiceProvider.overrideWithValue(storage),
           naiGenerationPacerClockProvider.overrideWithValue(now),
+          naiGenerationPacerJitterProvider.overrideWithValue(
+            nextJitter ?? () => 0,
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -244,6 +333,26 @@ void main() {
       );
     });
 
+    test('a restored interval is lengthened, never cut short', () {
+      final endedAt = DateTime.utc(2026, 7, 27, 12);
+      storage.values.addAll({
+        StorageKeys.protectionLimitGenerationInterval: true,
+        StorageKeys.protectionGenerationIntervalSeconds: 20,
+        StorageKeys.generationLastEndedAt: endedAt.millisecondsSinceEpoch,
+      });
+      DateTime now() => endedAt.add(const Duration(seconds: 7));
+
+      for (final (jitter, remaining) in [(0.0, 13), (0.5, 15), (1.0, 17)]) {
+        expect(
+          launch(
+            now,
+            nextJitter: () => jitter,
+          ).read(naiGenerationPacerProvider).remaining,
+          Duration(seconds: remaining),
+        );
+      }
+    });
+
     test('nothing is written while there is no interval', () {
       runOneRequest(launch(() => DateTime.utc(2026)));
 
@@ -269,11 +378,17 @@ void main() {
 }
 
 class _Pace {
-  _Pace(this._async, this.interval) {
-    pacer = NaiGenerationPacer(
-      readInterval: () => interval,
-      now: () => DateTime.utc(2026).add(_async.elapsed).add(clockShift),
-    );
+  /// The first of [jitters] is drawn on creation, then one per ended request.
+  _Pace(this._async, this.interval, List<double>? jitters) {
+    DateTime now() => DateTime.utc(2026).add(_async.elapsed).add(clockShift);
+    final draws = jitters?.iterator;
+    pacer = draws == null
+        ? NaiGenerationPacer(readInterval: () => interval, now: now)
+        : NaiGenerationPacer(
+            readInterval: () => interval,
+            now: now,
+            nextJitter: () => (draws..moveNext()).current,
+          );
   }
 
   final FakeAsync _async;

@@ -306,12 +306,13 @@ class TestAutoContinueNotifier extends GenerationAutoContinueAllowedNotifier {
   Future<void> set(bool value) async => state = value;
 }
 
-/// 限制生图频率为 5 秒，时钟随 fakeAsync 前进
+/// 限制生图频率为 5 秒且不随机加长，时钟随 fakeAsync 前进
 List<Override> limitedGenerationInterval(FakeAsync async) => [
   generationRateLimitProvider.overrideWith(_FiveSecondRateLimit.new),
   naiGenerationPacerClockProvider.overrideWithValue(
     () => DateTime.utc(2026).add(async.elapsed),
   ),
+  naiGenerationPacerJitterProvider.overrideWithValue(() => 0),
 ];
 
 class _FiveSecondRateLimit extends GenerationRateLimitNotifier {

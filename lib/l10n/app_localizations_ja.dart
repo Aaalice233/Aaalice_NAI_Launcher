@@ -10957,8 +10957,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settings_generationIntervalTitle => '画像生成の間隔';
 
   @override
-  String settings_generationIntervalValue(Object seconds) {
-    return '$seconds 秒';
+  String settings_generationIntervalValue(Object min, Object max) {
+    return 'ランダム $min～$max 秒';
   }
 
   @override
@@ -10966,7 +10966,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settings_generationIntervalHelper =>
-      '1～3600 秒で設定できます。前の生成が終わった時点から計測します。';
+      '1～3600 秒で設定できます。前の生成が終わった時点から計測します。待ち時間は毎回ランダムに最大 2 割長くなります。';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder =>

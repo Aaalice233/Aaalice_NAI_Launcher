@@ -5406,14 +5406,15 @@
   "settings_limitGenerationIntervalTitle": "画像生成の頻度を制限",
   "settings_limitGenerationIntervalSubtitle": "前の生成が終わってから次の生成を始めるまで、設定した秒数以上あけます。手動のクリック、バッチ、自動再試行、キュー、エージェント、Krita、NovelAI の一括拡大に適用され、保護モードのオン・オフには影響されません。1 枚だけのアップスケール、ディレクターツール、Vibe エンコードは対象外です。",
   "settings_generationIntervalTitle": "画像生成の間隔",
-  "settings_generationIntervalValue": "{seconds} 秒",
+  "settings_generationIntervalValue": "ランダム {min}～{max} 秒",
   "@settings_generationIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_setGenerationIntervalTitle": "画像生成の間隔を設定",
-  "settings_generationIntervalHelper": "1～3600 秒で設定できます。前の生成が終わった時点から計測します。",
+  "settings_generationIntervalHelper": "1～3600 秒で設定できます。前の生成が終わった時点から計測します。待ち時間は毎回ランダムに最大 2 割長くなります。",
   "settings_selectLocalOnnxTaggerFolder": "ONNX タガー モデル フォルダーを選択してください",
   "settings_localOnnxTaggerFolderSaved": "ONNX タガー モデル フォルダーが保存されました",
   "settings_localOnnxTaggerFolder": "ローカル ONNX タガー モデル",
