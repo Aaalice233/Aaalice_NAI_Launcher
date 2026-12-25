@@ -3,7 +3,6 @@ import 'data_source.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'operation.dart';
-import 'snapshot_upload_plan.dart';
 import 'snapshot_uploader.dart';
 import 'sync_types.dart';
 import 'telemetry_log.dart';
@@ -61,29 +60,17 @@ class SyncOperationRunner {
   Future<CloudSyncSnapshotData> run(
     SyncJournal journal, {
     required OperationToken token,
-    required bool recovering,
     SyncProgressCallback? onProgress,
   }) async {
     if (!identical(OperationToken.current, token)) {
       return token.runInScope(
-        () => run(
-          journal,
-          token: token,
-          recovering: recovering,
-          onProgress: onProgress,
-        ),
+        () => run(journal, token: token, onProgress: onProgress),
       );
     }
-    var current = journal;
-    var baseSaved = false;
-    try {
-      final target = await dataSource.readStaged(current.operationId);
-      if (await dataSource.stagedFingerprint(current.operationId) !=
-          current.targetFingerprint) {
-        throw const CloudFormatException('staged target fingerprint mismatch');
-      }
-      if (current.uploadRequired &&
-          current.phase.index <= JournalPhase.committingHead.index) {
+    return _cleaningUpFailures(journal, onProgress, () async {
+      final target = await _readTarget(journal);
+      var current = journal;
+      if (current.uploadRequired) {
         current =
             await ResumableSnapshotUploader(
               backend: backend,
@@ -98,64 +85,148 @@ class SyncOperationRunner {
             );
       }
       if (current.appliesLocally) {
-        if (recovering && current.phase == JournalPhase.applyStarted) {
-          await dataSource.rollbackForRecovery(current.operationId);
-        }
-        if (current.phase != JournalPhase.savingBase) {
-          await _assertRemoteGuard(current);
-          current = current.copyWith(
-            phase: JournalPhase.applyStarted,
-            now: now(),
-          );
-          await journalStore.write(current);
-          onProgress?.call(const SyncProgress(phase: SyncPhase.applying));
-          await token.checkpoint();
-          await dataSource.apply(current.operationId);
-          await _assertRemoteGuard(current);
-        }
+        current = await _applyLocally(current, token, onProgress);
       }
-      current = current.copyWith(phase: JournalPhase.savingBase, now: now());
-      await journalStore.write(current);
-      onProgress?.call(const SyncProgress(phase: SyncPhase.saving));
-      await dataSource.saveBase(target, current.snapshotId);
-      baseSaved = true;
-      await _complete(current);
-      onProgress?.call(const SyncProgress(phase: SyncPhase.completed));
+      await _saveBase(current, target, onProgress);
       return target;
-    } catch (error, stackTrace) {
-      final durable = await journalStore.read() ?? current;
-      _logOperationFailure(error, durable);
-      if (baseSaved || _mustRemainRecoverable(error, durable)) rethrow;
-      await _rollbackAndClean(durable, error, stackTrace, onProgress);
-      rethrow;
+    });
+  }
+
+  /// Finishes local writes that had begun and drops anything earlier, because
+  /// local data may have been edited since.
+  Future<void> recoverPending({
+    required OperationToken token,
+    SyncProgressCallback? onProgress,
+  }) async {
+    final journal = await journalStore.read();
+    if (journal == null) return;
+    logCloudSyncMetrics(
+      'Cloud sync settles an interrupted operation: '
+      'operation=${journal.operation.name}, phase=${journal.phase.name}',
+    );
+    await _cleaningUpFailures(
+      journal,
+      onProgress,
+      () => _settle(journal, token, onProgress),
+    );
+  }
+
+  Future<void> _settle(
+    SyncJournal journal,
+    OperationToken token,
+    SyncProgressCallback? onProgress,
+  ) async {
+    switch (journal.phase) {
+      case JournalPhase.prepared:
+      case JournalPhase.uploadingObjects:
+      case JournalPhase.uploadingManifest:
+      case JournalPhase.completed:
+        await _close(journal);
+      case JournalPhase.committingHead:
+        if (await _isCurrentHead(journal)) await _saveUnappliedBase(journal);
+        await _close(journal);
+      case JournalPhase.applyStarted:
+        final restored = await _undoLocalWrites(journal);
+        if (await _isCurrentHead(restored)) {
+          final target = await _readTarget(restored);
+          final applied = await _applyLocally(restored, token, onProgress);
+          await _saveBase(applied, target, onProgress);
+        } else {
+          await _close(restored);
+        }
+      case JournalPhase.savingBase:
+        await _saveBase(journal, await _readTarget(journal), onProgress);
+      case JournalPhase.rollbackStarted:
+        if (journal.appliesLocally) {
+          await dataSource.rollbackForRecovery(journal.operationId);
+        }
+        await _close(journal);
     }
   }
 
-  Future<void> _assertRemoteGuard(SyncJournal journal) async {
+  Future<CloudSyncSnapshotData> _readTarget(SyncJournal journal) async {
+    final target = await dataSource.readStaged(journal.operationId);
+    if (await dataSource.stagedFingerprint(journal.operationId) !=
+        journal.targetFingerprint) {
+      throw const CloudFormatException('staged target fingerprint mismatch');
+    }
+    return target;
+  }
+
+  Future<SyncJournal> _applyLocally(
+    SyncJournal journal,
+    OperationToken token,
+    SyncProgressCallback? onProgress,
+  ) async {
+    await _requireCurrentHead(journal);
+    await token.checkpoint();
+    final started = await _advance(journal, JournalPhase.applyStarted);
+    onProgress?.call(const SyncProgress(phase: SyncPhase.applying));
+    await dataSource.apply(journal.operationId);
+    // Losing the check below must not make recovery repeat a finished write.
+    final applied = await _advance(started, JournalPhase.savingBase);
+    await _requireCurrentHead(applied);
+    return applied;
+  }
+
+  /// Also resets the phase, so that edits made from here on are kept.
+  Future<SyncJournal> _undoLocalWrites(SyncJournal journal) async {
+    await dataSource.rollbackForRecovery(journal.operationId);
+    return _advance(
+      journal,
+      journal.uploadRequired
+          ? JournalPhase.committingHead
+          : JournalPhase.prepared,
+    );
+  }
+
+  /// Local data never received the published snapshot; saves what both share.
+  Future<void> _saveUnappliedBase(SyncJournal journal) async {
+    final common = switch (journal.operation) {
+      JournalOperation.uploadLocal => await _readTarget(journal),
+      JournalOperation.synchronize => await dataSource.readRecoveryPoint(
+        journal.operationId,
+      ),
+      // These replace local data instead of merging it, so the old base holds.
+      JournalOperation.restore || JournalOperation.downloadRemote => null,
+    };
+    if (common != null) await dataSource.saveBase(common, journal.snapshotId);
+  }
+
+  Future<void> _saveBase(
+    SyncJournal journal,
+    CloudSyncSnapshotData base,
+    SyncProgressCallback? onProgress,
+  ) async {
+    onProgress?.call(const SyncProgress(phase: SyncPhase.saving));
+    await dataSource.saveBase(base, journal.snapshotId);
+    await _close(journal);
+    onProgress?.call(const SyncProgress(phase: SyncPhase.completed));
+  }
+
+  /// Whether HEAD still is the snapshot this operation published or downloaded.
+  Future<bool> _isCurrentHead(SyncJournal journal) async {
     final remote = await backend.readHead();
-    if (journal.uploadRequired) {
-      if (remote == null) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.conflict,
-          'Remote HEAD disappeared before the local apply.',
-        );
-      }
+    if (!journal.uploadRequired) {
+      return remote?.revision == journal.expectedRevision;
+    }
+    if (remote == null) return false;
+    try {
       final head = SnapshotHead.decode(remote.bytes);
-      if (head.snapshotId != journal.snapshotId ||
-          head.manifestSha256 != journal.manifestSha256) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.conflict,
-          'Remote HEAD advanced before the local apply.',
-        );
-      }
-      return;
+      return head.snapshotId == journal.snapshotId &&
+          head.manifestSha256 == journal.manifestSha256;
+    } on CloudFormatException {
+      // A HEAD published from here is always readable here.
+      return false;
     }
-    if (remote?.revision != journal.expectedRevision) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.conflict,
-        'Remote HEAD advanced before the local apply.',
-      );
-    }
+  }
+
+  Future<void> _requireCurrentHead(SyncJournal journal) async {
+    if (await _isCurrentHead(journal)) return;
+    throw const CloudBackendException(
+      CloudBackendErrorKind.conflict,
+      'Remote HEAD changed around the local apply.',
+    );
   }
 
   Future<void> discardPending() async {
@@ -178,43 +249,35 @@ class SyncOperationRunner {
     await journalStore.delete();
   }
 
-  Future<void> recoverPending({
-    OperationToken? token,
-    SyncProgressCallback? onProgress,
-  }) async {
-    final journal = await journalStore.read();
-    if (journal == null) return;
-    if (journal.phase == JournalPhase.completed) {
-      await dataSource.completeOperation(journal.operationId);
-      await journalStore.delete();
-      return;
-    }
-    if (journal.phase == JournalPhase.rollbackStarted) {
-      if (journal.appliesLocally) {
-        await dataSource.rollbackForRecovery(journal.operationId);
-      }
-      await dataSource.rollback(journal.operationId);
-      await journalStore.delete();
-      return;
-    }
-    try {
-      await run(
-        journal,
-        token: token ?? OperationToken(),
-        recovering: true,
-        onProgress: onProgress,
-      );
-    } on UnpublishableDraftException {
-      // Rolled back by run, so the next operation starts from current data.
-    }
+  Future<SyncJournal> _advance(SyncJournal journal, JournalPhase phase) async {
+    final advanced = journal.copyWith(phase: phase, now: now());
+    await journalStore.write(advanced);
+    return advanced;
   }
 
-  Future<void> _complete(SyncJournal journal) async {
-    await journalStore.write(
-      journal.copyWith(phase: JournalPhase.completed, now: now()),
-    );
+  Future<void> _close(SyncJournal journal) async {
+    if (journal.phase != JournalPhase.completed) {
+      await _advance(journal, JournalPhase.completed);
+    }
     await dataSource.completeOperation(journal.operationId);
     await journalStore.delete();
+  }
+
+  Future<T> _cleaningUpFailures<T>(
+    SyncJournal journal,
+    SyncProgressCallback? onProgress,
+    Future<T> Function() action,
+  ) async {
+    try {
+      return await action();
+    } catch (error, stackTrace) {
+      final durable = await journalStore.read();
+      _logOperationFailure(error, durable ?? journal);
+      if (durable != null && !_mustRemainRecoverable(error, durable)) {
+        await _rollbackAndClean(durable, error, stackTrace, onProgress);
+      }
+      rethrow;
+    }
   }
 
   Future<void> _rollbackAndClean(
@@ -223,24 +286,21 @@ class SyncOperationRunner {
     StackTrace stackTrace,
     SyncProgressCallback? onProgress,
   ) async {
-    onProgress?.call(const SyncProgress(phase: SyncPhase.rollingBack));
-    final rollback = journal.copyWith(
-      phase: JournalPhase.rollbackStarted,
-      error: original,
-      stackTrace: stackTrace,
-      now: now(),
-    );
-    await journalStore.write(rollback);
     try {
       if (journal.appliesLocally &&
           journal.phase.index >= JournalPhase.applyStarted.index) {
+        onProgress?.call(const SyncProgress(phase: SyncPhase.rollingBack));
+        await journalStore.write(
+          journal.copyWith(
+            phase: JournalPhase.rollbackStarted,
+            error: original,
+            stackTrace: stackTrace,
+            now: now(),
+          ),
+        );
         await dataSource.rollbackForRecovery(journal.operationId);
       }
-      await dataSource.rollback(journal.operationId);
-      await journalStore.write(
-        rollback.copyWith(phase: JournalPhase.completed, now: now()),
-      );
-      await journalStore.delete();
+      await _close(journal);
     } catch (rollbackError) {
       throw CloudSyncRollbackException(original, rollbackError);
     }
@@ -258,21 +318,30 @@ void _logOperationFailure(Object error, SyncJournal journal) {
   );
 }
 
-bool _mustRemainRecoverable(Object error, SyncJournal journal) {
-  if (journal.phase == JournalPhase.completed) return true;
-  if (error is CloudBackendException &&
-      (error.kind == CloudBackendErrorKind.network ||
-          error.kind == CloudBackendErrorKind.invalidResponse)) {
-    return true;
-  }
-  if (error is OperationCancelledException &&
-      journal.uploadRequired &&
-      (journal.phase == JournalPhase.committingHead ||
-          journal.phase == JournalPhase.applyStarted ||
-          journal.phase == JournalPhase.savingBase)) {
-    return true;
-  }
-  // A base write or process-adjacent local IO failure is safely replayable.
-  return journal.phase == JournalPhase.savingBase &&
-      error is! OperationCancelledException;
-}
+bool _mustRemainRecoverable(
+  Object error,
+  SyncJournal journal,
+) => switch (journal.phase) {
+  // Nothing was published and no local data was written.
+  JournalPhase.prepared ||
+  JournalPhase.uploadingObjects ||
+  JournalPhase.uploadingManifest => false,
+  // Only a conflict proves that HEAD did not take the snapshot.
+  JournalPhase.committingHead => switch (error) {
+    OperationCancelledException() => true,
+    CloudBackendException(:final kind) =>
+      kind != CloudBackendErrorKind.conflict,
+    _ => false,
+  },
+  // Undone right away, before the user can edit half-written data.
+  JournalPhase.applyStarted => false,
+  // Complete local data is only undone for a cancelled pull or a newer HEAD.
+  JournalPhase.savingBase => switch (error) {
+    OperationCancelledException() => journal.uploadRequired,
+    CloudBackendException(:final kind) =>
+      kind == CloudBackendErrorKind.network ||
+          kind == CloudBackendErrorKind.invalidResponse,
+    _ => true,
+  },
+  JournalPhase.rollbackStarted || JournalPhase.completed => true,
+};

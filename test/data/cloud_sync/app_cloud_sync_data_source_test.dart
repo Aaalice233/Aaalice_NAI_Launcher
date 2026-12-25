@@ -92,7 +92,7 @@ void main() {
     },
   );
 
-  test('a paged upload resumes after a restart and reaches a reader', () async {
+  test('a paged upload repeated after a restart reaches a reader', () async {
     final backend = CoordinatorTestBackend();
     final kept = PortableSyncRecord(
       adapterId: 'test-adapter',
@@ -131,8 +131,8 @@ void main() {
       device('writer', writer).uploadLocal(),
       throwsA(isA<CloudBackendException>()),
     );
-    expect(savedPages(), isNotEmpty);
-    await device('writer', writer).recoverPending();
+    expect(savedPages(), isEmpty);
+    await device('writer', writer).uploadLocal();
     expect(savedPages(), isEmpty);
     expect(
       SnapshotHead.decode(backend.head!.bytes).version,
@@ -1015,6 +1015,36 @@ void main() {
 
       expect(await orphan.exists(), isFalse);
       expect(await temporary.exists(), isFalse);
+    },
+  );
+
+  test(
+    'startup maintenance never removes a blob reused for a download',
+    () async {
+      final registry = CloudSyncDataAdapterRegistry([_Adapter()]);
+      const bytes = [9, 8, 7];
+      final digest = sha256.convert(bytes).toString();
+      await AppCloudSyncDataSource(
+        registry: registry,
+        root: root,
+      ).materializeRemotePayload(
+        bytes,
+        expectedLength: bytes.length,
+        expectedSha256: digest,
+      );
+      await File(
+        '${root.path}/blobs/$digest',
+      ).setLastModified(DateTime.now().subtract(const Duration(days: 8)));
+
+      final rebuilt = AppCloudSyncDataSource(registry: registry, root: root);
+      final reused = await rebuilt.resolveLocalPayload(
+        expectedLength: bytes.length,
+        expectedSha256: digest,
+      );
+      await rebuilt.captureLocal();
+
+      // Without a reusable copy the caller downloads the object again.
+      expect(await reused?.readBytes() ?? bytes, bytes);
     },
   );
 

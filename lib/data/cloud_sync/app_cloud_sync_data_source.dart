@@ -246,7 +246,7 @@ class AppCloudSyncDataSource
 
   @override
   Future<CloudSyncSnapshotData> captureLocal() async {
-    await (_startupMaintenance ??= _collectStartupGarbage());
+    await _ensureStartupMaintenance();
     final records = <CloudSyncRecord>[];
     final currentIds = <String>{};
     await for (final portable in _registry.exportRecords()) {
@@ -400,7 +400,11 @@ class AppCloudSyncDataSource
   Future<CloudSyncPayload?> resolveLocalPayload({
     required int expectedLength,
     required String expectedSha256,
-  }) => _blobs.tryOpen(length: expectedLength, sha256: expectedSha256);
+  }) async {
+    // Cleanup must not run between reusing an expired blob and staging it.
+    await _ensureStartupMaintenance();
+    return _blobs.tryOpen(length: expectedLength, sha256: expectedSha256);
+  }
 
   @override
   Future<CloudSyncSnapshotData> buildRecoveryPoint({
@@ -494,7 +498,7 @@ class AppCloudSyncDataSource
   @override
   Future<void> apply(String operationId) async {
     final snapshot = await readStaged(operationId);
-    final baseline = await _readRecovery(operationId);
+    final baseline = await readRecoveryPoint(operationId);
     await _registry.apply(await _portableRecords(snapshot, baseline: baseline));
   }
 
@@ -561,7 +565,8 @@ class AppCloudSyncDataSource
         leftPayload?.sha256 == rightPayload?.sha256;
   }
 
-  Future<CloudSyncSnapshotData?> _readRecovery(String operationId) async {
+  @override
+  Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) async {
     final cached = _recoverySnapshots[operationId];
     if (cached != null) return cached;
     final snapshot = await _operations.readSnapshot(_recovery(operationId));
@@ -638,7 +643,7 @@ class AppCloudSyncDataSource
 
   @override
   Future<void> rollbackForRecovery(String operationId) async {
-    final recovery = await _readRecovery(operationId);
+    final recovery = await readRecoveryPoint(operationId);
     if (recovery != null) {
       CloudSyncSnapshotData? failedTarget;
       try {
@@ -778,9 +783,8 @@ class AppCloudSyncDataSource
   Future<void> deleteUploadArtifact(String operationId, String name) =>
       _operations.deleteArtifact(operationId, name);
 
-  Future<void> _collectStartupGarbage() async {
-    await _operations.collectUnreferencedBlobs();
-  }
+  Future<void> _ensureStartupMaintenance() =>
+      _startupMaintenance ??= _operations.collectUnreferencedBlobs();
 
   Future<void> _writePreviewMetadata(
     File destination,

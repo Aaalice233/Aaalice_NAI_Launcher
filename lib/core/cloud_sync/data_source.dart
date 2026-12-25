@@ -187,6 +187,10 @@ abstract interface class CloudSyncDataSource {
   /// Stable digest of the complete staged target index.
   Future<String> stagedFingerprint(String operationId);
 
+  /// Reads the local data captured for [stage], or null when the operation
+  /// never applies anything locally.
+  Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId);
+
   Future<void> apply(String operationId);
 
   Future<void> rollback(String operationId);
