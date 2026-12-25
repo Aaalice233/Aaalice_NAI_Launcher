@@ -60,13 +60,7 @@ void main() {
           request.method == 'POST' && request.uri.path.endsWith('/git/trees');
       await expectLater(
         here.coordinator.uploadLocal(),
-        throwsA(
-          isA<CloudBackendException>().having(
-            (error) => error.kind,
-            'kind',
-            CloudBackendErrorKind.network,
-          ),
-        ),
+        throwsA(_networkFailure),
       );
       api.offline = null;
       if (restarted) here.restart(backend: connect());
@@ -77,6 +71,25 @@ void main() {
       expect(await cloudItems(), here.items);
     });
   }
+
+  test('a push whose publishing answer got lost is recognised', () async {
+    final here = device('here', {'a': '1'});
+    api.losesAnswer = (request) =>
+        request.method == 'PATCH' && request.uri.path.contains('/git/refs/');
+    await expectLater(here.coordinator.uploadLocal(), throwsA(_networkFailure));
+    api.losesAnswer = null;
+    final published = await connect().listSnapshotIds();
+    expect(published, hasLength(1));
+
+    await here.coordinator.recoverPending();
+
+    expect(
+      (await here.source.readBase())!.records,
+      (await here.source.captureLocal()).records,
+    );
+    expect(await here.journal.read(), isNull);
+    expect(await connect().listSnapshotIds(), published);
+  });
 
   group('a first push that broke off before it created the branch', () {
     late SyncTestDevice here;
@@ -153,21 +166,31 @@ class _InterruptibleApi implements HttpClientAdapter {
   final FakeGitHubApi github;
   bool Function(RequestOptions request)? offline;
 
+  /// Selects requests that take effect although their answer never arrives.
+  bool Function(RequestOptions request)? losesAnswer;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
-  ) {
-    if (offline?.call(options) ?? false) {
-      throw DioException(
-        requestOptions: options,
-        type: DioExceptionType.connectionError,
-      );
-    }
-    return github.fetch(options, requestStream, cancelFuture);
+  ) async {
+    final disconnected = DioException(
+      requestOptions: options,
+      type: DioExceptionType.connectionError,
+    );
+    if (offline?.call(options) ?? false) throw disconnected;
+    final answer = await github.fetch(options, requestStream, cancelFuture);
+    if (losesAnswer?.call(options) ?? false) throw disconnected;
+    return answer;
   }
 
   @override
   void close({bool force = false}) {}
 }
+
+final Matcher _networkFailure = isA<CloudBackendException>().having(
+  (error) => error.kind,
+  'kind',
+  CloudBackendErrorKind.network,
+);

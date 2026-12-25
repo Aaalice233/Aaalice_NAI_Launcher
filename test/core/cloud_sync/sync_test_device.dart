@@ -91,17 +91,15 @@ class _ItemsAdapter extends ValidatingCloudSyncDataAdapter {
   }
 }
 
-/// Fails HEAD reads like a dropped connection for as long as [offline] holds.
+/// Fails HEAD reads with [failure] for as long as [offline] holds.
 class UnreliableHeadBackend extends CoordinatorTestBackend {
   FutureOr<bool> Function()? offline;
+  var failure = CloudBackendErrorKind.network;
 
   @override
   Future<CloudHeadRead?> readHead() async {
     if (await offline?.call() ?? false) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.network,
-        'simulated connection loss',
-      );
+      throw CloudBackendException(failure, 'simulated ${failure.name}');
     }
     return super.readHead();
   }
