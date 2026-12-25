@@ -300,6 +300,7 @@ class EditorCompressionController {
     }
 
     final focusAreaRect = _focusedSelectionState.resolveActiveRect(
+      currentToolId: editorState.currentTool?.id,
       previewPath: editorState.previewPath,
     );
     if (focusAreaRect == null) {

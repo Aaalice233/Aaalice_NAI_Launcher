@@ -110,6 +110,7 @@ void main() {
         'rect_selection',
         'ellipse_selection',
         'lasso_selection',
+        'magnetic_lasso_selection',
       ]);
       expect(entriesIn(sections[0]).map((entry) => entry.targetRole).toSet(), {
         LayerRole.mask,
@@ -197,7 +198,12 @@ void main() {
       ]);
       expect(slotIds(sections[2]), [
         ['move'],
-        ['rect_selection', 'ellipse_selection', 'lasso_selection'],
+        [
+          'rect_selection',
+          'ellipse_selection',
+          'lasso_selection',
+          'magnetic_lasso_selection',
+        ],
       ]);
     });
 

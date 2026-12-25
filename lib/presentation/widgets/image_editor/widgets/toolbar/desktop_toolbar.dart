@@ -88,13 +88,9 @@ class DesktopToolbar extends StatelessWidget {
               _ToolSections(state: state, minimumExtent: minimumControlExtent),
         ),
         const ThemedDivider(height: 16),
-        // 撤销/重做/清空 - 监听历史、图层内容与当前图层
+        // 撤销/重做/清空 - 监听历史、选区、工具与图层
         ListenableBuilder(
-          listenable: Listenable.merge([
-            state.historyManager,
-            state.layerManager,
-            state.layerManager.activeLayerNotifier,
-          ]),
+          listenable: editorHistoryAvailability(state),
           builder: (context, _) {
             return Column(
               children: [
