@@ -63,6 +63,8 @@ class AgentChatEventController {
               workPhase: AgentChatWorkPhase.thinking,
             ),
           );
+        } else if (isVisualUserMessage(event.message)) {
+          _publishQueue();
         }
       case AgentEventMessageUpdate():
         final update = event.assistantMessageEvent;
@@ -265,13 +267,14 @@ class AgentChatEventController {
               ..lastTurnId = turnId;
           }
         }
-        final agent = _sessionController.agent;
-        if (agent != null) {
-          _writeState(
-            _readState().copyWith(queuedMessages: _queuedMessages(agent)),
-          );
-        }
+        _publishQueue();
     }
+  }
+
+  void _publishQueue() {
+    final agent = _sessionController.agent;
+    if (agent == null) return;
+    _writeState(_readState().copyWith(queuedMessages: _queuedMessages(agent)));
   }
 
   /// Settles an operation deferred for a retry that never continued, because
