@@ -4,184 +4,220 @@ import 'package:flutter/widgets.dart';
 
 import '../../../../../core/utils/magnetic_lasso/edge_cost_map.dart';
 import '../../../../../core/utils/magnetic_lasso/live_wire.dart';
+import 'magnetic_lasso_settings.dart';
 
 typedef LassoPixel = math.Point<int>;
+typedef _Step = ({Offset point, bool anchored, bool snap});
 
-/// 一条待闭合的磁性套索路径，按锚点保存固定的像素段。
+/// 一条待闭合的磁性套索路径：已固定的轮廓，加上最后一个锚点到指针的预览段
 class MagneticLassoPath {
-  MagneticLassoPath(this.frame, Offset start) {
-    _segments.add([pixelAt(start)]);
+  MagneticLassoPath(
+    this.frame,
+    this._startPoint, {
+    required MagneticLassoSettings settings,
+    required bool snapStart,
+  }) : _settings = settings,
+       _snapStart = snapStart {
+    _restart();
   }
 
+  /// 起笔时的取景框，边缘图与它逐像素对应
   final Rect frame;
-  final _segments = <List<LassoPixel>>[];
-  List<LassoPixel> _preview = const [];
+  final Offset _startPoint;
+  final bool _snapStart;
+  MagneticLassoSettings _settings;
+
+  /// 为空时边缘图还没备好，先用直线连接
   LiveWire? _wire;
-  EdgeCostMap? get edgeMap => _wire?.map;
 
-  int get anchorCount => _segments.length;
-  LassoPixel get _first => _segments.first.first;
-  LassoPixel get _last => _segments.last.last;
-  Offset get start => _canvasPoint(_first);
+  final _outline = <Offset>[];
 
-  LassoPixel pixelAt(Offset point) => LassoPixel(
-    (point.dx - frame.left).floor().clamp(0, frame.width.round() - 1),
-    (point.dy - frame.top).floor().clamp(0, frame.height.round() - 1),
-  );
+  /// 锚点所在像素，以及固定到该锚点为止的轮廓顶点数
+  final _anchors = <({LassoPixel pixel, int outlineEnd})>[];
+  List<LassoPixel> _preview = const [];
 
-  Offset _canvasPoint(LassoPixel pixel) =>
-      frame.topLeft.translate(pixel.x + 0.5, pixel.y + 0.5);
+  /// 边缘图备好之前的操作，备好后据此沿边缘重描
+  final _steps = <_Step>[];
 
-  void setEdgeMap(
-    EdgeCostMap map, {
-    required int contrast,
-    required int radius,
-  }) {
-    _wire = LiveWire(map, contrast: contrast);
-    _seed(radius);
+  int get anchorCount => _anchors.length;
+  List<Offset> get anchorPoints => [
+    for (final anchor in _anchors) _centerOf(anchor.pixel),
+  ];
+  LassoPixel get _first => _anchors.first.pixel;
+  LassoPixel get _last => _anchors.last.pixel;
+
+  void updateSettings(MagneticLassoSettings value) {
+    final previous = _settings;
+    _settings = value;
+    final map = _wire?.map;
+    if (map != null &&
+        (value.contrast != previous.contrast ||
+            value.searchRadius != previous.searchRadius)) {
+      _connect(map);
+      _seed();
+    }
   }
 
-  void _seed(int radius) => _wire?.setSeed(_last.x, _last.y, radius: radius);
-
-  void _fix(List<LassoPixel> segment, int radius) {
-    if (segment.length < 2) return;
-    _segments.add(segment.sublist(1)); // 段起点已经是上一段的终点。
-    _seed(radius);
+  void attachEdges(EdgeCostMap map) {
+    _connect(map);
+    _restart();
+    final steps = List.of(_steps);
+    _steps.clear();
+    for (final step in steps) {
+      if (step.anchored) {
+        addAnchor(step.point, snap: step.snap);
+      } else {
+        trace(step.point);
+      }
+    }
   }
 
-  List<LassoPixel>? _trace(LassoPixel target) =>
-      _wire?.pathTo(target.x, target.y);
-
-  void addAnchor(Offset point, int radius) {
-    final target = pixelAt(point);
-    _fix(_trace(target) ?? _line(_last, target), radius);
-    clearPreview();
+  void addAnchor(Offset point, {required bool snap}) {
+    _record(point, anchored: true, snap: snap);
+    final target = _pixelFor(point, snap: snap);
+    _fix(_route(target) ?? [_last, target]);
+    _preview = const [];
   }
 
-  void removeAnchor(int radius) {
-    _segments.removeLast();
-    _seed(radius);
-    clearPreview();
+  void removeAnchor() {
+    _anchors.removeLast();
+    _outline.length = _anchors.last.outlineEnd;
+    _seed();
+    discardPreview();
+    if (_steps.isEmpty) return;
+    _steps.removeLast();
+    discardPreview();
   }
 
-  void clearPreview() => _preview = const [];
+  /// 退回到最后一个锚点，之后的移动也不再重描
+  void discardPreview() {
+    _preview = const [];
+    _steps.length = _steps.lastIndexWhere((step) => step.anchored) + 1;
+  }
 
-  void updatePreview(
-    Offset point, {
-    required int width,
-    required int radius,
-    required int interval,
-    bool fixAnchors = true,
-  }) {
-    final pixel = pixelAt(point);
-    final wire = _wire;
-    if (wire == null) {
-      _preview = [_last, pixel];
+  void trace(Offset point, {bool fixAnchors = true}) {
+    _record(point, anchored: false, snap: true);
+    final target = _pixelFor(point, snap: true);
+    var segment = _route(target);
+    if (_wire == null || !fixAnchors) {
+      _preview = segment ?? [_last, target];
       return;
     }
-    final target = wire.snap(pixel.x, pixel.y, width: width);
-    var segment = _trace(target);
-    if (segment == null && fixAnchors) {
-      _fix(_preview, radius);
-      segment = _trace(target);
+    if (segment == null) {
+      // 指针一步走出寻路范围：先固定已有的预览段，再从它的末端继续
+      _fix(_preview);
+      segment = _route(target);
     }
-    if (fixAnchors && (segment == null || segment.length >= interval)) {
-      _fix(segment ?? _line(_last, target), radius);
-      clearPreview();
+    if (segment == null || segment.length >= _settings.anchorInterval) {
+      _fix(segment ?? [_last, target]);
+      _preview = const [];
     } else {
-      _preview = segment ?? _line(_last, target);
+      _preview = segment;
     }
   }
 
-  Path previewPath(double scale) {
-    final path = _toPath([
-      for (final segment in _segments) ...segment.map(_canvasPoint),
-      ..._preview.skip(1).map(_canvasPoint),
-    ]);
-    for (final segment in _segments) {
-      path.addRect(
-        Rect.fromCenter(
-          center: _canvasPoint(segment.last),
-          width: 6 / scale,
-          height: 6 / scale,
-        ),
-      );
-    }
-    return path;
-  }
+  /// 从起点到指针的折线
+  Path openPath() => Path()
+    ..addPolygon([
+      ..._outline,
+      for (final pixel in _preview.skip(1)) _centerOf(pixel),
+    ], false);
 
+  /// 闭合后的区域，面积太小时返回 null
   Path? closedPath() {
-    final closing = _trace(_first) ?? _line(_last, _first);
-    final points = _simplify([
-      for (final segment in _segments) ...segment.map(_canvasPoint),
-      ...closing.skip(1).map(_canvasPoint),
-    ]);
+    final closing = _simplify(_route(_first) ?? [_last, _first]);
+    final points = [
+      ..._outline,
+      for (var i = 1; i < closing.length - 1; i++) closing[i],
+    ];
     if (points.length < 3) return null;
-    final path = _toPath(points)..close();
+    final path = Path()..addPolygon(points, true);
     final bounds = path.getBounds();
     return bounds.width <= 2 || bounds.height <= 2 ? null : path;
   }
-}
 
-Path _toPath(List<Offset> points) {
-  final path = Path()..moveTo(points.first.dx, points.first.dy);
-  for (final point in points.skip(1)) {
-    path.lineTo(point.dx, point.dy);
+  void _connect(EdgeCostMap map) =>
+      _wire = LiveWire(map, contrast: _settings.contrast);
+
+  void _seed() =>
+      _wire?.setSeed(_last.x, _last.y, radius: _settings.searchRadius);
+
+  void _restart() {
+    _outline.clear();
+    _anchors.clear();
+    _preview = const [];
+    final pixel = _pixelFor(_startPoint, snap: _snapStart);
+    _outline.add(_centerOf(pixel));
+    _anchors.add((pixel: pixel, outlineEnd: _outline.length));
+    _seed();
   }
-  return path;
-}
 
-// Bresenham 整数直线，保留两端像素。
-List<LassoPixel> _line(LassoPixel from, LassoPixel to) {
-  final points = <LassoPixel>[];
-  var x = from.x;
-  var y = from.y;
-  final dx = (to.x - x).abs();
-  final dy = -(to.y - y).abs();
-  final stepX = x < to.x ? 1 : -1;
-  final stepY = y < to.y ? 1 : -1;
-  var error = dx + dy;
-  while (true) {
-    points.add(LassoPixel(x, y));
-    if (x == to.x && y == to.y) return points;
-    final doubled = 2 * error;
-    if (doubled >= dy) {
-      error += dy;
-      x += stepX;
-    }
-    if (doubled <= dx) {
-      error += dx;
-      y += stepY;
-    }
+  LassoPixel _pixelFor(Offset point, {required bool snap}) {
+    final pixel = LassoPixel(
+      (point.dx - frame.left).floor().clamp(0, frame.width.round() - 1),
+      (point.dy - frame.top).floor().clamp(0, frame.height.round() - 1),
+    );
+    final wire = _wire;
+    return !snap || wire == null
+        ? pixel
+        : wire.snap(pixel.x, pixel.y, width: _settings.width);
   }
-}
 
-// 闭环做 Ramer–Douglas–Peucker 简化，最后一个重复起点交给 Path.close。
-List<Offset> _simplify(List<Offset> points) {
-  final last = points.length - 1;
-  final keep = List.filled(points.length, false)..[0] = true;
-  final pending = <(int, int)>[(0, last)];
-  while (pending.isNotEmpty) {
-    final (start, end) = pending.removeLast();
-    var split = -1;
-    var farthest = 0.75 * 0.75;
-    for (var i = start + 1; i < end; i++) {
-      final distance = _distanceSquared(points[i], points[start], points[end]);
-      if (distance > farthest) {
-        split = i;
-        farthest = distance;
+  Offset _centerOf(LassoPixel pixel) =>
+      frame.topLeft.translate(pixel.x + 0.5, pixel.y + 0.5);
+
+  List<LassoPixel>? _route(LassoPixel target) =>
+      _wire?.pathTo(target.x, target.y);
+
+  void _fix(List<LassoPixel> segment) {
+    if (segment.length < 2) return;
+    _outline.addAll(_simplify(segment).skip(1));
+    _anchors.add((pixel: segment.last, outlineEnd: _outline.length));
+    _seed();
+  }
+
+  void _record(Offset point, {required bool anchored, required bool snap}) {
+    if (_wire != null) return;
+    final last = _steps.lastOrNull;
+    // 悬停事件很密，相距不足 4 像素的移动不影响重描结果
+    if (!anchored && last != null && (last.point - point).distance < 4) return;
+    _steps.add((point: point, anchored: anchored, snap: snap));
+  }
+
+  /// Ramer–Douglas–Peucker 简化，保留两端
+  List<Offset> _simplify(List<LassoPixel> pixels) {
+    final points = [for (final pixel in pixels) _centerOf(pixel)];
+    final last = points.length - 1;
+    final keep = List.filled(points.length, false);
+    keep[0] = keep[last] = true;
+    final pending = [(0, last)];
+    while (pending.isNotEmpty) {
+      final (start, end) = pending.removeLast();
+      var split = -1;
+      var farthest = 0.75 * 0.75;
+      for (var i = start + 1; i < end; i++) {
+        final distance = _distanceSquared(
+          points[i],
+          points[start],
+          points[end],
+        );
+        if (distance > farthest) {
+          split = i;
+          farthest = distance;
+        }
+      }
+      if (split >= 0) {
+        keep[split] = true;
+        pending
+          ..add((start, split))
+          ..add((split, end));
       }
     }
-    if (split >= 0) {
-      keep[split] = true;
-      pending.add((start, split));
-      pending.add((split, end));
-    }
+    return [
+      for (var i = 0; i < points.length; i++)
+        if (keep[i]) points[i],
+    ];
   }
-  return [
-    for (var i = 0; i < last; i++)
-      if (keep[i]) points[i],
-  ];
 }
 
 double _distanceSquared(Offset point, Offset start, Offset end) {

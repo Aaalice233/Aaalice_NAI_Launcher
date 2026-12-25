@@ -3574,7 +3574,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get editor_magneticLassoHelp =>
-      '点击设置起点，沿物体边缘移动鼠标，线条会自动贴合边缘并打下锚点。单击手动添加锚点，Backspace 删除上一个锚点，双击、Enter 或点回起点闭合，Esc 取消。触屏可按住拖动描边，松手处成为锚点，再用下方按钮闭合。闭合后得到选区，可点「填入蒙版」。';
+      '点击设置起点，沿物体边缘移动鼠标，线条会自动贴合边缘并打下锚点。单击手动添加锚点，Backspace 删除上一个锚点，双击、Enter 或点回起点闭合，Esc 取消。触屏可按住拖动描边，松手处成为锚点，再用画布底部的按钮闭合。闭合后得到选区。';
 
   @override
   String get editor_magneticLassoWidth => '宽度';
@@ -3590,6 +3590,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get editor_magneticLassoRemoveAnchor => '删除上一个锚点';
+
+  @override
+  String get editor_magneticLassoPreparing => '正在分析边缘';
 
   @override
   String get selection_fillIntoMask => '填入蒙版';
@@ -19558,7 +19561,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get editor_magneticLassoHelp =>
-      '點擊設定起點，沿物體邊緣移動滑鼠，線條會自動貼合邊緣並加上錨點。點一下可手動加錨點，Backspace 刪除上一個錨點，點兩下、按 Enter 或點回起點即可閉合，Esc 取消。觸控螢幕可按住拖曳描邊，放開處成為錨點，再用下方按鈕閉合。閉合後會得到選區，可按「填入蒙版」。';
+      '點擊設定起點，沿物體邊緣移動滑鼠，線條會自動貼合邊緣並加上錨點。點一下可手動加錨點，Backspace 刪除上一個錨點，點兩下、按 Enter 或點回起點即可閉合，Esc 取消。觸控螢幕可按住拖曳描邊，放開處成為錨點，再用畫布底部的按鈕閉合。閉合後會得到選區。';
 
   @override
   String get editor_magneticLassoWidth => '寬度';
@@ -19574,6 +19577,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get editor_magneticLassoRemoveAnchor => '刪除上一個錨點';
+
+  @override
+  String get editor_magneticLassoPreparing => '正在分析邊緣';
 
   @override
   String get selection_fillIntoMask => '填入蒙版';

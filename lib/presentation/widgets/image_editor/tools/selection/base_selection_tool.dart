@@ -237,7 +237,10 @@ class SelectionSettingsPanel extends StatelessWidget {
           const ThemedDivider(height: 1),
         ],
 
-        if (toolOptions != null) toolOptions!,
+        if (toolOptions != null) ...[
+          toolOptions!,
+          const ThemedDivider(height: 1),
+        ],
 
         // 操作按钮：选区与当前图层变化时刷新可用状态
         Padding(
@@ -274,6 +277,10 @@ class _SelectionActions extends StatelessWidget {
       padding: padding,
       textStyle: theme.textTheme.bodySmall,
     );
+    final filled = FilledButton.styleFrom(
+      padding: padding,
+      textStyle: theme.textTheme.bodySmall,
+    );
 
     return Wrap(
       spacing: 8,
@@ -298,10 +305,11 @@ class _SelectionActions extends StatelessWidget {
           style: outlined,
         ),
         if (state.canFillSelectionIntoMask)
-          FilledButton(
+          FilledButton.icon(
             onPressed: hasSelection ? state.fillSelectionIntoMask : null,
-            style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
-            child: Text(context.l10n.selection_fillIntoMask),
+            icon: const Icon(Icons.format_color_fill, size: 16),
+            label: Text(context.l10n.selection_fillIntoMask),
+            style: filled,
           ),
         FilledButton.icon(
           onPressed: canEditPixels
@@ -311,10 +319,7 @@ class _SelectionActions extends StatelessWidget {
               : null,
           icon: const Icon(Icons.content_cut, size: 16),
           label: Text(context.l10n.selection_cut_to_layer),
-          style: FilledButton.styleFrom(
-            padding: padding,
-            textStyle: theme.textTheme.bodySmall,
-          ),
+          style: filled,
         ),
       ],
     );

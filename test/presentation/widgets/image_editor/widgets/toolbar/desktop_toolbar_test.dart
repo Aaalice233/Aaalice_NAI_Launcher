@@ -56,7 +56,6 @@ void main() {
       closedFill,
       'fill',
       'magic_wand',
-      'magnetic_lasso_selection',
       FrameTool.toolId,
     ]) {
       expectEntryInGroup('inpaint', toolId);
@@ -76,6 +75,7 @@ void main() {
       ('edit', 'clone_stamp'),
       ('common', 'ellipse_selection'),
       ('common', 'lasso_selection'),
+      ('common', 'magnetic_lasso_selection'),
     ]) {
       expect(toolEntry(group, toolId), findsNothing, reason: '$group:$toolId');
     }
@@ -158,10 +158,10 @@ void main() {
     final before = state.currentTool?.id;
 
     await openFlyoutWithRightClick(tester, toolSlot('common', 'selection'));
-    expect(openMenuItems, findsNWidgets(3));
+    expect(openMenuItems, findsNWidgets(4));
     // 右键展开的不随指针离开收起
     await tester.pump(EditorToolbarFlyout.hoverCloseDelay * 2);
-    expect(openMenuItems, findsNWidgets(3));
+    expect(openMenuItems, findsNWidgets(4));
 
     await tester.tapAt(const Offset(390, 1990));
     await tester.pump();
@@ -238,14 +238,14 @@ void main() {
 
     await mouse.moveTo(tester.getCenter(slot));
     await tester.pump(EditorToolbarFlyout.hoverOpenDelay);
-    expect(flyoutLabels(tester), ['矩形选框', '椭圆选框', '套索选区']);
+    expect(flyoutLabels(tester), ['矩形选框', '椭圆选框', '套索选区', '磁性套索']);
 
     // 移进菜单后保持展开
     await mouse.moveTo(
       tester.getCenter(flyoutEntry('common', 'lasso_selection')),
     );
     await tester.pump(EditorToolbarFlyout.hoverCloseDelay * 2);
-    expect(openMenuItems, findsNWidgets(3));
+    expect(openMenuItems, findsNWidgets(4));
 
     await mouse.moveTo(const Offset(390, 1990));
     await tester.pump(EditorToolbarFlyout.hoverCloseDelay);
@@ -267,7 +267,7 @@ void main() {
     addTearDown(mouse.removePointer);
     await mouse.addPointer(location: tester.getCenter(slot));
     await tester.pump(EditorToolbarFlyout.hoverOpenDelay);
-    expect(openMenuItems, findsNWidgets(3));
+    expect(openMenuItems, findsNWidgets(4));
 
     await mouse.down(tester.getCenter(slot));
     await mouse.up();
@@ -483,7 +483,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('1080p keeps magnetic lasso one click away and all tools reachable', (tester) async {
+  testWidgets('a maximized 1080p window shows every inpaint button at once', (
+    tester,
+  ) async {
     // 1080 减去 Windows 任务栏 48、窗口标题栏与编辑器顶栏各 40
     const editorTopBarHeight = 40.0;
     const columnHeight =
@@ -501,18 +503,18 @@ void main() {
       ),
     );
 
-    final magnetic = toolEntry('inpaint', 'magnetic_lasso_selection');
-    final selection = toolSlot('common', 'selection');
-    final orientation = find.byKey(const ValueKey('editor-view-slot-orientation'));
-    expect(magnetic.hitTestable(), findsOneWidget);
-    await tester.tap(magnetic);
-    await tester.pump();
-    expect(state.currentTool?.id, 'magnetic_lasso_selection');
-    for (final control in [selection, orientation]) {
-      await tester.ensureVisible(control);
-      await tester.pump();
-      expect(control.hitTestable(), findsOneWidget);
-    }
-    expect(tester.takeException(), isNull);
+    final toolScroll = tester.state<ScrollableState>(
+      find
+          .descendant(
+            of: find.byType(DesktopToolbar),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(toolScroll.position.maxScrollExtent, 0);
+    expect(
+      find.byKey(const ValueKey('editor-view-slot-orientation')).hitTestable(),
+      findsOneWidget,
+    );
   });
 }

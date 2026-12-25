@@ -3629,7 +3629,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get editor_magneticLassoHelp =>
-      'クリックで始点を指定し、対象の輪郭に沿ってポインターを動かすと、線が輪郭に吸着してアンカーが追加されます。クリックでアンカーを追加し、Backspace で直前のアンカーを削除できます。ダブルクリック、Enter、または始点のクリックで閉じ、Esc でキャンセルします。タッチ操作では輪郭をドラッグし、指を離した位置をアンカーにして、下のボタンで閉じます。閉じると選択範囲になり、「マスクに追加」でマスクに反映できます。';
+      'クリックで始点を指定し、対象の輪郭に沿ってポインターを動かすと、線が輪郭に吸着してアンカーが追加されます。クリックでアンカーを追加し、Backspace で直前のアンカーを削除できます。ダブルクリック、Enter、または始点のクリックで閉じ、Esc でキャンセルします。タッチ操作では輪郭をドラッグし、指を離した位置をアンカーにして、キャンバス下部のボタンで閉じます。閉じると選択範囲になります。';
 
   @override
   String get editor_magneticLassoWidth => '幅';
@@ -3645,6 +3645,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get editor_magneticLassoRemoveAnchor => '直前のアンカーを削除';
+
+  @override
+  String get editor_magneticLassoPreparing => '輪郭を解析中';
 
   @override
   String get selection_fillIntoMask => 'マスクに追加';

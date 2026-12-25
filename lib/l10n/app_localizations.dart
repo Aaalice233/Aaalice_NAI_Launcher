@@ -6596,7 +6596,7 @@ abstract class AppLocalizations {
   /// No description provided for @editor_magneticLassoHelp.
   ///
   /// In en, this message translates to:
-  /// **'Click to set the starting point. Move the pointer along the object and the line will snap to its edge and add anchors. Click to add an anchor manually. Press Backspace to remove the last anchor. Double-click, press Enter, or click the starting point to close. Press Esc to cancel. On a touchscreen, drag along the edge and lift your finger to place an anchor, then use Close Path below. Once closed, the path becomes a selection you can add with Fill Into Mask.'**
+  /// **'Click to set the starting point. Move the pointer along the object and the line will snap to its edge and add anchors. Click to add an anchor manually. Press Backspace to remove the last anchor. Double-click, press Enter, or click the starting point to close. Press Esc to cancel. On a touchscreen, drag along the edge and lift your finger to place an anchor, then use Close Path at the bottom of the canvas. Once closed, the path becomes a selection.'**
   String get editor_magneticLassoHelp;
 
   /// No description provided for @editor_magneticLassoWidth.
@@ -6628,6 +6628,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Remove Last Anchor'**
   String get editor_magneticLassoRemoveAnchor;
+
+  /// No description provided for @editor_magneticLassoPreparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Analyzing edges'**
+  String get editor_magneticLassoPreparing;
 
   /// No description provided for @selection_fillIntoMask.
   ///

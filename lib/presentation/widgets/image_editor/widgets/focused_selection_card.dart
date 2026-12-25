@@ -35,6 +35,7 @@ class FocusedSelectionCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       width: 220,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(12),
@@ -178,10 +179,11 @@ class _FocusedModeActions extends StatelessWidget {
           if (state.canFillSelectionIntoMask &&
               state.selectionPath != null) ...[
             const SizedBox(height: 8),
-            FilledButton(
+            FilledButton.icon(
               onPressed: state.fillSelectionIntoMask,
+              icon: const Icon(Icons.format_color_fill, size: 16),
+              label: Text(l10n.selection_fillIntoMask),
               style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
-              child: Text(l10n.selection_fillIntoMask),
             ),
           ],
         ],

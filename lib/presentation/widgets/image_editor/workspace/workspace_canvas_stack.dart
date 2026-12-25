@@ -11,8 +11,10 @@ import '../image_editor_controller.dart';
 import '../painters/focused_context_overlay_painter.dart';
 import '../tools/closed_region_fill_tool.dart';
 import '../tools/move_tool.dart';
+import '../tools/selection/magnetic_lasso_selection_tool.dart';
 import '../widgets/focused_selection_card.dart';
 import '../widgets/magic_wand_progress_overlay.dart';
+import '../widgets/magnetic_lasso_session_bar.dart';
 import '../widgets/outpaint_edge_drag_overlay.dart';
 import '../widgets/transform_session_bar.dart';
 
@@ -30,7 +32,7 @@ typedef OutpaintFrameDeltaCommitCallback =
       OutpaintVerticalSnapTarget verticalSnapTarget,
     });
 
-/// 组装工作区中央画布与各类状态遮罩、控制悬浮卡及自由变换操作条。
+/// 组装工作区中央画布与各类状态遮罩、控制悬浮卡及画布底部的操作条。
 class WorkspaceCanvasStack extends StatelessWidget {
   const WorkspaceCanvasStack({
     super.key,
@@ -59,12 +61,13 @@ class WorkspaceCanvasStack extends StatelessWidget {
   final VoidCallback onClearFocusedSelection;
   final ValueChanged<double> onMinimumContextChanged;
 
-  bool get _isClosedRegionFillActive =>
-      state.currentTool?.id == ClosedRegionFillTool.toolId;
-
-  /// 封闭区域填充要点到取景框边缘附近、移动工具的变换手柄可能压在框边上，此时边缘拖动让出指针
-  bool get _toolNeedsFrameEdges =>
-      _isClosedRegionFillActive || state.currentTool?.id == MoveTool.toolId;
+  /// 封闭区域填充要点到取景框边缘附近、移动工具的变换手柄可能压在框边上、
+  /// 磁性套索要沿被框边截断的物体描边，此时边缘拖动让出指针
+  bool get _toolNeedsFrameEdges => const {
+    ClosedRegionFillTool.toolId,
+    MoveTool.toolId,
+    MagneticLassoSelectionTool.toolId,
+  }.contains(state.currentTool?.id);
 
   bool _shouldSuppressCanvasPointerInput(Offset localPosition) {
     if (!isInpaintMode ||
@@ -176,7 +179,13 @@ class WorkspaceCanvasStack extends StatelessWidget {
           left: 16,
           right: 16,
           bottom: 16,
-          child: Center(child: TransformSessionBar(state: state)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TransformSessionBar(state: state),
+              MagneticLassoSessionBar(state: state),
+            ],
+          ),
         ),
       ],
     );

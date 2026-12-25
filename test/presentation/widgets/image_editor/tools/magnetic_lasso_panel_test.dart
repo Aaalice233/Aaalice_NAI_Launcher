@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_launcher/presentation/widgets/common/themed_divider.dart';
+import 'package:nai_launcher/presentation/widgets/image_editor/tools/selection/magnetic_lasso_options.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'tool_panel_matrix.dart';
@@ -8,55 +10,55 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testToolPanelMatrix(
-    'magnetic lasso options and touch actions stay in the tool panel',
+    'magnetic lasso options stay reachable and apart from selection actions',
     toolId: 'magnetic_lasso_selection',
     verify: (tester, scenario) async {
       final l10n = scenario.l10n;
       final panel = toolPanel(l10n.editor_toolMagneticLasso);
-      for (final label in [
-        l10n.editor_magneticLassoHelp,
+      expect(
+        find.descendant(
+          of: panel,
+          matching: find.text(l10n.editor_magneticLassoHelp),
+        ),
+        findsOneWidget,
+      );
+
+      final options = find.descendant(
+        of: panel,
+        matching: find.byType(MagneticLassoOptions),
+      );
+      for (final (index, label) in [
         l10n.editor_magneticLassoWidth,
         l10n.editor_magneticLassoContrast,
         l10n.editor_magneticLassoFrequency,
-        l10n.editor_magneticLassoClose,
-        l10n.editor_magneticLassoRemoveAnchor,
-        l10n.common_cancel,
-      ]) {
+      ].indexed) {
         expect(
-          find.descendant(of: panel, matching: find.text(label)),
+          find.descendant(of: options, matching: find.text(label)),
           findsOneWidget,
         );
-      }
-      final sliders = find.descendant(of: panel, matching: find.byType(Slider));
-      expect(sliders, findsNWidgets(3));
-      for (var i = 0; i < 3; i++) {
         await expectReachable(
           tester,
-          sliders.at(i),
-          reason: '$scenario, slider $i',
+          find.descendant(of: options, matching: find.byType(Slider)).at(index),
+          reason: '$scenario, $label',
         );
       }
-      for (final action in [
-        l10n.editor_magneticLassoClose,
-        l10n.editor_magneticLassoRemoveAnchor,
-        l10n.common_cancel,
-      ]) {
-        final label = find.descendant(of: panel, matching: find.text(action));
-        final button = find.ancestor(
-          of: label,
-          matching: find.byWidgetPredicate(
-            (widget) => widget is ButtonStyleButton,
-          ),
-        );
-        final viewport = find
-            .ancestor(of: button, matching: find.byType(Scrollable))
-            .first;
-        await tester.ensureVisible(button);
-        await tester.pumpAndSettle();
-        final bounds = tester.getRect(button);
-        expect(bounds.height, greaterThanOrEqualTo(44));
-        expect(tester.getRect(viewport).contains(bounds.center), isTrue);
-      }
+
+      // 吸附参数与选区操作之间有分隔
+      final action = find.descendant(
+        of: panel,
+        matching: find.text(l10n.selection_clear_selection),
+      );
+      final dividers = find.descendant(
+        of: panel,
+        matching: find.byType(ThemedDivider),
+      );
+      final top = tester.getBottomLeft(options).dy;
+      final bottom = tester.getTopLeft(action).dy;
+      final between = [
+        for (var i = 0; i < dividers.evaluate().length; i++)
+          tester.getCenter(dividers.at(i)).dy,
+      ].where((dy) => dy >= top && dy <= bottom);
+      expect(between, hasLength(1), reason: '$scenario');
     },
   );
 }

@@ -3725,7 +3725,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get editor_magneticLassoHelp =>
-      'Click to set the starting point. Move the pointer along the object and the line will snap to its edge and add anchors. Click to add an anchor manually. Press Backspace to remove the last anchor. Double-click, press Enter, or click the starting point to close. Press Esc to cancel. On a touchscreen, drag along the edge and lift your finger to place an anchor, then use Close Path below. Once closed, the path becomes a selection you can add with Fill Into Mask.';
+      'Click to set the starting point. Move the pointer along the object and the line will snap to its edge and add anchors. Click to add an anchor manually. Press Backspace to remove the last anchor. Double-click, press Enter, or click the starting point to close. Press Esc to cancel. On a touchscreen, drag along the edge and lift your finger to place an anchor, then use Close Path at the bottom of the canvas. Once closed, the path becomes a selection.';
 
   @override
   String get editor_magneticLassoWidth => 'Width';
@@ -3741,6 +3741,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get editor_magneticLassoRemoveAnchor => 'Remove Last Anchor';
+
+  @override
+  String get editor_magneticLassoPreparing => 'Analyzing edges';
 
   @override
   String get selection_fillIntoMask => 'Fill Into Mask';

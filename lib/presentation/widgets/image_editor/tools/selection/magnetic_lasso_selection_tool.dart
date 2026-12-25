@@ -1,57 +1,62 @@
 import 'dart:async';
-import 'dart:math' as math;
-import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../../../core/utils/app_logger.dart';
 import '../../../../../core/utils/magnetic_lasso/edge_cost_map.dart';
-import '../../core/editor_pixel_reader.dart';
 import '../../core/editor_state.dart';
+import '../../core/transform_geometry.dart';
 import 'base_selection_tool.dart';
+import 'magnetic_lasso_edges.dart';
 import 'magnetic_lasso_options.dart';
 import 'magnetic_lasso_path.dart';
+import 'magnetic_lasso_settings.dart';
 
-typedef MagneticLassoEdgeBuilder =
-    FutureOr<EdgeCostMap> Function(Uint8List rgba, int width, int height);
-typedef _EdgeCacheKey = ({EditorState state, int version, Rect frame});
-
+/// 磁性套索：沿图像边缘描出路径，闭合后成为普通选区
 class MagneticLassoSelectionTool extends BaseSelectionTool {
   MagneticLassoSelectionTool({
     MagneticLassoEdgeBuilder buildEdgeMap = EdgeCostMap.buildAsync,
-  }) : _buildEdgeMap = buildEdgeMap;
+  }) : _edges = MagneticLassoEdges(buildEdgeMap);
 
-  final MagneticLassoEdgeBuilder _buildEdgeMap;
-  final _anchors = ValueNotifier(0);
-  Listenable get anchorListenable => _anchors;
-  int get anchorCount => _anchors.value;
+  static const toolId = 'magnetic_lasso_selection';
 
-  int _width = 10;
-  int _contrast = 10;
-  int _frequency = 57;
-  int get width => _width;
-  int get contrast => _contrast;
-  int get frequency => _frequency;
+  final MagneticLassoEdges _edges;
+  final _anchorCount = ValueNotifier(0);
+
+  /// 锚点数或边缘准备状态变化
+  late final Listenable pathListenable = Listenable.merge([
+    _anchorCount,
+    _edges.preparing,
+  ]);
+  int get anchorCount => _anchorCount.value;
+  bool get canClose => anchorCount >= 3;
+  bool get isPreparingEdges => _edges.preparing.value;
+
+  /// 按落下的先后排列，画布坐标
+  List<Offset> get anchorPoints => _path?.anchorPoints ?? const [];
+
+  var _settings = const MagneticLassoSettings();
+  int get width => _settings.width;
+  int get contrast => _settings.contrast;
+  int get frequency => _settings.frequency;
 
   MagneticLassoPath? _path;
-  ({_EdgeCacheKey key, EdgeCostMap map})? _cache;
-  ({Offset position, Duration time})? _lastPress;
-  Offset? _dragStart;
-  Offset? _previewTarget;
-  bool _dragged = false;
 
-  int get _interval => (160 + (16 - 160) * _frequency / 100).round();
-  int get _radius => math.max(2 * _interval, 4 * _width).clamp(96, 256);
+  /// 按下后先不落锚：点按在抬起时才算数，超出容差才算拖动描边
+  _Press? _press;
+
+  /// 拖动描边起笔前与起笔后的锚点数；为空表示没有在描边
+  ({int before, int begun})? _stroke;
+  _Press? _lastTap;
+  Offset? _pointer;
 
   @override
-  String get id => 'magnetic_lasso_selection';
+  String get id => toolId;
   @override
   String get name => 'Magnetic Lasso';
   @override
   IconData get icon => Icons.polyline;
-  @override
-  bool get belongsToInpaintGroup => true;
   @override
   LogicalKeyboardKey get shortcutKey => LogicalKeyboardKey.keyL;
 
@@ -61,142 +66,126 @@ class MagneticLassoSelectionTool extends BaseSelectionTool {
 
   @override
   void onPointerDown(PointerDownEvent event, EditorState state) {
-    final point = event.localPosition;
-    final path = _path;
-    if (path == null) {
-      if (beginOutlineDrag(state, point)) return;
-      final frame = state.frame;
-      if (frame.width.round() <= 0 || frame.height.round() <= 0) return;
-      final started = MagneticLassoPath(frame, point);
-      _path = started;
-      unawaited(_loadEdges(state, started));
-    } else {
-      if (_shouldClose(event, state, path)) {
-        onConfirm(state);
-        return;
-      }
-      path.addAnchor(point, _radius);
+    if (_path == null) {
+      if (beginOutlineDrag(state, event.localPosition)) return;
+      if (state.frame.isEmpty) return;
+      unawaited(_edges.load(state, state.frame));
     }
-    _lastPress = (position: point, time: event.timeStamp);
-    _dragStart = point;
-    _dragged = false;
-    _previewTarget = null;
-    _publish(state);
-  }
-
-  bool _shouldClose(
-    PointerDownEvent event,
-    EditorState state,
-    MagneticLassoPath path,
-  ) {
-    final scale = state.canvasController.scale;
-    final point = event.localPosition;
-    if (path.anchorCount >= 3 && (point - path.start).distance <= 10 / scale) {
-      return true;
-    }
-    final last = _lastPress;
-    if (last == null) return false;
-    final elapsed = event.timeStamp - last.time;
-    return elapsed >= Duration.zero &&
-        elapsed <= const Duration(milliseconds: 350) &&
-        (point - last.position).distance <= 6 / scale;
+    _press = _Press.of(event, state.canvasController.scale);
   }
 
   @override
   void onPointerMove(PointerMoveEvent event, EditorState state) {
     final point = event.localPosition;
     if (updateOutlineDrag(state, point)) return;
-    final start = _dragStart;
-    if (start == null) return;
-    _dragged |= (point - start).distance > 6 / state.canvasController.scale;
-    _preview(state, point);
+    final press = _press;
+    if (press == null) return;
+    if (_stroke == null) {
+      if (press.isTapAt(point)) return;
+      _beginTrace(state, press);
+    }
+    _trace(state, point);
   }
 
   @override
   void onPointerHover(PointerHoverEvent event, EditorState state) =>
-      _preview(state, event.localPosition);
+      _trace(state, event.localPosition);
 
   @override
   void onPointerUp(PointerUpEvent event, EditorState state) {
     if (endOutlineDrag(state)) return;
-    final start = _dragStart;
-    _dragStart = null;
-    if (start == null) return;
     final point = event.localPosition;
-    if (_dragged ||
-        (point - start).distance > 6 / state.canvasController.scale) {
-      _path?.addAnchor(point, _radius);
-      _lastPress = null; // 拖动不是双击的第一击。
-      _previewTarget = null;
-      _publish(state);
+    final press = _press;
+    if (press == null) return;
+    if (_stroke == null) {
+      if (press.isTapAt(point)) {
+        _tap(state, press);
+        return;
+      }
+      _beginTrace(state, press);
     }
-    _dragged = false;
+    _resetGesture();
+    _path!
+      ..trace(point)
+      ..addAnchor(point, snap: true);
+    _publish(state);
   }
 
-  void _preview(EditorState state, Offset point, {bool fixAnchors = true}) {
+  void _tap(EditorState state, _Press press) {
+    final path = _path;
+    if (path != null && _closes(path, press)) {
+      onConfirm(state);
+      return;
+    }
+    _resetGesture();
+    _lastTap = press;
+    if (path == null) {
+      _startPath(state, press);
+    } else {
+      path.addAnchor(press.point, snap: press.isImprecise);
+    }
+    _publish(state);
+  }
+
+  bool _closes(MagneticLassoPath path, _Press press) {
+    if (canClose && press.reaches(path.anchorPoints.first)) return true;
+    final last = _lastTap;
+    if (last == null) return false;
+    final elapsed = press.time - last.time;
+    return elapsed >= Duration.zero &&
+        elapsed <= const Duration(milliseconds: 350) &&
+        press.isTapAt(last.point);
+  }
+
+  void _beginTrace(EditorState state, _Press press) {
+    _lastTap = null;
+    final path = _path;
+    final before = path?.anchorCount ?? 0;
+    if (path == null) {
+      _startPath(state, press);
+    } else if (!press.reaches(path.anchorPoints.last)) {
+      path.addAnchor(press.point, snap: press.isImprecise);
+    }
+    _stroke = (before: before, begun: _path!.anchorCount);
+  }
+
+  void _startPath(EditorState state, _Press press) {
+    final path = MagneticLassoPath(
+      state.frame,
+      press.point,
+      settings: _settings,
+      snapStart: press.isImprecise,
+    );
+    _path = path;
+    unawaited(_attachEdges(state, path));
+  }
+
+  Future<void> _attachEdges(EditorState state, MagneticLassoPath path) async {
+    final map =
+        _edges.peek(state, path.frame) ?? await _edges.load(state, path.frame);
+    // 读取失败时路径保持直线，仍可手动描完
+    if (map == null || !identical(_path, path)) return;
+    path.attachEdges(map);
+    final pointer = _pointer;
+    if (pointer != null) path.trace(pointer);
+    _publish(state);
+  }
+
+  void _trace(EditorState state, Offset point, {bool fixAnchors = true}) {
     final path = _path;
     if (path == null) return;
-    _previewTarget = point;
-    path.updatePreview(
-      point,
-      width: _width,
-      radius: _radius,
-      interval: _interval,
-      fixAnchors: fixAnchors,
-    );
+    _pointer = point;
+    path.trace(point, fixAnchors: fixAnchors);
     _publish(state);
   }
 
   void _publish(EditorState state) {
     final path = _path;
-    _anchors.value = path?.anchorCount ?? 0;
+    _anchorCount.value = path?.anchorCount ?? 0;
     if (path == null) {
       state.clearPreview();
     } else {
-      state.setPreviewPath(path.previewPath(state.canvasController.scale));
-    }
-  }
-
-  Future<void> _loadEdges(EditorState state, MagneticLassoPath path) async {
-    final key = (
-      state: state,
-      version: state.layerManager.snapshotVersion,
-      frame: path.frame,
-    );
-    bool isCurrent() =>
-        !state.isDisposed &&
-        identical(_path, path) &&
-        identical(state.currentTool, this);
-    try {
-      final cached = _cache;
-      if (cached != null && cached.key == key) {
-        path.setEdgeMap(cached.map, contrast: _contrast, radius: _radius);
-        return;
-      }
-      final source = await readEditorPixels(
-        state,
-        path.frame,
-        format: ui.ImageByteFormat.rawStraightRgba,
-      );
-      if (!isCurrent()) return;
-      final map = await _buildEdgeMap(
-        source.bytes,
-        source.width,
-        source.height,
-      );
-      if (!isCurrent()) return;
-      _cache = (key: key, map: map);
-      path.setEdgeMap(map, contrast: _contrast, radius: _radius);
-      final target = _previewTarget;
-      if (target != null) _preview(state, target, fixAnchors: false);
-    } catch (error) {
-      // 读取失败时仍可用直线继续完成这条路径。
-      if (isCurrent()) {
-        AppLogger.w(
-          'Failed to prepare magnetic lasso edges: $error',
-          'ImageEditor',
-        );
-      }
+      state.setPreviewPath(path.openPath());
     }
   }
 
@@ -206,17 +195,14 @@ class MagneticLassoSelectionTool extends BaseSelectionTool {
     int? contrast,
     int? frequency,
   }) {
-    final oldRadius = _radius;
-    final oldContrast = _contrast;
-    _width = width ?? _width;
-    _contrast = contrast ?? _contrast;
-    _frequency = frequency ?? _frequency;
-    final map = _path?.edgeMap;
-    if (map != null && (oldRadius != _radius || oldContrast != _contrast)) {
-      _path!.setEdgeMap(map, contrast: _contrast, radius: _radius);
-    }
-    final target = _previewTarget;
-    if (target != null) _preview(state, target, fixAnchors: false);
+    _settings = _settings.copyWith(
+      width: width,
+      contrast: contrast,
+      frequency: frequency,
+    );
+    _path?.updateSettings(_settings);
+    final pointer = _pointer;
+    if (pointer != null) _trace(state, pointer, fixAnchors: false);
   }
 
   @override
@@ -238,9 +224,8 @@ class MagneticLassoSelectionTool extends BaseSelectionTool {
     final path = _path;
     if (path == null) return false;
     if (path.anchorCount == 1) return onEscape(state);
-    path.removeAnchor(_radius);
-    _previewTarget = null;
-    _lastPress = null;
+    _resetGesture();
+    path.removeAnchor();
     _publish(state);
     return true;
   }
@@ -256,33 +241,82 @@ class MagneticLassoSelectionTool extends BaseSelectionTool {
   @override
   void onPointerCancel(EditorState state) {
     final path = _path;
+    final stroke = _stroke;
     if (path == null) {
       super.onPointerCancel(state);
       return;
     }
-    _dragStart = null;
-    _dragged = false;
-    _lastPress = null;
-    _previewTarget = null;
-    path.clearPreview();
+    _resetGesture();
+    path.discardPreview();
+    // 双指缩放的第一指常先滑出一小段：沿途还没固定锚点就撤回这次描边
+    if (stroke != null &&
+        stroke.begun > stroke.before &&
+        path.anchorCount == stroke.begun) {
+      if (stroke.before == 0) {
+        _path = null;
+      } else {
+        path.removeAnchor();
+      }
+    }
     _publish(state);
   }
 
   @override
   void onSelectionCancel() {
     _path = null;
-    _lastPress = null;
-    _dragStart = null;
-    _dragged = false;
-    _previewTarget = null;
-    _anchors.value = 0;
+    _resetGesture();
+    _anchorCount.value = 0;
+  }
+
+  void _resetGesture() {
+    _press = null;
+    _stroke = null;
+    _lastTap = null;
+    _pointer = null;
   }
 
   @override
   void dispose() {
     _path = null;
-    _cache = null;
-    _anchors.dispose();
+    _edges.dispose();
+    _anchorCount.dispose();
     super.dispose();
   }
+}
+
+/// 一次按下的位置与容差；容差按屏幕像素给定，换算成画布单位
+class _Press {
+  const _Press._({
+    required this.point,
+    required this.time,
+    required this.isImprecise,
+    required double slop,
+    required double reach,
+  }) : _slop = slop,
+       _reach = reach;
+
+  factory _Press.of(PointerDownEvent event, double viewScale) {
+    final precise =
+        event.kind == PointerDeviceKind.mouse ||
+        event.kind == PointerDeviceKind.trackpad;
+    return _Press._(
+      point: event.localPosition,
+      time: event.timeStamp,
+      isImprecise: !precise,
+      slop: (precise ? 6 : kTouchSlop) / viewScale,
+      reach:
+          (precise ? 10 : TransformHandleMetrics.touch.hitRadius) / viewScale,
+    );
+  }
+
+  final Offset point;
+  final Duration time;
+
+  /// 手指与触控笔看不清落点，锚点吸附到附近的边缘；鼠标点在哪就落在哪
+  final bool isImprecise;
+  final double _slop;
+  final double _reach;
+
+  bool isTapAt(Offset other) => (other - point).distance <= _slop;
+  bool reaches(Offset anchor) => (anchor - point).distance <= _reach;
 }
