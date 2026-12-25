@@ -89,6 +89,7 @@ class FocusedInpaintRequest {
     required this.targetHeight,
     required this.crop,
     required this.geometry,
+    required this.coversBlankCanvas,
     required img.Image originalSource,
   }) : _originalSource = originalSource;
 
@@ -98,6 +99,10 @@ class FocusedInpaintRequest {
   final int targetHeight;
   final FocusedInpaintCrop crop;
   final FocusedInpaintGeometry geometry;
+
+  /// 蒙版盖到了裁切区内的透明空白，即这次请求在补扩出的画布。
+  final bool coversBlankCanvas;
+
   final img.Image _originalSource;
 
   int get originalSourceWidth => _originalSource.width;
@@ -461,6 +466,7 @@ class FocusedInpaintUtils {
       targetHeight: context.geometry.requestHeight,
       crop: context.geometry.contextCrop,
       geometry: context.geometry,
+      coversBlankCanvas: _hasBlankPixelUnderMask(croppedSource, croppedMask),
       originalSource: context.source,
     );
   }
@@ -583,6 +589,19 @@ class FocusedInpaintUtils {
         if (mask[rowStart + x] != 0) {
           return true;
         }
+      }
+    }
+    return false;
+  }
+
+  static bool _hasBlankPixelUnderMask(img.Image source, img.Image mask) {
+    // 没有 alpha 通道的低位深调色板图，像素 a 读出来恒为 0
+    final channels = source.palette?.numChannels ?? source.numChannels;
+    if (channels < 4) return false;
+    for (final pixel in source) {
+      if (pixel.a == 0 &&
+          BinaryMaskCodec.isMaskedPixel(mask.getPixel(pixel.x, pixel.y))) {
+        return true;
       }
     }
     return false;

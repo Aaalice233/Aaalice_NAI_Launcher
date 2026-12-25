@@ -771,6 +771,7 @@ class InpaintMaskUtils {
     int latentDilationIterations = 4,
     int blurRadius = 20,
     int blurIterations = 2,
+    bool fullyReplaceMaskedPixels = false,
   }) {
     if (targetWidth <= 0 || targetHeight <= 0 || latentGridSize <= 0) {
       throw ArgumentError('Target dimensions and latent grid must be positive');
@@ -895,6 +896,10 @@ class InpaintMaskUtils {
       );
     }
     compositeMask = _alphaMatchRed(compositeMask);
+    // 扩出区域底图透明，羽化取不满的接缝和采样漏掉的窄边都会透出来
+    if (fullyReplaceMaskedPixels) {
+      _fillMaskedCoverage(compositeMask, coverageMask);
+    }
 
     return NovelAiInpaintMaskArtifacts(
       requestMaskBytes: requestMaskBytes,
@@ -919,6 +924,7 @@ class InpaintMaskUtils {
     int latentDilationIterations = 4,
     int blurRadius = 20,
     int blurIterations = 2,
+    bool fullyReplaceMaskedPixels = false,
   }) {
     return ComputeGate().runIsolate(
       () => prepareNovelAiInpaintMaskArtifacts(
@@ -931,6 +937,7 @@ class InpaintMaskUtils {
         latentDilationIterations: latentDilationIterations,
         blurRadius: blurRadius,
         blurIterations: blurIterations,
+        fullyReplaceMaskedPixels: fullyReplaceMaskedPixels,
       ),
     );
   }
@@ -1589,6 +1596,30 @@ class InpaintMaskUtils {
     if (value < min) return min;
     if (value > max) return max;
     return value;
+  }
+
+  static void _fillMaskedCoverage(
+    img.Image compositeMask,
+    img.Image coverageMask,
+  ) {
+    final coverage =
+        coverageMask.width == compositeMask.width &&
+            coverageMask.height == compositeMask.height
+        ? coverageMask
+        : _resizeNearestCanvasLike(
+            coverageMask,
+            width: compositeMask.width,
+            height: compositeMask.height,
+          );
+    final masked = _thresholdCoverageAlpha(coverage);
+    var index = 0;
+    for (var y = 0; y < compositeMask.height; y++) {
+      for (var x = 0; x < compositeMask.width; x++) {
+        if (masked[index++] == 1) {
+          compositeMask.setPixelRgba(x, y, 255, 255, 255, 255);
+        }
+      }
+    }
   }
 
   static img.Image _alphaMatchRed(img.Image source) {

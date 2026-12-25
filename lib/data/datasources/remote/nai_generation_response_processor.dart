@@ -73,6 +73,7 @@ class NaiGenerationResponseProcessor {
       maskImage: focusedRequest.requestMaskImage,
       width: focusedRequest.targetWidth,
       height: focusedRequest.targetHeight,
+      isOutpaint: focusedRequest.coversBlankCanvas,
     );
   }
 
@@ -222,9 +223,7 @@ class NaiGenerationResponseProcessor {
     NaiGenerationResponseContext context,
   ) {
     final params = context.originalParams;
-    if (params.action != ImageGenerationAction.infill || params.isOutpaint) {
-      return null;
-    }
+    if (params.action != ImageGenerationAction.infill) return null;
     final mask =
         context.requestBuildResult.inpaintMaskArtifacts?.compositeMaskBytes;
     if (mask == null) return null;
@@ -277,11 +276,7 @@ class NaiGenerationResponseProcessor {
         maskArtifacts,
       );
     }
-    if (params.isOutpaint) {
-      return Future.value(
-        ImageGenerationArtifact(displayImageBytes: imageBytes),
-      );
-    }
+    // 扩图也要贴回，否则原图区域每次都过一遍 VAE 往返
     final sourceImage = buildResult.normalizedSourceImageBytes;
     if (params.action != ImageGenerationAction.infill ||
         sourceImage == null ||

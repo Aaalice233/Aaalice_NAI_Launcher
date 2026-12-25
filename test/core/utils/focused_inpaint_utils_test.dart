@@ -12,6 +12,7 @@ import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart
 import '../../helpers/corrupt_png.dart';
 import '../../helpers/exif_orientation_fixture.dart';
 import '../../helpers/image_pixel_matchers.dart';
+import '../../helpers/raw_png_fixture.dart';
 
 void main() {
   test('decode failures expose only the code and fixed input label', () {
@@ -708,6 +709,40 @@ void main() {
         expect(display.getPixel(1000, 20).a.toInt(), 0);
         expect(display.getPixel(100, 1250).a.toInt(), 0);
       });
+    });
+
+    test('prepareRequest detects blank canvas under the mask', () {
+      const width = 256;
+      const height = 128;
+      const fixedCrop = Rect.fromLTWH(128, 0, 128, 128);
+      final extended = img.Image(width: width, height: height, numChannels: 4);
+      for (final pixel in extended) {
+        if (pixel.x < 192) pixel.setRgba(10, 20, 30, 255);
+      }
+      final extendedPng = Uint8List.fromList(img.encodePng(extended));
+      final opaquePng = RawPngFixture(
+        RawPngLayout.palette4,
+        width: width,
+        height: height,
+      ).encode();
+
+      bool detect(Uint8List source, int fromX, int toX, {Rect? crop}) {
+        final mask = Uint8List(width * height);
+        for (var y = 0; y < height; y++) {
+          mask.fillRange(y * width + fromX, y * width + toX, 1);
+        }
+        return FocusedInpaintUtils.prepareRequest(
+          sourceImage: source,
+          maskImage: InpaintMaskUtils.encodeBinaryMask(mask, width, height),
+          contextCrop: crop,
+          minContextMegaPixels: 96,
+        )!.coversBlankCanvas;
+      }
+
+      expect(detect(extendedPng, 191, 256, crop: fixedCrop), isTrue);
+      expect(detect(extendedPng, 191, 256), isTrue);
+      expect(detect(extendedPng, 140, 180, crop: fixedCrop), isFalse);
+      expect(detect(opaquePng, 191, 256, crop: fixedCrop), isFalse);
     });
 
     test('prepareRequest should prefer explicit focused selection rect', () {

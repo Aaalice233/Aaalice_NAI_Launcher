@@ -306,6 +306,91 @@ void main() {
     });
 
     test(
+      'fullyReplaceMaskedPixels fills the user mask and keeps the outer feather',
+      () {
+        // 扩图形状：右侧 128 列新区域，再向原图重叠 1 列。
+        const width = 384;
+        const height = 256;
+        const seamX = 255;
+        final mask = _opaqueMask(width, height);
+        for (var y = 0; y < height; y++) {
+          for (var x = seamX; x < width; x++) {
+            mask.setPixelRgba(x, y, 255, 255, 255, 255);
+          }
+        }
+        final bytes = Uint8List.fromList(img.encodePng(mask));
+        final official = InpaintMaskUtils.prepareNovelAiInpaintMaskArtifacts(
+          bytes,
+          targetWidth: width,
+          targetHeight: height,
+        );
+        final outpaint = InpaintMaskUtils.prepareNovelAiInpaintMaskArtifacts(
+          bytes,
+          targetWidth: width,
+          targetHeight: height,
+          fullyReplaceMaskedPixels: true,
+        );
+        final officialComposite = img.decodePng(official.compositeMaskBytes)!;
+        final outpaintComposite = img.decodePng(outpaint.compositeMaskBytes)!;
+
+        // 官网式模糊在接缝内侧取不满，透明底图上会留下半透明窄带。
+        var officialMinInside = 255;
+        var outpaintMinInside = 255;
+        var featherMismatches = 0;
+        var featheredOutside = 0;
+        for (var y = 0; y < height; y++) {
+          for (var x = 0; x < width; x++) {
+            final officialAlpha = officialComposite.getPixel(x, y).a.toInt();
+            final outpaintAlpha = outpaintComposite.getPixel(x, y).a.toInt();
+            if (x >= seamX) {
+              officialMinInside = math.min(officialMinInside, officialAlpha);
+              outpaintMinInside = math.min(outpaintMinInside, outpaintAlpha);
+            } else {
+              if (outpaintAlpha != officialAlpha) featherMismatches++;
+              if (officialAlpha > 0) featheredOutside++;
+            }
+          }
+        }
+        expect(officialMinInside, lessThan(255));
+        expect(outpaintMinInside, 255);
+        expect(featheredOutside, greaterThan(0));
+        expect(featherMismatches, 0);
+        expect(
+          outpaint.requestMaskBytes,
+          orderedEquals(official.requestMaskBytes),
+        );
+        expect(
+          outpaint.latentMaskBytes,
+          orderedEquals(official.latentMaskBytes),
+        );
+      },
+    );
+
+    test('fullyReplaceMaskedPixels covers strips the latent grid misses', () {
+      // 254 宽的原图扩到 256：右侧 2 列空白不含任何 latent 采样点
+      const width = 256;
+      const height = 320;
+      final mask = _opaqueMask(width, height);
+      for (final pixel in mask) {
+        if (pixel.x >= 253 || pixel.y >= 255) pixel.setRgb(255, 255, 255);
+      }
+
+      final artifacts = InpaintMaskUtils.prepareNovelAiInpaintMaskArtifacts(
+        Uint8List.fromList(img.encodePng(mask)),
+        targetWidth: width,
+        targetHeight: height,
+        fullyReplaceMaskedPixels: true,
+      );
+      final request = img.decodePng(artifacts.requestMaskBytes)!;
+      final composite = img.decodePng(artifacts.compositeMaskBytes)!;
+
+      expect(request.getPixel(255, 64).r.toInt(), 0);
+      for (var y = 0; y < height; y++) {
+        expect(composite.getPixel(255, y).a.toInt(), 255, reason: 'y=$y');
+      }
+    });
+
+    test(
       'entry-normalized low-gray masks agree across both preparation branches',
       () {
         final lowGray = img.Image(width: 64, height: 64, numChannels: 1);
