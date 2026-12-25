@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -195,31 +196,32 @@ class SelectionPainter extends CustomPainter {
     // 绘制新选区期间旧选区让位；拖动中显示平移后的轮廓
     final selection = state.previewPath ?? state.selectionManager.displayPath;
     if (selection != null) {
-      _drawMarchingAnts(canvas, selection);
+      // 缩小视图时线宽与虚线不小于 1 个屏幕像素，否则轮廓细到看不见
+      _drawMarchingAnts(canvas, selection, math.max(1.0, 1 / controller.scale));
     }
 
     canvas.restore();
   }
 
-  /// 绘制蚂蚁线（选区边框动画）
-  void _drawMarchingAnts(Canvas canvas, Path path) {
+  /// 绘制蚂蚁线（选区边框动画），[unit] 是线宽，虚线长度随之缩放
+  void _drawMarchingAnts(Canvas canvas, Path path, double unit) {
     // 白色底线
     canvas.drawPath(
       path,
       Paint()
         ..color = Colors.white
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0,
+        ..strokeWidth = unit,
     );
 
     // 黑色虚线（动画）
-    final dashOffset = animation.value * 16.0;
+    final dashOffset = animation.value * 16.0 * unit;
     final paint = Paint()
       ..color = Colors.black
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
+      ..strokeWidth = unit;
 
-    _drawDashedPath(canvas, path, paint, dashOffset);
+    _drawDashedPath(canvas, path, paint, dashOffset, 4.0 * unit);
   }
 
   /// 绘制虚线路径（使用缓存的 PathMetrics）
@@ -228,6 +230,7 @@ class SelectionPainter extends CustomPainter {
     Path path,
     Paint paint,
     double dashOffset,
+    double dashLength,
   ) {
     // 检查路径是否变化，仅在变化时重新计算 metrics
     if (_cachedPath != path) {
@@ -239,11 +242,11 @@ class SelectionPainter extends CustomPainter {
     if (metrics == null) return;
 
     for (final metric in metrics) {
-      double distance = dashOffset % 16.0;
+      double distance = dashOffset % (dashLength * 4);
       bool draw = true;
 
       while (distance < metric.length) {
-        final nextDistance = distance + 4.0; // 虚线长度
+        final nextDistance = distance + dashLength;
         if (nextDistance > metric.length) break;
 
         if (draw) {
@@ -251,7 +254,7 @@ class SelectionPainter extends CustomPainter {
           canvas.drawPath(extractPath, paint);
         }
 
-        distance = nextDistance + 4.0; // 间隔长度
+        distance = nextDistance + dashLength; // 间隔与虚线等长
         draw = !draw;
       }
     }

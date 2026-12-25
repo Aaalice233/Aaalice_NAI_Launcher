@@ -11,8 +11,10 @@ import '../core/input_handler.dart';
 import '../core/transform_geometry.dart';
 import '../tools/clone_stamp_tool.dart';
 import '../tools/move_tool.dart';
+import '../tools/selection/magnetic_lasso_selection_tool.dart';
 import 'clone_source_marker_painter.dart';
 import 'layer_painter.dart';
+import 'magnetic_lasso_anchor_painter.dart';
 import 'stroke_preview_painter.dart';
 import 'transform_overlay_painter.dart';
 
@@ -241,6 +243,20 @@ class _EditorCanvasState extends State<EditorCanvas>
                                     painter: CloneSourceMarkerPainter(
                                       state: widget.state,
                                       tool: cloneStamp,
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                            // 磁性套索锚点 - 独立重绘区域（描边时逐点增加）
+                            if (widget.state.currentTool
+                                case final MagneticLassoSelectionTool lasso)
+                              Positioned.fill(
+                                child: RepaintBoundary(
+                                  child: CustomPaint(
+                                    painter: MagneticLassoAnchorPainter(
+                                      state: widget.state,
+                                      tool: lasso,
                                     ),
                                   ),
                                 ),

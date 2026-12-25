@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/core/enums/image_model_mode.dart';
 import 'package:nai_launcher/core/enums/precise_ref_type.dart';
@@ -1564,6 +1566,207 @@ void main() {
       );
 
       expect(appliedMode, isNull);
+    });
+  });
+
+  group('NaiImageMetadata prompts recorded only in the V4 captions', () {
+    const source = 'NovelAI Diffusion V5 0ADF9AB7';
+
+    Map<String, dynamic> comment({
+      String prompt = '',
+      String uc = '',
+      String baseCaption = '1girl, silver hair, night sky',
+      String negativeBaseCaption = 'lowres, bad hands',
+    }) => {
+      'prompt': prompt,
+      'uc': uc,
+      'seed': 1234567890,
+      'steps': 28,
+      'scale': 5.0,
+      'sampler': 'k_euler_ancestral',
+      'width': 832,
+      'height': 1216,
+      'v4_prompt': {
+        'caption': {
+          'base_caption': baseCaption,
+          'char_captions': [
+            {
+              'char_caption': 'girl, red dress',
+              'centers': [
+                {'x': 0.3, 'y': 0.5},
+              ],
+            },
+          ],
+        },
+        'use_coords': true,
+      },
+      'v4_negative_prompt': {
+        'caption': {
+          'base_caption': negativeBaseCaption,
+          'char_captions': [
+            {'char_caption': 'hat'},
+          ],
+        },
+      },
+    };
+
+    NaiImageMetadata parse(Map<String, dynamic> comment) =>
+        NaiImageMetadata.fromNaiComment({
+          'Comment': jsonEncode(comment),
+          'Software': 'NovelAI',
+          'Source': source,
+        });
+
+    // 数据库行不存 originalPrompt，还原时为 null
+    NaiImageMetadata upgradeRow(
+      Map<String, dynamic> comment, {
+      String prompt = '',
+      String negativePrompt = '',
+      String? originalPrompt,
+    }) => NaiImageMetadata(
+      prompt: prompt,
+      negativePrompt: negativePrompt,
+      originalPrompt: originalPrompt,
+      source: source,
+      rawJson: jsonEncode(comment),
+    ).upgradeFromRawJsonIfNeeded();
+
+    test('empty prompt and uc fall back to the base captions', () {
+      final metadata = parse(comment());
+
+      expect(metadata.prompt, '1girl, silver hair, night sky');
+      expect(metadata.originalPrompt, '1girl, silver hair, night sky');
+      expect(metadata.negativePrompt, 'lowres, bad hands');
+      expect(metadata.characterPrompts, ['girl, red dress']);
+      expect(metadata.characterNegativePrompts, ['hat']);
+      expect(metadata.seed, 1234567890);
+      expect(metadata.steps, 28);
+      expect(metadata.model, ImageModels.animeDiffusionV5Full);
+      expect(metadata.modelMode, ImageModelMode.anime);
+    });
+
+    test('prompt and uc fall back independently of each other', () {
+      final negativeOnly = parse(comment(prompt: 'recorded prompt'));
+      expect(negativeOnly.prompt, 'recorded prompt');
+      expect(negativeOnly.negativePrompt, 'lowres, bad hands');
+
+      final positiveOnly = parse(comment(uc: 'recorded uc'));
+      expect(positiveOnly.prompt, '1girl, silver hair, night sky');
+      expect(positiveOnly.negativePrompt, 'recorded uc');
+    });
+
+    test('recorded prompt and uc win over the base captions', () {
+      for (final caption in ['different caption', '']) {
+        final metadata = parse(
+          comment(
+            prompt: 'recorded prompt',
+            uc: 'recorded uc',
+            baseCaption: caption,
+            negativeBaseCaption: caption,
+          ),
+        );
+
+        expect(metadata.prompt, 'recorded prompt');
+        expect(metadata.originalPrompt, 'recorded prompt');
+        expect(metadata.negativePrompt, 'recorded uc');
+      }
+    });
+
+    test('the fallback keeps random syntax instead of the drawn result', () {
+      final metadata = parse({
+        ...comment(
+          baseCaption: '1girl, ||red hair|blue hair||',
+          negativeBaseCaption: 'lowres, ||hat|scarf||',
+        ),
+        'actual_prompts': {
+          'prompt': {
+            'base_caption': '1girl, blue hair',
+            'char_captions': <Object>[],
+          },
+          'negative_prompt': {
+            'base_caption': 'lowres, hat',
+            'char_captions': <Object>[],
+          },
+        },
+      });
+
+      expect(metadata.prompt, '1girl, ||red hair|blue hair||');
+      expect(metadata.negativePrompt, 'lowres, ||hat|scarf||');
+    });
+
+    test('the fallback strips the fur dataset prefix and reports furry', () {
+      final metadata = parse(comment(baseCaption: 'fur dataset, wolf'));
+
+      expect(metadata.prompt, 'wolf');
+      expect(metadata.originalPrompt, 'fur dataset, wolf');
+      expect(metadata.modelMode, ImageModelMode.furry);
+    });
+
+    test('images without any prompt text stay empty', () {
+      final empty = comment(baseCaption: '', negativeBaseCaption: '');
+
+      final parsed = parse(empty);
+      expect(parsed.prompt, isEmpty);
+      expect(parsed.negativePrompt, isEmpty);
+      expect(parsed.characterPrompts, ['girl, red dress']);
+
+      final row = upgradeRow(empty);
+      expect(row.prompt, isEmpty);
+      expect(row.negativePrompt, isEmpty);
+      expect(row.modelMode, isNull);
+    });
+
+    test('rows indexed without prompts are filled from rawJson', () {
+      final upgraded = upgradeRow(comment());
+
+      expect(upgraded.prompt, '1girl, silver hair, night sky');
+      expect(upgraded.negativePrompt, 'lowres, bad hands');
+      expect(upgraded.modelMode, ImageModelMode.anime);
+    });
+
+    test('filling a missing prompt restores the furry mode with it', () {
+      final furry = comment(baseCaption: 'fur dataset, wolf');
+
+      for (final originalPrompt in [null, '']) {
+        final upgraded = upgradeRow(furry, originalPrompt: originalPrompt);
+
+        expect(upgraded.prompt, 'wolf');
+        expect(upgraded.modelMode, ImageModelMode.furry);
+      }
+    });
+
+    test('rows that already have prompts are not overwritten', () {
+      final upgraded = upgradeRow(
+        comment(),
+        prompt: 'indexed prompt',
+        negativePrompt: 'indexed uc',
+      );
+
+      expect(upgraded.prompt, 'indexed prompt');
+      expect(upgraded.negativePrompt, 'indexed uc');
+      expect(upgraded.originalPrompt, isNull);
+    });
+
+    test('a dragged PNG shows the prompts from its base captions', () {
+      var png = Uint8List.fromList(
+        img.encodePng(img.Image(width: 4, height: 4)),
+      );
+      final fields = {
+        'Software': 'NovelAI',
+        'Source': source,
+        'Comment': jsonEncode(comment()),
+      };
+      for (final MapEntry(:key, :value) in fields.entries) {
+        png = UnifiedMetadataParser.embedTextChunkOnly(png, key, value);
+      }
+
+      final metadata = UnifiedMetadataParser.parseFromImage(png).metadata;
+
+      expect(metadata?.prompt, '1girl, silver hair, night sky');
+      expect(metadata?.negativePrompt, 'lowres, bad hands');
+      expect(metadata?.characterPrompts, ['girl, red dress']);
+      expect(metadata?.seed, 1234567890);
+      expect(metadata?.model, ImageModels.animeDiffusionV5Full);
     });
   });
 

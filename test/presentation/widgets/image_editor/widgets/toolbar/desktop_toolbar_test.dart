@@ -35,6 +35,17 @@ void main() {
 
   final openMenuItems = find.byType(MenuItemButton);
 
+  testWidgets('undo and redo follow the selection history', (tester) async {
+    final (:state, source: _, mask: _) = createInpaintToolbarState();
+    await pumpToolbarHost(
+      tester,
+      size: const Size(400, 2000),
+      child: toolbarHost(DesktopToolbar(state: state)),
+    );
+
+    await expectHistoryActionsFollowSelection(tester, state);
+  });
+
   testWidgets('the inpaint group stays flat while other groups fold', (
     tester,
   ) async {
@@ -75,6 +86,7 @@ void main() {
       ('edit', 'clone_stamp'),
       ('common', 'ellipse_selection'),
       ('common', 'lasso_selection'),
+      ('common', 'magnetic_lasso_selection'),
     ]) {
       expect(toolEntry(group, toolId), findsNothing, reason: '$group:$toolId');
     }
@@ -157,10 +169,10 @@ void main() {
     final before = state.currentTool?.id;
 
     await openFlyoutWithRightClick(tester, toolSlot('common', 'selection'));
-    expect(openMenuItems, findsNWidgets(3));
+    expect(openMenuItems, findsNWidgets(4));
     // 右键展开的不随指针离开收起
     await tester.pump(EditorToolbarFlyout.hoverCloseDelay * 2);
-    expect(openMenuItems, findsNWidgets(3));
+    expect(openMenuItems, findsNWidgets(4));
 
     await tester.tapAt(const Offset(390, 1990));
     await tester.pump();
@@ -237,14 +249,14 @@ void main() {
 
     await mouse.moveTo(tester.getCenter(slot));
     await tester.pump(EditorToolbarFlyout.hoverOpenDelay);
-    expect(flyoutLabels(tester), ['矩形选框', '椭圆选框', '套索选区']);
+    expect(flyoutLabels(tester), ['矩形选框', '椭圆选框', '套索选区', '磁性套索']);
 
     // 移进菜单后保持展开
     await mouse.moveTo(
       tester.getCenter(flyoutEntry('common', 'lasso_selection')),
     );
     await tester.pump(EditorToolbarFlyout.hoverCloseDelay * 2);
-    expect(openMenuItems, findsNWidgets(3));
+    expect(openMenuItems, findsNWidgets(4));
 
     await mouse.moveTo(const Offset(390, 1990));
     await tester.pump(EditorToolbarFlyout.hoverCloseDelay);
@@ -266,7 +278,7 @@ void main() {
     addTearDown(mouse.removePointer);
     await mouse.addPointer(location: tester.getCenter(slot));
     await tester.pump(EditorToolbarFlyout.hoverOpenDelay);
-    expect(openMenuItems, findsNWidgets(3));
+    expect(openMenuItems, findsNWidgets(4));
 
     await mouse.down(tester.getCenter(slot));
     await mouse.up();
