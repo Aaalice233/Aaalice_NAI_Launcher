@@ -11,6 +11,7 @@ import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/screens/derivatives/derivative_editor_screen.dart';
 import 'package:nai_launcher/presentation/screens/settings/widgets/derivative_tools_settings_card.dart';
 
+import '../../../../helpers/derivative_editor_ready.dart';
 import '../../../../helpers/memory_local_storage.dart';
 
 void main() {
@@ -155,13 +156,7 @@ void main() {
     final defaults = find.text(l10n.settings_derivativeEditDefaults);
     await tester.ensureVisible(defaults);
     await tester.tap(defaults);
-    // 示例图由引擎真实编码，要在 FakeAsync 之外推进
-    for (var round = 0; round < 6; round++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await pumpUntilDerivativeEditorReady(tester);
 
     final editor = tester.widget<DerivativeEditorScreen>(
       find.byType(DerivativeEditorScreen),

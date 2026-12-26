@@ -19,8 +19,10 @@ import 'package:nai_launcher/presentation/screens/derivatives/derivative_editor_
 import 'package:path/path.dart' as p;
 
 import '../../../helpers/derivative_editor_fixture.dart';
+import '../../../helpers/derivative_editor_ready.dart';
 import '../../../helpers/fake_save_file_picker.dart';
 import '../../../helpers/memory_local_storage.dart';
+import '../../../helpers/real_async_pump.dart';
 
 void main() {
   final l10n = lookupAppLocalizations(const Locale('en'));
@@ -54,14 +56,14 @@ void main() {
     return path;
   }
 
-  /// 读文件是真实 IO，要在 FakeAsync 之外推进；读完才能删临时目录。
-  Future<void> settleFiles(WidgetTester tester) async {
-    for (var round = 0; round < 6; round++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+  /// 对话框要先查文件是否存在才会弹出，那是真实 IO。
+  Future<void> pumpUntilDialog(WidgetTester tester) async {
+    await pumpUntilRealAsync(
+      tester,
+      () => find.byType(AlertDialog).evaluate().isNotEmpty,
+      reason: 'a dialog should open',
+    );
+    await tester.pumpAndSettle();
   }
 
   Future<void> launch(
@@ -77,7 +79,16 @@ void main() {
       _host(storage: storage, textScale: textScale, onPressed: onPressed),
     );
     await tester.tap(find.text('Open'));
-    await settleFiles(tester);
+  }
+
+  Future<void> launchEditor(
+    WidgetTester tester,
+    Future<void> Function(BuildContext context) onPressed, {
+    Size size = const Size(1200, 900),
+    double textScale = 1,
+  }) async {
+    await launch(tester, onPressed, size: size, textScale: textScale);
+    await pumpUntilDerivativeEditorReady(tester);
   }
 
   DerivativeEditorScreen editor(WidgetTester tester) =>
@@ -92,7 +103,7 @@ void main() {
       testWidgets('$width uses $surfaceKey and system back closes it', (
         tester,
       ) async {
-        await launch(
+        await launchEditor(
           tester,
           (context) => DerivativeEditorLauncher.open(
             context: context,
@@ -128,7 +139,7 @@ void main() {
         right: 8,
       );
       tester.view.viewInsets = const FakeViewPadding(bottom: 240);
-      await launch(
+      await launchEditor(
         tester,
         (context) => DerivativeEditorLauncher.open(
           context: context,
@@ -156,7 +167,7 @@ void main() {
     ) async {
       configure(watermark: true, preserveMetadata: true);
       final path = writeImage('photo.png');
-      await launch(
+      await launchEditor(
         tester,
         (context) => DerivativeEditorLauncher.openForLocalPath(
           context: context,
@@ -181,7 +192,7 @@ void main() {
         invertMask: true,
       ).encode();
       final paths = [writeImage('a.png'), writeImage('b.png')];
-      await launch(
+      await launchEditor(
         tester,
         (context) => DerivativeEditorLauncher.openSources(
           context: context,
@@ -196,7 +207,7 @@ void main() {
 
     testWidgets('watermark-only users start on the watermark', (tester) async {
       configure(watermark: true, mosaic: false);
-      await launch(
+      await launchEditor(
         tester,
         (context) => DerivativeEditorLauncher.open(
           context: context,
@@ -219,7 +230,7 @@ void main() {
         sourcePath: plain,
         kinds: {DerivativeKind.watermark},
       );
-      await launch(
+      await launchEditor(
         tester,
         (context) => DerivativeEditorLauncher.openSources(
           context: context,
@@ -243,13 +254,16 @@ void main() {
   });
 
   group('processed copies', () {
-    Future<void> openCopy(WidgetTester tester, String path) => launch(
-      tester,
-      (context) => DerivativeEditorLauncher.openForLocalPath(
-        context: context,
-        path: path,
-      ),
-    );
+    Future<void> openCopy(WidgetTester tester, String path) async {
+      await launch(
+        tester,
+        (context) => DerivativeEditorLauncher.openForLocalPath(
+          context: context,
+          path: path,
+        ),
+      );
+      await pumpUntilDialog(tester);
+    }
 
     testWidgets('never fall back to the original without asking', (
       tester,
@@ -271,7 +285,7 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.text(l10n.derivative_continueOnCopy));
-      await settleFiles(tester);
+      await pumpUntilDerivativeEditorReady(tester);
 
       final screen = editor(tester);
       expect(screen.sources.single.fileName, 'photo_redacted.png');
@@ -292,7 +306,7 @@ void main() {
       );
       await openCopy(tester, copy);
       await tester.tap(find.text(l10n.derivative_redoFromOriginal));
-      await settleFiles(tester);
+      await pumpUntilDerivativeEditorReady(tester);
 
       final screen = editor(tester);
       expect(screen.sources.single.fileName, 'photo.png');
@@ -312,7 +326,7 @@ void main() {
       await openCopy(tester, copy);
       expect(find.text(l10n.derivative_sourceMissing), findsOneWidget);
       await tester.tap(find.text(l10n.derivative_chooseOriginal));
-      await settleFiles(tester);
+      await pumpUntilDerivativeEditorReady(tester);
 
       expect(editor(tester).sources.single.fileName, 'another.png');
     });
@@ -323,7 +337,7 @@ void main() {
       configure();
       await openCopy(tester, writeImage('photo_redacted.png'));
       await tester.tap(find.text(l10n.derivative_continueOnCopy));
-      await settleFiles(tester);
+      await pumpUntilDerivativeEditorReady(tester);
       expect(editor(tester).initialTool, DerivativeEditorTool.mosaic);
     });
 
@@ -338,7 +352,7 @@ void main() {
       );
       expect(find.text(l10n.derivative_chooseOriginal), findsOneWidget);
       await tester.tap(find.text(l10n.derivative_continueOnCopy));
-      await settleFiles(tester);
+      await pumpUntilDerivativeEditorReady(tester);
 
       expect(editor(tester).initialState.addsWatermark, isFalse);
     });
@@ -359,6 +373,7 @@ void main() {
         path: p.join(directory.path, 'gone.png'),
       ),
     );
+    await pumpUntilDialog(tester);
     expect(find.text(l10n.derivative_sourceMissing), findsOneWidget);
     expect(find.text(l10n.derivative_chooseOriginal), findsOneWidget);
     await tester.tap(find.text(l10n.common_cancel));
@@ -369,7 +384,7 @@ void main() {
   testWidgets('a missing file still opens from the bytes at hand', (
     tester,
   ) async {
-    await launch(
+    await launchEditor(
       tester,
       (context) => DerivativeEditorLauncher.openForLocalPath(
         context: context,
