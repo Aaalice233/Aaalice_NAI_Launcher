@@ -7,6 +7,7 @@ import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../utils/app_logger.dart';
+import '../bound_value_list.dart';
 import '../single_message_transaction.dart';
 import 'gallery_database_gateway.dart';
 import '../../../data/models/gallery/gallery_tree_drop_slot.dart';
@@ -316,11 +317,10 @@ class SqliteGalleryAlbumRepository implements GalleryAlbumRepository {
     final now = _now();
     final inserted = await gateway.execute('addImagesToAlbum', (db) async {
       final uniqueIds = imageIds.toSet().toList();
-      final placeholders = List.filled(uniqueIds.length, '?').join(',');
       final existingRows = await db.rawQuery(
         'SELECT image_id FROM ${GalleryTables.albumImages} '
-        'WHERE album_id = ? AND image_id IN ($placeholders)',
-        [albumId, ...uniqueIds],
+        'WHERE album_id = ? AND image_id $inBoundValueList',
+        [albumId, boundValueList(uniqueIds)],
       );
       final existing = existingRows
           .map((row) => (row['image_id'] as num).toInt())
@@ -369,13 +369,12 @@ class SqliteGalleryAlbumRepository implements GalleryAlbumRepository {
   Future<Set<int>> getAlbumImageIdsWithDescendants(String albumId) async {
     final albumIds = await _albumIdsWithDescendants(albumId);
     if (albumIds.isEmpty) return const {};
-    final placeholders = List.filled(albumIds.length, '?').join(',');
     final rows = await gateway.execute(
       'getAlbumImageIdsWithDescendants',
       (db) async => await db.rawQuery(
         'SELECT DISTINCT image_id FROM ${GalleryTables.albumImages} '
-        'WHERE album_id IN ($placeholders)',
-        albumIds.toList(),
+        'WHERE album_id $inBoundValueList',
+        [boundValueList(albumIds)],
       ),
     );
     return rows.map((row) => (row['image_id'] as num).toInt()).toSet();
@@ -385,14 +384,13 @@ class SqliteGalleryAlbumRepository implements GalleryAlbumRepository {
   Future<List<String>> getAlbumFilePathsWithDescendants(String albumId) async {
     final albumIds = await _albumIdsWithDescendants(albumId);
     if (albumIds.isEmpty) return const [];
-    final placeholders = List.filled(albumIds.length, '?').join(',');
     final rows = await gateway.execute(
       'getAlbumFilePathsWithDescendants',
       (db) async => await db.rawQuery(
         'SELECT DISTINCT i.file_path FROM ${GalleryTables.albumImages} ai '
         'JOIN ${GalleryTables.images} i ON i.id = ai.image_id '
-        'WHERE ai.album_id IN ($placeholders) AND i.is_deleted = 0',
-        albumIds.toList(),
+        'WHERE ai.album_id $inBoundValueList AND i.is_deleted = 0',
+        [boundValueList(albumIds)],
       ),
     );
     return rows.map((row) => row['file_path'] as String).toList();
