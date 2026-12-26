@@ -541,7 +541,7 @@ class OneDriveCloudSyncBackend
   static void _checkSize(Uint8List bytes, int maxBytes) {
     if (bytes.length > maxBytes) {
       throw const CloudBackendException(
-        CloudBackendErrorKind.quota,
+        CloudBackendErrorKind.payloadTooLarge,
         '上传内容超过云同步协议允许的大小上限。',
       );
     }

@@ -100,7 +100,9 @@ class CloudSyncOperationRunner {
                   CloudSyncSnapshotView(
                     id: outcome.snapshotId,
                     createdAt: lastSync,
-                    objectCount: outcome.snapshot.records.length,
+                    objectCount: outcome.snapshot.records.values
+                        .where((record) => !record.deleted)
+                        .length,
                   ),
                 )
               : state.snapshots,

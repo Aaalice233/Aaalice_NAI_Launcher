@@ -1,10 +1,11 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../models.dart';
 import '../operation.dart';
 
 const maxCloudHeadResponseBytes = 64 * 1024;
-const maxCloudManifestResponseBytes = 1024 * 1024 + 64;
+const maxCloudManifestResponseBytes = maxCloudManifestReadBytes;
 const maxCloudObjectResponseBytes = 4 * 1024 * 1024;
 const maxCloudListingResponseBytes = 4 * 1024 * 1024;
 const maxCloudJsonApiResponseBytes = 6 * 1024 * 1024;
@@ -62,7 +63,12 @@ enum CloudBackendErrorKind {
   authorization,
   notFound,
   conflict,
+
+  /// The storage has no free space left.
   quota,
+
+  /// A single object exceeds a size limit, however much space is left.
+  payloadTooLarge,
   rateLimited,
   redirectRejected,
   invalidResponse,

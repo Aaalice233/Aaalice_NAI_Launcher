@@ -14227,6 +14227,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloudSync_errorQuota => '云存储空间不足。';
 
   @override
+  String get cloudSync_errorPayloadTooLarge => '有一个备份文件超过允许的大小，无法上传。';
+
+  @override
   String get cloudSync_errorRateLimited => '云存储请求过于频繁，请稍后重试。';
 
   @override
@@ -30350,6 +30353,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get cloudSync_errorQuota => '雲端儲存空間不足。';
+
+  @override
+  String get cloudSync_errorPayloadTooLarge => '有一個備份檔案超過允許的大小，無法上傳。';
 
   @override
   String get cloudSync_errorRateLimited => '雲端儲存要求過於頻繁，請稍後重試。';
