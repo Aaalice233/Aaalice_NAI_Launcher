@@ -72,6 +72,30 @@ void main() {
       resolver.resolveAliases('<portrait>\nclose up\n</portrait>, <portrait>'),
       '<portrait>\nclose up\n</portrait>, upper body',
     );
+    expect(
+      resolver.resolveAliases('<portrait>, <portrait>close up</portrait>'),
+      'upper body, <portrait>close up</portrait>',
+    );
+  });
+
+  test('重名条目按词库顺序取第一条，词库改动后按新内容查找', () {
+    final container = ProviderContainer(
+      overrides: [
+        tagLibraryPageNotifierProvider.overrideWith(_SeededTagLibrary.new),
+      ],
+    );
+    addTearDown(container.dispose);
+    final resolver = container.read(aliasResolverServiceProvider.notifier);
+    expect(resolver.findEntryByName('TWIN')?.id, 'twin-1');
+
+    final library = container.read(tagLibraryPageNotifierProvider.notifier);
+    library.state = library.state.copyWith(
+      entries: library.state.entries
+          .where((entry) => entry.id != 'twin-1')
+          .toList(),
+    );
+
+    expect(resolver.findEntryByName('twin')?.id, 'twin-2');
   });
 
   group('expandFixedTag', () {
@@ -138,6 +162,26 @@ void main() {
       );
     });
 
+    test('条目名称首尾带空格时仍能找到', () {
+      expect(resolver.expandFixedTag(fixed('<spaced>')), 'spaced content');
+      expect(
+        resolver.expandFixedTag(fixed('< spaced >', sourceEntryId: 'spaced')),
+        'spaced content',
+      );
+    });
+
+    test('展开后没有内容时连同一个分隔逗号去掉', () {
+      for (final (content, expected) in [
+        ('<negative only>, 1girl', '1girl'),
+        ('1girl, <negative only>', '1girl'),
+        ('1girl, <negative only>, smile', '1girl, smile'),
+        ('<negative only>', ''),
+        ('{<negative only>}, 1girl', '{}, 1girl'),
+      ]) {
+        expect(resolver.expandFixedTag(fixed(content)), expected);
+      }
+    });
+
     test('停用片段里的别名不展开，找不到的别名原样保留', () {
       expect(
         resolver.expandFixedTag(
@@ -190,6 +234,8 @@ class _SeededTagLibrary extends TagLibraryPageNotifier {
         entry('Short Hair', 'other content'),
         entry('portrait', 'upper body'),
         entry('alice', '1girl, negative(red hair)'),
+        entry(' spaced ', 'spaced content', id: 'spaced'),
+        entry('negative only', 'negative(bad hands)'),
         entry('twin', 'first twin', id: 'twin-1'),
         entry('twin', 'second twin', id: 'twin-2'),
       ],

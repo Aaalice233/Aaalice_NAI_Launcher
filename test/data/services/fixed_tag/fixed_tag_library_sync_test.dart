@@ -59,6 +59,34 @@ void main() {
       expect(edit.source.content, '<画风>, flat, soft');
     });
 
+    test('改成词库原文里引用的名称时，别名仍不顶掉原文', () {
+      const original = '<水彩>, 1girl, blue eyes';
+      final previous = _fixed('<画风>');
+
+      for (final content in ['<画风>, soft', '<水彩>']) {
+        final edit = FixedTagLibrarySync.applyFixedTagEdit(
+          previous: previous,
+          updated: previous.update(name: '水彩', content: content),
+          source: _source(original),
+        );
+
+        expect(edit.source.name, '水彩');
+        expect(edit.source.content, original, reason: content);
+      }
+    });
+
+    test('照抄原文的固定词改成原文里引用的名称时，内容照常同步', () {
+      final previous = _fixed('<水彩>, 1girl');
+
+      final edit = FixedTagLibrarySync.applyFixedTagEdit(
+        previous: previous,
+        updated: previous.update(name: '水彩', content: '<水彩>, 1girl, smile'),
+        source: _source('<水彩>, 1girl'),
+      );
+
+      expect(edit.source.content, '<水彩>, 1girl, smile');
+    });
+
     test('引用别的条目不影响同步', () {
       final previous = _fixed('watercolor');
 
@@ -176,6 +204,16 @@ void main() {
       expect(synced.content, '<水彩>, soft');
     });
 
+    test('条目改成固定词里引用的其他名称时，不误当成自己的别名', () {
+      final synced = FixedTagLibrarySync.applySourceEdit(
+        fixedTag: _fixed('forest, <水彩>'),
+        previous: _source('forest, <水彩>, negative(blur)'),
+        updated: _source('mountain', name: '水彩'),
+      );
+
+      expect(synced.content, 'mountain');
+    });
+
     test('条目原文就是同名片段时按镜像取新内容', () {
       final synced = FixedTagLibrarySync.applySourceEdit(
         fixedTag: _fixed('<画风>'),
@@ -194,6 +232,38 @@ void main() {
       );
 
       expect(synced.content, 'impasto');
+    });
+  });
+
+  group('来源条目改名后，同一条目的其他固定词', () {
+    final previous = _source('watercolor');
+    final updated = _source('watercolor', name: '水彩');
+
+    FixedTagEntry follow(FixedTagEntry fixedTag) =>
+        FixedTagLibrarySync.followSourceRename(
+          fixedTag: fixedTag,
+          previous: previous,
+          updated: updated,
+        );
+
+    test('只让指向条目的别名跟着换名', () {
+      final fixedTag = _fixed('{<画风>}, <光照>');
+
+      expect(follow(fixedTag), fixedTag.copyWith(content: '{<水彩>}, <光照>'));
+    });
+
+    test('没用别名引用条目的保持不变', () {
+      for (final content in ['watercolor', '自己写的内容', '<画风>a</画风>']) {
+        final fixedTag = _fixed(content);
+
+        expect(follow(fixedTag), fixedTag, reason: content);
+      }
+    });
+
+    test('名称与条目不同的固定词，用自己名称写的别名可能指别的条目，不动', () {
+      final fixedTag = _fixed('<厚涂>, soft', name: '厚涂');
+
+      expect(follow(fixedTag), fixedTag);
     });
   });
 }

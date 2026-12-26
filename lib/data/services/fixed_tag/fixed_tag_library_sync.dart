@@ -39,18 +39,38 @@ abstract final class FixedTagLibrarySync {
     required TagLibraryEntry updated,
     TagLibraryEntry? previous,
   }) {
-    final names = {fixedTag.name, updated.name, ?previous?.name};
-    final mirrorsSource = fixedTag.content.trim() == previous?.content.trim();
-    final synced =
-        mirrorsSource || !AliasParser.refersTo(fixedTag.content, names)
-        ? fixedTag.copyWith(content: updated.content)
-        : _retargetAlias(fixedTag, names, updated);
+    // 新名称可能恰好是固定词里引用的另一个条目，知道旧名称时不拿它来认别名。
+    final names = {fixedTag.name, previous?.name ?? updated.name};
+    final synced = _aliasesSource(fixedTag, previous, names)
+        ? _retargetAlias(fixedTag, names, updated)
+        : fixedTag.copyWith(content: updated.content);
     return synced.copyWith(
       name: updated.name,
       categoryId: updated.categoryId,
       sourceEntryId: updated.id,
     );
   }
+
+  /// 来源条目因另一条固定词改名后，让指向它的别名跟着换名，其余不动
+  static FixedTagEntry followSourceRename({
+    required FixedTagEntry fixedTag,
+    required TagLibraryEntry previous,
+    required TagLibraryEntry updated,
+  }) {
+    final names = {previous.name};
+    return _aliasesSource(fixedTag, previous, names)
+        ? _retargetAlias(fixedTag, names, updated)
+        : fixedTag;
+  }
+
+  /// 固定词是否用别名引用来源条目；内容与条目相同的是照抄，不是引用
+  static bool _aliasesSource(
+    FixedTagEntry fixedTag,
+    TagLibraryEntry? source,
+    Set<String> names,
+  ) =>
+      fixedTag.content.trim() != source?.content.trim() &&
+      AliasParser.refersTo(fixedTag.content, names);
 
   static String _sourceContent(
     FixedTagEntry previous,
@@ -59,12 +79,7 @@ abstract final class FixedTagLibrarySync {
   ) {
     if (updated.content == previous.content) return source.content;
 
-    // 指向条目自己的别名写进词库会顶掉原文；原文本来就含同名片段时照常同步。
-    final names = {source.name, previous.name, updated.name};
-    if (AliasParser.refersTo(updated.content, names) &&
-        !AliasParser.refersTo(source.content, names)) {
-      return source.content;
-    }
+    if (_pointsToSource(previous, updated, source)) return source.content;
 
     final block = CharacterPromptBlockParser.parse(source.content);
     final fixedTagHadBlock = CharacterPromptBlockParser.parse(
@@ -77,6 +92,25 @@ abstract final class FixedTagLibrarySync {
     );
   }
 
+  /// 编辑后的内容是否用别名指向来源条目，这样的内容写进词库会顶掉原文
+  ///
+  /// 照抄条目的固定词里，原文本来就有的同名片段不算。
+  static bool _pointsToSource(
+    FixedTagEntry previous,
+    FixedTagEntry updated,
+    TagLibraryEntry source,
+  ) {
+    final names = {source.name, previous.name};
+    final wasAlias =
+        AliasParser.refersTo(previous.content, names) &&
+        !AliasParser.refersTo(source.content, names);
+    return {...names, updated.name}.any(
+      (name) =>
+          AliasParser.refersTo(updated.content, {name}) &&
+          (wasAlias || !AliasParser.refersTo(source.content, {name})),
+    );
+  }
+
   /// 把指向 [names] 的别名改指 [target]；新名称写不成别名时换成条目原文
   static FixedTagEntry _retargetAlias(
     FixedTagEntry fixedTag,
@@ -86,7 +120,7 @@ abstract final class FixedTagLibrarySync {
     final renamed = AliasParser.replaceReferences(
       fixedTag.content,
       names,
-      '<${target.name}>',
+      '<${target.name.trim()}>',
     );
     if (AliasParser.refersTo(renamed, {target.name})) {
       return fixedTag.copyWith(content: renamed);

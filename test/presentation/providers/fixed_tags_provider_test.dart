@@ -7,6 +7,7 @@ import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_link.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_prompt_type.dart';
+import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_usage_snapshot.dart';
 import 'package:nai_launcher/data/models/tag_library/tag_library_entry.dart';
 import 'package:nai_launcher/presentation/providers/alias_resolver_service.dart';
 import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
@@ -308,6 +309,34 @@ void main() {
       expect(effectiveContent(container), 'watercolor');
     });
 
+    test('从固定词改名后，同一条目的其他别名固定词不会指到重名条目', () async {
+      final (:container, :libraryId, :fixed) = await linkedPair();
+      final notifier = container.read(fixedTagsNotifierProvider.notifier);
+      await container
+          .read(tagLibraryPageNotifierProvider.notifier)
+          .addEntry(name: '画风', content: 'dark gothic');
+      final sibling = await notifier.addEntry(
+        name: '画风',
+        content: '<画风>, soft',
+        sourceEntryId: libraryId,
+        promptType: FixedTagPromptType.negative,
+      );
+
+      await notifier.updateEntry(fixed.update(name: '水彩'));
+
+      final updated = container
+          .read(fixedTagsNotifierProvider)
+          .entries
+          .singleWhere((entry) => entry.id == sibling.id);
+      expect(updated.content, '<水彩>, soft');
+      expect(
+        container
+            .read(aliasResolverServiceProvider.notifier)
+            .expandFixedTag(updated),
+        'watercolor, soft',
+      );
+    });
+
     test('撤销从固定词发起的改名后，别名仍按关联找到词库条目', () async {
       final (:container, :libraryId, :fixed) = await linkedPair(
         fixedContent: '<画风>',
@@ -410,6 +439,47 @@ void main() {
         '1girl, negative(red hair)',
       );
     });
+  });
+
+  test('恢复使用记录时每条固定词最多展开一次', () async {
+    final container = ProviderContainer(
+      overrides: [
+        localStorageServiceProvider.overrideWithValue(MemoryLocalStorage()),
+        aliasResolverServiceProvider.overrideWith(_CountingAliasResolver.new),
+      ],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(fixedTagsNotifierProvider.notifier);
+    for (var index = 0; index < 4; index++) {
+      await notifier.addEntry(name: '固定词$index', content: '<条目$index>');
+    }
+
+    await notifier.restoreUsageSnapshot(
+      snapshot: FixedTagUsageSnapshot(
+        entries: [
+          for (var order = 0; order < 6; order++)
+            FixedTagUsageEntry.legacy(
+              renderedContent: '别处的内容$order',
+              position: FixedTagPosition.prefix,
+              promptType: FixedTagPromptType.positive,
+              order: order,
+            ),
+        ],
+      ),
+      scopes: {
+        const FixedTagScope(
+          FixedTagPromptType.positive,
+          FixedTagPosition.prefix,
+        ),
+      },
+      buildImageVersionName: (name) => name,
+    );
+
+    final resolver =
+        container.read(aliasResolverServiceProvider.notifier)
+            as _CountingAliasResolver;
+    expect(resolver.expansions.values, everyElement(1));
+    expect(container.read(fixedTagsNotifierProvider).entries, hasLength(10));
   });
 
   group('FixedTagsNotifier.syncFromTagLibrary', () {
@@ -723,5 +793,15 @@ class _GatedFixedTagsStorage extends MemoryLocalStorage {
   Future<void> setFixedTagsJson(String json) async {
     await gate?.future;
     await super.setFixedTagsJson(json);
+  }
+}
+
+class _CountingAliasResolver extends AliasResolverService {
+  final expansions = <String, int>{};
+
+  @override
+  String expandFixedTagOrOriginal(FixedTagEntry fixedTag) {
+    expansions.update(fixedTag.id, (count) => count + 1, ifAbsent: () => 1);
+    return super.expandFixedTagOrOriginal(fixedTag);
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
+import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_prompt_type.dart';
 import 'package:nai_launcher/data/models/tag_library/tag_library_entry.dart';
 import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
 import 'package:nai_launcher/presentation/providers/recognizable_fixed_tags_provider.dart';
@@ -30,6 +31,29 @@ void main() {
 
     expect(fixedTags.stripFromPrompt('{watercolor, soft}, 1girl'), '1girl');
     expect(fixedTags.stripFromPrompt('{<画风>}, 1girl'), '1girl');
+  });
+
+  test('同一条固定词最多剥离一次，紧挨着的手写别名保留', () {
+    final container = containerWith([
+      FixedTagEntry.create(name: '画风', content: '<画风>'),
+      FixedTagEntry.create(
+        name: '画风',
+        content: '<画风>',
+        promptType: FixedTagPromptType.negative,
+        position: FixedTagPosition.suffix,
+      ),
+    ]);
+
+    final fixedTags = container.read(recognizableFixedTagsProvider);
+
+    expect(
+      fixedTags.stripFromPrompt('watercolor, soft, <画风>, 1girl'),
+      '<画风>, 1girl',
+    );
+    expect(
+      fixedTags.stripFromNegativePrompt('lowres, <画风>, watercolor, soft'),
+      'lowres, <画风>',
+    );
   });
 
   test('停用条目也参与识别，内容没写完时按原文处理', () {

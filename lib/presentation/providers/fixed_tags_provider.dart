@@ -231,25 +231,40 @@ class FixedTagsState {
   ///
   /// 提示词助手只应处理用户输入框主体内容；如果上游流程已经把固定词
   /// 合并进了文本，这里按固定词配置还原出主体提示词。
-  String stripFromPrompt(String prompt) {
-    var result = prompt.trim();
-    for (final entry in enabledPrefixes.sortedByOrder()) {
-      result = _stripLeadingSegment(result, entry.weightedContent);
-    }
-    for (final entry in enabledSuffixes.sortedByOrder().reversed) {
-      result = _stripTrailingSegment(result, entry.weightedContent);
-    }
-    return result.trim();
-  }
+  String stripFromPrompt(String prompt) =>
+      _strip(prompt, prefixes: enabledPrefixes, suffixes: enabledSuffixes);
 
   /// 从完整负向提示词中剥离当前启用的负向固定词前缀/后缀。
-  String stripFromNegativePrompt(String negativePrompt) {
-    var result = negativePrompt.trim();
-    for (final entry in negativeEnabledPrefixes.sortedByOrder()) {
-      result = _stripLeadingSegment(result, entry.weightedContent);
+  String stripFromNegativePrompt(String negativePrompt) => _strip(
+    negativePrompt,
+    prefixes: negativeEnabledPrefixes,
+    suffixes: negativeEnabledSuffixes,
+  );
+
+  static String _strip(
+    String prompt, {
+    required List<FixedTagEntry> prefixes,
+    required List<FixedTagEntry> suffixes,
+  }) {
+    var result = prompt.trim();
+    // 识别用的列表里，同一条固定词可能有两种写法，只剥离对上的那一种。
+    final strippedIds = <String>{};
+    void strip(
+      FixedTagEntry entry,
+      String Function(String text, String segment) remove,
+    ) {
+      if (strippedIds.contains(entry.id)) return;
+      final rest = remove(result, entry.weightedContent);
+      if (rest == result) return;
+      result = rest;
+      strippedIds.add(entry.id);
     }
-    for (final entry in negativeEnabledSuffixes.sortedByOrder().reversed) {
-      result = _stripTrailingSegment(result, entry.weightedContent);
+
+    for (final entry in prefixes.sortedByOrder()) {
+      strip(entry, _stripLeadingSegment);
+    }
+    for (final entry in suffixes.sortedByOrder().reversed) {
+      strip(entry, _stripTrailingSegment);
     }
     return result.trim();
   }
@@ -658,6 +673,17 @@ class FixedTagsNotifier extends _$FixedTagsNotifier {
 
     final now = DateTime.now();
     final fingerprint = snapshot.fingerprint;
+    final aliases = ref.read(aliasResolverServiceProvider.notifier);
+    final effectiveContents = <String, String>{};
+    bool matchesUsage(FixedTagEntry entry, FixedTagUsageEntry usage) =>
+        _matchesUsage(
+          entry,
+          usage,
+          effectiveContent: () => effectiveContents.putIfAbsent(
+            entry.id,
+            () => aliases.expandFixedTagOrOriginal(entry).trim(),
+          ),
+        );
     final nextEntries = [
       for (final entry in state.entries)
         if (scopes.contains(FixedTagScope(entry.promptType, entry.position)) &&
@@ -676,18 +702,18 @@ class FixedTagsNotifier extends _$FixedTagsNotifier {
           : nextEntries.indexWhere((entry) => entry.id == usage.fixedTagId);
       final hasChangedOriginal =
           originalIndex >= 0 &&
-          !_matchesUsage(nextEntries[originalIndex], usage);
+          !matchesUsage(nextEntries[originalIndex], usage);
       var index = hasChangedOriginal ? -1 : originalIndex;
       if (hasChangedOriginal) {
         index = nextEntries.indexWhere(
           (entry) =>
               entry.importedFromFixedTagId == usage.fixedTagId &&
               entry.importedSnapshotFingerprint == fingerprint &&
-              _matchesUsage(entry, usage),
+              matchesUsage(entry, usage),
         );
       }
       if (index < 0 && !hasChangedOriginal) {
-        index = nextEntries.indexWhere((entry) => _matchesUsage(entry, usage));
+        index = nextEntries.indexWhere((entry) => matchesUsage(entry, usage));
       }
 
       if (index >= 0) {
@@ -720,19 +746,18 @@ class FixedTagsNotifier extends _$FixedTagsNotifier {
   }
 
   /// 使用记录里存的是生效内容；没展开过别名的旧记录存的是原文。
-  bool _matchesUsage(FixedTagEntry entry, FixedTagUsageEntry usage) {
+  static bool _matchesUsage(
+    FixedTagEntry entry,
+    FixedTagUsageEntry usage, {
+    required String Function() effectiveContent,
+  }) {
     if (entry.promptType != usage.promptType ||
         entry.position != usage.position ||
         (entry.weight - usage.weight).abs() >= 0.000001) {
       return false;
     }
     final content = usage.content.trim();
-    return entry.content.trim() == content ||
-        ref
-                .read(aliasResolverServiceProvider.notifier)
-                .expandFixedTagOrOriginal(entry)
-                .trim() ==
-            content;
+    return entry.content.trim() == content || effectiveContent() == content;
   }
 
   /// 更新固定词，并把本次改过的字段同步到来源词库条目
@@ -755,8 +780,19 @@ class FixedTagsNotifier extends _$FixedTagsNotifier {
             source: source,
           );
 
-    final newEntries = [...state.entries];
-    newEntries[index] = edit?.fixedTag ?? updatedEntry;
+    final newEntries = [
+      for (final entry in state.entries)
+        if (entry.id == updatedEntry.id)
+          edit?.fixedTag ?? updatedEntry
+        else if (edit != null && entry.sourceEntryId == edit.source.id)
+          FixedTagLibrarySync.followSourceRename(
+            fixedTag: entry,
+            previous: source!,
+            updated: edit.source,
+          )
+        else
+          entry,
+    ];
     final sanitizedLinks = _sanitizeLinks(newEntries, state.links);
     final removedInvalidLinks = sanitizedLinks.length != state.links.length;
     _commitState(state.copyWith(entries: newEntries, links: sanitizedLinks));

@@ -112,14 +112,36 @@ class AliasParser {
   /// 解析文本中真正会被展开的别名引用
   ///
   /// 成对的 `<style>…</style>` 是提示词标记，只有单独出现的 `<名称>` 才是词库引用。
-  static List<AliasReference> parseExpandable(String text) =>
-      parse(text).where((reference) => !_isMarkup(text, reference)).toList();
+  static List<AliasReference> parseExpandable(String text) {
+    final references = parse(text);
+    final markup = _pairedMarkup(references);
+    if (markup.isEmpty) return references;
+    return [
+      for (final reference in references)
+        if (!markup.contains(reference)) reference,
+    ];
+  }
 
-  static bool _isMarkup(String text, AliasReference reference) {
-    final name = reference.rawText.substring(1, reference.length - 1);
-    if (text.contains('</$name>', reference.end)) return true;
-    return name.startsWith('/') &&
-        text.lastIndexOf('<${name.substring(1)}>', reference.start) >= 0;
+  /// 成对的标记，收尾标记与离它最近的同名开头配对
+  static Set<AliasReference> _pairedMarkup(List<AliasReference> references) {
+    final openings = <String, List<AliasReference>>{};
+    final markup = <AliasReference>{};
+    for (final reference in references) {
+      final name = reference.rawText
+          .substring(1, reference.length - 1)
+          .trim()
+          .toLowerCase();
+      if (!name.startsWith('/')) {
+        openings.putIfAbsent(name, () => []).add(reference);
+        continue;
+      }
+      final unclosed = openings[name.substring(1).trimLeft()];
+      if (unclosed == null || unclosed.isEmpty) continue;
+      markup
+        ..add(unclosed.removeLast())
+        ..add(reference);
+    }
+    return markup;
   }
 
   /// 文本是否引用了 [names] 中的任一条目，名称比对规则与展开时一致

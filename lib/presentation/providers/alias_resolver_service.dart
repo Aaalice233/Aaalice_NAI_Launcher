@@ -3,6 +3,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../core/utils/alias_parser.dart';
 import '../../core/utils/app_logger.dart';
 import '../../core/utils/character_prompt_block_parser.dart';
+import '../../core/utils/last_result_memo.dart';
 import '../../core/utils/prompt_edit_document.dart';
 import '../../core/utils/tag_normalizer.dart';
 import '../../data/models/fixed_tag/fixed_tag_entry.dart';
@@ -11,6 +12,11 @@ import 'tag_library_page_provider.dart';
 import '../../data/models/tag_library/tag_library_entry.dart';
 
 part 'alias_resolver_service.g.dart';
+
+typedef _EntryIndex = ({
+  Map<String, TagLibraryEntry> byId,
+  Map<String, TagLibraryEntry> byName,
+});
 
 /// 别名解析服务
 ///
@@ -27,6 +33,24 @@ class AliasResolverService extends _$AliasResolverService {
   List<TagLibraryEntry> get _entries {
     return ref.read(tagLibraryPageNotifierProvider).entries;
   }
+
+  // 识别固定词时会连续查几百次，词库上万条时逐条扫描会卡住界面。
+  final _indexMemo = LastResultMemo<List<TagLibraryEntry>, _EntryIndex>();
+
+  _EntryIndex get _index => _indexMemo.resolve(_entries, _buildIndex);
+
+  static _EntryIndex _buildIndex(List<TagLibraryEntry> entries) {
+    final byId = <String, TagLibraryEntry>{};
+    final byName = <String, TagLibraryEntry>{};
+    for (final entry in entries) {
+      byId.putIfAbsent(entry.id, () => entry);
+      byName.putIfAbsent(_nameKey(entry.name), () => entry);
+    }
+    return (byId: byId, byName: byName);
+  }
+
+  /// 别名语法会去掉名称首尾的空格，查找时要同样处理
+  static String _nameKey(String name) => name.trim().toLowerCase();
 
   /// 解析文本中的所有别名引用
   ///
@@ -75,13 +99,16 @@ class AliasResolverService extends _$AliasResolverService {
         continue;
       }
       final activeContent = PromptEditDocument.effectiveText(content);
-      result = result.replaceRange(
-        reference.start,
-        reference.end,
-        positiveOnly
-            ? CharacterPromptBlockParser.parse(activeContent).positivePrompt
-            : activeContent,
-      );
+      final replacement = positiveOnly
+          ? CharacterPromptBlockParser.parse(activeContent).positivePrompt
+          : activeContent;
+      result = replacement.trim().isEmpty
+          ? CharacterPromptBlockParser.removeSegment(
+              result,
+              reference.start,
+              reference.end,
+            )
+          : result.replaceRange(reference.start, reference.end, replacement);
     }
     return result;
   }
@@ -101,17 +128,10 @@ class AliasResolverService extends _$AliasResolverService {
     return findEntryByName(entryName);
   }
 
-  /// 根据名称查找词库条目（不区分大小写）
+  /// 根据名称查找词库条目（不区分大小写），重名时取词库里的第一条
   TagLibraryEntry? findEntryByName(String name) {
-    if (name.isEmpty) return null;
-
-    final lowerName = name.toLowerCase();
-    for (final entry in _entries) {
-      if (entry.name.toLowerCase() == lowerName) {
-        return entry;
-      }
-    }
-    return null;
+    final key = _nameKey(name);
+    return key.isEmpty ? null : _index.byName[key];
   }
 
   /// 检查别名是否有效（对应的词库条目存在）
@@ -225,13 +245,11 @@ class AliasResolverService extends _$AliasResolverService {
     final sourceEntryId = owner?.sourceEntryId;
     if (sourceEntryId == null) return findEntryByName(name);
 
-    final source = ref
-        .read(tagLibraryPageNotifierProvider.notifier)
-        .getEntry(sourceEntryId);
-    final lowerName = name.toLowerCase();
-    if (source?.name.toLowerCase() == lowerName) return source;
+    final source = _index.byId[sourceEntryId];
+    final key = _nameKey(name);
+    if (source != null && _nameKey(source.name) == key) return source;
     return findEntryByName(name) ??
-        (owner!.name.toLowerCase() == lowerName ? source : null);
+        (_nameKey(owner!.name) == key ? source : null);
   }
 
   /// 解析随机引用（预留）

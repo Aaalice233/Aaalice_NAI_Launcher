@@ -19,6 +19,26 @@ void main() {
       expect(expandable('<style>flat</style>, <style>'), ['<style>']);
     });
 
+    test('成对标记前面或中间单独出现的同名别名仍会展开', () {
+      expect(expandable('<style>, 1girl, <style>flat</style>'), ['<style>']);
+      expect(expandable('<style>a</style>, <style>, <style>b</style>'), [
+        '<style>',
+      ]);
+    });
+
+    test('收尾标记只和离它最近的开头配对', () {
+      final references = AliasParser.parseExpandable(
+        '<style>outer <style>inner</style>',
+      );
+
+      expect(references.map((reference) => reference.start), [0]);
+    });
+
+    test('两端大小写或空格不同也算成对', () {
+      expect(expandable('<Style>flat</style>'), isEmpty);
+      expect(expandable('<style>flat</style >'), isEmpty);
+    });
+
     test('没有对应开头的 </名称> 不算标记', () {
       expect(expandable('</style>, 1girl'), ['</style>']);
     });
@@ -28,6 +48,10 @@ void main() {
     test('名称不区分大小写，随机引用里的名称也算', () {
       expect(AliasParser.refersTo('<Style A>, 1girl', {'style a'}), isTrue);
       expect(AliasParser.refersTo('<random:光照,画风>', {'画风'}), isTrue);
+    });
+
+    test('与成对标记同名的单独别名仍算引用', () {
+      expect(AliasParser.refersTo('<画风>, <画风>flat</画风>', {'画风'}), isTrue);
     });
 
     test('成对标记、普通文字和空名称都不算引用', () {
