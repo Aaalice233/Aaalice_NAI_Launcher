@@ -1,15 +1,76 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
+import 'package:nai_launcher/data/models/image/image_params.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_library_entry.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_reference.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
+import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
 import 'package:nai_launcher/presentation/screens/generation/handlers/vibe_import_handler.dart';
 
+import '../../../../helpers/fake_open_file_picker.dart';
+import '../../../../helpers/fake_save_file_picker.dart';
+
 void main() {
+  testWidgets('手机上能选到 Vibe 文件，选错的文件会提示并跳过', (tester) async {
+    final picker = FakeOpenFilePicker([
+      _pickedFile(
+        'spring.naiv4vibe',
+        jsonEncode({
+          'name': 'Spring Breeze',
+          'encodings': {
+            'nai-diffusion-4-full': {
+              'vibe': {'encoding': 'encoded-spring'},
+            },
+          },
+        }),
+      ),
+      _pickedFile('notes.txt', 'plain text'),
+    ]);
+    useFakeFilePicker(picker);
+    final params = _RecordingParamsNotifier();
+    await _pumpImportButton(tester, params);
+
+    await tester.tap(find.text('从文件导入'));
+    await tester.pump();
+    await tester.pump();
+
+    // 按扩展名筛选时，系统会忽略 naiv4vibe，对应的文件选不到
+    expect(picker.requests.single.type, FileType.any);
+    expect(picker.requests.single.allowedExtensions, isNull);
+    expect(params.imported.map((vibe) => vibe.displayName), ['Spring Breeze']);
+    expect(params.saveCalls, 1);
+    expect(find.textContaining('已跳过 1 个不支持的文件'), findsOneWidget);
+    expect(find.text('解析文件失败'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('选的文件都不支持时只提示，不改动参数', (tester) async {
+    useFakeFilePicker(
+      FakeOpenFilePicker([
+        _pickedFile('movie.mp4', 'video'),
+        _pickedFile('README', 'no extension'),
+      ]),
+    );
+    final params = _RecordingParamsNotifier();
+    await _pumpImportButton(tester, params);
+
+    await tester.tap(find.text('从文件导入'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(params.imported, isEmpty);
+    expect(params.saveCalls, 0);
+    expect(find.textContaining('已跳过 2 个不支持的文件'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   test('只要存在无法重编码的 Vibe，保存到库时就不显示信息提取调节项', () {
     final imageBytes = Uint8List.fromList(const [1, 2, 3, 4]);
     final withRaw = VibeReference(
@@ -142,4 +203,49 @@ void main() {
     expect(nameController.text, '很长的 Vibe 保存名称用于验证最坏字段组合');
     expect(tester.takeException(), isNull);
   });
+}
+
+PlatformFile _pickedFile(String name, String content) {
+  final bytes = Uint8List.fromList(utf8.encode(content));
+  return PlatformFile(name: name, size: bytes.length, bytes: bytes);
+}
+
+Future<void> _pumpImportButton(
+  WidgetTester tester,
+  _RecordingParamsNotifier params,
+) {
+  return tester.pumpWidget(
+    ProviderScope(
+      overrides: [generationParamsNotifierProvider.overrideWith(() => params)],
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Consumer(
+          builder: (context, ref, _) => FilledButton(
+            onPressed: () => unawaited(
+              VibeImportHandler(ref: ref, context: context).importFromFiles(),
+            ),
+            child: const Text('从文件导入'),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _RecordingParamsNotifier extends GenerationParamsNotifier {
+  final List<VibeReference> imported = [];
+  int saveCalls = 0;
+
+  @override
+  ImageParams build() => const ImageParams();
+
+  @override
+  void addVibeReferences(List<VibeReference> vibes, {bool recordUsage = true}) {
+    imported.addAll(vibes);
+  }
+
+  @override
+  Future<void> saveGenerationState() async => saveCalls++;
 }

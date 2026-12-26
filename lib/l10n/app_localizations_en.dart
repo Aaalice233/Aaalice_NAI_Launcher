@@ -48,6 +48,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'This target does not support this resource set or item count. Use the matching resource import target.';
 
   @override
+  String fileImport_skippedUnsupported(int count, String formats) {
+    return 'Skipped unsupported files: $count. Supported formats: $formats';
+  }
+
+  @override
   String cardAction_batchFailed(int failed, int total) {
     return '$failed of $total items failed';
   }

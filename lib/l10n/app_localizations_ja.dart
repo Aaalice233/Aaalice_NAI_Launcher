@@ -47,6 +47,11 @@ class AppLocalizationsJa extends AppLocalizations {
       'この場所では、このリソースの種類または件数を扱えません。対応するインポート先を使用してください。';
 
   @override
+  String fileImport_skippedUnsupported(int count, String formats) {
+    return 'サポートされていないファイルを $count 件スキップしました。対応形式: $formats';
+  }
+
+  @override
   String cardAction_batchFailed(int failed, int total) {
     return '$total 件中 $failed 件が失敗しました';
   }

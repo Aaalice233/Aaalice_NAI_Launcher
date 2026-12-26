@@ -18,6 +18,17 @@
     }
   },
   "cardDrop_unsupported": "此位置不支持这组资源或数量，请使用对应的资源导入入口。",
+  "fileImport_skippedUnsupported": "已跳过 {count} 个不支持的文件，可导入的格式：{formats}",
+  "@fileImport_skippedUnsupported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "formats": {
+        "type": "String"
+      }
+    }
+  },
   "cardAction_batchFailed": "{total} 项中有 {failed} 项失败",
   "@cardAction_batchFailed": {
     "placeholders": {

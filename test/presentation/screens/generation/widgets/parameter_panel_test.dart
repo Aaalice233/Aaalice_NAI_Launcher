@@ -12,6 +12,7 @@ import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/enums/precise_ref_type.dart';
+import 'package:nai_launcher/core/platform/image_file_picker.dart';
 import 'package:nai_launcher/core/platform/platform_capabilities.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
@@ -32,6 +33,7 @@ import 'package:nai_launcher/presentation/widgets/common/editable_double_field.d
 import 'package:nai_launcher/presentation/widgets/common/themed_slider.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
+import '../../../../helpers/fake_open_file_picker.dart';
 import '../../../../helpers/fake_save_file_picker.dart';
 
 void main() {
@@ -734,20 +736,18 @@ void main() {
     testWidgets('imports every image selected for precise reference', (
       tester,
     ) async {
-      final filePicker = _FakeFilePicker(
-        FilePickerResult([
-          PlatformFile(
-            name: 'first.png',
-            size: 1,
-            bytes: _validPngBytes(width: 4, height: 4),
-          ),
-          PlatformFile(
-            name: 'second.png',
-            size: 1,
-            bytes: _validPngBytes(width: 5, height: 3),
-          ),
-        ]),
-      );
+      final filePicker = FakeOpenFilePicker([
+        PlatformFile(
+          name: 'first.png',
+          size: 1,
+          bytes: _validPngBytes(width: 4, height: 4),
+        ),
+        PlatformFile(
+          name: 'second.png',
+          size: 1,
+          bytes: _validPngBytes(width: 5, height: 3),
+        ),
+      ]);
       useFakeFilePicker(filePicker);
 
       await tester.pumpWidget(
@@ -792,8 +792,9 @@ void main() {
           .read(generationParamsNotifierProvider)
           .preciseReferences;
 
-      expect(filePicker.lastType, FileType.image);
-      expect(filePicker.lastAllowMultiple, isTrue);
+      final request = filePicker.requests.single;
+      expect(request.allowedExtensions, commonImageExtensions);
+      expect(request.allowMultiple, isTrue);
       expect(references, hasLength(2));
     });
   });
@@ -851,34 +852,6 @@ Future<ProviderContainer> _openPrecisePanel(
 
 Uint8List _validPngBytes({required int width, required int height}) =>
     Uint8List.fromList(img.encodePng(img.Image(width: width, height: height)));
-
-class _FakeFilePicker extends FilePicker {
-  _FakeFilePicker(this.result);
-
-  final FilePickerResult? result;
-  FileType? lastType;
-  bool? lastAllowMultiple;
-
-  @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
-    lastType = type;
-    lastAllowMultiple = allowMultiple;
-    return result;
-  }
-}
 
 class _TestLocalStorageService extends LocalStorageService {
   final Map<String, Object?> _settings = {};

@@ -46,6 +46,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cardDrop_unsupported => '此位置不支持这组资源或数量，请使用对应的资源导入入口。';
 
   @override
+  String fileImport_skippedUnsupported(int count, String formats) {
+    return '已跳过 $count 个不支持的文件，可导入的格式：$formats';
+  }
+
+  @override
   String cardAction_batchFailed(int failed, int total) {
     return '$total 项中有 $failed 项失败';
   }
@@ -16167,6 +16172,11 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get cardDrop_unsupported => '此位置不支援這組資源或數量，請使用對應的資源匯入入口。';
+
+  @override
+  String fileImport_skippedUnsupported(int count, String formats) {
+    return '已略過 $count 個不支援的檔案，可匯入的格式：$formats';
+  }
 
   @override
   String cardAction_batchFailed(int failed, int total) {
