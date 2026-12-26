@@ -1724,7 +1724,7 @@ class _PendingRequest {
   }
 
   void completeWithEmptyZip() {
-    final bytes = ZipEncoder().encode(Archive()) ?? const <int>[];
+    final bytes = ZipEncoder().encode(Archive());
     response.complete(
       ResponseBody.fromBytes(
         bytes,
@@ -1739,7 +1739,7 @@ class _PendingRequest {
   void completeWithZipImage(Uint8List imageBytes) {
     final archive = Archive()
       ..addFile(ArchiveFile('image.png', imageBytes.length, imageBytes));
-    final bytes = ZipEncoder().encode(archive) ?? const <int>[];
+    final bytes = ZipEncoder().encode(archive);
     response.complete(
       ResponseBody.fromBytes(
         bytes,

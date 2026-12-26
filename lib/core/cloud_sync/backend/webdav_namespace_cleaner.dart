@@ -127,20 +127,20 @@ class WebDavNamespaceCleaner {
       final document = XmlDocument.parse(BackendHttp.rawTextOf(response));
       for (final item in document.findAllElements(
         'response',
-        namespace: 'DAV:',
+        namespaceUri: 'DAV:',
       )) {
         final href = item
-            .getElement('href', namespace: 'DAV:')
+            .getElement('href', namespaceUri: 'DAV:')
             ?.innerText
             .trim();
         final prop = item
-            .findElements('propstat', namespace: 'DAV:')
+            .findElements('propstat', namespaceUri: 'DAV:')
             .where(
               (node) => _is200(
-                node.getElement('status', namespace: 'DAV:')?.innerText,
+                node.getElement('status', namespaceUri: 'DAV:')?.innerText,
               ),
             )
-            .map((node) => node.getElement('prop', namespace: 'DAV:'))
+            .map((node) => node.getElement('prop', namespaceUri: 'DAV:'))
             .whereType<XmlElement>()
             .firstOrNull;
         if (href == null || prop == null) {
@@ -155,15 +155,15 @@ class WebDavNamespaceCleaner {
         }
         final isCollection =
             prop
-                .getElement('resourcetype', namespace: 'DAV:')
-                ?.findElements('collection', namespace: 'DAV:')
+                .getElement('resourcetype', namespaceUri: 'DAV:')
+                ?.findElements('collection', namespaceUri: 'DAV:')
                 .isNotEmpty ??
             false;
         if (isCollection && !uri.path.endsWith('/')) {
           uri = uri.replace(path: '${uri.path}/');
         }
         final etag = prop
-            .getElement('getetag', namespace: 'DAV:')
+            .getElement('getetag', namespaceUri: 'DAV:')
             ?.innerText
             .trim();
         if (!isCollection && (etag == null || etag.isEmpty)) {

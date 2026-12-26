@@ -16,6 +16,7 @@ import 'package:nai_launcher/data/models/image/image_params.dart';
 import 'package:nai_launcher/data/models/image/image_stream_chunk.dart';
 
 import '../../../helpers/corrupt_png.dart';
+import '../../../helpers/damaged_zip.dart';
 import '../../../helpers/log_capture.dart';
 import '../../../helpers/shared_compute_gate.dart';
 
@@ -56,6 +57,30 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('a damaged zip response fails instead of yielding images', () async {
+    await expectLater(
+      processor.processZip(
+        zipWithBrokenLocalHeader(zipBytes, 'image_1.png'),
+        context,
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('a damaged zip stream tail ends with an error only', () async {
+    final chunks = await processor
+        .processMessagePackStream(
+          Stream.value(zipWithBrokenLocalHeader(zipBytes, 'image_1.png')),
+          context,
+          cancelToken: CancelToken(),
+        )
+        .toList();
+
+    expect(chunks, hasLength(1));
+    expect(chunks.single.error, 'Failed to parse response');
+    expect(chunks.single.finalImage, isNull);
   });
 
   test('a zip stream tail yields every sample in order', () async {
@@ -418,5 +443,5 @@ Uint8List _zipOf(Map<String, Uint8List> files) {
   for (final entry in files.entries) {
     archive.addFile(ArchiveFile(entry.key, entry.value.length, entry.value));
   }
-  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }

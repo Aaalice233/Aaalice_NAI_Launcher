@@ -86,8 +86,12 @@ void main() {
     });
 
     test('reads webp headers even when the pixel decoder rejects them', () {
-      expect(() => img.decodeImage(_webpPalette), throwsRangeError);
+      expect(_decodedSize(_webpPalette), (6, 4));
       expect(DecodedImageSize.readHeader(_webpPalette), (6, 4));
+
+      final truncatedLossy = Uint8List.fromList(_webpLossy.sublist(0, 30));
+      expect(_decodedSizeOrNull(truncatedLossy), isNull);
+      expect(DecodedImageSize.readHeader(truncatedLossy), (6, 4));
     });
 
     test('applies jpeg exif orientation like decodeImage', () {
@@ -206,16 +210,45 @@ void main() {
       expect(await DecodedImageSize.read(bmp, gate: gate), _decodedSize(bmp));
     });
 
+    // TGA 没有签名，第 17 字节是空格（32）的文本也会被认成 32 位 TGA
+    test('text that passes for a TGA header is not an image', () async {
+      final text = utf8.encode('not an image ' * 20);
+      expect(img.findDecoderForData(text), isA<img.TgaDecoder>());
+
+      expect(await DecodedImageSize.read(text), isNull);
+      expect(ExifOrientation.decodeUpright(text), isNull);
+    });
+
+    test('still reads real TGA images', () async {
+      final tga = img.encodeTga(_image(6, 4));
+
+      expect(await DecodedImageSize.read(tga), (6, 4));
+      expect(ExifOrientation.decodeUpright(tga)!.width, 6);
+    });
+
     test('keeps decodeImage null and error outcomes', () async {
       final unknown = Uint8List.fromList(utf8.encode('not an image at all'));
       expect(_decodedSize(unknown), isNull);
       expect(await DecodedImageSize.read(unknown), isNull);
 
       final empty = Uint8List(0);
-      expect(() => img.decodeImage(empty), throwsA(isA<RangeError>()));
+      expect(_decodedSize(empty), isNull);
+      expect(await DecodedImageSize.read(empty), isNull);
+
+      // GIF is not a header format; patching logical screen to 20000x20000 (> 2^28)
+      // makes decodeImage throw ImageException, and read() preserves that error.
+      final oversizedGif = Uint8List.fromList(img.encodeGif(_image(4, 4)))
+        ..[6] = 0x20
+        ..[7] = 0x4E
+        ..[8] = 0x20
+        ..[9] = 0x4E;
+      expect(
+        () => img.decodeImage(oversizedGif),
+        throwsA(isA<img.ImageException>()),
+      );
       await expectLater(
-        DecodedImageSize.read(empty),
-        throwsA(isA<RangeError>()),
+        DecodedImageSize.read(oversizedGif),
+        throwsA(isA<img.ImageException>()),
       );
     });
   });
@@ -244,6 +277,32 @@ void main() {
       );
       expect(await DecodedImageSize.tryRead(bmp), (5, 3));
     });
+  });
+
+  group('image 4.13.1 maxPixels DoS guard', () {
+    test(
+      'rejects tiny JPEG declaring over 2^28 pixels immediately with ImageException',
+      () {
+        final jpeg = Uint8List.fromList(img.encodeJpg(_image(4, 4)));
+        final sof0 = _segments(jpeg).firstWhere((segment) => segment.marker == 0xC0);
+        // Patch SOF0 height and width to 16385 x 16385 (268,468,225 > 2^28).
+        final malformed = Uint8List.fromList(jpeg)
+          ..[sof0.offset + 5] = 0x40
+          ..[sof0.offset + 6] = 0x01
+          ..[sof0.offset + 7] = 0x40
+          ..[sof0.offset + 8] = 0x01;
+
+        expect(malformed.length, lessThan(4096));
+        expect(
+          () => img.decodeJpg(malformed),
+          throwsA(isA<img.ImageException>()),
+        );
+        expect(
+          () => img.decodeImage(malformed),
+          throwsA(isA<img.ImageException>()),
+        );
+      },
+    );
   });
 }
 

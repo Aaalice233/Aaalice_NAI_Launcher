@@ -98,7 +98,7 @@ Future<void> main(List<String> arguments) async {
         }
       }
     } finally {
-      relatedDatabase.dispose();
+      relatedDatabase.close();
     }
   }
 
@@ -173,7 +173,7 @@ Future<void> main(List<String> arguments) async {
     'rss=${(ProcessInfo.currentRss / 1024 / 1024).toStringAsFixed(1)}MiB',
   );
 
-  database.dispose();
+  database.close();
 }
 
 ResultSet _queryCatalog(Database database, CompletionQuery query) {

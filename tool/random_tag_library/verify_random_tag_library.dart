@@ -210,7 +210,7 @@ Future<void> verifyRandomTagLibrary({
       '${verificationStopwatch.elapsedMilliseconds} ms.',
     );
   } finally {
-    database.dispose();
+    database.close();
   }
 }
 
@@ -255,7 +255,7 @@ int _countCategory(Database database, Map<String, dynamic> rule) {
   try {
     return statement.select(arguments).first['count'] as int;
   } finally {
-    statement.dispose();
+    statement.close();
   }
 }
 
@@ -267,7 +267,7 @@ int _countCatalogCategories(Database database, List<int> categories) {
   try {
     return statement.select(categories).first['count'] as int;
   } finally {
-    statement.dispose();
+    statement.close();
   }
 }
 

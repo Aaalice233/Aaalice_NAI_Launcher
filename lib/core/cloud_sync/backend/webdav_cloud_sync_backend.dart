@@ -413,30 +413,30 @@ class WebDavCloudSyncBackend
       final ids = <String>[];
       for (final item in document.findAllElements(
         'response',
-        namespace: 'DAV:',
+        namespaceUri: 'DAV:',
       )) {
         final href = item
-            .getElement('href', namespace: 'DAV:')
+            .getElement('href', namespaceUri: 'DAV:')
             ?.innerText
             .trim();
         if (href == null || href.isEmpty) continue;
         XmlElement? properties;
         for (final propstat in item.findElements(
           'propstat',
-          namespace: 'DAV:',
+          namespaceUri: 'DAV:',
         )) {
           final status = propstat
-              .getElement('status', namespace: 'DAV:')
+              .getElement('status', namespaceUri: 'DAV:')
               ?.innerText;
           if (status != null && status.contains(' 200 ')) {
-            properties = propstat.getElement('prop', namespace: 'DAV:');
+            properties = propstat.getElement('prop', namespaceUri: 'DAV:');
             break;
           }
         }
         if (properties == null ||
             properties
-                    .getElement('resourcetype', namespace: 'DAV:')
-                    ?.findElements('collection', namespace: 'DAV:')
+                    .getElement('resourcetype', namespaceUri: 'DAV:')
+                    ?.findElements('collection', namespaceUri: 'DAV:')
                     .isNotEmpty ==
                 true) {
           continue;

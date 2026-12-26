@@ -173,7 +173,7 @@ class DiagnosticLogExportService {
     final encoder = ZipFileEncoder();
     var encoderOpen = false;
     try {
-      encoder.create(archivePath, level: ZipFileEncoder.GZIP);
+      encoder.create(archivePath, level: ZipFileEncoder.gzip);
       encoderOpen = true;
 
       final usedNames = <String>{};
@@ -212,7 +212,7 @@ class DiagnosticLogExportService {
           await encoder.addFile(
             sanitizedFile,
             'logs/$archiveName',
-            ZipFileEncoder.GZIP,
+            ZipFileEncoder.gzip,
           );
           includedNames.add(archiveName);
           if (wasTruncated) truncatedNames.add(archiveName);
@@ -243,7 +243,7 @@ class DiagnosticLogExportService {
       await encoder.addFile(
         metadataFile,
         'diagnostics.json',
-        ZipFileEncoder.GZIP,
+        ZipFileEncoder.gzip,
       );
 
       await encoder.close();

@@ -336,13 +336,7 @@ Future<_BuildStatistics> _buildDatabase({
       final rows = input
           .openRead()
           .transform(const Utf8Decoder())
-          .transform(
-            const CsvToListConverter(
-              eol: '\n',
-              shouldParseNumbers: false,
-              allowInvalid: false,
-            ),
-          );
+          .transform(const CsvDecoder(fieldDelimiter: ','));
       await for (final dynamic csvRow in rows) {
         rowNumber++;
         final row = List<dynamic>.from(csvRow as List);
@@ -452,7 +446,7 @@ Future<_BuildStatistics> _buildDatabase({
       database.execute('ROLLBACK');
       rethrow;
     } finally {
-      insertMetadata.dispose();
+      insertMetadata.close();
     }
     database.execute('VACUUM');
 
@@ -463,9 +457,9 @@ Future<_BuildStatistics> _buildDatabase({
       tagCount: tagIds.length,
     );
   } finally {
-    insertTag?.dispose();
-    insertPair?.dispose();
-    database.dispose();
+    insertTag?.close();
+    insertPair?.close();
+    database.close();
   }
 }
 
@@ -609,7 +603,7 @@ Future<_VerificationResult> _verifyDatabase(
     });
     return result;
   } finally {
-    database.dispose();
+    database.close();
   }
 }
 

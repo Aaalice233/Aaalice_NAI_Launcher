@@ -85,7 +85,7 @@ void main() {
           '3',
         );
       } finally {
-        database.dispose();
+        database.close();
       }
 
       await _runBuilder(fixture);

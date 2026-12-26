@@ -133,7 +133,7 @@ Future<void> main() async {
         }
       }
     } finally {
-      db.dispose();
+      db.close();
     }
     stdout.writeln('Verified ${file.path}');
   }

@@ -353,7 +353,7 @@ Map<String, dynamic>? parseITxtChunk(Uint8List data) {
 
     final textBytes = data.sublist(offset);
     final text = compressionFlag == 1
-        ? utf8.decode(const ZLibDecoder().decodeBytes(textBytes))
+        ? utf8.decode(const ZLibDecoder().decodeBytes(textBytes, verify: true))
         : utf8.decode(textBytes);
 
     if (keyword == 'naidata') {
