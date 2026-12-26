@@ -73,6 +73,7 @@ class NaiGenerationResponseProcessor {
       maskImage: focusedRequest.requestMaskImage,
       width: focusedRequest.targetWidth,
       height: focusedRequest.targetHeight,
+      isOutpaint: focusedRequest.coversBlankCanvas,
     );
   }
 
@@ -222,9 +223,7 @@ class NaiGenerationResponseProcessor {
     NaiGenerationResponseContext context,
   ) {
     final params = context.originalParams;
-    if (params.action != ImageGenerationAction.infill || params.isOutpaint) {
-      return null;
-    }
+    if (params.action != ImageGenerationAction.infill) return null;
     final mask =
         context.requestBuildResult.inpaintMaskArtifacts?.compositeMaskBytes;
     if (mask == null) return null;
@@ -257,7 +256,29 @@ class NaiGenerationResponseProcessor {
     );
   }
 
+  /// 贴回失败时退回服务端原图：结果已经付费，不能因本地合成出错而丢失。
   Future<ImageGenerationArtifact> composeImage(
+    Uint8List imageBytes,
+    NaiGenerationResponseContext context,
+  ) async {
+    try {
+      return await _pasteBack(imageBytes, context);
+    } catch (error, stackTrace) {
+      // 其他异常的文本可能带出图片元数据里的提示词，只记类型
+      final reason = error is InpaintPasteBackException
+          ? error.reason
+          : error.runtimeType;
+      AppLogger.e(
+        'Inpaint paste-back failed; keeping the server image: $reason',
+        null,
+        stackTrace,
+        'ImgGen',
+      );
+      return ImageGenerationArtifact(displayImageBytes: imageBytes);
+    }
+  }
+
+  Future<ImageGenerationArtifact> _pasteBack(
     Uint8List imageBytes,
     NaiGenerationResponseContext context,
   ) {
@@ -277,11 +298,7 @@ class NaiGenerationResponseProcessor {
         maskArtifacts,
       );
     }
-    if (params.isOutpaint) {
-      return Future.value(
-        ImageGenerationArtifact(displayImageBytes: imageBytes),
-      );
-    }
+    // 扩图也要贴回，否则原图区域每次都过一遍 VAE 往返
     final sourceImage = buildResult.normalizedSourceImageBytes;
     if (params.action != ImageGenerationAction.infill ||
         sourceImage == null ||

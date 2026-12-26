@@ -5,13 +5,19 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:msgpack_dart/msgpack_dart.dart' as msgpack;
+import 'package:nai_launcher/core/models/image_generation_artifact.dart';
 import 'package:nai_launcher/core/network/request_builders/nai_image_request_builder.dart';
+import 'package:nai_launcher/core/utils/focused_inpaint_utils.dart';
+import 'package:nai_launcher/core/utils/inpaint_mask_utils.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_generation_response_processor.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart';
 import 'package:nai_launcher/data/models/image/image_stream_chunk.dart';
 
+import '../../../helpers/corrupt_png.dart';
 import '../../../helpers/damaged_zip.dart';
+import '../../../helpers/log_capture.dart';
 import '../../../helpers/shared_compute_gate.dart';
 
 void main() {
@@ -248,6 +254,140 @@ void main() {
       );
     });
   });
+
+  group('paste-back failures', () {
+    final png = Uint8List.fromList(
+      img.encodePng(img.Image(width: 64, height: 64, numChannels: 4)),
+    );
+    final corrupt = corruptPngPixelData(png);
+
+    Future<(ImageGenerationArtifact, List<String>)> compose(
+      Uint8List image,
+      NaiGenerationResponseContext context,
+    ) async {
+      late ImageGenerationArtifact artifact;
+      final logs = await captureLogs(() async {
+        artifact = await processor.composeImage(image, context);
+      });
+      return (
+        artifact,
+        logs.where((line) => line.contains('paste-back failed')).toList(),
+      );
+    }
+
+    test('keep the paid image and log which input was unusable', () async {
+      for (final (image, context, reason) in [
+        (png, _infillContext(corrupt, png), 'source image is unreadable'),
+        (corrupt, _infillContext(png, png), 'generated image is unreadable'),
+        (
+          png,
+          _infillContext(png, png, focused: _focusedRequest(png, side: 32)),
+          'mask is 64x64, expected 32x32',
+        ),
+      ]) {
+        final (artifact, failures) = await compose(image, context);
+
+        expect(artifact.displayImageBytes, same(image), reason: reason);
+        expect(artifact.transparentPatchBytes, isNull, reason: reason);
+        expect(failures.single, contains(reason));
+      }
+    });
+
+    test('never quote unexpected error text into the log', () async {
+      final (artifact, failures) = await compose(
+        png,
+        _infillContext(png, png, focused: _PromptLeakingRequest()),
+      );
+
+      expect(artifact.displayImageBytes, same(png));
+      expect(failures.single, contains('FormatException'));
+      expect(failures.single, isNot(contains('lighthouse')));
+    });
+
+    test('still complete the stream with a focused result', () async {
+      final chunks = await processor
+          .processMessagePackStream(
+            Stream.value(
+              _framed([
+                {'event_type': 'final', 'samp_ix': 0, 'image': corrupt},
+              ]),
+            ),
+            _infillContext(png, png, focused: _focusedRequest(png, side: 64)),
+            cancelToken: CancelToken(),
+          )
+          .toList();
+
+      expect(chunks.single.hasError, isFalse);
+      expect(chunks.single.finalImage, orderedEquals(corrupt));
+    });
+
+    test('stay silent when there is nothing to paste back', () async {
+      final (artifact, failures) = await compose(corrupt, context);
+
+      expect(artifact.displayImageBytes, same(corrupt));
+      expect(failures, isEmpty);
+    });
+  });
+}
+
+class _PromptLeakingRequest extends Fake implements FocusedInpaintRequest {
+  @override
+  Future<ImageGenerationArtifact> composeGeneratedImageArtifactAsync(
+    Uint8List generatedBytes,
+    NovelAiInpaintMaskArtifacts maskArtifacts,
+  ) => Future.error(const FormatException('Bad comment', '1girl, lighthouse'));
+}
+
+NaiGenerationResponseContext _infillContext(
+  Uint8List source,
+  Uint8List compositeMask, {
+  FocusedInpaintRequest? focused,
+}) => NaiGenerationResponseContext(
+  originalParams: ImageParams(
+    action: ImageGenerationAction.infill,
+    sourceImage: source,
+    maskImage: compositeMask,
+  ),
+  focusedRequest: focused,
+  requestBuildResult: NAIImageRequestBuildResult(
+    seed: 1,
+    effectivePrompt: '',
+    effectiveNegativePrompt: '',
+    requestParameters: const {},
+    requestData: const {},
+    normalizedSourceImageBytes: source,
+    inpaintMaskArtifacts: NovelAiInpaintMaskArtifacts(
+      requestMaskBytes: compositeMask,
+      latentMaskBytes: compositeMask,
+      compositeMaskBytes: compositeMask,
+      requestWidth: 64,
+      requestHeight: 64,
+      latentWidth: 8,
+      latentHeight: 8,
+      isLatentMaskEmpty: false,
+    ),
+  ),
+);
+
+FocusedInpaintRequest _focusedRequest(Uint8List image, {required int side}) {
+  final crop = FocusedInpaintCrop(x: 0, y: 0, width: side, height: side);
+  return FocusedInpaintRequest(
+    requestSourceImage: image,
+    requestMaskImage: image,
+    targetWidth: side,
+    targetHeight: side,
+    crop: crop,
+    geometry: FocusedInpaintGeometry(
+      focusBounds: crop,
+      contextCrop: crop,
+      requestWidth: side,
+      requestHeight: side,
+      requestMode: FocusedInpaintRequestMode.preserveCrop,
+      wasDynamicallyConstrained: false,
+    ),
+    coversBlankCanvas: false,
+    originalSource: img.Image(width: 128, height: 64),
+  );
 }
 
 Uint8List _framed(List<Map<String, Object?>> messages) {

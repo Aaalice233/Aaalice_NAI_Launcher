@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
@@ -22,11 +23,14 @@ import 'package:nai_launcher/core/utils/inpaint_mask_utils.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_generation_api_service.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart';
+import 'package:nai_launcher/data/models/image/image_stream_chunk.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_reference.dart';
 import 'package:nai_launcher/presentation/providers/generation/image_generation_service.dart';
+import 'package:nai_launcher/presentation/providers/generation/stream_snapshot_composition.dart';
 
 import '../../../helpers/browser_multipart_reader.dart';
 import '../../../helpers/image_pixel_matchers.dart';
+import '../../../helpers/raw_png_fixture.dart';
 
 void main() {
   for (final streaming in [false, true]) {
@@ -1321,7 +1325,7 @@ void main() {
     expect(filled.a.toInt(), 255);
   });
 
-  test('stream outpaint final preserves official raw service image', () async {
+  test('outpaint pastes previews, snapshots and the final back', () async {
     final adapter = _PendingDioAdapter();
     final dio = Dio()..httpClientAdapter = adapter;
     final endpointService = NaiApiEndpointService();
@@ -1331,23 +1335,98 @@ void main() {
       endpointService,
     );
 
-    final source = _solidPng(width: 256, height: 256, r: 10, g: 20, b: 30);
-    final mask = _rectMaskPng(
-      width: 256,
-      height: 256,
-      x: 224,
-      y: 0,
-      rectWidth: 32,
-      rectHeight: 256,
+    // 左 256 为原图，右 128 为扩出的透明区，蒙版向原图重叠 1 列
+    final chunksFuture = service
+        .generateImageStream(
+          ImageParams(
+            action: ImageGenerationAction.infill,
+            model: 'nai-diffusion-4-5-full-inpainting',
+            width: 384,
+            height: 256,
+            sourceImage: _outpaintCanvasPng(
+              width: 384,
+              height: 256,
+              sourceWidth: 256,
+            ),
+            maskImage: _rectMaskPng(
+              width: 384,
+              height: 256,
+              x: 255,
+              y: 0,
+              rectWidth: 129,
+              rectHeight: 256,
+            ),
+            isOutpaint: true,
+          ),
+        )
+        .toList();
+    await _waitForRequestCount(adapter, 1);
+
+    adapter.requests.single.completeWithMsgpackMessages([
+      {
+        'event_type': 'intermediate',
+        'samp_ix': 0,
+        'step_ix': 0,
+        'image': _solidPng(width: 384, height: 256, r: 120, g: 130, b: 140),
+      },
+      {
+        'event_type': 'final',
+        'samp_ix': 0,
+        'image': _solidPng(width: 384, height: 256, r: 200, g: 210, b: 220),
+      },
+    ]);
+
+    final chunks = await chunksFuture.timeout(const Duration(seconds: 5));
+    expect(chunks, hasLength(2));
+    final placement = chunks.first.focusedPreviewPlacement!;
+    expect(
+      (
+        placement.xPercent,
+        placement.yPercent,
+        placement.widthPercent,
+        placement.heightPercent,
+      ),
+      (0, 0, 1, 1),
     );
-    final generated = _solidPng(
-      width: 256,
-      height: 256,
-      r: 200,
-      g: 210,
-      b: 220,
+    final snapshot = composeStreamSnapshot(
+      StreamPreviewFrame(
+        bytes: chunks.first.previewImage!,
+        placement: placement,
+      ),
     );
 
+    for (final (name, bytes, red) in [
+      ('snapshot', snapshot, 120),
+      ('final', chunks.last.finalImage!, 200),
+    ]) {
+      final image = img.decodeImage(bytes)!;
+      expect((image.width, image.height), (384, 256), reason: name);
+      // 离接缝足够远的原图像素不吃服务端的 VAE 往返
+      for (final x in const [0, 64, 127, 170]) {
+        final kept = image.getPixel(x, 128).toList();
+        expect(kept, [10, 20, 30, 255], reason: '$name x=$x');
+      }
+      final extension = _extensionFloor(image, fromX: 256);
+      expect(extension, (red: red, alpha: 255), reason: name);
+    }
+  });
+
+  test('inpaint after cropping to the frame keeps unselected pixels', () async {
+    final adapter = _PendingDioAdapter();
+    final dio = Dio()..httpClientAdapter = adapter;
+    final endpointService = NaiApiEndpointService();
+    final service = NAIImageGenerationApiService(
+      dio,
+      NAIImageEnhancementApiService(dio, endpointService),
+      endpointService,
+    );
+
+    // 裁到取景框后没有扩出区、底图不透明，但请求仍带扩图标记
+    final source = RawPngFixture(
+      RawPngLayout.rgb8,
+      width: 256,
+      height: 256,
+    ).encode();
     final chunksFuture = service
         .generateImageStream(
           ImageParams(
@@ -1356,7 +1435,14 @@ void main() {
             width: 256,
             height: 256,
             sourceImage: source,
-            maskImage: mask,
+            maskImage: _rectMaskPng(
+              width: 256,
+              height: 256,
+              x: 0,
+              y: 0,
+              rectWidth: 32,
+              rectHeight: 32,
+            ),
             isOutpaint: true,
           ),
         )
@@ -1364,18 +1450,77 @@ void main() {
     await _waitForRequestCount(adapter, 1);
 
     adapter.requests.single.completeWithMsgpackMessages([
-      {'event_type': 'final', 'samp_ix': 0, 'image': generated},
+      {
+        'event_type': 'final',
+        'samp_ix': 0,
+        'image': _solidPng(width: 256, height: 256, r: 200, g: 210, b: 220),
+      },
     ]);
 
-    final chunks = await chunksFuture.timeout(const Duration(seconds: 2));
-    final decoded = img.decodeImage(chunks.single.finalImage!)!;
+    final chunks = await chunksFuture.timeout(const Duration(seconds: 5));
+    final result = img.decodeImage(chunks.single.finalImage!)!;
 
-    expect(decoded.getPixel(0, 0).r.toInt(), equals(200));
-    expect(decoded.getPixel(0, 0).g.toInt(), equals(210));
-    expect(decoded.getPixel(0, 0).b.toInt(), equals(220));
-    expect(decoded.getPixel(240, 128).r.toInt(), equals(200));
-    expect(decoded.getPixel(240, 128).g.toInt(), equals(210));
-    expect(decoded.getPixel(240, 128).b.toInt(), equals(220));
+    expect(result.getPixel(16, 16).toList(), [200, 210, 220, 255]);
+    _expectPixelsOutsideCrop(
+      img.decodeImage(source)!,
+      result,
+      const Rect.fromLTWH(0, 0, 128, 128),
+    );
+  });
+
+  test('focus outpaint leaves no translucent seam at native scale', () async {
+    final adapter = _PendingDioAdapter();
+    final dio = Dio()..httpClientAdapter = adapter;
+    final endpointService = NaiApiEndpointService();
+    final service = NAIImageGenerationApiService(
+      dio,
+      NAIImageEnhancementApiService(dio, endpointService),
+      endpointService,
+    );
+
+    // 取景框达到 1MP 就不再放大，羽化在接缝处取不满
+    const frame = Rect.fromLTWH(64, 0, 1024, 1024);
+    final chunksFuture = service
+        .generateImageStream(
+          ImageParams(
+            action: ImageGenerationAction.infill,
+            model: 'nai-diffusion-4-5-full-inpainting',
+            width: 1088,
+            height: 1024,
+            sourceImage: _outpaintCanvasPng(
+              width: 1088,
+              height: 1024,
+              sourceWidth: 1024,
+            ),
+            maskImage: _rectMaskPng(
+              width: 1088,
+              height: 1024,
+              x: 1023,
+              y: 0,
+              rectWidth: 65,
+              rectHeight: 1024,
+            ),
+          ),
+          focusedInpaintEnabled: true,
+          focusedContextCrop: frame,
+        )
+        .toList();
+    await _waitForRequestCount(adapter, 1);
+
+    adapter.requests.single.completeWithMsgpackMessages([
+      {
+        'event_type': 'final',
+        'samp_ix': 0,
+        'image': _solidPng(width: 1024, height: 1024, r: 200, g: 210, b: 220),
+      },
+    ]);
+
+    final chunks = await chunksFuture.timeout(const Duration(seconds: 20));
+    final result = img.decodeImage(chunks.single.finalImage!)!;
+
+    expect((result.width, result.height), (1088, 1024));
+    expect(result.getPixel(900, 512).toList(), [10, 20, 30, 255]);
+    expect(_extensionFloor(result, fromX: 1024), (red: 200, alpha: 255));
   });
 
   test('cancelGeneration must abort the connection on the wire', () async {
@@ -1474,6 +1619,18 @@ void _expectPixelsOutsideCrop(img.Image source, img.Image result, Rect crop) {
   }
 }
 
+/// [fromX] 右侧扩出区的最低红色值与不透明度；接缝旁的半透明窄带会把它们拉低。
+({int red, int alpha}) _extensionFloor(img.Image image, {required int fromX}) {
+  var red = 255;
+  var alpha = 255;
+  for (final pixel in image) {
+    if (pixel.x < fromX) continue;
+    red = math.min(red, pixel.r.toInt());
+    alpha = math.min(alpha, pixel.a.toInt());
+  }
+  return (red: red, alpha: alpha);
+}
+
 class _PendingDioAdapter implements HttpClientAdapter {
   _PendingDioAdapter({this.onRequest});
 
@@ -1506,6 +1663,24 @@ Uint8List _solidPng({
   final image = img.Image(width: width, height: height);
   img.fill(image, color: img.ColorRgb8(r, g, b));
   return Uint8List.fromList(img.encodePng(image));
+}
+
+/// 左侧 [sourceWidth] 列是不透明原图，其余是扩出的透明区。
+Uint8List _outpaintCanvasPng({
+  required int width,
+  required int height,
+  required int sourceWidth,
+}) {
+  final canvas = img.Image(width: width, height: height, numChannels: 4);
+  img.fillRect(
+    canvas,
+    x1: 0,
+    y1: 0,
+    x2: sourceWidth - 1,
+    y2: height - 1,
+    color: img.ColorRgba8(10, 20, 30, 255),
+  );
+  return Uint8List.fromList(img.encodePng(canvas));
 }
 
 Uint8List _rectMaskPng({
