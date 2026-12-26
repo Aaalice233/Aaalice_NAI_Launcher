@@ -11,6 +11,7 @@ import '../isolate_pool.dart';
 import '../pica_lanczos_resizer.dart';
 import 'binary_mask.dart';
 import 'binary_mask_codec.dart';
+import 'inpaint_paste_back_input.dart';
 
 /// Inpaint 蒙版处理工具
 class InpaintMaskUtils {
@@ -627,26 +628,32 @@ class InpaintMaskUtils {
   /// [compositeMaskImage] must be the request-size soft mask derived from the
   /// same latent mask as the HTTP payload. Patch RGB remains unassociated; only
   /// alpha is multiplied so later compositing does not darken edges.
+  ///
+  /// Throws [InpaintPasteBackException] when an input cannot be used; callers
+  /// keep the server image instead.
   static ImageGenerationArtifact composeGeneratedImageArtifact({
     required Uint8List normalizedSourceImage,
     required Uint8List compositeMaskImage,
     required Uint8List generatedImage,
   }) {
-    img.Image? source;
-    img.Image? mask;
-    img.Image? generated;
-    try {
-      source = img.decodeImage(normalizedSourceImage);
-      mask = img.decodeImage(compositeMaskImage);
-      generated = img.decodeImage(generatedImage);
-    } catch (_) {
-      return ImageGenerationArtifact(displayImageBytes: generatedImage);
-    }
-    if (source == null || mask == null || generated == null) {
-      return ImageGenerationArtifact(displayImageBytes: generatedImage);
-    }
+    final source = decodeInpaintPasteBackInput(
+      normalizedSourceImage,
+      InpaintPasteBackInput.source,
+    );
+    final mask = decodeInpaintPasteBackInput(
+      compositeMaskImage,
+      InpaintPasteBackInput.mask,
+    );
+    final generated = decodeInpaintPasteBackInput(
+      generatedImage,
+      InpaintPasteBackInput.generated,
+    );
     if (source.width != mask.width || source.height != mask.height) {
-      return ImageGenerationArtifact(displayImageBytes: generatedImage);
+      throw InpaintPasteBackException.maskSizeMismatch(
+        mask,
+        width: source.width,
+        height: source.height,
+      );
     }
 
     final generatedCanvas =
@@ -771,6 +778,7 @@ class InpaintMaskUtils {
     int latentDilationIterations = 4,
     int blurRadius = 20,
     int blurIterations = 2,
+    bool fullyReplaceMaskedPixels = false,
   }) {
     if (targetWidth <= 0 || targetHeight <= 0 || latentGridSize <= 0) {
       throw ArgumentError('Target dimensions and latent grid must be positive');
@@ -895,6 +903,10 @@ class InpaintMaskUtils {
       );
     }
     compositeMask = _alphaMatchRed(compositeMask);
+    // 扩出区域底图透明，羽化取不满的接缝和采样漏掉的窄边都会透出来
+    if (fullyReplaceMaskedPixels) {
+      _fillMaskedCoverage(compositeMask, coverageMask);
+    }
 
     return NovelAiInpaintMaskArtifacts(
       requestMaskBytes: requestMaskBytes,
@@ -919,6 +931,7 @@ class InpaintMaskUtils {
     int latentDilationIterations = 4,
     int blurRadius = 20,
     int blurIterations = 2,
+    bool fullyReplaceMaskedPixels = false,
   }) {
     return ComputeGate().runIsolate(
       () => prepareNovelAiInpaintMaskArtifacts(
@@ -931,6 +944,7 @@ class InpaintMaskUtils {
         latentDilationIterations: latentDilationIterations,
         blurRadius: blurRadius,
         blurIterations: blurIterations,
+        fullyReplaceMaskedPixels: fullyReplaceMaskedPixels,
       ),
     );
   }
@@ -1181,7 +1195,11 @@ class InpaintMaskUtils {
       throw ArgumentError('Generated image must fit inside the source image');
     }
 
-    final result = source.convert(numChannels: 4, noAnimation: true);
+    // convert 的 noAnimation 在格式已匹配时不生效，动图会整段写进结果
+    final result = img.Image.from(
+      source,
+      noAnimation: true,
+    ).convert(format: img.Format.uint8, numChannels: 4);
     for (var y = 0; y < generated.height; y++) {
       for (var x = 0; x < generated.width; x++) {
         final maskAlpha = compositeMask.getPixel(x, y).a.toInt();
@@ -1589,6 +1607,30 @@ class InpaintMaskUtils {
     if (value < min) return min;
     if (value > max) return max;
     return value;
+  }
+
+  static void _fillMaskedCoverage(
+    img.Image compositeMask,
+    img.Image coverageMask,
+  ) {
+    final coverage =
+        coverageMask.width == compositeMask.width &&
+            coverageMask.height == compositeMask.height
+        ? coverageMask
+        : _resizeNearestCanvasLike(
+            coverageMask,
+            width: compositeMask.width,
+            height: compositeMask.height,
+          );
+    final masked = _thresholdCoverageAlpha(coverage);
+    var index = 0;
+    for (var y = 0; y < compositeMask.height; y++) {
+      for (var x = 0; x < compositeMask.width; x++) {
+        if (masked[index++] == 1) {
+          compositeMask.setPixelRgba(x, y, 255, 255, 255, 255);
+        }
+      }
+    }
   }
 
   static img.Image _alphaMatchRed(img.Image source) {
