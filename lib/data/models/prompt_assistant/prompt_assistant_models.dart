@@ -129,6 +129,7 @@ enum ProviderPreset {
   googleVertex,
   deepseek,
   openRouter,
+  trustedRouter,
   xai,
   mistral,
   groq,
@@ -169,6 +170,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'DeepSeek';
       case ProviderPreset.openRouter:
         return 'OpenRouter';
+      case ProviderPreset.trustedRouter:
+        return 'TrustedRouter';
       case ProviderPreset.xai:
         return 'xAI';
       case ProviderPreset.mistral:
@@ -226,6 +229,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'deepseek';
       case ProviderPreset.openRouter:
         return 'openrouter';
+      case ProviderPreset.trustedRouter:
+        return 'trustedrouter';
       case ProviderPreset.xai:
         return 'xai';
       case ProviderPreset.mistral:
@@ -283,6 +288,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'DeepSeek';
       case ProviderPreset.openRouter:
         return 'OpenRouter';
+      case ProviderPreset.trustedRouter:
+        return 'TrustedRouter';
       case ProviderPreset.xai:
         return 'xAI';
       case ProviderPreset.mistral:
@@ -339,6 +346,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'https://api.deepseek.com';
       case ProviderPreset.openRouter:
         return 'https://openrouter.ai/api/v1';
+      case ProviderPreset.trustedRouter:
+        return 'https://api.trustedrouter.com/v1';
       case ProviderPreset.xai:
         return 'https://api.x.ai/v1';
       case ProviderPreset.mistral:
@@ -379,6 +388,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.openaiCompatibleChat:
       case ProviderPreset.deepseek:
       case ProviderPreset.openRouter:
+      case ProviderPreset.trustedRouter:
       case ProviderPreset.mistral:
       case ProviderPreset.groq:
       case ProviderPreset.cerebras:
@@ -423,6 +433,8 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.deepseek:
         return const ['deepseek-v4-pro'];
       case ProviderPreset.openRouter:
+        return const ['moonshotai/kimi-k2.7-code'];
+      case ProviderPreset.trustedRouter:
         return const ['moonshotai/kimi-k2.7-code'];
       case ProviderPreset.xai:
         return const ['grok-4.7'];
@@ -472,6 +484,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.googleVertex:
       case ProviderPreset.deepseek:
       case ProviderPreset.openRouter:
+      case ProviderPreset.trustedRouter:
       case ProviderPreset.xai:
       case ProviderPreset.mistral:
       case ProviderPreset.groq:
@@ -499,6 +512,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.gemini:
       case ProviderPreset.googleVertex:
       case ProviderPreset.openRouter:
+      case ProviderPreset.trustedRouter:
       case ProviderPreset.xai:
       case ProviderPreset.kimiCoding:
       case ProviderPreset.moonshot:
@@ -554,6 +568,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.googleVertex:
       case ProviderPreset.deepseek:
       case ProviderPreset.openRouter:
+      case ProviderPreset.trustedRouter:
       case ProviderPreset.xai:
       case ProviderPreset.mistral:
       case ProviderPreset.groq:
@@ -608,6 +623,12 @@ class ProviderConfig {
   });
 
   bool get isVertex => preset == ProviderPreset.googleVertex;
+
+  /// TrustedRouter 用 X-Title 识别来源应用；其他服务商不附加请求头。
+  Map<String, String> get attributionHeaders =>
+      Uri.tryParse(baseUrl)?.host.toLowerCase() == 'api.trustedrouter.com'
+      ? const {'X-Title': 'NAI Launcher'}
+      : const {};
 
   VertexTarget get vertexTarget => vertex ?? const VertexTarget();
 

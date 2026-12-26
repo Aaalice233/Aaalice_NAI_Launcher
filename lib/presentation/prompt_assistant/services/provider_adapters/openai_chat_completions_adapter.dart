@@ -26,7 +26,7 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
       return const ['openai-large'];
     }
 
-    final headers = <String, dynamic>{};
+    final headers = <String, dynamic>{...provider.attributionHeaders};
     if (apiKey != null && apiKey.trim().isNotEmpty) {
       headers['Authorization'] = 'Bearer ${apiKey.trim()}';
     }
@@ -125,7 +125,7 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
     }
 
     final payload = _buildAgentPayload(request, stream: true);
-    final headers = _agentHeaders(request.apiKey);
+    final headers = _agentHeaders(request.apiKey, request.provider);
     final toolBuffers = <int, _OpenAiToolBuffer>{};
     final toolOrder = <int>[];
     final emittedToolCallIds = <String>{};
@@ -354,7 +354,7 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
         _resolveEndpoint(request.provider),
         data: payload,
         options: Options(
-          headers: _agentHeaders(request.apiKey),
+          headers: _agentHeaders(request.apiKey, request.provider),
           sendTimeout: const Duration(seconds: 30),
           receiveTimeout: const Duration(minutes: 5),
         ),
@@ -671,8 +671,9 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
     return 'data:$mimeType;base64,$data';
   }
 
-  Map<String, dynamic> _agentHeaders(String? apiKey) {
+  Map<String, dynamic> _agentHeaders(String? apiKey, ProviderConfig provider) {
     return {
+      ...provider.attributionHeaders,
       'Content-Type': 'application/json',
       if (apiKey != null && apiKey.trim().isNotEmpty)
         'Authorization': 'Bearer ${apiKey.trim()}',
@@ -686,7 +687,10 @@ class OpenAiChatCompletionsAdapter extends PromptAssistantProviderAdapter {
     required Map<String, dynamic> payload,
     required CancelToken cancelToken,
   }) async {
-    final headers = <String, dynamic>{'Content-Type': 'application/json'};
+    final headers = <String, dynamic>{
+      ...request.provider.attributionHeaders,
+      'Content-Type': 'application/json',
+    };
     if (request.apiKey != null && request.apiKey!.trim().isNotEmpty) {
       headers['Authorization'] = 'Bearer ${request.apiKey!.trim()}';
     }
