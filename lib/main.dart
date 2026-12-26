@@ -164,6 +164,7 @@ class AppWindowListener extends WindowListener {
     }
 
     try {
+      FocusManager.instance.primaryFocus?.unfocus();
       await windowManager.hide();
       AppLogger.d('Window hidden to tray', 'WindowListener');
     } catch (error, stackTrace) {
