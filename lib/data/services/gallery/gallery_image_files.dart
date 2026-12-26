@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
@@ -29,6 +30,29 @@ class GalleryImageFiles {
 
   static bool accepts(String root, String path) =>
       _hasImageExtension(path) && isVisibleDirectory(root, p.dirname(path));
+
+  static const _statConcurrency = 64;
+
+  /// 按输入顺序返回文件属性，读取抛错的位置为 null。
+  static Future<List<FileStat?>> stat(List<File> files) async {
+    final stats = List<FileStat?>.filled(files.length, null);
+    for (var start = 0; start < files.length; start += _statConcurrency) {
+      final end = min(start + _statConcurrency, files.length);
+      await Future.wait([
+        for (var index = start; index < end; index++)
+          _statOrNull(files[index]).then((stat) => stats[index] = stat),
+      ]);
+    }
+    return stats;
+  }
+
+  static Future<FileStat?> _statOrNull(File file) async {
+    try {
+      return await file.stat();
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<List<File>> list(
     Directory root, {
