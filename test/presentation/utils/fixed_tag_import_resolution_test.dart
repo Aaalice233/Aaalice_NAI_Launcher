@@ -199,11 +199,12 @@ void main() {
         '{rain, 1.2::fog::}, mist',
         '1.2::watercolor::',
         '1.2::watercolor::, soft lighting',
-        '1.2::watercolor, soft lighting::',
-        '1.2::{watercolor, soft lighting}::, rain',
+        '1.2::watercolor, soft lighting, ::',
         'watercolor,\nsoft lighting,',
         'watercolor,',
-        ':}, smile',
+        'name (series, title), a girl {in red}, rain',
+        ':}, smile,',
+        'smile, :}, rain',
       ];
       for (final content in contents) {
         for (final weight in [0.9, 1.0, 1.05]) {
@@ -224,7 +225,13 @@ void main() {
       const edits = {
         '1.2::Watercolor::': '1.3::watercolor::',
         '1.2::watercolor::, {rain}': 'watercolor, [rain]',
-        'fog, 1.2::watercolor, rain::': 'fog, 0.8::watercolor, rain::',
+        '1.2::watercolor, soft lighting::': 'watercolor, soft lighting',
+        '1.2::{watercolor,\nsoft lighting}::': 'watercolor, soft lighting',
+        '1.2::{watercolor, rain}::, fog': '{watercolor, rain}, fog',
+        'fog, 1.2::watercolor, rain::': 'fog, watercolor, rain',
+        'fog, {watercolor, rain}': 'fog, watercolor, rain',
+        'artist:foo, artist:bar': '1.2::artist:foo, artist:bar::',
+        ':}, smile': '1.2:::}, smile::',
       };
       for (final MapEntry(key: sentContent, value: currentContent)
           in edits.entries) {
@@ -258,54 +265,268 @@ void main() {
     });
 
     test('the entry sent with the same weight wins over its copies', () {
-      final heavier = FixedTagEntry.create(
-        name: 'heavier',
-        content: 'watercolor, soft lighting',
-        weight: 1.2,
-      );
-      final plain = FixedTagEntry.create(
-        name: 'plain',
-        content: 'watercolor, soft lighting',
-        sortOrder: 1,
-      );
+      const content = 'watercolor, soft lighting';
+      for (final position in FixedTagPosition.values) {
+        final copies = [
+          for (final (index, (content, weight)) in [
+            ('{$content}', 1.2),
+            (content, 1.2),
+            (content, 1.05),
+            (content, 1.0),
+          ].indexed)
+            FixedTagEntry.create(
+              name: '$content x$weight',
+              content: content,
+              weight: weight,
+              position: position,
+              sortOrder: index,
+            ),
+        ];
 
-      for (final sent in [heavier, plain]) {
-        expectLinked(importGenerated([sent], library: [heavier, plain]), [
-          sent,
-        ], reason: sent.name);
+        for (final sent in copies) {
+          expectLinked(importGenerated([sent], library: copies), [
+            sent,
+          ], reason: '${position.name} ${sent.name}');
+        }
       }
     });
 
-    test('copies used together are each linked', () {
-      final entries = [
-        FixedTagEntry.create(name: 'plain', content: 'watercolor'),
-        FixedTagEntry.create(
-          name: 'heavier',
-          content: 'watercolor',
-          weight: 1.2,
-          sortOrder: 1,
-        ),
-        FixedTagEntry.create(name: 'rain', content: 'rain', sortOrder: 2),
-      ];
+    test('copies used together are each linked in order', () {
+      for (final position in FixedTagPosition.values) {
+        for (final secondWeight in [1.0, 1.2]) {
+          final entries = [
+            for (final (index, (content, weight)) in [
+              ('watercolor', 1.0),
+              ('watercolor', secondWeight),
+              ('rain', 1.0),
+            ].indexed)
+              FixedTagEntry.create(
+                name: '$index',
+                content: content,
+                weight: weight,
+                position: position,
+                sortOrder: index,
+              ),
+          ];
 
-      expectLinked(importGenerated(entries), entries);
+          expectLinked(
+            importGenerated(entries),
+            entries,
+            reason: '${position.name} x$secondWeight',
+          );
+        }
+      }
     });
 
-    test('a weighted group is never taken apart', () {
-      final entries = [
-        FixedTagEntry.create(name: 'whole', content: 'watercolor, rain'),
-        FixedTagEntry.create(name: 'first', content: 'watercolor'),
-        FixedTagEntry.create(name: 'last', content: 'soft lighting'),
-      ];
-      const prompt = '{watercolor, rain, soft lighting}, 1girl';
-
-      final resolution = resolveFixedTagImport(
-        metadata: const NaiImageMetadata(prompt: prompt),
-        entries: entries,
+    test('copies stay linked after all of them were regrouped', () {
+      final sent = FixedTagEntry.create(
+        name: 'sent',
+        content: '{watercolor, rain}, fog',
+      );
+      final current = sent.update(content: 'watercolor, rain, fog');
+      final copy = FixedTagEntry.create(
+        name: 'copy',
+        content: current.content,
+        weight: 1.2,
+        sortOrder: 1,
       );
 
-      expect(resolution.source, FixedTagImportSource.unknown);
+      expectLinked(importGenerated([sent], library: [copy, current]), [
+        current,
+      ]);
+    });
+
+    test('a prefix and a suffix entry never claim the same tag', () {
+      final prefix = FixedTagEntry.create(
+        name: 'prefix',
+        content: 'watercolor, rain',
+      );
+      final suffix = FixedTagEntry.create(
+        name: 'suffix',
+        content: 'rain',
+        position: FixedTagPosition.suffix,
+      );
+
+      final resolution = resolveFixedTagImport(
+        metadata: const NaiImageMetadata(prompt: 'watercolor, rain'),
+        entries: [suffix, prefix],
+      );
+
+      expect(resolution.snapshot?.entries.map((entry) => entry.name), [
+        'prefix',
+      ]);
+    });
+
+    test('separate entries are not mistaken for one regrouped entry', () {
+      FixedTagEntry entry(String content, {int sortOrder = 0}) =>
+          FixedTagEntry.create(
+            name: content,
+            content: content,
+            sortOrder: sortOrder,
+          );
+
+      for (final (sent, lookalike) in [
+        (
+          [entry('watercolor'), entry('rain', sortOrder: 1)],
+          '{watercolor, rain}',
+        ),
+        (
+          [entry('1.2::watercolor, rain::'), entry('fog', sortOrder: 1)],
+          'watercolor, rain, fog',
+        ),
+      ]) {
+        expectLinked(
+          importGenerated(sent, library: [entry(lookalike), ...sent]),
+          sent,
+          reason: lookalike,
+        );
+      }
+    });
+
+    test('a numeric weight opened and closed by two entries links both', () {
+      for (final opening in ['1.2::watercolor', '1.2::']) {
+        for (final (closing, position) in [
+          ('rain::', FixedTagPosition.prefix),
+          ('2024::', FixedTagPosition.prefix),
+          ('::', FixedTagPosition.suffix),
+        ]) {
+          final entries = [
+            FixedTagEntry.create(name: 'start', content: opening),
+            FixedTagEntry.create(name: 'middle', content: 'fog', sortOrder: 1),
+            FixedTagEntry.create(
+              name: 'end',
+              content: closing,
+              position: position,
+              sortOrder: 2,
+            ),
+          ];
+
+          expectLinked(
+            importGenerated(entries),
+            entries,
+            reason: '$opening ... $closing',
+          );
+        }
+      }
+    });
+
+    void expectUntouched(String prompt, List<FixedTagEntry> library) {
+      final resolution = resolveFixedTagImport(
+        metadata: NaiImageMetadata(prompt: prompt),
+        entries: library,
+      );
+
+      expect(
+        resolution.source,
+        FixedTagImportSource.unknown,
+        reason: '$prompt <- ${library.map((entry) => entry.content)}',
+      );
       expect(resolution.metadata.mainPrompt, prompt);
+    }
+
+    test('a weighted group is never taken apart', () {
+      for (final last in ['soft lighting', '2024']) {
+        for (final (opening, closing) in [('{', '}'), ('1.2::', '::')]) {
+          final group = '${opening}watercolor, rain, $last$closing';
+          for (final position in FixedTagPosition.values) {
+            final entries = [
+              for (final content in [
+                'watercolor, rain',
+                'watercolor',
+                'rain, $last',
+                last,
+              ])
+                FixedTagEntry.create(
+                  name: content,
+                  content: content,
+                  position: position,
+                ),
+            ];
+
+            expectUntouched(
+              position == FixedTagPosition.prefix
+                  ? '$group, 1girl'
+                  : '1girl, $group',
+              entries,
+            );
+          }
+        }
+      }
+    });
+
+    test('a weight closed without a comma is still one group', () {
+      expectUntouched('1.2::watercolor, rain:: 1girl, solo', [
+        FixedTagEntry.create(name: 'start', content: 'watercolor'),
+      ]);
+    });
+
+    test('an image that ends midway through an entry is left alone', () {
+      for (final position in FixedTagPosition.values) {
+        for (final content in ['watercolor, rain', 'rain, watercolor']) {
+          expectUntouched('watercolor', [
+            FixedTagEntry.create(
+              name: content,
+              content: content,
+              position: position,
+            ),
+          ]);
+        }
+      }
+    });
+
+    test('an unpaired weight marker does not hide the entry next to it', () {
+      final entries = [
+        FixedTagEntry.create(name: 'start', content: 'watercolor'),
+        FixedTagEntry.create(
+          name: 'end',
+          content: 'rain',
+          position: FixedTagPosition.suffix,
+        ),
+      ];
+      for (final prompt in [
+        'watercolor, 1girl::, solo, rain',
+        'watercolor, 1girl, 1.2::solo, rain',
+        '1.2::watercolor, 1girl, solo, rain',
+        '1.2::watercolor::, 1girl::, solo, rain',
+        '1.2::watercolor, 1.3::1girl, solo::, rain',
+      ]) {
+        final resolution = resolveFixedTagImport(
+          metadata: NaiImageMetadata(prompt: prompt),
+          entries: entries,
+        );
+
+        expect(resolution.snapshot?.entries.map((entry) => entry.name), [
+          'start',
+          'end',
+        ], reason: prompt);
+      }
+    });
+
+    test('brackets inside a tag are part of the tag', () {
+      const lookalikes = {
+        'a b': 'a[b]',
+        'tag 1': 'tag[1]',
+        'a b c': 'a{b}c',
+        ':}': ':{',
+        '{}': '{,}',
+        '[]': '{{}, {}}',
+      };
+      for (final MapEntry(key: content, value: written) in lookalikes.entries) {
+        for (final position in FixedTagPosition.values) {
+          final entry = FixedTagEntry.create(
+            name: content,
+            content: content,
+            position: position,
+          );
+
+          expectUntouched(
+            position == FixedTagPosition.prefix
+                ? '$written, 1girl'
+                : '1girl, $written',
+            [entry],
+          );
+        }
+      }
     });
   });
 }

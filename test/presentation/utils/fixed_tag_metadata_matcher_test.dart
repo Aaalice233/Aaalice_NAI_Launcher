@@ -184,18 +184,30 @@ void main() {
     expect(result.fixedSuffixTags, [fragment]);
   });
 
-  test('ignores a numeric weight added around a comma group', () {
-    const fragment = '1.3::{watercolor, rain}::';
-    final result = matchMetadataFixedTags(
-      metadata: const NaiImageMetadata(prompt: '$fragment, 1girl'),
-      positiveEntries: [
-        FixedTagEntry.create(name: 'style', content: '{watercolor, rain}'),
-      ],
-      negativeEntries: const [],
-    );
+  test('ignores a numeric weight around several tags', () {
+    const fragments = [
+      '1.3::watercolor, rain::',
+      '1.3::watercolor, rain ::',
+      '{1.3::watercolor, rain::}',
+      '1.3::{watercolor, rain}::',
+      '1.3::{watercolor,\nrain}::',
+      '0.8::1.3::watercolor, rain::',
+    ];
+    for (final fragment in fragments) {
+      for (final content in ['watercolor, rain', '{watercolor, rain}']) {
+        final result = matchMetadataFixedTags(
+          metadata: NaiImageMetadata(prompt: '$fragment, 1girl'),
+          positiveEntries: [
+            FixedTagEntry.create(name: 'style', content: content),
+          ],
+          negativeEntries: const [],
+        );
+        final reason = '$content in $fragment';
 
-    expect(result.fixedPrefixTags, [fragment]);
-    expect(result.mainPrompt, '1girl');
+        expect(result.fixedPrefixTags, [fragment], reason: reason);
+        expect(result.mainPrompt, '1girl', reason: reason);
+      }
+    }
   });
 
   test('takes an entry only once when its tags repeat', () {
@@ -213,18 +225,20 @@ void main() {
     expect(result.mainPrompt, '{watercolor}, 1girl');
   });
 
-  test('survives arbitrarily deep brackets from a foreign image', () {
+  test('survives arbitrarily deep weights from a foreign image', () {
     const depth = 20000;
-    final fragment = '${'{' * depth}watercolor, rain${'}' * depth}';
-    final result = matchMetadataFixedTags(
-      metadata: NaiImageMetadata(prompt: '$fragment, 1girl'),
-      positiveEntries: [
-        FixedTagEntry.create(name: 'style', content: 'watercolor, rain'),
-      ],
-      negativeEntries: const [],
-    );
+    for (final (opening, closing) in [('{', '}'), ('1.2::', '::')]) {
+      final fragment = '${opening * depth}watercolor, rain${closing * depth}';
+      final result = matchMetadataFixedTags(
+        metadata: NaiImageMetadata(prompt: '$fragment, 1girl'),
+        positiveEntries: [
+          FixedTagEntry.create(name: 'style', content: 'watercolor, rain'),
+        ],
+        negativeEntries: const [],
+      );
 
-    expect(result.fixedPrefixTags, [fragment]);
+      expect(result.fixedPrefixTags, [fragment], reason: opening);
+    }
   });
 
   test('explicit recorded fields prevent additional inference', () {
@@ -320,6 +334,26 @@ void main() {
         leadingTagCount: 1,
       ),
       {1, 3},
+    );
+    expect(
+      fixedPromptTagIndexes(
+        promptTags: const ['lowres', 'bad hands'],
+        prefixEntries: const [],
+        suffixEntries: const ['lowres, bad hands'],
+        leadingTagCount: 1,
+      ),
+      isEmpty,
+    );
+  });
+
+  test('highlights every tag of a numeric weight that spans several', () {
+    expect(
+      fixedPromptTagIndexes(
+        promptTags: const ['1.3::fog', 'mist::', '1girl', '1.2::rain', 'sun::'],
+        prefixEntries: const ['1.3::fog, mist::'],
+        suffixEntries: const ['1.2::rain, sun::'],
+      ),
+      {0, 1, 3, 4},
     );
   });
 
