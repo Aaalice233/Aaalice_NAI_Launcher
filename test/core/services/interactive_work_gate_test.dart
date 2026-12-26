@@ -7,7 +7,7 @@ import 'package:nai_launcher/core/services/interactive_work_gate.dart';
 
 void main() {
   testWidgets('idle work is serialized in registration order', (tester) async {
-    final gate = InteractiveWorkGate.forTesting();
+    final gate = _gateOnTestClock(tester);
     final firstRelease = Completer<void>();
     final events = <String>[];
 
@@ -36,7 +36,7 @@ void main() {
   });
 
   testWidgets('higher priority bypasses work registered first', (tester) async {
-    final gate = InteractiveWorkGate.forTesting();
+    final gate = _gateOnTestClock(tester);
     final events = <String>[];
     final maintenance = gate.runWhenIdle(
       quietPeriod: Duration.zero,
@@ -56,26 +56,29 @@ void main() {
   });
 
   testWidgets('each task keeps its own quiet period', (tester) async {
-    final gate = InteractiveWorkGate.forTesting();
+    final gate = _gateOnTestClock(tester);
     final events = <String>[];
 
-    await tester.runAsync(() async {
-      gate.markInteraction();
-      final longQuiet = gate.runWhenIdle(
+    gate.markInteraction();
+    unawaited(
+      gate.runWhenIdle(
         quietPeriod: const Duration(milliseconds: 80),
         priority: InteractiveWorkPriority.userVisible,
         action: () async => events.add('long'),
-      );
-      final ready = gate.runWhenIdle(
+      ),
+    );
+    unawaited(
+      gate.runWhenIdle(
         quietPeriod: Duration.zero,
         priority: InteractiveWorkPriority.maintenance,
         action: () async => events.add('ready'),
-      );
+      ),
+    );
 
-      await ready;
-      expect(events, ['ready']);
-      await longQuiet;
-    });
+    await tester.pump(const Duration(milliseconds: 79));
+    expect(events, ['ready']);
+
+    await tester.pump(const Duration(milliseconds: 1));
     expect(events, ['ready', 'long']);
   });
 
@@ -89,7 +92,7 @@ void main() {
     testWidgets('admits work despite recent interaction and animations', (
       tester,
     ) async {
-      final gate = InteractiveWorkGate.forTesting();
+      final gate = _gateOnTestClock(tester);
       final events = <String>[];
       final animation = Ticker((_) {})..start();
       gate.markInteraction();
@@ -120,49 +123,50 @@ void main() {
     testWidgets('still waits out input the window itself receives', (
       tester,
     ) async {
-      final gate = InteractiveWorkGate.forTesting();
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      gate.setWindowFocused(false);
-
-      await tester.runAsync(() async {
-        var ran = false;
-        // Windows scrolls an inactive window under the cursor.
-        gate.markInteraction();
-        final stopwatch = Stopwatch()..start();
-        final operation = gate.runWhenIdle(
-          quietPeriod: const Duration(milliseconds: 80),
-          pollInterval: const Duration(milliseconds: 10),
-          priority: InteractiveWorkPriority.maintenance,
-          action: () async => ran = true,
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(ran, isFalse);
-
-        await operation;
-        expect(stopwatch.elapsed, greaterThanOrEqualTo(_minimumDelayFloor));
-      });
-    });
-
-    testWidgets('still waits for the minimum delay', (tester) async {
-      final gate = InteractiveWorkGate.forTesting();
+      final gate = _gateOnTestClock(tester);
       var ran = false;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       gate.setWindowFocused(false);
 
-      await tester.runAsync(() async {
-        final stopwatch = Stopwatch()..start();
-        await gate.runWhenIdle(
+      // Windows scrolls an inactive window under the cursor.
+      gate.markInteraction();
+      unawaited(
+        gate.runWhenIdle(
+          quietPeriod: const Duration(milliseconds: 80),
+          pollInterval: const Duration(milliseconds: 10),
+          priority: InteractiveWorkPriority.maintenance,
+          action: () async => ran = true,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 79));
+      expect(ran, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(ran, isTrue);
+    });
+
+    testWidgets('still waits for the minimum delay', (tester) async {
+      final gate = _gateOnTestClock(tester);
+      var ran = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      gate.setWindowFocused(false);
+
+      unawaited(
+        gate.runWhenIdle(
           minimumDelay: const Duration(milliseconds: 80),
           pollInterval: const Duration(milliseconds: 10),
           action: () async => ran = true,
-        );
-        expect(stopwatch.elapsed, greaterThanOrEqualTo(_minimumDelayFloor));
-      });
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 79));
+      expect(ran, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 1));
       expect(ran, isTrue);
     });
 
     testWidgets('still waits while the window is hidden', (tester) async {
-      final gate = InteractiveWorkGate.forTesting();
+      final gate = _gateOnTestClock(tester);
       var ran = false;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -201,7 +205,7 @@ void main() {
     }
 
     testWidgets('regaining focus is not an interaction', (tester) async {
-      final gate = InteractiveWorkGate.forTesting();
+      final gate = _gateOnTestClock(tester);
       var ran = false;
       enter(tester, gate, [AppLifecycleState.inactive]);
       gate.setWindowFocused(false);
@@ -221,7 +225,8 @@ void main() {
 
     testWidgets('coming back from the background defers work like an '
         'interaction', (tester) async {
-      final gate = InteractiveWorkGate.forTesting();
+      final gate = _gateOnTestClock(tester);
+      var ran = false;
       enter(tester, gate, [
         AppLifecycleState.inactive,
         AppLifecycleState.hidden,
@@ -229,52 +234,54 @@ void main() {
         AppLifecycleState.resumed,
       ]);
 
-      await tester.runAsync(() async {
-        final stopwatch = Stopwatch()..start();
-        await gate.runWhenIdle(
+      unawaited(
+        gate.runWhenIdle(
           quietPeriod: const Duration(milliseconds: 80),
           pollInterval: const Duration(milliseconds: 10),
-          action: () async {},
-        );
-        expect(stopwatch.elapsed, greaterThanOrEqualTo(_minimumDelayFloor));
-      });
+          action: () async => ran = true,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 79));
+      expect(ran, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(ran, isTrue);
     });
 
     testWidgets('work queued while hidden waits out the return even before '
         'focus comes back', (tester) async {
-      final gate = InteractiveWorkGate.forTesting();
+      final gate = _gateOnTestClock(tester);
+      var ran = false;
       enter(tester, gate, [
         AppLifecycleState.inactive,
         AppLifecycleState.hidden,
       ]);
 
-      await tester.runAsync(() async {
-        var ran = false;
-        final operation = gate.runWhenIdle(
+      unawaited(
+        gate.runWhenIdle(
           quietPeriod: const Duration(milliseconds: 80),
           pollInterval: const Duration(milliseconds: 10),
           priority: InteractiveWorkPriority.maintenance,
           action: () async => ran = true,
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(ran, isFalse);
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(ran, isFalse);
 
-        // The engine reports the window shown before it reports focus.
-        enter(tester, gate, [AppLifecycleState.inactive]);
-        final stopwatch = Stopwatch()..start();
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(ran, isFalse);
+      // The engine reports the window shown before it reports focus.
+      enter(tester, gate, [AppLifecycleState.inactive]);
+      await tester.pump(const Duration(milliseconds: 79));
+      expect(ran, isFalse);
 
-        await operation;
-        expect(stopwatch.elapsed, greaterThanOrEqualTo(_minimumDelayFloor));
-      });
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(ran, isTrue);
     });
   });
 
   testWidgets('idle work waits while the application is backgrounded', (
     tester,
   ) async {
-    final gate = InteractiveWorkGate.forTesting();
+    final gate = _gateOnTestClock(tester);
     var ran = false;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
 
@@ -293,5 +300,5 @@ void main() {
   });
 }
 
-// Timer granularity on Windows can fire a few milliseconds early.
-const _minimumDelayFloor = Duration(milliseconds: 60);
+InteractiveWorkGate _gateOnTestClock(WidgetTester tester) =>
+    InteractiveWorkGate.forTesting(now: tester.binding.clock.now);
