@@ -8634,6 +8634,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get sendToHome_aliasNotNeededForFixedTag => '固定词会与词库条目双向同步，无需别名';
+
+  @override
   String get sendToHome_preview => '发送预览';
 
   @override
@@ -24756,6 +24759,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String sendToHome_sendAsAliasSubtitle(Object name) {
     return '傳送到主頁時包裝為 <$name>';
   }
+
+  @override
+  String get sendToHome_aliasNotNeededForFixedTag => '固定詞會與詞庫條目雙向同步，無需別名';
 
   @override
   String get sendToHome_preview => '傳送預覽';

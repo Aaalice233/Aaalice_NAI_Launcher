@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,11 +14,13 @@ import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_link.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_prompt_type.dart';
 import 'package:nai_launcher/data/models/prompt/prompt_preset_mode.dart';
+import 'package:nai_launcher/data/models/tag_library/tag_library_entry.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_reference.dart';
 import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
 import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
 import 'package:nai_launcher/presentation/providers/prompt_token_counter_provider.dart';
 import 'package:nai_launcher/presentation/providers/quality_preset_provider.dart';
+import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
 import 'package:nai_launcher/presentation/providers/uc_preset_provider.dart';
 import 'package:nai_launcher/presentation/utils/prompt_preset_import_utils.dart';
 
@@ -420,6 +423,95 @@ void main() {
     expect(_FakePromptTokenEncoder.callCount, initialCallCount);
   });
 
+  test('固定词里的词库别名按展开后的内容计数，词库改动后重新计数', () async {
+    final settings = Hive.box(StorageKeys.settingsBox);
+    await settings.put(
+      StorageKeys.tagLibraryEntriesData,
+      jsonEncode([
+        TagLibraryEntry.create(name: '画风', content: 'watercolor').toJson(),
+      ]),
+    );
+    await settings.put(
+      StorageKeys.fixedTagsData,
+      jsonEncode([FixedTagEntry.create(name: '画风', content: '<画风>').toJson()]),
+    );
+    final encoder = _RecordingPromptTokenEncoder();
+    final container = _usageContainer(encoder);
+
+    final usage = promptTokenUsageProvider(PromptTokenCountTarget.positive);
+    container.listen(usage, (_, _) {});
+    await container.read(usage.future);
+
+    expect(encoder.texts, contains('watercolor'));
+    expect(encoder.texts, everyElement(isNot(contains('<画风>'))));
+
+    final library = container.read(tagLibraryPageNotifierProvider.notifier);
+    await library.updateEntryWithoutSync(
+      container
+          .read(tagLibraryPageNotifierProvider)
+          .entries
+          .single
+          .copyWith(content: 'impasto'),
+    );
+    await container.pump();
+    await container.read(usage.future);
+
+    expect(encoder.texts, contains('impasto'));
+  });
+
+  test('负向固定词没写完时，正向照常计数', () async {
+    await Hive.box(StorageKeys.settingsBox).put(
+      StorageKeys.fixedTagsData,
+      jsonEncode([
+        FixedTagEntry.create(name: '画风', content: 'watercolor').toJson(),
+        FixedTagEntry.create(
+          name: '草稿',
+          content: 'lowres, /*disabled:bad',
+          promptType: FixedTagPromptType.negative,
+        ).toJson(),
+      ]),
+    );
+    final encoder = _RecordingPromptTokenEncoder();
+    final container = _usageContainer(encoder);
+
+    await container.read(
+      promptTokenUsageProvider(PromptTokenCountTarget.positive).future,
+    );
+
+    expect(encoder.texts, contains('watercolor'));
+  });
+
+  test('没有用到别名时，词库改动不触发重新计数', () async {
+    final settings = Hive.box(StorageKeys.settingsBox);
+    await settings.put(
+      StorageKeys.tagLibraryEntriesData,
+      jsonEncode([
+        TagLibraryEntry.create(name: '画风', content: 'watercolor').toJson(),
+      ]),
+    );
+    await settings.put(
+      StorageKeys.fixedTagsData,
+      jsonEncode([
+        FixedTagEntry.create(name: '标记', content: '<b>flat</b>').toJson(),
+      ]),
+    );
+    final encoder = _RecordingPromptTokenEncoder();
+    final container = _usageContainer(encoder);
+    final usage = promptTokenUsageProvider(PromptTokenCountTarget.positive);
+    var updates = 0;
+    container.listen(usage, (_, _) => updates++);
+    await container.read(usage.future);
+    final updatesBefore = updates;
+
+    final library = container.read(tagLibraryPageNotifierProvider.notifier);
+    await library.recordUsage(
+      container.read(tagLibraryPageNotifierProvider).entries.single.id,
+    );
+    await container.pump();
+
+    expect(updates, updatesBefore);
+  });
+
   test('Enhance 请求状态变化会触发正面 token 重新计算', () async {
     _FakePromptTokenEncoder.callCount = 0;
     final service = PromptTokenCounterService(
@@ -579,12 +671,37 @@ String _resolveAliases(String text) {
       .replaceAll('<charBad>', 'extra fingers');
 }
 
+ProviderContainer _usageContainer(PromptTokenEncoder encoder) {
+  final container = ProviderContainer(
+    overrides: [
+      localStorageServiceProvider.overrideWith((ref) {
+        return _TestLocalStorageService();
+      }),
+      promptTokenCounterServiceProvider.overrideWith(
+        (ref) async => PromptTokenCounterService(encoder: encoder),
+      ),
+    ],
+  );
+  addTearDown(container.dispose);
+  return container;
+}
+
 class _FakePromptTokenEncoder implements PromptTokenEncoder {
   static int callCount = 0;
 
   @override
   Future<int> countTokens(String text) async {
     callCount++;
+    return text.isEmpty ? 0 : 1;
+  }
+}
+
+class _RecordingPromptTokenEncoder implements PromptTokenEncoder {
+  final texts = <String>[];
+
+  @override
+  Future<int> countTokens(String text) async {
+    texts.add(text);
     return text.isEmpty ? 0 : 1;
   }
 }

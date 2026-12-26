@@ -4190,6 +4190,7 @@
       "name": {}
     }
   },
+  "sendToHome_aliasNotNeededForFixedTag": "固定タグはライブラリのエントリと双方向に同期するため、エイリアスは不要です",
   "sendToHome_preview": "プレビューを送信",
   "sendToHome_characterPrompt": "キャラクタープロンプト",
   "sendToHome_characterPromptCount": "キャラクタープロンプト ({count})",

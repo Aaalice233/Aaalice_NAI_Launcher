@@ -21,7 +21,9 @@ import 'package:nai_launcher/data/services/image_metadata_service.dart';
 import 'package:nai_launcher/data/services/metadata_import_selection_store.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/character_prompt_provider.dart';
+import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
 import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
+import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
 import 'package:nai_launcher/presentation/services/image_metadata_import_workflow.dart';
 import 'package:nai_launcher/presentation/services/mobile_image_metadata_importer.dart';
 import 'package:nai_launcher/presentation/utils/fixed_tag_import_resolution.dart';
@@ -108,6 +110,41 @@ void main() {
 
     expect(optionsOpened, isFalse);
     expect(reports, [ImageMetadataImportResult.noMetadata]);
+  });
+
+  testWidgets('导入对话框按展开后的内容认出用别名引用词库的固定词', (tester) async {
+    final container = ProviderContainer(
+      overrides: [
+        localStorageServiceProvider.overrideWithValue(MemoryLocalStorage()),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container
+        .read(tagLibraryPageNotifierProvider.notifier)
+        .addEntry(name: '画风', content: 'watercolor');
+    await container
+        .read(fixedTagsNotifierProvider.notifier)
+        .addEntry(name: '画风', content: '<画风>');
+    NaiImageMetadata? offered;
+    final workflow = ImageMetadataImportWorkflow(
+      optionsPicker: (context, metadata, initialOptions) async {
+        offered = metadata;
+        return null;
+      },
+    );
+
+    await _pumpAction(
+      tester,
+      action: (context, ref) => workflow.run(
+        context: context,
+        read: container.read,
+        metadata: const NaiImageMetadata(prompt: 'watercolor, 1girl'),
+      ),
+    );
+    await tester.tap(find.text('run'));
+    await tester.pumpAndSettle();
+
+    expect(offered?.fixedPrefixTags, ['watercolor']);
   });
 
   testWidgets('dialog cancellation does not apply or report an error', (

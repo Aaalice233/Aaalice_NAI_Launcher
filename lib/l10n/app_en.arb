@@ -4260,6 +4260,7 @@
       "name": {}
     }
   },
+  "sendToHome_aliasNotNeededForFixedTag": "Fixed tags stay in two-way sync with the library entry, so no alias is needed",
   "sendToHome_preview": "Send Preview",
   "sendToHome_characterPrompt": "Character Prompt",
   "sendToHome_characterPromptCount": "Character Prompt ({count})",

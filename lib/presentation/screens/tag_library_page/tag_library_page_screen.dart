@@ -930,7 +930,7 @@ class _TagLibraryPageScreenState extends ConsumerState<TagLibraryPageScreen> {
 
     // 处理发送到固定词的情况
     if (sendOptions.targetType == SendTargetType.fixedTag) {
-      await _handleSendToFixedTag(entry, sendOptions.sendAsAlias);
+      await _handleSendToFixedTag(entry);
       return;
     }
 
@@ -941,19 +941,14 @@ class _TagLibraryPageScreenState extends ConsumerState<TagLibraryPageScreen> {
   /// 处理发送到固定词
   ///
   /// 【新增】传入 sourceEntryId 建立双向同步关联
-  Future<void> _handleSendToFixedTag(
-    TagLibraryEntry entry,
-    bool sendAsAlias,
-  ) async {
+  Future<void> _handleSendToFixedTag(TagLibraryEntry entry) async {
     final parsed = CharacterPromptBlockParser.parse(entry.content);
-    final content = sendAsAlias
-        ? '<${entry.name}>'
-        : SdToNaiConverter.convert(
-            parsed.positivePrompt,
-            separateNumericWeightClosing: ref.read(
-              separateNumericWeightClosingSettingsProvider,
-            ),
-          );
+    final content = SdToNaiConverter.convert(
+      parsed.positivePrompt,
+      separateNumericWeightClosing: ref.read(
+        separateNumericWeightClosingSettingsProvider,
+      ),
+    );
 
     await ref
         .read(fixedTagsNotifierProvider.notifier)

@@ -73,7 +73,12 @@ class SendToHomeDialog extends ConsumerStatefulWidget {
 
 class _SendToHomeDialogState extends ConsumerState<SendToHomeDialog> {
   late SendTargetType _selectedTarget;
-  bool _sendAsAlias = false;
+  bool _aliasRequested = false;
+
+  /// 固定词靠来源关联双向同步，不需要别名。
+  bool get _supportsAlias => _selectedTarget != SendTargetType.fixedTag;
+
+  bool get _sendAsAlias => _aliasRequested && _supportsAlias;
 
   @override
   void initState() {
@@ -285,9 +290,11 @@ class _SendToHomeDialogState extends ConsumerState<SendToHomeDialog> {
                   ),
                 ),
                 Text(
-                  context.l10n.sendToHome_sendAsAliasSubtitle(
-                    widget.entry.name,
-                  ),
+                  _supportsAlias
+                      ? context.l10n.sendToHome_sendAsAliasSubtitle(
+                          widget.entry.name,
+                        )
+                      : context.l10n.sendToHome_aliasNotNeededForFixedTag,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -297,7 +304,9 @@ class _SendToHomeDialogState extends ConsumerState<SendToHomeDialog> {
           ),
           Switch(
             value: _sendAsAlias,
-            onChanged: (value) => setState(() => _sendAsAlias = value),
+            onChanged: _supportsAlias
+                ? (value) => setState(() => _aliasRequested = value)
+                : null,
           ),
         ],
       ),

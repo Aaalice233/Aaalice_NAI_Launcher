@@ -15781,6 +15781,12 @@ abstract class AppLocalizations {
   /// **'Wrap as <{name}> when sending to home'**
   String sendToHome_sendAsAliasSubtitle(Object name);
 
+  /// No description provided for @sendToHome_aliasNotNeededForFixedTag.
+  ///
+  /// In en, this message translates to:
+  /// **'Fixed tags stay in two-way sync with the library entry, so no alias is needed'**
+  String get sendToHome_aliasNotNeededForFixedTag;
+
   /// No description provided for @sendToHome_preview.
   ///
   /// In en, this message translates to:

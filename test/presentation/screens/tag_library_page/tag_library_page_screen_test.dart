@@ -11,6 +11,7 @@ import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/models/tag_library/tag_library_category.dart';
 import 'package:nai_launcher/data/models/tag_library/tag_library_entry.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
+import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
 import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
 import 'package:nai_launcher/presentation/screens/tag_library_page/tag_library_page_screen.dart';
@@ -237,6 +238,28 @@ void main() {
       find.byKey(const ValueKey('adaptive-centered-form')),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('发送到固定词时写入正面内容并关联词库条目', (tester) async {
+    await _setViewport(tester, const Size(1180, 900));
+    await _pumpTagLibrary(tester, _ListedTagLibraryPageNotifier.new);
+
+    await tester.tap(find.text('爱丽丝'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    await tester.tap(find.text('发送到固定词'));
+    await tester.pump();
+    await tester.tap(find.text('发送'));
+    await tester.pumpAndSettle();
+
+    final fixedTag = ProviderScope.containerOf(
+      tester.element(find.byType(TagLibraryPageScreen)),
+    ).read(fixedTagsNotifierProvider).entries.single;
+    expect(fixedTag.name, '爱丽丝');
+    expect(fixedTag.content, '1girl, blonde hair');
+    expect(fixedTag.sourceEntryId, 'alice');
     expect(tester.takeException(), isNull);
   });
 
@@ -595,6 +618,22 @@ class _DialogTagLibraryPageNotifier extends TagLibraryPageNotifier {
         id: 'dialog-entry',
         name: '对话框条目',
         content: '1girl',
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      ),
+    ],
+  );
+}
+
+class _ListedTagLibraryPageNotifier extends TagLibraryPageNotifier {
+  @override
+  TagLibraryPageState build() => TagLibraryPageState(
+    viewMode: TagLibraryViewMode.list,
+    entries: [
+      TagLibraryEntry(
+        id: 'alice',
+        name: '爱丽丝',
+        content: '1girl, blonde hair, negative(red hair)',
         createdAt: DateTime(2026),
         updatedAt: DateTime(2026),
       ),

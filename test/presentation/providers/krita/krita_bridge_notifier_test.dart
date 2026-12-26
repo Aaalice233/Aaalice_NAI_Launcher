@@ -7,8 +7,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/krita/krita_bridge_models.dart';
 import 'package:nai_launcher/core/krita/krita_bridge_server.dart';
+import 'package:nai_launcher/core/storage/local_storage_service.dart';
+import 'package:nai_launcher/data/models/image/image_params.dart';
+import 'package:nai_launcher/presentation/providers/fixed_tags_provider.dart';
+import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
 import 'package:nai_launcher/presentation/providers/krita/krita_bridge_notifier.dart';
 import 'package:nai_launcher/presentation/providers/krita/krita_bridge_service.dart';
+import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
+
+import '../../../helpers/memory_local_storage.dart';
 
 class RecordingKritaBridgeService implements KritaBridgeMessageService {
   final messages = <KritaBridgeMessage>[];
@@ -39,6 +46,11 @@ class RecordingKritaBridgeService implements KritaBridgeMessageService {
   }
 
   Future<void> close() => _controller.close();
+}
+
+class _StyledParams extends GenerationParamsNotifier {
+  @override
+  ImageParams build() => const ImageParams(prompt: 'cat, <style>');
 }
 
 void main() {
@@ -263,6 +275,53 @@ void main() {
 
     await iterator.cancel();
     await socket.close();
+  });
+
+  test('sends Krita a prompt with every library alias expanded', () async {
+    final container = ProviderContainer(
+      overrides: [
+        localStorageServiceProvider.overrideWithValue(MemoryLocalStorage()),
+        generationParamsNotifierProvider.overrideWith(_StyledParams.new),
+        kritaBridgeNotifierProvider.overrideWith(
+          () => KritaBridgeNotifier(
+            serverFactory: () => KritaBridgeServer(
+              discoveryDirectory: tempDir,
+              secretGenerator: () => 'notifier-secret',
+            ),
+            useHivePersistence: true,
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container
+        .read(tagLibraryPageNotifierProvider.notifier)
+        .addEntry(name: 'style', content: 'watercolor, negative(photo)');
+    await container
+        .read(fixedTagsNotifierProvider.notifier)
+        .addEntry(name: 'style', content: '<style>');
+    final notifier = container.read(kritaBridgeNotifierProvider.notifier);
+    await notifier.enable(persist: false);
+    addTearDown(notifier.close);
+
+    final socket =
+        await WebSocket.connect('ws://127.0.0.1:${notifier.state.port}/krita');
+    addTearDown(socket.close);
+    final replies = StreamIterator<dynamic>(socket);
+    socket.add(
+      jsonEncode({
+        'type': 'ping',
+        'version': 1,
+        'secret': 'notifier-secret',
+      }),
+    );
+    await replies.moveNext().timeout(const Duration(seconds: 2));
+    socket.add(jsonEncode({'type': 'get_params', 'id': 'params-1'}));
+    await replies.moveNext().timeout(const Duration(seconds: 2));
+
+    final params =
+        jsonDecode(replies.current as String) as Map<String, dynamic>;
+    expect(params['prompt'], 'watercolor, cat, watercolor');
   });
 
   test('reflects active Krita request in bridge state', () async {

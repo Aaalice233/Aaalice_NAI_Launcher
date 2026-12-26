@@ -4272,6 +4272,7 @@
       "name": {}
     }
   },
+  "sendToHome_aliasNotNeededForFixedTag": "固定詞會與詞庫條目雙向同步，無需別名",
   "sendToHome_preview": "傳送預覽",
   "sendToHome_characterPrompt": "角色提示詞",
   "sendToHome_characterPromptCount": "角色提示詞 ({count}個)",

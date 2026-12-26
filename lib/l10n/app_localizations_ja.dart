@@ -8774,6 +8774,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get sendToHome_aliasNotNeededForFixedTag =>
+      '固定タグはライブラリのエントリと双方向に同期するため、エイリアスは不要です';
+
+  @override
   String get sendToHome_preview => 'プレビューを送信';
 
   @override

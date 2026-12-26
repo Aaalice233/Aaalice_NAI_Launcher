@@ -7,12 +7,14 @@ import '../../core/constants/api_constants.dart';
 import '../../core/constants/model_capabilities.dart';
 import '../../core/enums/image_model_mode.dart';
 import '../../core/services/prompt_token_counter_service.dart';
+import '../../core/utils/alias_parser.dart';
 import '../../core/utils/novelai_auto_text.dart';
 import '../../core/utils/novelai_dataset_prefix.dart';
 import '../../core/utils/prompt_preset_resolution.dart';
 import '../../core/utils/character_prompt_block_parser.dart';
 import '../../core/utils/prompt_semantics_utils.dart';
 import '../../data/models/character/character_prompt.dart' as ui_character;
+import '../../data/models/fixed_tag/fixed_tag_prompt_type.dart';
 import '../../data/models/image/image_params.dart';
 import '../../data/models/prompt/prompt_preset_mode.dart';
 import 'alias_resolver_service.dart';
@@ -20,6 +22,7 @@ import 'character_prompt_provider.dart';
 import 'fixed_tags_provider.dart';
 import 'generation/generation_params_notifier.dart';
 import 'quality_preset_provider.dart';
+import 'tag_library_page_provider.dart';
 import 'uc_preset_provider.dart';
 
 enum PromptTokenCountTarget { positive, negative }
@@ -78,6 +81,25 @@ final promptTokenUsageProvider =
       final currentQualityEntry = ref.watch(currentQualityEntryProvider);
       final currentUcEntry = ref.watch(currentUcEntryProvider);
       final aliasResolver = ref.read(aliasResolverServiceProvider.notifier);
+      final countedType = switch (target) {
+        PromptTokenCountTarget.positive => FixedTagPromptType.positive,
+        PromptTokenCountTarget.negative => FixedTagPromptType.negative,
+      };
+      final usesAlias = [
+        promptState.prompt,
+        promptState.negativePrompt,
+        for (final character in characterConfig.characters) ...[
+          character.prompt,
+          character.negativePrompt,
+        ],
+        for (final entry in fixedTagsState.entries)
+          if (entry.enabled && entry.promptType == countedType) entry.content,
+      ].any((text) => AliasParser.parseExpandable(text).isNotEmpty);
+      if (usesAlias) {
+        ref.watch(
+          tagLibraryPageNotifierProvider.select((state) => state.entries),
+        );
+      }
       final serviceFuture = ref.watch(promptTokenCounterServiceProvider.future);
 
       // 停止输入 400ms 后才计数。分词是纯 Dart、在 UI 线程同步执行，逐键全量
@@ -122,7 +144,11 @@ final promptTokenUsageProvider =
         prompt: promptState.prompt,
         negativePrompt: promptState.negativePrompt,
         model: promptState.model,
-        fixedTagsState: fixedTagsState,
+        fixedTagsState: fixedTagsState.withEffectiveContent(
+          (entry) => entry.promptType == countedType
+              ? aliasResolver.expandFixedTag(entry)
+              : entry.content,
+        ),
         qualityToggle: qualityPresetState.mode == PromptPresetMode.naiDefault,
         ucPreset: UcPresets.toApiValue(ucPresetState.presetType),
         qualityMode: qualityPresetState.mode,

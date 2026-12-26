@@ -4272,6 +4272,7 @@
       "name": {}
     }
   },
+  "sendToHome_aliasNotNeededForFixedTag": "固定词会与词库条目双向同步，无需别名",
   "sendToHome_preview": "发送预览",
   "sendToHome_characterPrompt": "角色提示词",
   "sendToHome_characterPromptCount": "角色提示词 ({count}个)",

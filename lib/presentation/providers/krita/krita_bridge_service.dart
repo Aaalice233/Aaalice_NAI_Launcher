@@ -168,7 +168,19 @@ class KritaBridgeService implements KritaBridgeMessageService {
 
   void _sendParams(KritaGetParamsMessage message) {
     final params = _readBaseParams();
-    final promptSnapshot = _readPromptSnapshot(params);
+    final KritaBridgePromptSnapshot promptSnapshot;
+    try {
+      promptSnapshot = _readPromptSnapshot(params);
+    } on FormatException catch (error) {
+      AppLogger.w('Cannot send params to Krita: ${error.message}', _logTag);
+      // The plugin only shows errors without an id while nothing is generating.
+      _sendError(
+        null,
+        KritaBridgeErrorCode.invalidRequest,
+        'The launcher prompt has an unclosed disabled fragment.',
+      );
+      return;
+    }
     _send({
       'type': 'params',
       'id': message.id,
@@ -545,7 +557,7 @@ class KritaBridgeService implements KritaBridgeMessageService {
     };
   }
 
-  void _sendError(String id, KritaBridgeErrorCode code, String message) {
+  void _sendError(String? id, KritaBridgeErrorCode code, String message) {
     _send(KritaBridgeError(id: id, code: code, message: message).toJson());
   }
 
