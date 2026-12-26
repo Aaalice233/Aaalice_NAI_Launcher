@@ -4,14 +4,28 @@ import 'dart:io';
 
 import 'models.dart';
 
+/// Interrupted uploads of published releases can leave a journal far above the
+/// 1 MiB those releases read back.
+const _maxJournalReadBytes = 16 * 1024 * 1024;
+
+/// Most object ids one checkpoint lists, which keeps the file below 1 MiB.
+/// Uploads the journal leaves out are found again remotely.
+const maxJournalCheckpointObjects = 12 * 1024;
+
 enum JournalOperation { synchronize, uploadLocal, restore, downloadRemote }
 
 enum JournalPhase {
   prepared,
   uploadingObjects,
   uploadingManifest,
+
+  /// HEAD may already hold the snapshot; local data is still untouched.
   committingHead,
+
+  /// Local data may be half written.
   applyStarted,
+
+  /// Local data is complete; only the merge base is missing.
   savingBase,
   rollbackStarted,
   completed,
@@ -219,7 +233,7 @@ class JournalStore {
     if (!await file.exists()) return null;
     try {
       final bytes = await file.readAsBytes();
-      if (bytes.length > 1024 * 1024) {
+      if (bytes.length > _maxJournalReadBytes) {
         throw const CloudFormatException('journal is too large');
       }
       return SyncJournal.fromJson(jsonDecode(utf8.decode(bytes)));

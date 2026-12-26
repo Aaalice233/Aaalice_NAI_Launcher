@@ -9,6 +9,7 @@ import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/onedrive_cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 
+import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
 import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
@@ -55,6 +56,11 @@ void main() {
     },
   );
 
+  test('paged manifests roundtrip through OneDrive', () async {
+    final api = _FakeOneDriveApi();
+    await verifyPagedSnapshotRoundTrip(_backend(api), _backend(api));
+  });
+
   test('uploaded objects stay trusted in the next session', () async {
     final api = _FakeOneDriveApi();
     await verifyUploadedObjectProofsSurviveRestart(
@@ -69,6 +75,21 @@ void main() {
     expectations: const CloudSyncBackendContractExpectations(
       mode: CloudBackendMode.bidirectional,
     ),
+  );
+
+  runCloudUploadRejectionContract(
+    provider: 'OneDrive',
+    createBackend: (rejection) => _backend(
+      UploadRejectingAdapter(
+        _FakeOneDriveApi(),
+        rejection,
+        isUpload: (request) => request.method == 'PUT',
+      ),
+    ),
+    rejections: const {
+      TestHttpResponse(413): CloudBackendErrorKind.payloadTooLarge,
+      TestHttpResponse(507): CloudBackendErrorKind.quota,
+    },
   );
 
   test('cancellation interrupts the private access-token wait', () async {

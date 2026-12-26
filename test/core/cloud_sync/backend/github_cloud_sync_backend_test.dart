@@ -32,6 +32,20 @@ void main() {
     ),
   );
 
+  runCloudUploadRejectionContract(
+    provider: 'GitHub',
+    createBackend: (rejection) => _backend(
+      UploadRejectingAdapter(
+        FakeGitHubApi(),
+        rejection,
+        isUpload: (request) => request.method == 'POST',
+      ),
+    ),
+    rejections: const {
+      TestHttpResponse(413): CloudBackendErrorKind.payloadTooLarge,
+    },
+  );
+
   test('default backend writes only the isolated v3 namespace', () async {
     final api = FakeGitHubApi();
     final backend = GitHubCloudSyncBackend(

@@ -733,9 +733,8 @@ class GoogleDriveCloudSyncBackend
               'dailyLimitExceeded',
             }.contains(details));
     final quota =
-        status == 413 ||
-        (status == 403 &&
-            const {'storageQuotaExceeded', 'quotaExceeded'}.contains(details));
+        status == 403 &&
+        const {'storageQuotaExceeded', 'quotaExceeded'}.contains(details);
     final kind = rateLimited
         ? CloudBackendErrorKind.rateLimited
         : quota
@@ -745,6 +744,7 @@ class GoogleDriveCloudSyncBackend
             403 => CloudBackendErrorKind.authorization,
             404 => CloudBackendErrorKind.notFound,
             409 || 412 => CloudBackendErrorKind.conflict,
+            413 => CloudBackendErrorKind.payloadTooLarge,
             _ => CloudBackendErrorKind.invalidResponse,
           };
     throw CloudBackendException(
@@ -829,7 +829,7 @@ class GoogleDriveCloudSyncBackend
   static void _checkUpload(Uint8List bytes, int maxBytes) {
     if (bytes.length > maxBytes) {
       throw const CloudBackendException(
-        CloudBackendErrorKind.quota,
+        CloudBackendErrorKind.payloadTooLarge,
         '上传内容超过云同步协议允许的大小上限。',
       );
     }

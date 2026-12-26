@@ -12,6 +12,7 @@ import 'package:nai_launcher/core/cloud_sync/snapshot_uploader.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'coordinator_test_backend.dart';
+import 'coordinator_test_source.dart';
 
 void main() {
   test(
@@ -43,7 +44,7 @@ void main() {
       expect(fixture.backend.events.last, 'head');
       final manifest =
           fixture.backend.objects['snapshot.${outcome.snapshotId}']!;
-      final decodedManifest = SnapshotManifest.decode(manifest.bytes);
+      final decodedManifest = SnapshotManifestDocument.decode(manifest.bytes);
       expect(decodedManifest.snapshotId, outcome.snapshotId);
       expect(decodedManifest.version, cloudSyncSchemaVersion);
       expect(
@@ -587,7 +588,7 @@ void main() {
   });
 
   test(
-    'uploadLocal resumes a response-lost object with identical bytes',
+    'a failed uploadLocal leaves nothing pending and its objects are reused',
     () async {
       final fixture = await _Fixture.create();
       addTearDown(fixture.dispose);
@@ -603,13 +604,12 @@ void main() {
           ),
         ),
       );
-      final pending = await fixture.journal.read();
-      expect(pending, isNotNull);
-      expect(pending!.phase, JournalPhase.prepared);
+      expect(await fixture.journal.read(), isNull);
+      expect(fixture.source.stages, isEmpty);
       final objectId = fixture.backend.putAttempts.keys.single;
       final firstBytes = fixture.backend.putAttempts[objectId]!.single;
 
-      await fixture.coordinator.recoverPending();
+      await fixture.coordinator.uploadLocal();
 
       expect(fixture.backend.putAttempts[objectId], hasLength(1));
       expect(fixture.backend.objects[objectId]!.bytes, firstBytes);
@@ -643,26 +643,27 @@ void main() {
     },
   );
 
-  test('a pending journal is recovered before the next write', () async {
+  test('a pending journal is settled before the next write', () async {
     final fixture = await _Fixture.create();
     addTearDown(fixture.dispose);
-    fixture.backend.loseFirstObjectResponse = true;
+    fixture.backend.loseHeadResponse = true;
     await expectLater(
       fixture.coordinator.uploadLocal(),
       throwsA(isA<CloudBackendException>()),
     );
+    expect((await fixture.journal.read())!.phase, JournalPhase.committingHead);
 
     final outcome = await fixture.coordinator.synchronize();
 
-    expect(outcome.snapshotId, isNotEmpty);
+    expect(outcome.uploaded, isFalse);
     expect(await fixture.journal.read(), isNull);
     expect(fixture.source.savedSnapshotId, outcome.snapshotId);
   });
 
-  test('recovery rejects a HEAD advanced by another device', () async {
+  test('recovery gives way to a HEAD advanced by another device', () async {
     final fixture = await _Fixture.create();
     addTearDown(fixture.dispose);
-    fixture.backend.loseFirstObjectResponse = true;
+    fixture.backend.loseHeadResponse = true;
     await expectLater(
       fixture.coordinator.synchronize(),
       throwsA(isA<CloudBackendException>()),
@@ -679,19 +680,12 @@ void main() {
       revision: 'other-revision',
     );
 
-    await expectLater(
-      fixture.coordinator.recoverPending(),
-      throwsA(
-        isA<CloudBackendException>().having(
-          (error) => error.kind,
-          'kind',
-          CloudBackendErrorKind.conflict,
-        ),
-      ),
-    );
+    await fixture.coordinator.recoverPending();
 
     expect(fixture.source.base, isNull);
     expect(await fixture.journal.read(), isNull);
+    expect(fixture.source.stages, isEmpty);
+    expect(fixture.backend.head!.revision, 'other-revision');
   });
 
   test('out-of-order upload checkpoints resume as a safe object set', () async {
@@ -706,7 +700,7 @@ void main() {
           bytes: Uint8List.fromList([entry.value]),
         ),
     ]);
-    final source = _MemorySource(snapshot);
+    final source = MemorySyncSource(snapshot);
     var journal = SyncJournal(
       operationId: 'operation',
       operation: JournalOperation.uploadLocal,
@@ -798,10 +792,7 @@ void main() {
       expect(fixture.backend.inventoryCalls, 3);
       expect(fixture.backend.objectReads, 0);
 
-      final head = SnapshotHead.decode(fixture.backend.head!.bytes);
-      final manifest = SnapshotManifest.decode(
-        fixture.backend.objects['snapshot.${head.snapshotId}']!.bytes,
-      );
+      final manifest = await fixture.backend.publishedManifest();
       expect(manifest.records, hasLength(1000));
       expect(
         manifest.records.where((record) => record.objectId == sharedId),
@@ -836,27 +827,31 @@ void main() {
       final watch = Stopwatch()..start();
       await fixture.coordinator.uploadLocal();
       final firstUpload = watch.elapsed;
-      int payloadIds() => fixture.backend.putAttempts.keys
+      int objectIds() => fixture.backend.putAttempts.keys
           .where((id) => !id.startsWith('snapshot.'))
           .length;
-      int payloadAttempts() => fixture.backend.putAttempts.entries
+      int objectAttempts() => fixture.backend.putAttempts.entries
           .where((entry) => !entry.key.startsWith('snapshot.'))
           .fold(0, (total, entry) => total + entry.value.length);
-      expect(payloadIds(), 1);
-      expect(payloadAttempts(), 1);
+      expect((await fixture.backend.publishedManifest()).packs, hasLength(1));
+      // The pack and the manifest pages.
+      final stored = objectIds();
+      expect(objectAttempts(), stored);
 
       watch.reset();
       await fixture.coordinator.uploadLocal();
       final unchangedUpload = watch.elapsed;
-      expect(payloadIds(), 1);
-      expect(payloadAttempts(), 1);
+      expect(objectIds(), stored);
+      expect(objectAttempts(), stored);
 
       fixture.source.local = snapshot(changedIndex: 5000);
       watch.reset();
       await fixture.coordinator.uploadLocal();
       final oneChangedUpload = watch.elapsed;
-      expect(payloadIds(), 2);
-      expect(payloadAttempts(), 2);
+      expect((await fixture.backend.publishedManifest()).packs, hasLength(1));
+      // The pack, the page listing the record and the page listing the pack.
+      expect(objectIds(), stored + 3);
+      expect(objectAttempts(), stored + 3);
       // A changed setting replaces its pack; unchanged snapshots reuse it.
       // ignore: avoid_print
       print(
@@ -927,7 +922,7 @@ class _Fixture {
 
   final Directory directory;
   final CoordinatorTestBackend backend;
-  final _MemorySource source;
+  final MemorySyncSource source;
   final JournalStore journal;
   final SyncCoordinator coordinator;
 
@@ -939,7 +934,7 @@ class _Fixture {
       'cloud-sync-coordinator-',
     );
     final effectiveBackend = backend ?? CoordinatorTestBackend();
-    final source = _MemorySource(
+    final source = MemorySyncSource(
       local ??
           CloudSyncSnapshotData([
             _record('note', [1, 2, 3]),
@@ -1035,152 +1030,5 @@ class _ConcurrentTestBackend extends CoordinatorTestBackend
     } finally {
       activeUploads--;
     }
-  }
-}
-
-class _MemorySource implements CloudSyncDataSource, CloudSyncPreviewStore {
-  _MemorySource(this.local);
-  CloudSyncSnapshotData local;
-  CloudSyncSnapshotData? base;
-  CloudSyncSnapshotData? staged;
-  int rollbacks = 0;
-  String? savedSnapshotId;
-  bool failSaveBaseOnce = false;
-  bool failCompleteOnce = false;
-  int captureCount = 0;
-  Future<void> Function()? beforeApply;
-  final List<CloudSyncSnapshotData?> stagedRecoveryPoints = [];
-  final Map<String, Uint8List> artifacts = {};
-  final Map<String, CloudSyncSnapshotData> stages = {};
-  final Map<String, CloudSyncSnapshotData?> recoveryPoints = {};
-  final Map<String, CloudSyncSnapshotData?> baseRecoveryPoints = {};
-  CloudSyncPreparedPreview? syncPreview;
-  final Map<String, CloudSyncPreparedRestore> restorePreviews = {};
-
-  @override
-  Future<void> saveSyncPreview(CloudSyncPreparedPreview preview) async {
-    syncPreview = preview;
-  }
-
-  @override
-  Future<CloudSyncPreparedPreview?> readSyncPreview() async => syncPreview;
-
-  @override
-  Future<void> deleteSyncPreview() async => syncPreview = null;
-
-  @override
-  Future<void> saveRestorePreview(
-    String snapshotId,
-    CloudSyncPreparedRestore preview,
-  ) async {
-    restorePreviews[snapshotId] = preview;
-  }
-
-  @override
-  Future<CloudSyncPreparedRestore?> readRestorePreview(
-    String snapshotId,
-  ) async => restorePreviews[snapshotId];
-
-  @override
-  Future<void> deleteRestorePreviews() async => restorePreviews.clear();
-
-  @override
-  Future<CloudSyncSnapshotData> captureLocal() async {
-    captureCount++;
-    return local;
-  }
-
-  @override
-  Future<CloudSyncSnapshotData?> readBase() async => base;
-  @override
-  Future<void> stage(
-    String operationId,
-    CloudSyncSnapshotData snapshot, {
-    CloudSyncSnapshotData? recoveryPoint,
-  }) async {
-    staged = snapshot;
-    stagedRecoveryPoints.add(recoveryPoint);
-    stages[operationId] = snapshot;
-    recoveryPoints[operationId] = recoveryPoint;
-    baseRecoveryPoints[operationId] = base;
-  }
-
-  @override
-  Future<CloudSyncSnapshotData> readStaged(String operationId) async =>
-      stages[operationId]!;
-  @override
-  Future<String> stagedFingerprint(String operationId) async =>
-      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-  @override
-  Future<void> apply(String operationId) async {
-    await beforeApply?.call();
-    local = staged!;
-  }
-
-  @override
-  Future<void> rollback(String operationId) async {
-    rollbacks++;
-    staged = null;
-    stages.remove(operationId);
-    recoveryPoints.remove(operationId);
-    baseRecoveryPoints.remove(operationId);
-    artifacts.removeWhere((key, _) => key.startsWith('$operationId/'));
-  }
-
-  @override
-  Future<void> rollbackForRecovery(String operationId) async {
-    rollbacks++;
-    final recovery = recoveryPoints[operationId];
-    if (recovery != null) local = recovery;
-  }
-
-  @override
-  Future<void> restoreBaseForRecovery(String operationId) async {
-    if (!baseRecoveryPoints.containsKey(operationId)) {
-      throw StateError('base recovery state is missing');
-    }
-    base = baseRecoveryPoints[operationId];
-  }
-
-  @override
-  Future<void> saveBase(
-    CloudSyncSnapshotData snapshot,
-    String snapshotId,
-  ) async {
-    if (failSaveBaseOnce) {
-      failSaveBaseOnce = false;
-      throw StateError('simulated base write crash');
-    }
-    base = snapshot;
-    savedSnapshotId = snapshotId;
-  }
-
-  @override
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  ) async => artifacts['$operationId/$name'] = Uint8List.fromList(bytes);
-
-  @override
-  Future<List<int>?> readUploadArtifact(
-    String operationId,
-    String name,
-  ) async => artifacts['$operationId/$name'];
-
-  @override
-  Future<void> deleteUploadArtifact(String operationId, String name) async =>
-      artifacts.remove('$operationId/$name');
-
-  @override
-  Future<void> completeOperation(String operationId) async {
-    if (failCompleteOnce) {
-      failCompleteOnce = false;
-      throw StateError('simulated operation cleanup failure');
-    }
-    stages.remove(operationId);
-    recoveryPoints.remove(operationId);
-    baseRecoveryPoints.remove(operationId);
-    artifacts.removeWhere((key, _) => key.startsWith('$operationId/'));
   }
 }

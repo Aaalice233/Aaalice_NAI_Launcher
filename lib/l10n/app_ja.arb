@@ -7152,6 +7152,7 @@
   "cloudSync_errorNotFound": "クラウドのバックアップフォルダーまたはファイルが見つかりません。",
   "cloudSync_errorConflict": "別のデバイスでクラウドデータが更新されました。最新データを取得してから再試行してください。",
   "cloudSync_errorQuota": "クラウドストレージの空き容量が不足しています。",
+  "cloudSync_errorPayloadTooLarge": "バックアップファイルの 1 つが許容サイズを超えているため、アップロードできませんでした。",
   "cloudSync_errorRateLimited": "ストレージサービスへのリクエストが多すぎます。しばらくしてから再試行してください。",
   "cloudSync_errorRedirect": "信頼されていないアドレスへリダイレクトされたため、操作を停止しました。",
   "cloudSync_errorInvalidResponse": "ストレージサービスから検証できないデータが返されました。",

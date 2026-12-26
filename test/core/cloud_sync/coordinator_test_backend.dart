@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
+import 'package:nai_launcher/core/cloud_sync/models.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 
 class CoordinatorTestBackend
@@ -16,6 +17,18 @@ class CoordinatorTestBackend
   final Map<String, List<Uint8List>> putAttempts = {};
   var inventoryCalls = 0;
   var objectReads = 0;
+
+  /// The manifest HEAD points to, with its pages put together.
+  Future<SnapshotManifest> publishedManifest() {
+    final id = SnapshotHead.decode(head!.bytes).snapshotId;
+    return SnapshotManifestDocument.decode(
+      objects['snapshot.$id']!.bytes,
+    ).resolve(
+      (pages) async => [
+        for (final page in pages) objects[page.objectId]!.bytes,
+      ],
+    );
+  }
 
   @override
   Future<CloudObjectInventoryResult> findExistingObjects(
@@ -60,6 +73,7 @@ class CoordinatorTestBackend
       objects['snapshot.$snapshotId'];
   @override
   Future<CloudHeadRead?> readHead() async {
+    OperationToken.current?.throwIfCancelled();
     readHeadOperation = OperationToken.current;
     return head;
   }
@@ -71,6 +85,7 @@ class CoordinatorTestBackend
     required String sha256,
     bool payloadVerified = false,
   }) async {
+    _requireWithin(maxCloudObjectResponseBytes, bytes);
     events.add(objectId);
     putAttempts.putIfAbsent(objectId, () => []).add(Uint8List.fromList(bytes));
     final existing = objects[objectId];
@@ -96,18 +111,22 @@ class CoordinatorTestBackend
     Uint8List bytes, {
     required String sha256,
     bool payloadVerified = false,
-  }) => putObject(
-    'snapshot.$snapshotId',
-    bytes,
-    sha256: sha256,
-    payloadVerified: payloadVerified,
-  );
+  }) async {
+    _requireWithin(maxCloudManifestResponseBytes, bytes);
+    return putObject(
+      'snapshot.$snapshotId',
+      bytes,
+      sha256: sha256,
+      payloadVerified: payloadVerified,
+    );
+  }
 
   @override
   Future<CloudCommitResult> commitHead(
     Uint8List bytes, {
     required String? expectedRevision,
   }) async {
+    _requireWithin(maxCloudHeadResponseBytes, bytes);
     if (expectedRevision != head?.revision) {
       throw const CloudBackendException(
         CloudBackendErrorKind.conflict,
@@ -147,5 +166,14 @@ class CoordinatorTestBackend
   Future<void> deleteNamespace() async {
     objects.clear();
     head = null;
+  }
+
+  static void _requireWithin(int maxBytes, Uint8List bytes) {
+    if (bytes.length > maxBytes) {
+      throw const CloudBackendException(
+        CloudBackendErrorKind.payloadTooLarge,
+        'upload exceeds the provider limit',
+      );
+    }
   }
 }

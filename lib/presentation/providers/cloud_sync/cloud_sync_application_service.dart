@@ -514,7 +514,14 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
     if (!_state.supportsDelete || _backend == null || _coordinator == null) {
       throw StateError('Cloud backup rebuild is unavailable.');
     }
-    await _backend!.deleteNamespace();
+    try {
+      // Only the old backup can tell whether an interrupted operation published.
+      await _coordinator!.recoverPending(token: operation);
+      await _backend!.deleteNamespace();
+    } catch (error) {
+      _errorReporter.record(error);
+      rethrow;
+    }
     _set(
       _state.copyWith(
         remoteExists: false,

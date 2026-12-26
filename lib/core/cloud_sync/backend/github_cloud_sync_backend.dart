@@ -156,6 +156,8 @@ class GitHubCloudSyncBackend
         throw ArgumentError('GitHub 对象清单包含无效的 SHA256 或大小');
       }
     }
+    // Files staged by an upload that never committed must not join this one.
+    _staging = null;
     final session = await _stagingSession();
     final candidates = <CloudObjectInventoryCandidate>[];
     final blobsByObjectId = <String, String>{};
@@ -447,7 +449,7 @@ class GitHubCloudSyncBackend
     GitHubBackendSupport.checkContentsSize(bytes, _blobLimit);
     if (bytes.length > maxBytes) {
       throw const CloudBackendException(
-        CloudBackendErrorKind.quota,
+        CloudBackendErrorKind.payloadTooLarge,
         '上传内容超过云同步协议允许的大小上限。',
       );
     }
