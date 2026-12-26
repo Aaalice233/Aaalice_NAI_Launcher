@@ -18,6 +18,17 @@
     }
   },
   "cardDrop_unsupported": "This target does not support this resource set or item count. Use the matching resource import target.",
+  "fileImport_skippedUnsupported": "Skipped unsupported files: {count}. Supported formats: {formats}",
+  "@fileImport_skippedUnsupported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "formats": {
+        "type": "String"
+      }
+    }
+  },
   "cardAction_batchFailed": "{failed} of {total} items failed",
   "@cardAction_batchFailed": {
     "placeholders": {

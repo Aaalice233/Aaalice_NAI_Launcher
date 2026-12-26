@@ -18,6 +18,17 @@
     }
   },
   "cardDrop_unsupported": "この場所では、このリソースの種類または件数を扱えません。対応するインポート先を使用してください。",
+  "fileImport_skippedUnsupported": "サポートされていないファイルを {count} 件スキップしました。対応形式: {formats}",
+  "@fileImport_skippedUnsupported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "formats": {
+        "type": "String"
+      }
+    }
+  },
   "cardAction_batchFailed": "{total} 件中 {failed} 件が失敗しました",
   "@cardAction_batchFailed": {
     "placeholders": {

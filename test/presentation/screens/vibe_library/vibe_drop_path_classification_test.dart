@@ -6,7 +6,14 @@ import 'package:nai_launcher/presentation/screens/vibe_library/vibe_import_contr
 void main() {
   test('isolates path type errors and classifies later drop items', () async {
     final result = await classifyVibeDropPaths(
-      const ['unavailable.png', 'folder', 'image.webp', 'entry.naiv4vibe'],
+      const [
+        'unavailable.png',
+        'folder',
+        'image.webp',
+        'entry.naiv4vibe',
+        'notes.txt',
+        'README',
+      ],
       typeReader: (path) async {
         if (path == 'unavailable.png') {
           throw const FileSystemException('Path is unavailable');
@@ -20,6 +27,7 @@ void main() {
     expect(result.folders, ['folder']);
     expect(result.images, ['image.webp']);
     expect(result.vibes, ['entry.naiv4vibe']);
+    expect(result.unsupported, ['notes.txt', 'README']);
   });
 
   test('keeps files yielded before a folder traversal error', () async {

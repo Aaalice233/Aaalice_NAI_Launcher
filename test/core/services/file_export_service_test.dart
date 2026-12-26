@@ -75,6 +75,27 @@ void main() {
     expect(output, isNot(source.path));
   });
 
+  test('Android saves formats without a registered type as plain binary', () {
+    const binary = 'application/octet-stream';
+    const expected = {
+      ('spring.naiv4vibe', 'application/json'): binary,
+      ('pack.naiv4vibebundle', 'application/json'): binary,
+      ('references.naipreciseref', 'application/zip'): binary,
+      ('profile.json', 'application/json'): 'application/json',
+      ('images.ZIP', 'application/zip'): 'application/zip',
+      ('photo.png', 'image/png'): 'image/png',
+      ('encodings.txt', 'text/plain'): 'text/plain',
+    };
+
+    for (final MapEntry(key: (name, type), :value) in expected.entries) {
+      expect(
+        FileExportService.documentMimeType(name, type),
+        value,
+        reason: name,
+      );
+    }
+  });
+
   group('desktop save dialog', () {
     test('overwrites the chosen file unless protection is requested', () async {
       final chosen = await File(

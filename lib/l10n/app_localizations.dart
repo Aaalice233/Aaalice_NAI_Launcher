@@ -167,6 +167,12 @@ abstract class AppLocalizations {
   /// **'This target does not support this resource set or item count. Use the matching resource import target.'**
   String get cardDrop_unsupported;
 
+  /// No description provided for @fileImport_skippedUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped unsupported files: {count}. Supported formats: {formats}'**
+  String fileImport_skippedUnsupported(int count, String formats);
+
   /// No description provided for @cardAction_batchFailed.
   ///
   /// In en, this message translates to:
