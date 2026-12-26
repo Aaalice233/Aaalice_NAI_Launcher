@@ -1,8 +1,18 @@
+import 'package:collection/collection.dart';
+
 import '../../core/constants/api_constants.dart';
 import '../../core/utils/nai_prompt_parser.dart';
+import '../../core/utils/unweighted_prompt.dart';
 import '../../data/models/fixed_tag/fixed_tag_entry.dart';
 import '../../data/models/gallery/fixed_tag_usage_projection.dart';
 import '../../data/models/gallery/nai_image_metadata.dart';
+import '../../data/models/gallery/nai_metadata_prompt_projection.dart';
+
+typedef _Candidate = ({FixedTagEntry entry, UnweightedPrompt content});
+typedef _BoundaryMatch = ({_Candidate candidate, SegmentRange range});
+
+/// [text] 是固定词在图中的原文。
+typedef _Match = ({FixedTagEntry entry, String text});
 
 NaiImageMetadata matchMetadataFixedTags({
   required NaiImageMetadata metadata,
@@ -16,58 +26,58 @@ NaiImageMetadata matchMetadataFixedTags({
       metadata.fixedNegativeSuffixTags.isNotEmpty) {
     return projectFixedTagUsageSnapshot(metadata);
   }
-  final positiveMatches = _inferMatches(
+  return inferMetadataFixedTags(
+    metadata: metadata,
+    positiveEntries: positiveEntries,
+    negativeEntries: negativeEntries,
+  ).metadata;
+}
+
+/// 从没有固定词记录的图片里反推固定词。
+///
+/// `entries` 是认出的条目，依次为正向前缀、正向后缀、负向前缀、负向后缀。
+({NaiImageMetadata metadata, List<FixedTagEntry> entries})
+inferMetadataFixedTags({
+  required NaiImageMetadata metadata,
+  required Iterable<FixedTagEntry> positiveEntries,
+  required Iterable<FixedTagEntry> negativeEntries,
+}) {
+  final positive = _inferMatches(
     metadata.prompt,
     positiveEntries,
-    recordedPrefix: metadata.fixedPrefixTags,
-    recordedSuffix: metadata.fixedSuffixTags,
     trailingBlockers: [
-      metadata.qualityTags.expand(_extractTags).map(_normalizeTag).toList(),
+      _joinedPrompt(metadata.qualityTags),
       if (metadata.hasRecordedTransparentBackgroundTag)
-        [_normalizeTag(QualityTags.transparentBackgroundTag)],
+        UnweightedPrompt.parse(QualityTags.transparentBackgroundTag),
     ],
   );
-  final negativeMatches = _inferMatches(
+  final negative = _inferMatches(
     metadata.negativePresetSplit.body,
     negativeEntries,
-    recordedPrefix: metadata.fixedNegativePrefixTags,
-    recordedSuffix: metadata.fixedNegativeSuffixTags,
     trailingBlockers: const [],
   );
+  List<String> textsOf(List<_Match> matches) => [
+    for (final match in matches) match.text,
+  ];
 
-  return metadata.copyWith(
-    fixedPrefixTags: _mergeMatches(
-      metadata.fixedPrefixTags,
-      positiveMatches.prefix,
+  return (
+    metadata: metadata.copyWith(
+      fixedPrefixTags: textsOf(positive.prefix),
+      fixedSuffixTags: textsOf(positive.suffix),
+      fixedNegativePrefixTags: textsOf(negative.prefix),
+      fixedNegativeSuffixTags: textsOf(negative.suffix),
     ),
-    fixedSuffixTags: _mergeMatches(
-      metadata.fixedSuffixTags,
-      positiveMatches.suffix,
-    ),
-    fixedNegativePrefixTags: _mergeMatches(
-      metadata.fixedNegativePrefixTags,
-      negativeMatches.prefix,
-    ),
-    fixedNegativeSuffixTags: _mergeMatches(
-      metadata.fixedNegativeSuffixTags,
-      negativeMatches.suffix,
-    ),
+    entries: [
+      for (final match in [
+        ...positive.prefix,
+        ...positive.suffix,
+        ...negative.prefix,
+        ...negative.suffix,
+      ])
+        match.entry,
+    ],
   );
 }
-
-List<String> _mergeMatches(List<String> recorded, List<String> inferred) {
-  final result = <String>[...recorded];
-  final normalized = recorded.map(normalizeFixedTagMetadataEntry).toSet();
-  for (final match in inferred) {
-    if (normalized.add(normalizeFixedTagMetadataEntry(match))) {
-      result.add(match);
-    }
-  }
-  return result;
-}
-
-String normalizeFixedTagMetadataEntry(String entry) =>
-    _extractTags(entry).map(_normalizeTag).join(',');
 
 /// 后缀匹配的起点：让开 prompt 尾部那些不属于固定词的区块。
 ///
@@ -76,141 +86,101 @@ String normalizeFixedTagMetadataEntry(String entry) =>
 /// 某项对不上就跳过继续试下一项：自定义质量词模式下质量词列表为空，
 /// 停在第一项会让透明背景标记也让不开。
 int _initialSuffixCursor(
-  List<String> normalizedPrompt,
-  List<List<String>> blockers,
+  UnweightedPrompt prompt,
+  List<UnweightedPrompt> blockers,
 ) {
-  var cursor = normalizedPrompt.length;
+  var cursor = prompt.segments.length;
   for (final blocker in blockers) {
-    if (blocker.isEmpty) continue;
-    final start = cursor - blocker.length;
-    if (_matchesAt(normalizedPrompt, blocker, start)) cursor = start;
+    cursor = prompt.matchBefore(cursor, blocker)?.start ?? cursor;
   }
   return cursor;
 }
 
-({List<String> prefix, List<String> suffix}) _inferMatches(
+({List<_Match> prefix, List<_Match> suffix}) _inferMatches(
   String prompt,
   Iterable<FixedTagEntry> entries, {
-  required List<String> recordedPrefix,
-  required List<String> recordedSuffix,
-  required List<List<String>> trailingBlockers,
+  required List<UnweightedPrompt> trailingBlockers,
 }) {
-  final promptTags = _extractTags(prompt);
-  final normalizedPrompt = promptTags.map(_normalizeTag).toList();
-  final candidates = entries
-      .map(
-        (entry) => (
-          entry: entry,
-          tags: _extractTags(entry.content).map(_normalizeTag).toList(),
-        ),
-      )
-      .where((candidate) => candidate.tags.isNotEmpty)
-      .toList();
-  final prefixBoundary = _matchedBoundaryLength(
-    normalizedPrompt,
-    recordedPrefix,
-    fromStart: true,
-  );
-  final tailStart = _initialSuffixCursor(normalizedPrompt, trailingBlockers);
-  final suffixBoundary = _matchedBoundaryLength(
-    normalizedPrompt.sublist(0, tailStart),
-    recordedSuffix,
-    fromStart: false,
-  );
-  var prefixCursor = prefixBoundary;
-  var suffixCursor = tailStart - suffixBoundary;
-  final usedEntryIds = <String>{};
-  final prefix = <String>[];
-  final suffix = <String>[];
+  final source = UnweightedPrompt.parse(prompt);
+  if (source.segments.isEmpty) return (prefix: const [], suffix: const []);
 
-  while (prefixCursor < suffixCursor) {
-    final match = _bestBoundaryMatch(
-      normalizedPrompt,
-      candidates,
-      cursor: prefixCursor,
-      limit: suffixCursor,
-      prefix: true,
-      usedEntryIds: usedEntryIds,
-    );
-    if (match == null) break;
-    final end = prefixCursor + match.tags.length;
-    prefix.add(promptTags.sublist(prefixCursor, end).join(', '));
-    prefixCursor = end;
-    usedEntryIds.add(match.entry.id);
+  var body = (start: 0, end: _initialSuffixCursor(source, trailingBlockers));
+
+  List<_Match> takeEntries({required bool prefix}) {
+    final candidates = [
+      for (final entry in entries)
+        if (entry.isPrefix == prefix)
+          (entry: entry, content: UnweightedPrompt.parse(entry.content)),
+    ];
+    final taken = <_Match>[];
+    while (true) {
+      final match = _bestBoundaryMatch(
+        source,
+        body,
+        candidates,
+        prefix: prefix,
+      );
+      if (match == null) return taken;
+      final (:candidate, :range) = match;
+      taken.add((entry: candidate.entry, text: source.textOf(range)));
+      body = prefix
+          ? (start: range.end, end: body.end)
+          : (start: body.start, end: range.start);
+      candidates.removeWhere((other) => other.entry.id == candidate.entry.id);
+    }
   }
 
-  while (suffixCursor > prefixCursor) {
-    final match = _bestBoundaryMatch(
-      normalizedPrompt,
-      candidates,
-      cursor: suffixCursor,
-      limit: prefixCursor,
-      prefix: false,
-      usedEntryIds: usedEntryIds,
-    );
-    if (match == null) break;
-    final start = suffixCursor - match.tags.length;
-    suffix.insert(0, promptTags.sublist(start, suffixCursor).join(', '));
-    suffixCursor = start;
-    usedEntryIds.add(match.entry.id);
-  }
-
-  return (prefix: prefix, suffix: suffix);
+  return (
+    prefix: takeEntries(prefix: true),
+    suffix: takeEntries(prefix: false).reversed.toList(),
+  );
 }
 
-int _matchedBoundaryLength(
-  List<String> promptTags,
-  List<String> entries, {
-  required bool fromStart,
-}) {
-  final expected = entries
-      .expand(_extractTags)
-      .map(_normalizeTag)
-      .where((tag) => tag.isNotEmpty)
-      .toList();
-  if (expected.isEmpty || expected.length > promptTags.length) return 0;
-  final start = fromStart ? 0 : promptTags.length - expected.length;
-  return _matchesAt(promptTags, expected, start) ? expected.length : 0;
-}
-
-({FixedTagEntry entry, List<String> tags})? _bestBoundaryMatch(
-  List<String> promptTags,
-  List<({FixedTagEntry entry, List<String> tags})> candidates, {
-  required int cursor,
-  required int limit,
+/// [body] 开头（[prefix]）或结尾最可信的一条固定词。
+_BoundaryMatch? _bestBoundaryMatch(
+  UnweightedPrompt prompt,
+  SegmentRange body,
+  List<_Candidate> candidates, {
   required bool prefix,
-  required Set<String> usedEntryIds,
 }) {
-  final matches = candidates.where((candidate) {
-    if (candidate.entry.isPrefix != prefix ||
-        usedEntryIds.contains(candidate.entry.id)) {
-      return false;
+  final matches = <_BoundaryMatch>[];
+  for (final candidate in candidates) {
+    final range = prefix
+        ? prompt.matchFrom(body.start, candidate.content)
+        : prompt.matchBefore(body.end, candidate.content);
+    if (range != null && range.start >= body.start && range.end <= body.end) {
+      matches.add((candidate: candidate, range: range));
     }
-    final start = prefix ? cursor : cursor - candidate.tags.length;
-    final end = start + candidate.tags.length;
-    if (start < (prefix ? 0 : limit) ||
-        end > (prefix ? limit : promptTags.length)) {
-      return false;
-    }
-    return _matchesAt(promptTags, candidate.tags, start);
-  }).toList();
-  if (matches.isEmpty) return null;
-  matches.sort((a, b) {
-    final lengthOrder = b.tags.length.compareTo(a.tags.length);
-    if (lengthOrder != 0) return lengthOrder;
-    return prefix
-        ? a.entry.sortOrder.compareTo(b.entry.sortOrder)
-        : b.entry.sortOrder.compareTo(a.entry.sortOrder);
-  });
-  return matches.first;
-}
-
-bool _matchesAt(List<String> source, List<String> expected, int start) {
-  if (start < 0 || start + expected.length > source.length) return false;
-  for (var offset = 0; offset < expected.length; offset++) {
-    if (source[start + offset] != expected[offset]) return false;
   }
-  return true;
+  if (matches.length < 2) return matches.firstOrNull;
+
+  // 标签相同但分组不同，可能只是几条固定词挨在一起，没有别的可选时才取。
+  final sameGrouping = matches
+      .where(
+        (match) => prompt.keepsGrouping(match.range, match.candidate.content),
+      )
+      .toList();
+  final eligible = sameGrouping.isEmpty ? matches : sameGrouping;
+
+  int tagCount(_BoundaryMatch match) => match.candidate.content.tags.length;
+  final longest = eligible.map(tagCount).max;
+  final rivals = eligible
+      .where((match) => tagCount(match) == longest)
+      .sortedBy<num>((match) {
+        final order = match.candidate.entry.sortOrder;
+        return prefix ? order : -order;
+      });
+  if (rivals.length == 1) return rivals.single;
+
+  // 内容相同、权重不同的条目，优先取现在发送时与图中原文一致的那条。
+  return rivals.firstWhere(
+    (match) => promptSegmentsMatchAt(
+      prompt.segments,
+      _extractTags(match.candidate.entry.weightedContent),
+      match.range.start,
+    ),
+    orElse: () => rivals.first,
+  );
 }
 
 /// [leadingTagCount] 是固定前缀之前不属于固定词的段数，例如负面开头的 UC 预设。
@@ -220,42 +190,23 @@ Set<int> fixedPromptTagIndexes({
   required List<String> suffixEntries,
   int leadingTagCount = 0,
 }) {
+  final prompt = UnweightedPrompt.fromSegments(promptTags);
   final bodyStart = leadingTagCount.clamp(0, promptTags.length);
-  final normalizedBody = promptTags
-      .sublist(bodyStart)
-      .map(_normalizeTag)
-      .toList();
-  final prefixLength = _matchedBoundaryLength(
-    normalizedBody,
-    prefixEntries,
-    fromStart: true,
-  );
-  final suffixLength = _matchedBoundaryLength(
-    normalizedBody,
-    suffixEntries,
-    fromStart: false,
+  final prefix = prompt.matchFrom(bodyStart, _joinedPrompt(prefixEntries));
+  final suffix = prompt.matchBefore(
+    promptTags.length,
+    _joinedPrompt(suffixEntries),
   );
   return {
-    for (var index = 0; index < prefixLength; index++) bodyStart + index,
-    for (
-      var index = normalizedBody.length - suffixLength;
-      index < normalizedBody.length;
-      index++
-    )
-      if (index >= prefixLength) bodyStart + index,
+    if (prefix != null)
+      for (var index = prefix.start; index < prefix.end; index++) index,
+    if (suffix != null && suffix.start >= bodyStart)
+      for (var index = suffix.start; index < suffix.end; index++) index,
   };
 }
 
+UnweightedPrompt _joinedPrompt(Iterable<String> entries) =>
+    UnweightedPrompt.fromSegments(entries.expand(_extractTags));
+
 List<String> _extractTags(String prompt) =>
     NaiPromptParser.splitSegments(prompt);
-
-String _normalizeTag(String tag) {
-  var result = tag.trim().toLowerCase();
-  final numericWeight = RegExp(
-    r'^-?\d+(?:\.\d+)?::(.+?)(?:::)?$',
-  ).firstMatch(result);
-  if (numericWeight != null) result = numericWeight.group(1)!.trim();
-  result = result.replaceFirst(RegExp(r'^[\{\[]+'), '');
-  result = result.replaceFirst(RegExp(r'[\}\]]+$'), '');
-  return result.trim();
-}
