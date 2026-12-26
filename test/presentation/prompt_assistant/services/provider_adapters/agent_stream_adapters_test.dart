@@ -1971,6 +1971,97 @@ void main() {
       expect(await toolIdsFor('gemini-4-argon', flag: false), [null, null]);
     });
   });
+
+  test('only TrustedRouter requests carry the app title', () async {
+    Future<Map<String, dynamic>> headersFor(
+      ProviderConfig provider,
+      PromptAssistantProviderAdapter adapter,
+    ) async {
+      final capture = _CaptureAdapter();
+      final dio = Dio()..httpClientAdapter = capture;
+      addTearDown(dio.close);
+      final base = _request(provider.protocol);
+      await adapter
+          .completeAgent(
+            dio: dio,
+            request: AgentChatRequest(
+              sessionId: base.sessionId,
+              provider: provider,
+              model: base.model,
+              systemPrompt: base.systemPrompt,
+              messages: base.messages,
+              tools: const [],
+              apiKey: 'key',
+            ),
+            cancelToken: CancelToken(),
+          )
+          .toList();
+      return capture.options!.headers;
+    }
+
+    final trustedRouter = ProviderPreset.trustedRouter.createConfig();
+    final chat = await headersFor(
+      trustedRouter,
+      const OpenAiChatCompletionsAdapter(),
+    );
+    final responses = await headersFor(
+      trustedRouter.copyWith(protocol: ProviderProtocol.openaiResponses),
+      const OpenAiResponsesAdapter(),
+    );
+    final openRouter = await headersFor(
+      ProviderPreset.openRouter.createConfig(),
+      const OpenAiChatCompletionsAdapter(),
+    );
+
+    expect(chat['X-Title'], 'NAI Launcher');
+    expect(chat['Authorization'], 'Bearer key');
+    expect(responses['X-Title'], 'NAI Launcher');
+    expect(openRouter, isNot(contains('X-Title')));
+  });
+
+  test('TrustedRouter model list is read from its models endpoint', () async {
+    final adapter = _SseAdapter(
+      jsonEncode({
+        'data': [
+          {
+            'id': 'moonshotai/kimi-k2.7-code',
+            'name': 'MoonshotAI: Kimi K2.7 Code',
+            'context_length': 262144,
+            'architecture': {
+              'input_modalities': ['text', 'image'],
+              'output_modalities': ['text'],
+            },
+          },
+          {
+            'id': 'anthropic/claude-sonnet-5.5',
+            'name': 'Anthropic: Claude Sonnet 5.5',
+          },
+        ],
+      }),
+      contentType: 'application/json',
+    );
+    final dio = Dio()..httpClientAdapter = adapter;
+    addTearDown(dio.close);
+
+    final models = await const OpenAiChatCompletionsAdapter().fetchModels(
+      dio: dio,
+      provider: ProviderPreset.trustedRouter.createConfig(),
+      apiKey: 'key',
+    );
+
+    expect(
+      models,
+      unorderedEquals([
+        'moonshotai/kimi-k2.7-code',
+        'anthropic/claude-sonnet-5.5',
+      ]),
+    );
+    expect(
+      adapter.requestUri.toString(),
+      'https://api.trustedrouter.com/v1/models',
+    );
+    expect(adapter.requestHeaders?['X-Title'], 'NAI Launcher');
+  });
 }
 
 /// Builds an Anthropic tool_use stream, terminated by message_stop.
@@ -2025,9 +2116,11 @@ AgentChatRequest _request(
 }
 
 class _SseAdapter implements HttpClientAdapter {
-  _SseAdapter(this.body);
+  _SseAdapter(this.body, {this.contentType = 'text/event-stream'});
 
   final String body;
+  final String contentType;
+  Uri? requestUri;
   Object? requestData;
   Map<String, dynamic>? requestHeaders;
 
@@ -2039,11 +2132,12 @@ class _SseAdapter implements HttpClientAdapter {
   ) async {
     requestData = options.data;
     requestHeaders = Map<String, dynamic>.from(options.headers);
+    requestUri = options.uri;
     return ResponseBody.fromString(
       body,
       200,
       headers: {
-        Headers.contentTypeHeader: ['text/event-stream'],
+        Headers.contentTypeHeader: [contentType],
       },
     );
   }

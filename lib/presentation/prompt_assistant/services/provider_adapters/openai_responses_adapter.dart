@@ -33,7 +33,10 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
     required PromptAssistantRequest request,
     required CancelToken cancelToken,
   }) async {
-    final headers = <String, dynamic>{'Content-Type': 'application/json'};
+    final headers = <String, dynamic>{
+      ...request.provider.attributionHeaders,
+      'Content-Type': 'application/json',
+    };
     if (request.apiKey != null && request.apiKey!.trim().isNotEmpty) {
       headers['Authorization'] = 'Bearer ${request.apiKey!.trim()}';
     }
@@ -458,6 +461,7 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
         provider.preset == ProviderPreset.openaiResponses ||
         baseUrl.contains('api.openai.com');
     return {
+      ...provider.attributionHeaders,
       'Content-Type': 'application/json',
       if (apiKey != null && apiKey.trim().isNotEmpty)
         'Authorization': 'Bearer ${apiKey.trim()}',
