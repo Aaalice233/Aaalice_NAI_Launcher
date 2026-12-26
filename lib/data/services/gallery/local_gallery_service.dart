@@ -61,5 +61,8 @@ abstract class LocalGalleryService {
   Future<void> clearFilters();
   Future<void> dispose();
   Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths);
+
+  /// 当前筛选结果的全部图片，元数据只有尺寸；完整记录用 [getRecordsByPaths] 取。
+  Future<List<LocalImageRecord>> getFilteredSummaries();
   Future<List<String>> getFilteredImagePaths();
 }

@@ -334,24 +334,21 @@ void main() {
       }
     });
 
-    test('旧日期分组的第二批迟到不能写回首批已删图片', () async {
+    test('删除前发起的日期分组迟到时不能写回已删图片', () async {
       final paged = _PagedGalleryService(102);
       service = paged;
       final container = createContainer();
       final notifier = notifierOf(container);
       await notifier.initialize();
-      final staleTail = paged.records.skip(100).toList();
-      paged.gatedPage = 1;
-      final slow = paged.nextPage = Completer<List<LocalImageRecord>>();
-      final started = paged.pageStarted = Completer<void>();
+      final stale = List.of(paged.records);
+      final slow = paged.nextSummaries = Completer<List<LocalImageRecord>>();
       final grouping = notifier.setGroupedView(true);
-      await started.future;
       await notifier.removeDeletedImages([paged.records[2].path]);
       expect(
         container.read(localGalleryNotifierProvider).groupedImages,
         paged.records,
       );
-      slow.complete(staleTail);
+      slow.complete(stale);
       await grouping;
       final state = container.read(localGalleryNotifierProvider);
       expect(state.groupedImages, paged.records);
@@ -520,6 +517,7 @@ class _PagedGalleryService extends _RecordingGalleryService {
   final List<LocalImageRecord> records;
   FilterCriteria filter = const FilterCriteria();
   Completer<List<LocalImageRecord>>? nextPage;
+  Completer<List<LocalImageRecord>>? nextSummaries;
   int? gatedPage;
   Completer<void>? pageStarted;
   Completer<void>? pendingMark;
@@ -548,6 +546,15 @@ class _PagedGalleryService extends _RecordingGalleryService {
     }
     if (failRead) throw StateError('page unavailable');
     return matching.skip(page * pageSize!).take(pageSize).toList();
+  }
+
+  @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() async {
+    if (nextSummaries case final pending?) {
+      nextSummaries = null;
+      return pending.future;
+    }
+    return matching.toList();
   }
 
   @override

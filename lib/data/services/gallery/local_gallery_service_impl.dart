@@ -161,6 +161,12 @@ class LocalGalleryServiceImpl implements LocalGalleryService {
   }
 
   @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() {
+    _ensureInitialized();
+    return _query.getFilteredSummaries();
+  }
+
+  @override
   Future<void> applyFilter(FilterCriteria criteria) {
     _ensureInitialized();
     return _query.applyFilter(criteria);

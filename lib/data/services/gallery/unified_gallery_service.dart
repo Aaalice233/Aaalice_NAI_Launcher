@@ -178,6 +178,8 @@ class ErrorGalleryService implements LocalGalleryService {
   Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) =>
       _throwError();
   @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() => _throwError();
+  @override
   Future<List<String>> getFilteredImagePaths() => _throwError();
 }
 
@@ -247,6 +249,9 @@ class _PlaceholderGalleryService implements LocalGalleryService {
   Future<void> dispose() async {}
   @override
   Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) =>
+      _throwNotInitialized();
+  @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() =>
       _throwNotInitialized();
   @override
   Future<List<String>> getFilteredImagePaths() => _throwNotInitialized();

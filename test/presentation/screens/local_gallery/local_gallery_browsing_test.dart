@@ -76,6 +76,16 @@ class _Gallery extends Fake implements LocalGalleryService {
   }
 
   @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() async {
+    await readGate?.future;
+    return matches.toList();
+  }
+
+  @override
+  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) async =>
+      records.where((record) => paths.contains(record.path)).toList();
+
+  @override
   Future<GalleryIndexAdmission> addNewImageImmediately(
     String filePath, {
     NaiImageMetadata? metadata,

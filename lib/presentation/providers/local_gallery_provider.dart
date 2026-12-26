@@ -423,15 +423,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       );
       _setState(
         state.copyWith(
-          error: switch (error) {
-            GalleryNotInitializedException() => const LocalGalleryError(
-              LocalGalleryErrorCode.serviceInitializing,
-            ),
-            _ => LocalGalleryError(
-              LocalGalleryErrorCode.databaseFailed,
-              details: error.runtimeType.toString(),
-            ),
-          },
+          error: _readError(error),
           isLoading: false,
           isPageLoading: false,
         ),
@@ -440,6 +432,16 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       if (request == _pageRead) _finishPageRead(failure);
     }
   }
+
+  static LocalGalleryError _readError(Object error) => switch (error) {
+    GalleryNotInitializedException() => const LocalGalleryError(
+      LocalGalleryErrorCode.serviceInitializing,
+    ),
+    _ => LocalGalleryError(
+      LocalGalleryErrorCode.databaseFailed,
+      details: error.runtimeType.toString(),
+    ),
+  };
 
   Future<void> _readPage(
     LocalGalleryService service,
@@ -1013,7 +1015,13 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   /// 设置分组视图
   Future<void> setGroupedView(bool value) async {
     if (!value) ++_groupRequestSerial;
-    _setState(state.copyWith(isGroupedView: value, isGroupedLoading: false));
+    _setState(
+      state.copyWith(
+        isGroupedView: value,
+        isGroupedLoading: false,
+        groupedImages: value ? state.groupedImages : const [],
+      ),
+    );
     if (value) {
       await _loadGroupedImages();
     } else {
@@ -1033,25 +1041,13 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
     final request = ++_groupRequestSerial;
     _setState(state.copyWith(isGroupedLoading: true));
     try {
-      // 加载所有过滤后的图片用于分组
       final service = await getService();
-      final allRecords = <LocalImageRecord>[];
-
-      // 分批加载所有图片
-      const batchSize = 100;
-      int page = 0;
-      while (true) {
-        final records = await service.getPage(page, pageSize: batchSize);
-        if (request != _groupRequestSerial) return;
-        if (records.isEmpty) break;
-        allRecords.addAll(records);
-        if (records.length < batchSize) break;
-        page++;
-      }
+      final summaries = await service.getFilteredSummaries();
+      if (request != _groupRequestSerial) return;
 
       _setState(
         state.copyWith(
-          groupedImages: allRecords,
+          groupedImages: summaries,
           isGroupedLoading: false,
           error: null,
         ),
@@ -1064,7 +1060,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         null,
         'LocalGalleryNotifier',
       );
-      _setState(state.copyWith(isGroupedLoading: false));
+      _setState(state.copyWith(error: _readError(e), isGroupedLoading: false));
     }
   }
 
@@ -1152,15 +1148,18 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       final isFav = await service.toggleFavorite(filePath);
       final targetKey = galleryFilePathKey(filePath);
 
-      // 更新当前页显示
-      final updatedImages = state.currentImages.map((record) {
-        if (galleryFilePathKey(record.path) == targetKey) {
-          return record.copyWith(isFavorite: isFav);
-        }
-        return record;
-      }).toList();
-
-      _setState(state.copyWith(currentImages: updatedImages));
+      List<LocalImageRecord> withFavorite(List<LocalImageRecord> images) => [
+        for (final record in images)
+          galleryFilePathKey(record.path) == targetKey
+              ? record.copyWith(isFavorite: isFav)
+              : record,
+      ];
+      _setState(
+        state.copyWith(
+          currentImages: withFavorite(state.currentImages),
+          groupedImages: withFavorite(state.groupedImages),
+        ),
+      );
 
       // 如果启用了收藏过滤，收藏/取消收藏都要重新应用，保证收藏栏即时增删。
       if (state.filterCriteria.showFavoritesOnly) {

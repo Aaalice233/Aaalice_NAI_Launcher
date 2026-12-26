@@ -11,6 +11,7 @@ import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/core/cache/gallery_aspect_ratio_cache.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/gallery_content_view.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/grouped_gallery_card.dart';
+import 'package:nai_launcher/presentation/widgets/gallery/grouped_record_details.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/local_image_card_3d.dart';
 
 void main() {
@@ -226,6 +227,7 @@ Future<void> _pumpGroupedView(
             state: _GroupedState(records),
             selectionState: selection,
             idExtractor: (item) => item.path,
+            loadGroupedRecords: (_) async => const [],
             onSelectionToggle: onSelectionToggle,
           ),
         ),
@@ -250,7 +252,8 @@ Future<void> _pumpCards(
               key: ValueKey(record.path),
               record: record,
               aspectRatios: cache,
-              builder: (context, aspectRatio) => _AspectRatioProbe(
+              details: GroupedRecordDetails(load: (_) async => const []),
+              builder: (context, record, aspectRatio) => _AspectRatioProbe(
                 path: record.path,
                 aspectRatio: aspectRatio,
               ),

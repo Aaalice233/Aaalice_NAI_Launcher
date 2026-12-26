@@ -148,6 +148,8 @@ class GalleryDataSource extends EnhancedBaseDataSource {
   Future<GalleryImageRecord?> getImageById(int id) => _images.getImageById(id);
   Future<List<GalleryImageRecord>> getImagesByIds(List<int> ids) =>
       _images.getImagesByIds(ids);
+  Future<List<GalleryImageSummary>> getImageSummaries() =>
+      _images.getImageSummaries();
   Future<List<GalleryImageRecord>> queryImages({
     int limit = 50,
     int offset = 0,

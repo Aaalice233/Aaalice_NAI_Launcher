@@ -31,6 +31,7 @@ void main() {
     when(
       () => service.getPage(0, pageSize: any(named: 'pageSize')),
     ).thenAnswer((_) async => [image]);
+    when(service.getFilteredSummaries).thenAnswer((_) async => [image]);
     when(
       () => service.applyFilter(const FilterCriteria()),
     ).thenAnswer((_) async {});

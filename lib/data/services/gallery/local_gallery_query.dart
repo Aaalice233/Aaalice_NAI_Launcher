@@ -32,6 +32,7 @@ class LocalGalleryQuery {
   final GalleryFilterService _filterService;
 
   List<File> _allFiles = [];
+  Map<String, File>? _filesByKey;
   final folderCounts = GalleryFolderCounts();
   List<File> _filteredFiles = [];
   final _listingExclusions = <Set<String>>{};
@@ -74,29 +75,36 @@ class LocalGalleryQuery {
 
   void replaceAll(List<File> files) {
     _allFiles = files;
+    _filesByKey = null;
     folderCounts.replaceFiles(files);
     _fileListGeneration++;
     if (!_currentFilter.hasFilters) _filteredFiles = files;
   }
 
-  String resolveTrackedPath(String filePath) {
-    final normalized = normalizeGalleryFilePath(filePath);
-    final key = galleryFilePathKey(normalized);
+  /// 首次按路径查找时才建立，之后随增删维护；几万张的图库不能每次查找都遍历列表。
+  Map<String, File> get _trackedFiles {
+    final existing = _filesByKey;
+    if (existing != null) return existing;
+    final files = <String, File>{};
     for (final file in _allFiles) {
-      if (galleryFilePathKey(file.path) == key) return file.path;
+      files.putIfAbsent(galleryFilePathKey(file.path), () => file);
     }
-    return normalized;
+    return _filesByKey = files;
   }
 
-  bool containsPath(String filePath) {
-    final key = galleryFilePathKey(filePath);
-    return _allFiles.any((file) => galleryFilePathKey(file.path) == key);
+  String resolveTrackedPath(String filePath) {
+    final normalized = normalizeGalleryFilePath(filePath);
+    return _trackedFiles[galleryFilePathKey(normalized)]?.path ?? normalized;
   }
+
+  bool containsPath(String filePath) =>
+      _trackedFiles.containsKey(galleryFilePathKey(filePath));
 
   void addFirst(File file) {
     if (containsPath(file.path)) return;
     // 异步查询仍持有旧版本的列表。
     _allFiles = [file, ..._allFiles];
+    _trackedFiles[galleryFilePathKey(file.path)] = file;
     folderCounts.addToFolder(p.dirname(file.path), 1);
     _fileListGeneration++;
   }
@@ -130,6 +138,8 @@ class LocalGalleryQuery {
     if (removed.isEmpty) return removed;
 
     _allFiles = remaining;
+    final tracked = _filesByKey;
+    if (tracked != null) keys.forEach(tracked.remove);
     _fileListGeneration++;
     // Removing members keeps every surviving file's filter verdict valid.
     _filteredFiles = _currentFilter.hasFilters
@@ -160,13 +170,9 @@ class LocalGalleryQuery {
         limit: max(1, _allFiles.length),
       );
       if (generation != _filterGeneration || _currentFilter != criteria) return;
-      final pathToFile = {
-        for (final file in _allFiles) galleryFilePathKey(file.path): file,
-      };
       _filteredFiles = [
         for (final record in records)
-          if (pathToFile[galleryFilePathKey(record.filePath)] != null)
-            pathToFile[galleryFilePathKey(record.filePath)]!,
+          ?_trackedFiles[galleryFilePathKey(record.filePath)],
       ];
       return;
     }
@@ -268,15 +274,13 @@ class LocalGalleryQuery {
     );
   }
 
-  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) async {
-    if (paths.isEmpty) return [];
-    final existing = <File>[];
-    for (final path in paths) {
-      final file = File(resolveTrackedPath(path));
-      if (await file.exists()) existing.add(file);
-    }
-    return _repository.loadRecords(existing, includeErrorPlaceholders: false);
-  }
+  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) =>
+      _repository.loadRecords([
+        for (final path in paths) File(resolveTrackedPath(path)),
+      ], includeMissing: false);
+
+  Future<List<LocalImageRecord>> getFilteredSummaries() =>
+      _repository.loadSummaries(effectiveFiles);
 
   List<String> getFilteredImagePaths() =>
       effectiveFiles.map((file) => file.path).toList(growable: false);
@@ -289,6 +293,7 @@ class LocalGalleryQuery {
     if (operationId != null) _filterService.cancelFilter(operationId);
     _activeFilterOperationId = null;
     _allFiles = [];
+    _filesByKey = null;
     folderCounts.replaceFiles(const []);
     _filteredFiles = [];
     _fileListGeneration++;

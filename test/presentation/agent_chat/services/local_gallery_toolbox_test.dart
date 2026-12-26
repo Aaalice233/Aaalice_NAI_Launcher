@@ -19,11 +19,15 @@ class _Files extends Fake implements LocalGalleryRepository {
   @override
   Future<List<LocalImageRecord>> loadRecords(
     List<File> files, {
-    bool includeErrorPlaceholders = true,
+    bool includeMissing = true,
   }) async => [
     for (final f in files)
       LocalImageRecord(path: f.path, size: 1, modifiedAt: DateTime(2026)),
   ];
+
+  @override
+  Future<List<LocalImageRecord>> loadSummaries(List<File> files) =>
+      loadRecords(files);
 }
 
 class _Filters extends Fake implements GalleryFilterService {
@@ -83,6 +87,9 @@ class _Service extends Fake implements LocalGalleryService {
   @override
   Future<List<LocalImageRecord>> getPage(int page, {int? pageSize}) =>
       query.getPage(page, pageSize: pageSize);
+  @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() =>
+      query.getFilteredSummaries();
   @override
   Future<LocalGalleryQueryPage> queryPage({
     required int page,

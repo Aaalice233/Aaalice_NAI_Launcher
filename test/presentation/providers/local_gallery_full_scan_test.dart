@@ -82,6 +82,10 @@ class _IndexedGalleryService extends Mock implements LocalGalleryService {
       page == 0 ? List.of(records) : const <LocalImageRecord>[];
 
   @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() async =>
+      List.of(records);
+
+  @override
   Future<void> dispose() async {}
 }
 

@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
@@ -40,22 +39,11 @@ class LocalGalleryRepository {
     try {
       final files = await const GalleryImageFiles().list(rootDir);
 
-      const statBatchSize = 32;
-      final validStats = <({File file, FileStat stat})>[];
-      for (var start = 0; start < files.length; start += statBatchSize) {
-        final end = min(start + statBatchSize, files.length);
-        final stats = await Future.wait(
-          files.sublist(start, end).map((file) async {
-            try {
-              return (file: file, stat: await file.stat());
-            } catch (_) {
-              return null;
-            }
-          }),
-        );
-        validStats.addAll(stats.whereType<({File file, FileStat stat})>());
-        await Future<void>.delayed(Duration.zero);
-      }
+      final stats = await GalleryImageFiles.stat(files);
+      final validStats = [
+        for (final (index, stat) in stats.indexed)
+          if (stat != null) (file: files[index], stat: stat),
+      ];
       validStats.sort((a, b) => b.stat.modified.compareTo(a.stat.modified));
       return validStats.map((entry) => entry.file).toList();
     } on FileSystemException catch (error) {
@@ -74,20 +62,79 @@ class LocalGalleryRepository {
     }
   }
 
+  /// 列表摘要只带尺寸和收藏状态，完整元数据由 [loadRecords] 按需读取。
+  Future<List<LocalImageRecord>> loadSummaries(List<File> files) async {
+    if (files.isEmpty) return const [];
+
+    final indexed = {
+      for (final summary in await _dataSource.getImageSummaries())
+        summary.filePath: summary,
+    };
+    final unindexed = [
+      for (final file in files)
+        if (!indexed.containsKey(file.path)) file,
+    ];
+    final unindexedStats = Map.fromIterables(
+      unindexed,
+      await GalleryImageFiles.stat(unindexed),
+    );
+    // 图库里的尺寸种类很少，同尺寸共用一个实例
+    final dimensions = <(int, int), NaiImageMetadata>{};
+    final records = <LocalImageRecord>[];
+    for (final file in files) {
+      final summary = indexed[file.path];
+      if (summary != null) {
+        final width = summary.width;
+        final height = summary.height;
+        records.add(
+          LocalImageRecord(
+            path: file.path,
+            size: summary.fileSize,
+            modifiedAt: summary.modifiedAt,
+            isFavorite: summary.isFavorite,
+            metadata: width == null || height == null
+                ? null
+                : dimensions[(width, height)] ??= NaiImageMetadata(
+                    width: width,
+                    height: height,
+                  ),
+          ),
+        );
+        continue;
+      }
+      final stat = unindexedStats[file];
+      if (stat == null || stat.type != FileSystemEntityType.file) continue;
+      records.add(
+        LocalImageRecord(
+          path: file.path,
+          size: stat.size,
+          modifiedAt: stat.modified,
+        ),
+      );
+    }
+    return records;
+  }
+
   Future<List<LocalImageRecord>> loadRecords(
-    List<File> files, {
-    bool includeErrorPlaceholders = true,
+    List<File> requestedFiles, {
+    bool includeMissing = true,
   }) async {
-    if (files.isEmpty) return [];
+    if (requestedFiles.isEmpty) return [];
 
     final fileStats = <File, FileStat>{};
-    for (final file in files) {
-      try {
-        fileStats[file] = await file.stat();
-      } catch (_) {
+    final stats = await GalleryImageFiles.stat(requestedFiles);
+    for (final (index, stat) in stats.indexed) {
+      final file = requestedFiles[index];
+      if (stat == null) {
         AppLogger.w('Failed to stat file: ${file.path}', 'LocalGalleryService');
+      } else if (includeMissing || stat.type == FileSystemEntityType.file) {
+        fileStats[file] = stat;
       }
     }
+    final files = includeMissing
+        ? requestedFiles
+        : requestedFiles.where(fileStats.containsKey).toList();
+    if (files.isEmpty) return [];
 
     final paths = files.map((file) => file.path).toList();
     final pathToId = await _dataSource.getImageIdsByPaths(paths);
@@ -140,7 +187,7 @@ class LocalGalleryRepository {
           'Failed to load record for ${file.path}',
           'LocalGalleryService',
         );
-        if (includeErrorPlaceholders) {
+        if (includeMissing) {
           records.add(
             LocalImageRecord(
               path: file.path,
