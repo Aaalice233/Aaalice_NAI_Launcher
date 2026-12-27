@@ -115,6 +115,62 @@ void main() {
       expect(result.characters.last.positionY, 0.75);
     });
 
+    test('AI choice preserves saved custom centers for round trips', () {
+      const character = ui_character.CharacterPrompt(
+        id: 'character',
+        name: 'Character 1',
+        prompt: 'girl, blue eyes',
+        negativePrompt: '',
+        positionMode: ui_character.CharacterPositionMode.custom,
+        customPosition: ui_character.CharacterPosition(
+          mode: ui_character.CharacterPositionMode.custom,
+          row: 0.5676516,
+          column: 0.80715394,
+        ),
+      );
+      const config = ui_character.CharacterPromptConfig(
+        characters: [character],
+        globalAiChoice: true,
+      );
+
+      final result = CharacterConversionService().convert(config);
+
+      expect(result.useCoords, isFalse);
+      expect(result.characters.single.positionX, 0.80715394);
+      expect(result.characters.single.positionY, 0.5676516);
+    });
+
+    test('AI choice clamps saved custom centers and keeps missing ones null', () {
+      const withOutOfRange = ui_character.CharacterPrompt(
+        id: 'clamped',
+        name: 'Clamped',
+        prompt: 'girl',
+        positionMode: ui_character.CharacterPositionMode.custom,
+        customPosition: ui_character.CharacterPosition(
+          mode: ui_character.CharacterPositionMode.custom,
+          row: 1.5,
+          column: -0.2,
+        ),
+      );
+      const withoutCenter = ui_character.CharacterPrompt(
+        id: 'automatic',
+        name: 'Automatic',
+        prompt: 'boy',
+      );
+      const config = ui_character.CharacterPromptConfig(
+        characters: [withOutOfRange, withoutCenter],
+        globalAiChoice: true,
+      );
+
+      final result = CharacterConversionService().convert(config);
+
+      expect(result.useCoords, isFalse);
+      expect(result.characters[0].positionX, 0.0);
+      expect(result.characters[0].positionY, 1.0);
+      expect(result.characters[1].positionX, isNull);
+      expect(result.characters[1].positionY, isNull);
+    });
+
     test('uses the shared clamped position and resolves aliases', () {
       const character = ui_character.CharacterPrompt(
         id: 'character',
