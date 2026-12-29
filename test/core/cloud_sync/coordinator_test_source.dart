@@ -79,7 +79,13 @@ class MemorySyncSource implements CloudSyncDataSource, CloudSyncPreviewStore {
   Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) async =>
       recoveryPoints[operationId];
   @override
-  Future<void> apply(String operationId) async {
+  Future<void> preflight(String operationId) async {}
+  @override
+  Future<void> apply(
+    String operationId, {
+    Future<void> Function()? beforeWriting,
+  }) async {
+    await beforeWriting?.call();
     await beforeApply?.call();
     local = staged!;
   }

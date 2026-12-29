@@ -191,7 +191,15 @@ abstract interface class CloudSyncDataSource {
   /// never applies anything locally.
   Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId);
 
-  Future<void> apply(String operationId);
+  /// Throws if [apply] would reject the staged target. Writes nothing.
+  Future<void> preflight(String operationId);
+
+  /// Writes the staged target to local data. [beforeWriting] runs once every
+  /// check has passed, so a failure before it has left local data untouched.
+  Future<void> apply(
+    String operationId, {
+    Future<void> Function()? beforeWriting,
+  });
 
   Future<void> rollback(String operationId);
 

@@ -777,7 +777,12 @@ class _MemorySource implements CloudSyncDataSource {
   Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) async =>
       recoveryPoints[operationId];
   @override
-  Future<void> apply(String operationId) async {}
+  Future<void> preflight(String operationId) async {}
+  @override
+  Future<void> apply(
+    String operationId, {
+    Future<void> Function()? beforeWriting,
+  }) async => beforeWriting?.call();
   @override
   Future<void> rollback(String operationId) async => stages.remove(operationId);
   @override

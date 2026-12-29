@@ -72,7 +72,16 @@ class SkillInstallTransactionManager {
     if (journalType != FileSystemEntityType.file) {
       throw const FormatException('Invalid Skill import transaction journal.');
     }
-    final decoded = jsonDecode(await journal.readAsString());
+    final backups = Directory(p.join(transaction.path, 'backups'));
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(await journal.readAsBytes()));
+    } on FormatException {
+      // Nothing is moved before the journal is written completely.
+      if (!await backups.list(followLinks: false).isEmpty) rethrow;
+      await transaction.delete(recursive: true);
+      return;
+    }
     if (decoded is! Map ||
         decoded.keys.any((key) => key != 'names' && key != 'backedUpNames') ||
         decoded['names'] is! List ||
@@ -86,7 +95,6 @@ class SkillInstallTransactionManager {
     if (!names.toSet().containsAll(backedUpNames)) {
       throw const FormatException('Invalid Skill import transaction names.');
     }
-    final backups = Directory(p.join(transaction.path, 'backups'));
     final backupsType = await FileSystemEntity.type(
       backups.path,
       followLinks: false,

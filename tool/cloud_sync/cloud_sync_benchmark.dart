@@ -648,7 +648,13 @@ final class _BenchmarkDataSource implements CloudSyncDataSource {
   Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) =>
       throw UnsupportedError('benchmark');
   @override
-  Future<void> apply(String operationId) => throw UnsupportedError('benchmark');
+  Future<void> preflight(String operationId) =>
+      throw UnsupportedError('benchmark');
+  @override
+  Future<void> apply(
+    String operationId, {
+    Future<void> Function()? beforeWriting,
+  }) => throw UnsupportedError('benchmark');
   @override
   Future<void> rollback(String operationId) =>
       throw UnsupportedError('benchmark');

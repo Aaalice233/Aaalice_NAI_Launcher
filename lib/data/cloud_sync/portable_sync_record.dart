@@ -34,6 +34,24 @@ class PortableSyncRecord {
   final bool deleted;
 }
 
+/// What turning one snapshot into another does to a single record.
+class PortableRecordChange {
+  const PortableRecordChange({
+    required this.recordId,
+    required this.before,
+    required this.after,
+  });
+
+  /// ID of the metadata record in the snapshots.
+  final String recordId;
+
+  /// Null if the record did not exist, or if its old state is unknown.
+  final PortableSyncRecord? before;
+
+  /// The record to write, marked as deleted if it has to go.
+  final PortableSyncRecord after;
+}
+
 typedef PortableResourceReader = Stream<List<int>> Function();
 
 /// Lazy binary payload. [openRead] must create a fresh stream on every call.

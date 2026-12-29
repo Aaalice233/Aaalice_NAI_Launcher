@@ -71,6 +71,10 @@ class SyncOperationRunner {
       final target = await _readTarget(journal);
       var current = journal;
       if (current.uploadRequired) {
+        // Other devices must not receive a snapshot that is rejected here.
+        if (current.appliesLocally) {
+          await dataSource.preflight(current.operationId);
+        }
         current =
             await ResumableSnapshotUploader(
               backend: backend,
@@ -136,6 +140,9 @@ class SyncOperationRunner {
         }
       case JournalPhase.savingBase:
         await _saveBase(journal, await _readTarget(journal), onProgress);
+      case JournalPhase.rollbackStarted when journal.rejectedBeforeWriting:
+        final untouched = await _advance(journal, journal.untouchedPhase);
+        await _settle(untouched, token, onProgress);
       case JournalPhase.rollbackStarted:
         if (journal.appliesLocally) {
           await dataSource.rollbackForRecovery(journal.operationId);
@@ -160,11 +167,23 @@ class SyncOperationRunner {
   ) async {
     await _requireCurrentHead(journal);
     await token.checkpoint();
-    final started = await _advance(journal, JournalPhase.applyStarted);
     onProgress?.call(const SyncProgress(phase: SyncPhase.applying));
-    await dataSource.apply(journal.operationId);
+    var current = journal;
+    try {
+      await dataSource.apply(
+        journal.operationId,
+        beforeWriting: () async =>
+            current = await _advance(journal, JournalPhase.applyStarted),
+      );
+    } catch (_) {
+      // Rejected only now, after the snapshot was published.
+      if (current.phase == JournalPhase.committingHead) {
+        await _saveUnappliedBase(journal);
+      }
+      rethrow;
+    }
     // Losing the check below must not make recovery repeat a finished write.
-    final applied = await _advance(started, JournalPhase.savingBase);
+    final applied = await _advance(current, JournalPhase.savingBase);
     await _requireCurrentHead(applied);
     return applied;
   }
@@ -172,12 +191,7 @@ class SyncOperationRunner {
   /// Also resets the phase, so that edits made from here on are kept.
   Future<SyncJournal> _undoLocalWrites(SyncJournal journal) async {
     await dataSource.rollbackForRecovery(journal.operationId);
-    return _advance(
-      journal,
-      journal.uploadRequired
-          ? JournalPhase.committingHead
-          : JournalPhase.prepared,
-    );
+    return _advance(journal, journal.untouchedPhase);
   }
 
   /// Local data never received the published snapshot; saves what both share.

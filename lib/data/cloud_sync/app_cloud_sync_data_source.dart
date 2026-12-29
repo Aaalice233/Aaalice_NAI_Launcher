@@ -496,42 +496,78 @@ class AppCloudSyncDataSource
   }
 
   @override
-  Future<void> apply(String operationId) async {
-    final snapshot = await readStaged(operationId);
-    final baseline = await readRecoveryPoint(operationId);
-    await _registry.apply(await _portableRecords(snapshot, baseline: baseline));
+  Future<void> preflight(String operationId) async =>
+      _registry.preflight(await _incomingRecords(operationId));
+
+  @override
+  Future<void> apply(
+    String operationId, {
+    Future<void> Function()? beforeWriting,
+  }) async => _registry.apply(
+    await _incomingRecords(operationId),
+    beforeWriting: beforeWriting,
+  );
+
+  /// The records to write for the staged target, which has to be consistent as
+  /// a whole even though only some of it changes local data.
+  Future<List<PortableSyncRecord>> _incomingRecords(String operationId) async {
+    final target = await readStaged(operationId);
+    final decoded = await _decodeSnapshot(target);
+    final activeIds = _registry.adapterIds;
+    await _registry.validateSnapshot(
+      decoded.records.values.where(
+        (record) => activeIds.contains(record.adapterId),
+      ),
+    );
+    final recovery = await readRecoveryPoint(operationId);
+    return _restorableWrites(await changesBetween(recovery, target), recovery);
   }
 
-  Future<List<PortableSyncRecord>> _portableRecords(
-    CloudSyncSnapshotData snapshot, {
-    CloudSyncSnapshotData? baseline,
-  }) async {
-    final decoded = await _decodeSnapshot(snapshot);
-    final records = decoded.records.entries
-        .where(
-          (entry) =>
-              _registry.adapterIds.contains(entry.value.adapterId) &&
-              (entry.value.deleted ||
-                  !_sameRecord(
-                    baseline?.records[entry.key],
-                    snapshot.records[entry.key]!,
-                  )),
-        )
-        .map((entry) => entry.value)
-        .toList();
-    if (baseline == null) return records;
+  /// Drops what the recovery point does not cover: content that was not
+  /// selected when the operation was staged, and that nothing could restore.
+  static List<PortableSyncRecord> _restorableWrites(
+    List<PortableRecordChange> changes,
+    CloudSyncSnapshotData? recovery,
+  ) => [
+    for (final change in changes)
+      if (recovery?.records.containsKey(change.recordId) ?? true) change.after,
+  ];
 
-    final decodedBaseline = await _decodeSnapshot(baseline);
-    for (final entry in decodedBaseline.records.entries) {
-      final portable = entry.value;
-      if (decoded.records.containsKey(entry.key) ||
-          portable.deleted ||
-          !_registry.adapterIds.contains(portable.adapterId)) {
-        continue;
+  /// Lists what turning [before] into [after] changes for the active adapters.
+  /// Without [before] every record of [after] counts as changed.
+  Future<List<PortableRecordChange>> changesBetween(
+    CloudSyncSnapshotData? before,
+    CloudSyncSnapshotData after,
+  ) async {
+    final activeIds = _registry.adapterIds;
+    final decodedAfter = await _decodeSnapshot(after);
+    final decodedBefore = before == null ? null : await _decodeSnapshot(before);
+    final changes = <PortableRecordChange>[];
+    for (final id in {
+      ...decodedAfter.records.keys,
+      ...?decodedBefore?.records.keys,
+    }) {
+      final known = decodedBefore?.records[id];
+      final next = decodedAfter.records[id];
+      if (!activeIds.contains((next ?? known)!.adapterId)) continue;
+      final previous = known == null || known.deleted ? null : known;
+      if (before != null) {
+        if (previous == null && (next == null || next.deleted)) continue;
+        // Metadata only names its chunks; their content may differ on its own.
+        final parts = [id, ...?decodedAfter.metadataChunks[id]];
+        if (parts.every((it) => before.records[it] == after.records[it])) {
+          continue;
+        }
       }
-      records.add(_tombstoneFor(portable));
+      changes.add(
+        PortableRecordChange(
+          recordId: id,
+          before: previous,
+          after: next ?? _tombstoneFor(previous!),
+        ),
+      );
     }
-    return records;
+    return changes;
   }
 
   PortableSyncRecord _tombstoneFor(PortableSyncRecord source) {
@@ -550,19 +586,6 @@ class AppCloudSyncDataSource
       data: data,
       deleted: true,
     );
-  }
-
-  bool _sameRecord(CloudSyncRecord? left, CloudSyncRecord right) {
-    if (left == null) return false;
-    final leftPayload = left.payload;
-    final rightPayload = right.payload;
-    return left.id == right.id &&
-        left.kind == right.kind &&
-        left.binary == right.binary &&
-        left.deleted == right.deleted &&
-        left.tombstoneIdentity == right.tombstoneIdentity &&
-        leftPayload?.length == rightPayload?.length &&
-        leftPayload?.sha256 == rightPayload?.sha256;
   }
 
   @override
@@ -655,8 +678,11 @@ class AppCloudSyncDataSource
         // Recovery has its own verified descriptor and does not depend on the
         // failed target remaining readable.
       }
-      await _registry.apply(
-        await _portableRecords(recovery, baseline: failedTarget),
+      await _registry.rollback(
+        _restorableWrites(
+          await changesBetween(failedTarget, recovery),
+          recovery,
+        ),
       );
     }
   }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/agent/harness/harness_types.dart';
@@ -8,6 +9,7 @@ import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/cloud_sync/agent_cloud_sync_adapters.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync_data_adapter.dart';
+import 'package:nai_launcher/data/cloud_sync/portable_sync_record.dart';
 import 'package:nai_launcher/data/models/agent/agent_settings.dart';
 
 void main() {
@@ -304,6 +306,153 @@ void main() {
         expect(marker.readAsStringSync(), 'untouched');
       },
     );
+
+    AgentSkillsCloudSyncAdapter adapterFor(
+      Map<SkillSource, Directory> roots, {
+      List<SkillCatalogEntry> entries = const [],
+    }) => AgentSkillsCloudSyncAdapter(
+      roots: [
+        for (final MapEntry(key: source, value: root) in roots.entries)
+          SkillRoot(source: source, path: root.path),
+      ],
+      localEntries: entries,
+      selectedSkillIds: {for (final entry in entries) entry.backupId},
+    );
+
+    Future<List<PortableSyncRecord>> backupOf(
+      List<SkillCatalogEntry> entries,
+    ) => adapterFor({
+      for (final entry in entries) entry.source: sourceRoot,
+    }, entries: entries).exportRecords().toList();
+
+    test('needs a complete backup but accepts parts of it', () async {
+      final [selection, first, second] = await backupOf([
+        await _createSkill(sourceRoot, 'first-skill', body: 'First'),
+        await _createSkill(sourceRoot, 'second-skill', body: 'Second'),
+      ]);
+      final adapter = adapterFor({SkillSource.workspace: restoreRoot});
+
+      await adapter.validateSnapshot([selection, first, second]);
+      await adapter.validateSnapshot([
+        for (final record in [selection, first])
+          PortableSyncRecord(
+            adapterId: record.adapterId,
+            id: record.id,
+            kind: record.kind,
+            deleted: true,
+          ),
+      ]);
+      for (final incomplete in [
+        [selection, first],
+        [first, second],
+      ]) {
+        await expectLater(
+          adapter.validateSnapshot(incomplete),
+          throwsA(isA<CloudSyncPreflightException>()),
+        );
+      }
+
+      await adapter.preflight([second]);
+      await adapter.apply([second]);
+      expect(
+        File('${restoreRoot.path}/second-skill/SKILL.md').readAsStringSync(),
+        contains('Second'),
+      );
+    });
+
+    for (final folder in ['demo', 'collection/demo']) {
+      test('leaves the same files in $folder alone, however encoded', () async {
+        final [_, skill] = await backupOf([
+          await _createSkill(
+            sourceRoot,
+            'demo',
+            body: 'Same',
+            resource: 'Same',
+          ),
+        ]);
+        final installed = await _createSkill(
+          Directory('${restoreRoot.path}/$folder').parent,
+          'demo',
+          body: 'Same',
+          resource: 'Same',
+        );
+        final manifest = File(installed.skill.filePath)
+          ..setLastModifiedSync(DateTime.utc(2020));
+        final adapter = adapterFor(
+          {SkillSource.workspace: restoreRoot},
+          entries: [installed],
+        );
+        final incoming = [await _reencoded(skill)];
+
+        await adapter.preflight(incoming);
+        await adapter.apply(incoming);
+        await adapter.rollback(incoming);
+
+        expect(manifest.lastModifiedSync().toUtc(), DateTime.utc(2020));
+        expect(restoreRoot.listSync(), hasLength(1));
+      });
+    }
+
+    test('a rollback replaces nothing that a pull refuses to', () async {
+      final backup = await backupOf([
+        for (final name in ['single-file', 'occupied', 'elsewhere'])
+          await _createSkill(sourceRoot, name, body: 'Backup'),
+      ]);
+      final singleFile = File('${restoreRoot.path}/single-file.md');
+      await singleFile.writeAsString(
+        '---\nname: single-file\ndescription: Local\n---\nLocal\n',
+      );
+      final occupied = File('${restoreRoot.path}/occupied');
+      await occupied.writeAsString('Local');
+
+      await adapterFor(
+        {SkillSource.workspace: restoreRoot},
+        entries: [_skillEntry('single-file', singleFile)],
+      ).rollback(backup.where((it) => !it.id.contains('elsewhere')).toList());
+      await adapterFor({SkillSource.piUser: restoreRoot}).rollback(backup);
+
+      expect(restoreRoot.listSync(), hasLength(2));
+      expect(singleFile.readAsStringSync(), contains('Local'));
+      expect(occupied.readAsStringSync(), 'Local');
+    });
+
+    test('leaves pending imports of the settings page alone', () async {
+      final userRoot = Directory('${temp.path}/user')..createSync();
+      Directory pendingIn(Directory root) =>
+          Directory('${root.path}/.skill-import-1')..createSync();
+      final interrupted = pendingIn(restoreRoot);
+      final importing = pendingIn(userRoot);
+      final adapter = adapterFor({
+        SkillSource.workspace: restoreRoot,
+        SkillSource.piUser: userRoot,
+      });
+
+      await adapter.exportRecords().drain<void>();
+
+      expect(interrupted.existsSync(), isFalse);
+      expect(importing.existsSync(), isTrue);
+
+      final backup = await backupOf([
+        await _createSkill(
+          sourceRoot,
+          'user-skill',
+          body: 'Backup',
+          source: SkillSource.piUser,
+        ),
+      ]);
+      await expectLater(
+        adapter.rollback(backup),
+        throwsA(isA<CloudSyncPreflightException>()),
+      );
+      expect(importing.existsSync(), isTrue);
+
+      importing.deleteSync();
+      await adapter.rollback(backup);
+      expect(
+        File('${userRoot.path}/user-skill/SKILL.md').readAsStringSync(),
+        contains('Backup'),
+      );
+    });
   });
 }
 
@@ -312,6 +461,7 @@ Future<SkillCatalogEntry> _createSkill(
   String name, {
   required String body,
   String? resource,
+  SkillSource source = SkillSource.workspace,
 }) async {
   final directory = Directory('${root.path}/$name')
     ..createSync(recursive: true);
@@ -324,17 +474,45 @@ Future<SkillCatalogEntry> _createSkill(
     await file.parent.create(recursive: true);
     await file.writeAsString(resource);
   }
-  return SkillCatalogEntry(
-    id: name,
-    skill: HarnessSkill(
-      name: name,
-      description: 'Test $name',
-      content: body,
-      filePath: manifest.path,
+  return _skillEntry(name, manifest, source: source);
+}
+
+SkillCatalogEntry _skillEntry(
+  String name,
+  File manifest, {
+  SkillSource source = SkillSource.workspace,
+}) => SkillCatalogEntry(
+  id: name,
+  skill: HarnessSkill(
+    name: name,
+    description: 'Test $name',
+    content: '',
+    filePath: manifest.path,
+  ),
+  source: source,
+  safePath: '${source.name}:/$name/SKILL.md',
+  enabled: true,
+);
+
+/// The same files as another version of the zip library would encode them.
+Future<PortableSyncRecord> _reencoded(PortableSyncRecord skill) async {
+  final resource = skill.resource!;
+  final bytes = Uint8List.fromList(
+    await resource.openRead().expand((chunk) => chunk).toList(),
+  );
+  // Modification time in the header of the first file.
+  bytes[10] ^= 1;
+  return PortableSyncRecord(
+    adapterId: skill.adapterId,
+    id: skill.id,
+    kind: skill.kind,
+    data: skill.data,
+    resource: PortableSyncResource(
+      relativePath: resource.relativePath,
+      mediaType: resource.mediaType,
+      length: bytes.length,
+      openRead: () => Stream.value(bytes),
     ),
-    source: SkillSource.workspace,
-    safePath: 'workspace:/$name/SKILL.md',
-    enabled: true,
   );
 }
 
