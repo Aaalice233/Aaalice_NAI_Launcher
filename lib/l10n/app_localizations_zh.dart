@@ -14280,13 +14280,6 @@ class AppLocalizationsZh extends AppLocalizations {
       '将以当前本机数据创建新的云端备份，并把云端当前版本切换到该备份。';
 
   @override
-  String get cloudSync_pullConfirmTitle => '拉取云端数据？';
-
-  @override
-  String get cloudSync_pullConfirmDescription =>
-      '将使用云端最新备份更新本机已选择的数据。尚未推送的本机更改可能被替换。';
-
-  @override
   String get cloudSync_pause => '暂停';
 
   @override
@@ -14444,7 +14437,284 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloudSync_confirmMerge => '确认应用';
 
   @override
-  String get cloudSync_confirmRestore => '确认恢复';
+  String get cloudSync_syncControlsDescription =>
+      '拉取前会先和本机比对。需要覆盖或删除本机内容时，会列出来由你选择。';
+
+  @override
+  String get cloudSync_pullReviewTitle => '拉取前确认';
+
+  @override
+  String get cloudSync_pullReviewDescription => '云端和本机有些内容不同。选好要更新哪些之前，不会改动本机。';
+
+  @override
+  String get cloudSync_reviewOpen => '查看并选择';
+
+  @override
+  String get cloudSync_cancelPull => '取消拉取';
+
+  @override
+  String get cloudSync_cancelRestore => '取消恢复';
+
+  @override
+  String get cloudSync_reviewPullTitle => '选择要更新的内容';
+
+  @override
+  String get cloudSync_reviewRestoreTitle => '选择要恢复的内容';
+
+  @override
+  String get cloudSync_reviewPullHint =>
+      '勾选的项目改用云端版本，没勾选的保留本机版本。本机改过的内容和所有删除，默认都不勾选。';
+
+  @override
+  String get cloudSync_reviewRestoreHint =>
+      '勾选的项目恢复成备份里的版本，没勾选的保留本机版本。没推送过的修改和所有删除，默认都不勾选。';
+
+  @override
+  String get cloudSync_reviewSearch => '搜索名称或内容';
+
+  @override
+  String get cloudSync_reviewAllKinds => '全部';
+
+  @override
+  String cloudSync_reviewSelectedCount(int selected, int total) {
+    return '已勾选 $selected / $total';
+  }
+
+  @override
+  String get cloudSync_reviewRestoreDefaults => '恢复默认勾选';
+
+  @override
+  String get cloudSync_reviewNoMatches => '没有符合条件的项目';
+
+  @override
+  String get cloudSync_reviewCompare => '对比两边内容';
+
+  @override
+  String get cloudSync_reviewKeepAll => '全部保留本机版本';
+
+  @override
+  String cloudSync_reviewPullCount(int count) {
+    return '更新 $count 项';
+  }
+
+  @override
+  String cloudSync_reviewRestoreCount(int count) {
+    return '恢复 $count 项';
+  }
+
+  @override
+  String get cloudSync_reviewLocal => '本机';
+
+  @override
+  String get cloudSync_reviewBackup => '备份';
+
+  @override
+  String get cloudSync_pullUpToDate => '本机内容已经和云端一致';
+
+  @override
+  String cloudSync_pullApplied(int count) {
+    return '已从云端更新 $count 项';
+  }
+
+  @override
+  String get cloudSync_restoreUpToDate => '本机内容已经和这份备份一致';
+
+  @override
+  String cloudSync_restoreApplied(int count) {
+    return '已恢复 $count 项';
+  }
+
+  @override
+  String get cloudSync_reviewKeptAll => '已保留本机内容，没有改动';
+
+  @override
+  String cloudSync_reviewKeptEdited(int count) {
+    return '有 $count 项在选择期间又被改过，已保留本机版本';
+  }
+
+  @override
+  String get cloudSync_changeOverwrite => '覆盖';
+
+  @override
+  String get cloudSync_changeDelete => '删除';
+
+  @override
+  String get cloudSync_changeAdd => '新增';
+
+  @override
+  String get cloudSync_originCloudEdited => '云端有更新';
+
+  @override
+  String get cloudSync_originLocalEdited => '只有本机改过';
+
+  @override
+  String get cloudSync_originBothEdited => '两边都改过';
+
+  @override
+  String get cloudSync_originNeverSynced => '没有同步记录可比';
+
+  @override
+  String get cloudSync_originCloudDeleted => '云端已删除';
+
+  @override
+  String get cloudSync_originOnlyLocal => '只有本机有';
+
+  @override
+  String get cloudSync_originCloudDeletedLocalEdited => '云端已删除，本机改过';
+
+  @override
+  String get cloudSync_originNotInCloud => '云端没有';
+
+  @override
+  String get cloudSync_originLocalDeleted => '本机已删除';
+
+  @override
+  String get cloudSync_originLocalDeletedCloudEdited => '本机已删除，云端有更新';
+
+  @override
+  String get cloudSync_originNotInBackup => '这份备份里没有';
+
+  @override
+  String get cloudSync_originUnpushed => '本机有未推送的修改';
+
+  @override
+  String get cloudSync_valueDiffers => '内容不同，无法直接显示';
+
+  @override
+  String get cloudSync_valueNone => '无';
+
+  @override
+  String get cloudSync_valuePresent => '有';
+
+  @override
+  String get cloudSync_valueYes => '是';
+
+  @override
+  String get cloudSync_valueNo => '否';
+
+  @override
+  String get cloudSync_valueOn => '开';
+
+  @override
+  String get cloudSync_valueOff => '关';
+
+  @override
+  String get cloudSync_categoryTagLibrary => '词库';
+
+  @override
+  String get cloudSync_categoryTagFavorites => '收藏的标签';
+
+  @override
+  String get cloudSync_categoryTagTemplates => '标签模板';
+
+  @override
+  String get cloudSync_categoryAssistants => '助手与智能体';
+
+  @override
+  String get cloudSync_itemUntitled => '未命名';
+
+  @override
+  String cloudSync_itemCategory(String name) {
+    return '分类：$name';
+  }
+
+  @override
+  String cloudSync_itemFixedTagLink(String names) {
+    return '联动：$names';
+  }
+
+  @override
+  String get cloudSync_itemSelectedPreset => '当前使用的预设';
+
+  @override
+  String get cloudSync_itemAssistantRules => '提示词助手规则';
+
+  @override
+  String get cloudSync_itemCodexAccess => '法典分级设置';
+
+  @override
+  String get cloudSync_itemCodexFilters => '法典浏览筛选';
+
+  @override
+  String get cloudSync_itemOrder => '排列顺序';
+
+  @override
+  String get cloudSync_itemTheme => '主题';
+
+  @override
+  String get cloudSync_itemGenerationDefaults => '生成参数';
+
+  @override
+  String get cloudSync_itemPromptEditing => '提示词输入';
+
+  @override
+  String get cloudSync_itemTagLibraryView => '词库显示方式';
+
+  @override
+  String get cloudSync_itemWatermark => '水印';
+
+  @override
+  String get cloudSync_itemTagData => '标签数据更新';
+
+  @override
+  String get cloudSync_itemOther => '其他内容';
+
+  @override
+  String get cloudSync_fieldName => '名称';
+
+  @override
+  String get cloudSync_fieldContent => '内容';
+
+  @override
+  String get cloudSync_fieldDescription => '说明';
+
+  @override
+  String get cloudSync_fieldNotes => '备注';
+
+  @override
+  String get cloudSync_fieldTags => '标签';
+
+  @override
+  String get cloudSync_fieldCategory => '分类';
+
+  @override
+  String get cloudSync_fieldFavorite => '收藏';
+
+  @override
+  String get cloudSync_fieldPreview => '预览图';
+
+  @override
+  String get cloudSync_fieldWeight => '权重';
+
+  @override
+  String get cloudSync_fieldPosition => '位置';
+
+  @override
+  String get cloudSync_fieldEnabled => '启用';
+
+  @override
+  String get cloudSync_fieldType => '类型';
+
+  @override
+  String get cloudSync_fieldStrength => '强度';
+
+  @override
+  String get cloudSync_fieldFidelity => '保真度';
+
+  @override
+  String get cloudSync_fieldImageCount => '图片数量';
+
+  @override
+  String get cloudSync_fieldCover => '封面';
+
+  @override
+  String get cloudSync_fieldFile => '文件';
+
+  @override
+  String get cloudSync_fieldRules => '规则';
+
+  @override
+  String get cloudSync_fieldOther => '其他信息';
 
   @override
   String get cloudSync_ffdkjIntentTitle => '检测到词库设置';
@@ -30232,13 +30502,6 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
       '將以目前本機資料建立新的雲端備份，並把雲端目前版本切換到該備份。';
 
   @override
-  String get cloudSync_pullConfirmTitle => '拉取雲端資料？';
-
-  @override
-  String get cloudSync_pullConfirmDescription =>
-      '將使用雲端最新備份更新本機已選取的資料。尚未推送的本機變更可能被取代。';
-
-  @override
   String get cloudSync_pause => '暫停';
 
   @override
@@ -30396,7 +30659,284 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get cloudSync_confirmMerge => '確認套用';
 
   @override
-  String get cloudSync_confirmRestore => '確認恢復';
+  String get cloudSync_syncControlsDescription =>
+      '拉取前會先和本機比對。需要覆蓋或刪除本機內容時，會列出來由你選擇。';
+
+  @override
+  String get cloudSync_pullReviewTitle => '拉取前確認';
+
+  @override
+  String get cloudSync_pullReviewDescription => '雲端和本機有些內容不同。選好要更新哪些之前，不會更動本機。';
+
+  @override
+  String get cloudSync_reviewOpen => '查看並選擇';
+
+  @override
+  String get cloudSync_cancelPull => '取消拉取';
+
+  @override
+  String get cloudSync_cancelRestore => '取消恢復';
+
+  @override
+  String get cloudSync_reviewPullTitle => '選擇要更新的內容';
+
+  @override
+  String get cloudSync_reviewRestoreTitle => '選擇要恢復的內容';
+
+  @override
+  String get cloudSync_reviewPullHint =>
+      '勾選的項目改用雲端版本，沒勾選的保留本機版本。本機改過的內容和所有刪除，預設都不勾選。';
+
+  @override
+  String get cloudSync_reviewRestoreHint =>
+      '勾選的項目恢復成備份裡的版本，沒勾選的保留本機版本。沒推送過的修改和所有刪除，預設都不勾選。';
+
+  @override
+  String get cloudSync_reviewSearch => '搜尋名稱或內容';
+
+  @override
+  String get cloudSync_reviewAllKinds => '全部';
+
+  @override
+  String cloudSync_reviewSelectedCount(int selected, int total) {
+    return '已勾選 $selected / $total';
+  }
+
+  @override
+  String get cloudSync_reviewRestoreDefaults => '恢復預設勾選';
+
+  @override
+  String get cloudSync_reviewNoMatches => '沒有符合條件的項目';
+
+  @override
+  String get cloudSync_reviewCompare => '對比兩邊內容';
+
+  @override
+  String get cloudSync_reviewKeepAll => '全部保留本機版本';
+
+  @override
+  String cloudSync_reviewPullCount(int count) {
+    return '更新 $count 項';
+  }
+
+  @override
+  String cloudSync_reviewRestoreCount(int count) {
+    return '恢復 $count 項';
+  }
+
+  @override
+  String get cloudSync_reviewLocal => '本機';
+
+  @override
+  String get cloudSync_reviewBackup => '備份';
+
+  @override
+  String get cloudSync_pullUpToDate => '本機內容已經和雲端一致';
+
+  @override
+  String cloudSync_pullApplied(int count) {
+    return '已從雲端更新 $count 項';
+  }
+
+  @override
+  String get cloudSync_restoreUpToDate => '本機內容已經和這份備份一致';
+
+  @override
+  String cloudSync_restoreApplied(int count) {
+    return '已恢復 $count 項';
+  }
+
+  @override
+  String get cloudSync_reviewKeptAll => '已保留本機內容，沒有更動';
+
+  @override
+  String cloudSync_reviewKeptEdited(int count) {
+    return '有 $count 項在選擇期間又被改過，已保留本機版本';
+  }
+
+  @override
+  String get cloudSync_changeOverwrite => '覆蓋';
+
+  @override
+  String get cloudSync_changeDelete => '刪除';
+
+  @override
+  String get cloudSync_changeAdd => '新增';
+
+  @override
+  String get cloudSync_originCloudEdited => '雲端有更新';
+
+  @override
+  String get cloudSync_originLocalEdited => '只有本機改過';
+
+  @override
+  String get cloudSync_originBothEdited => '兩邊都改過';
+
+  @override
+  String get cloudSync_originNeverSynced => '沒有同步記錄可比';
+
+  @override
+  String get cloudSync_originCloudDeleted => '雲端已刪除';
+
+  @override
+  String get cloudSync_originOnlyLocal => '只有本機有';
+
+  @override
+  String get cloudSync_originCloudDeletedLocalEdited => '雲端已刪除，本機改過';
+
+  @override
+  String get cloudSync_originNotInCloud => '雲端沒有';
+
+  @override
+  String get cloudSync_originLocalDeleted => '本機已刪除';
+
+  @override
+  String get cloudSync_originLocalDeletedCloudEdited => '本機已刪除，雲端有更新';
+
+  @override
+  String get cloudSync_originNotInBackup => '這份備份裡沒有';
+
+  @override
+  String get cloudSync_originUnpushed => '本機有未推送的修改';
+
+  @override
+  String get cloudSync_valueDiffers => '內容不同，無法直接顯示';
+
+  @override
+  String get cloudSync_valueNone => '無';
+
+  @override
+  String get cloudSync_valuePresent => '有';
+
+  @override
+  String get cloudSync_valueYes => '是';
+
+  @override
+  String get cloudSync_valueNo => '否';
+
+  @override
+  String get cloudSync_valueOn => '開';
+
+  @override
+  String get cloudSync_valueOff => '關';
+
+  @override
+  String get cloudSync_categoryTagLibrary => '詞庫';
+
+  @override
+  String get cloudSync_categoryTagFavorites => '收藏的標籤';
+
+  @override
+  String get cloudSync_categoryTagTemplates => '標籤範本';
+
+  @override
+  String get cloudSync_categoryAssistants => '助手與智慧體';
+
+  @override
+  String get cloudSync_itemUntitled => '未命名';
+
+  @override
+  String cloudSync_itemCategory(String name) {
+    return '分類：$name';
+  }
+
+  @override
+  String cloudSync_itemFixedTagLink(String names) {
+    return '聯動：$names';
+  }
+
+  @override
+  String get cloudSync_itemSelectedPreset => '目前使用的預設';
+
+  @override
+  String get cloudSync_itemAssistantRules => '提示詞助手規則';
+
+  @override
+  String get cloudSync_itemCodexAccess => '法典分級設定';
+
+  @override
+  String get cloudSync_itemCodexFilters => '法典瀏覽篩選';
+
+  @override
+  String get cloudSync_itemOrder => '排列順序';
+
+  @override
+  String get cloudSync_itemTheme => '主題';
+
+  @override
+  String get cloudSync_itemGenerationDefaults => '生成參數';
+
+  @override
+  String get cloudSync_itemPromptEditing => '提示詞輸入';
+
+  @override
+  String get cloudSync_itemTagLibraryView => '詞庫顯示方式';
+
+  @override
+  String get cloudSync_itemWatermark => '浮水印';
+
+  @override
+  String get cloudSync_itemTagData => '標籤資料更新';
+
+  @override
+  String get cloudSync_itemOther => '其他內容';
+
+  @override
+  String get cloudSync_fieldName => '名稱';
+
+  @override
+  String get cloudSync_fieldContent => '內容';
+
+  @override
+  String get cloudSync_fieldDescription => '說明';
+
+  @override
+  String get cloudSync_fieldNotes => '備註';
+
+  @override
+  String get cloudSync_fieldTags => '標籤';
+
+  @override
+  String get cloudSync_fieldCategory => '分類';
+
+  @override
+  String get cloudSync_fieldFavorite => '收藏';
+
+  @override
+  String get cloudSync_fieldPreview => '預覽圖';
+
+  @override
+  String get cloudSync_fieldWeight => '權重';
+
+  @override
+  String get cloudSync_fieldPosition => '位置';
+
+  @override
+  String get cloudSync_fieldEnabled => '啟用';
+
+  @override
+  String get cloudSync_fieldType => '類型';
+
+  @override
+  String get cloudSync_fieldStrength => '強度';
+
+  @override
+  String get cloudSync_fieldFidelity => '保真度';
+
+  @override
+  String get cloudSync_fieldImageCount => '圖片數量';
+
+  @override
+  String get cloudSync_fieldCover => '封面';
+
+  @override
+  String get cloudSync_fieldFile => '檔案';
+
+  @override
+  String get cloudSync_fieldRules => '規則';
+
+  @override
+  String get cloudSync_fieldOther => '其他資訊';
 
   @override
   String get cloudSync_ffdkjIntentTitle => '偵測到詞庫設定';

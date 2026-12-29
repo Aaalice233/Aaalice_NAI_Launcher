@@ -21,6 +21,7 @@ import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_connec
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_ui_provider.dart';
 
 import '../../core/cloud_sync/coordinator_test_backend.dart';
+import '../../core/cloud_sync/record_review.dart';
 
 void main() {
   test(
@@ -452,7 +453,13 @@ void main() {
         dataKinds: {CloudSyncDataKind.settings},
       ),
     );
-    await second.service.pullNow();
+    expect(await second.service.pullNow(), isNull);
+    expect(second.states.last.lastSync, isNull);
+    await expectLater(() => second.service.pushNow(), throwsStateError);
+    await second.service.confirmPreview({
+      for (final item in second.states.last.pendingPreview!.items) item.id,
+    });
+    expect(second.states.last.pendingPreview, isNull);
     expect(second.states.last.lastSync, isNotNull);
   });
 
@@ -733,7 +740,7 @@ class _ApplicationBackend extends CoordinatorTestBackend
   }
 }
 
-class _MemorySource implements CloudSyncDataSource {
+class _MemorySource with RecordReview {
   _MemorySource(String theme)
     : snapshot = CloudSyncSnapshotData([
         CloudSyncRecord(
@@ -747,6 +754,7 @@ class _MemorySource implements CloudSyncDataSource {
 
   CloudSyncSnapshotData snapshot;
   final Map<String, CloudSyncSnapshotData> stages = {};
+  final Map<String, CloudSyncSnapshotData> stagedBases = {};
   final Map<String, Uint8List> artifacts = {};
   final Map<String, CloudSyncSnapshotData?> recoveryPoints = {};
   final Map<String, CloudSyncSnapshotData?> baseRecoveryPoints = {};
@@ -761,11 +769,17 @@ class _MemorySource implements CloudSyncDataSource {
     String operationId,
     CloudSyncSnapshotData value, {
     CloudSyncSnapshotData? recoveryPoint,
+    CloudSyncSnapshotData? base,
   }) async {
     stages[operationId] = value;
+    stagedBases[operationId] = base ?? value;
     recoveryPoints[operationId] = recoveryPoint;
-    baseRecoveryPoints[operationId] = base;
+    baseRecoveryPoints[operationId] = this.base;
   }
+
+  @override
+  Future<CloudSyncSnapshotData> readStagedBase(String operationId) async =>
+      stagedBases[operationId]!;
 
   @override
   Future<CloudSyncSnapshotData> readStaged(String operationId) async =>
@@ -786,7 +800,10 @@ class _MemorySource implements CloudSyncDataSource {
   @override
   Future<void> rollback(String operationId) async => stages.remove(operationId);
   @override
-  Future<void> rollbackForRecovery(String operationId) async {}
+  Future<void> rollbackForRecovery(
+    String operationId, {
+    bool keepEdits = false,
+  }) async {}
   @override
   Future<void> restoreBaseForRecovery(String operationId) async {
     if (!baseRecoveryPoints.containsKey(operationId)) {

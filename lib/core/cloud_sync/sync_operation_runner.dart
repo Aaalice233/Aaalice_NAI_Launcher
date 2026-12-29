@@ -26,6 +26,7 @@ class SyncOperationRunner {
     required String snapshotId,
     required CloudSyncSnapshotData target,
     required CloudSyncSnapshotData? recoveryPoint,
+    CloudSyncSnapshotData? base,
     required String? expectedRevision,
     required bool uploadRequired,
   }) => journalStore.runExclusive(() async {
@@ -41,7 +42,12 @@ class SyncOperationRunner {
         'recoveryPoint',
       );
     }
-    await dataSource.stage(operationId, target, recoveryPoint: recoveryPoint);
+    await dataSource.stage(
+      operationId,
+      target,
+      recoveryPoint: recoveryPoint,
+      base: base,
+    );
     final fingerprint = await dataSource.stagedFingerprint(operationId);
     final journal = SyncJournal(
       operationId: operationId,
@@ -91,7 +97,7 @@ class SyncOperationRunner {
       if (current.appliesLocally) {
         current = await _applyLocally(current, token, onProgress);
       }
-      await _saveBase(current, target, onProgress);
+      await _saveBase(current, onProgress);
       return target;
     });
   }
@@ -132,20 +138,30 @@ class SyncOperationRunner {
       case JournalPhase.applyStarted:
         final restored = await _undoLocalWrites(journal);
         if (await _isCurrentHead(restored)) {
-          final target = await _readTarget(restored);
-          final applied = await _applyLocally(restored, token, onProgress);
-          await _saveBase(applied, target, onProgress);
+          await _readTarget(restored);
+          final SyncJournal applied;
+          try {
+            applied = await _applyLocally(restored, token, onProgress);
+          } on CloudSyncLocalDataChangedException {
+            await _close(restored);
+            return;
+          }
+          await _saveBase(applied, onProgress);
         } else {
           await _close(restored);
         }
       case JournalPhase.savingBase:
-        await _saveBase(journal, await _readTarget(journal), onProgress);
+        await _readTarget(journal);
+        await _saveBase(journal, onProgress);
       case JournalPhase.rollbackStarted when journal.rejectedBeforeWriting:
         final untouched = await _advance(journal, journal.untouchedPhase);
         await _settle(untouched, token, onProgress);
       case JournalPhase.rollbackStarted:
         if (journal.appliesLocally) {
-          await dataSource.rollbackForRecovery(journal.operationId);
+          await dataSource.rollbackForRecovery(
+            journal.operationId,
+            keepEdits: true,
+          );
         }
         await _close(journal);
     }
@@ -190,7 +206,7 @@ class SyncOperationRunner {
 
   /// Also resets the phase, so that edits made from here on are kept.
   Future<SyncJournal> _undoLocalWrites(SyncJournal journal) async {
-    await dataSource.rollbackForRecovery(journal.operationId);
+    await dataSource.rollbackForRecovery(journal.operationId, keepEdits: true);
     return _advance(journal, journal.untouchedPhase);
   }
 
@@ -209,11 +225,13 @@ class SyncOperationRunner {
 
   Future<void> _saveBase(
     SyncJournal journal,
-    CloudSyncSnapshotData base,
     SyncProgressCallback? onProgress,
   ) async {
     onProgress?.call(const SyncProgress(phase: SyncPhase.saving));
-    await dataSource.saveBase(base, journal.snapshotId);
+    await dataSource.saveBase(
+      await dataSource.readStagedBase(journal.operationId),
+      journal.snapshotId,
+    );
     await _close(journal);
     onProgress?.call(const SyncProgress(phase: SyncPhase.completed));
   }
@@ -254,7 +272,10 @@ class SyncOperationRunner {
     if (journal.appliesLocally &&
         journal.phase.index >= JournalPhase.applyStarted.index &&
         journal.phase.index <= JournalPhase.savingBase.index) {
-      await dataSource.rollbackForRecovery(journal.operationId);
+      await dataSource.rollbackForRecovery(
+        journal.operationId,
+        keepEdits: true,
+      );
     }
     if (journal.phase == JournalPhase.savingBase) {
       await dataSource.restoreBaseForRecovery(journal.operationId);

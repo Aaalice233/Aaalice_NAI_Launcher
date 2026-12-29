@@ -637,9 +637,13 @@ final class _BenchmarkDataSource implements CloudSyncDataSource {
     String operationId,
     CloudSyncSnapshotData snapshot, {
     CloudSyncSnapshotData? recoveryPoint,
+    CloudSyncSnapshotData? base,
   }) => throw UnsupportedError('benchmark');
   @override
   Future<CloudSyncSnapshotData> readStaged(String operationId) =>
+      throw UnsupportedError('benchmark');
+  @override
+  Future<CloudSyncSnapshotData> readStagedBase(String operationId) =>
       throw UnsupportedError('benchmark');
   @override
   Future<String> stagedFingerprint(String operationId) =>
@@ -659,8 +663,10 @@ final class _BenchmarkDataSource implements CloudSyncDataSource {
   Future<void> rollback(String operationId) =>
       throw UnsupportedError('benchmark');
   @override
-  Future<void> rollbackForRecovery(String operationId) =>
-      throw UnsupportedError('benchmark');
+  Future<void> rollbackForRecovery(
+    String operationId, {
+    bool keepEdits = false,
+  }) => throw UnsupportedError('benchmark');
   @override
   Future<void> restoreBaseForRecovery(String operationId) =>
       throw UnsupportedError('benchmark');

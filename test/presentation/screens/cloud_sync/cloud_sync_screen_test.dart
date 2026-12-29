@@ -624,7 +624,7 @@ void main() {
     expect(find.text('backend.network'), findsNothing);
   });
 
-  testWidgets('合并与恢复预览展示真实摘要且必须确认后应用', (tester) async {
+  testWidgets('合并预览展示真实摘要且必须确认后应用', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final port = _FakePort();
@@ -773,7 +773,7 @@ void main() {
     expect(find.textContaining('备份内容也会公开'), findsOneWidget);
   });
 
-  testWidgets('推送和拉取使用独立按钮并在执行前二次确认方向', (tester) async {
+  testWidgets('推送前二次确认，拉取直接开始比对', (tester) async {
     final port = _FakePort();
     final state = _connectedState(
       activityStatus: CloudSyncActivityStatus.idle,
@@ -790,9 +790,7 @@ void main() {
     expect(port.pulls, 0);
 
     await _tapText(tester, '从云端拉取');
-    expect(find.text('拉取云端数据？'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '确认'));
-    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     expect(port.pushes, 1);
     expect(port.pulls, 1);
   });
@@ -1147,10 +1145,9 @@ class _FakePort extends CloudSyncUiPortAdapter {
   }
 
   @override
-  Future<void> pullNow() async {
+  Future<CloudSyncPullReport?> pullNow() async {
     pulls++;
-    final error = syncError;
-    if (error != null) throw error;
+    return const CloudSyncPullReport(applied: 0);
   }
 
   @override

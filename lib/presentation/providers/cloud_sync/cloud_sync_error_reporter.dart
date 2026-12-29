@@ -1,4 +1,5 @@
 import '../../../core/cloud_sync/backend/cloud_sync_backend.dart';
+import '../../../core/cloud_sync/data_source.dart';
 import '../../../core/cloud_sync/models.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
 import '../../../core/cloud_sync/sync_types.dart';
@@ -50,7 +51,8 @@ String cloudSyncErrorMessage(Object error) => switch (error) {
     code: CloudDriveOAuthFailureCode.authorizationFailed,
   ) =>
     'oauth.authorizationFailed',
-  CloudPreviewStaleException() => 'previewStale',
+  CloudPreviewStaleException() ||
+  CloudSyncLocalDataChangedException() => 'previewStale',
   CloudFormatException() => 'format',
   FormatException() => 'configuration',
   StateError() => 'state',

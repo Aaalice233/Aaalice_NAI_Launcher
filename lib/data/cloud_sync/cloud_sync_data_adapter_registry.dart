@@ -34,8 +34,10 @@ class CloudSyncDataAdapterRegistry {
 
   CloudSyncDataAdapter? adapter(String id) => _adapters[id];
 
-  Stream<PortableSyncRecord> exportRecords() async* {
+  /// Reads what the active adapters hold, or only those in [adapterIds].
+  Stream<PortableSyncRecord> exportRecords({Set<String>? adapterIds}) async* {
     for (final adapter in adapters) {
+      if (!(adapterIds?.contains(adapter.id) ?? true)) continue;
       final records = await adapter.exportRecords().toList();
       for (final record in records) {
         if (record.adapterId != adapter.id) {

@@ -40,6 +40,19 @@ void showCloudSyncActionError(BuildContext context, Object error) {
     );
 }
 
+/// Runs [action] and tells the user if it fails.
+Future<void> runCloudSyncAction(
+  BuildContext context,
+  Future<void> Function() action,
+) async {
+  try {
+    await action();
+  } catch (error) {
+    if (!context.mounted) return;
+    showCloudSyncActionError(context, error);
+  }
+}
+
 class CloudSyncSection extends StatelessWidget {
   const CloudSyncSection({
     super.key,

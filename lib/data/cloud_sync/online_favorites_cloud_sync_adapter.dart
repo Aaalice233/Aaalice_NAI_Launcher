@@ -2,12 +2,17 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../../core/cloud_sync/change_review.dart';
 import '../models/online_gallery/online_gallery_favorite_record.dart';
 import '../repositories/online_gallery_local_favorites_repository.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/record_review_section.dart';
+import 'review/record_shape.dart';
+import 'review/review_section.dart';
 
-class OnlineFavoritesCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
+class OnlineFavoritesCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
+    implements CloudSyncReviewableAdapter {
   OnlineFavoritesCloudSyncAdapter(this._repository);
 
   final OnlineGalleryLocalFavoritesRepository _repository;
@@ -17,6 +22,33 @@ class OnlineFavoritesCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
 
   @override
   Set<String> get allowedKinds => const {'favorite'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    RecordReviewSection(
+      CloudSyncItemCategory.onlineFavorites,
+      id,
+      (_) => const RecordShape(
+        CloudSyncItemType.onlineFavorite,
+        body: 'record',
+        title: _title,
+        ignoredKeys: {
+          'version',
+          'stableKey',
+          'sourceId',
+          'sourceWorkId',
+          'savedAt',
+        },
+      ),
+    ),
+  ];
+
+  static String? _title(Map<String, Object?> favorite) {
+    final item = asModel(asModel(favorite['detail'])['item']);
+    final source = '${favorite['sourceId']} #${favorite['sourceWorkId']}';
+    final title = shortTitle(item['title']);
+    return title == null ? source : '$title ($source)';
+  }
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {

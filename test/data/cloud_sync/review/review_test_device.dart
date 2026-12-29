@@ -1,0 +1,264 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:nai_launcher/core/cloud_sync/change_review.dart';
+import 'package:nai_launcher/core/cloud_sync/coordinator.dart';
+import 'package:nai_launcher/core/cloud_sync/journal.dart';
+import 'package:nai_launcher/core/constants/storage_keys.dart';
+import 'package:nai_launcher/core/storage/local_storage_service.dart';
+import 'package:nai_launcher/data/cloud_sync/agent_cloud_sync_adapters.dart';
+import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
+import 'package:nai_launcher/data/cloud_sync/tag_library_thumbnail_compressor.dart';
+import 'package:nai_launcher/data/repositories/online_gallery_blacklist_repository.dart';
+import 'package:nai_launcher/data/services/tag_library_io_service.dart';
+import 'package:nai_launcher/data/services/tag_library_portable_thumbnail_store.dart';
+
+import '../../../core/cloud_sync/coordinator_test_backend.dart';
+
+const fixedTags = StorageKeys.fixedTagsData;
+const fixedTagLinks = StorageKeys.fixedTagLinksData;
+const libraryEntries = StorageKeys.tagLibraryEntriesData;
+const libraryCategories = StorageKeys.tagLibraryCategoriesData;
+
+/// One installation with the real adapters over in-memory settings. Settings,
+/// previews and the files below [root] outlive [restart]; nothing else does.
+class ReviewTestDevice {
+  ReviewTestDevice(
+    this.backend,
+    this.root, {
+    this.appSettings = true,
+    this.prompts = true,
+    this.previews = true,
+  }) {
+    restart();
+  }
+
+  final CoordinatorTestBackend backend;
+  final Directory root;
+  bool appSettings;
+  bool prompts;
+  bool previews;
+  final settings = MemorySettings();
+
+  /// Content of the preview files on this device, by path.
+  final Map<String, String> previewFiles = {};
+  void Function()? whileStoringPreview;
+
+  /// How many previews this device has compressed for an export or comparison.
+  int compressions = 0;
+  late AppCloudSyncDataSource source;
+  late SyncCoordinator coordinator;
+  Completer<void>? _crash;
+
+  JournalStore get journal => JournalStore(File('${root.path}/journal.json'));
+
+  void restart() {
+    settings.beforeWrite = null;
+    source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([
+        SettingsCloudSyncAdapter(
+          settings,
+          includeAppSettings: appSettings,
+          includePromptsAndTags: prompts,
+        ),
+        if (prompts)
+          UserTagLibraryCloudSyncAdapter(
+            settings,
+            _PreviewFiles(previewFiles, () => whileStoringPreview?.call()),
+            includeThumbnails: previews,
+            thumbnailCompressor: _MarkingCompressor(() => compressions++),
+          ),
+        GalleryBlacklistCloudSyncAdapter(
+          OnlineGalleryBlacklistRepository(settings),
+        ),
+        AgentSystemPromptCloudSyncAdapter(settings),
+      ]),
+      root: root,
+    );
+    coordinator = SyncCoordinator(
+      backend: backend,
+      dataSource: source,
+      journalStore: journal,
+    );
+  }
+
+  Map<String, Map<String, Object?>> models(String key) => {
+    for (final model
+        in jsonDecode(settings.getSetting<String>(key) ?? '[]') as List)
+      (model as Map)['id'] as String: Map<String, Object?>.from(model),
+  };
+
+  Object? field(String key, String id, String name) => models(key)[id]?[name];
+
+  void put(String key, String id, [Map<String, Object?> fields = const {}]) {
+    final all = models(key);
+    all[id] = {
+      ...all[id] ?? _defaults(key, id, all.length),
+      ...fields,
+      'updatedAt': DateTime.now().toIso8601String(),
+    };
+    _store(key, all);
+  }
+
+  void remove(String key, String id) => _store(key, models(key)..remove(id));
+
+  void _store(String key, Map<String, Map<String, Object?>> models) =>
+      settings.values[key] = jsonEncode(models.values.toList());
+
+  static Map<String, Object?> _defaults(String key, String id, int order) => {
+    'id': id,
+    'name': id,
+    'createdAt': '2026-01-01T00:00:00.000',
+    'sortOrder': order,
+    if (key == fixedTags) ...{
+      'content': '$id content',
+      'weight': 1.0,
+      'position': 'prefix',
+      'enabled': true,
+      'promptType': 'positive',
+      'categoryId': null,
+    },
+    if (key == libraryEntries) ...{
+      'content': '$id content',
+      'tags': <String>[],
+      'categoryId': null,
+      'useCount': 0,
+      'lastUsedAt': null,
+      'isFavorite': false,
+    },
+    if (key == libraryCategories) 'parentId': null,
+  };
+
+  Map<String, Object?> get data =>
+      jsonDecode(jsonEncode(settings.values)) as Map<String, Object?>;
+
+  Future<void> push() => coordinator.uploadLocal();
+
+  /// Pulls and returns what has to be confirmed, or an empty list if the pull
+  /// went ahead on its own.
+  Future<List<CloudSyncItemChange>> review() async {
+    final result = await coordinator.pull();
+    return result.outcome == null ? result.review.changes : const [];
+  }
+
+  /// Pulls and confirms what is ticked at first.
+  Future<SyncOutcome> pullDefaults() async {
+    final result = await coordinator.pull();
+    return result.outcome ??
+        await coordinator.confirmPull(
+          CloudSyncSelectionRules(result.review.changes).defaults,
+        );
+  }
+
+  /// Stops [operation] after so many [writes], as if the process had been
+  /// killed.
+  Future<void> crashWhileWriting(
+    Future<Object?> Function() operation, {
+    int writes = 0,
+  }) async {
+    final crash = _crash = Completer<void>();
+    var written = 0;
+    settings.beforeWrite = () async {
+      if (written++ < writes) return;
+      if (!crash.isCompleted) crash.complete();
+      return Completer<void>().future;
+    };
+    unawaited(operation());
+    await _crash!.future;
+    restart();
+  }
+}
+
+extension FindChange on List<CloudSyncItemChange> {
+  CloudSyncItemChange named(String title) =>
+      singleWhere((change) => change.title == title);
+
+  Map<String, String> get kinds => {
+    for (final change in this)
+      change.title ?? change.type.name:
+          '${change.kind.name} ${change.origin.name}'
+          '${change.selectedByDefault ? ' ticked' : ''}',
+  };
+}
+
+class MemorySettings extends LocalStorageService {
+  final Map<String, Object?> values = {};
+  Future<void> Function()? beforeWrite;
+
+  @override
+  T? getSetting<T>(String key, {T? defaultValue}) =>
+      (values[key] as T?) ?? defaultValue;
+
+  @override
+  Future<void> setSetting<T>(String key, T value) async {
+    await beforeWrite?.call();
+    values[key] = value;
+  }
+
+  @override
+  Future<void> setSettings(Map<String, Object?> values) async {
+    await beforeWrite?.call();
+    this.values.addAll(values);
+  }
+
+  @override
+  Future<void> deleteSetting(String key) async {
+    await beforeWrite?.call();
+    values.remove(key);
+  }
+}
+
+class _PreviewFiles extends TagLibraryIOService {
+  _PreviewFiles(this.files, this.whileStoring);
+
+  final Map<String, String> files;
+  final void Function() whileStoring;
+
+  @override
+  Future<int?> thumbnailLength(String? filePath) async =>
+      files[filePath]?.length;
+
+  @override
+  Future<String?> thumbnailStamp(String? filePath) async => files[filePath];
+
+  @override
+  Stream<List<int>> openThumbnail(String filePath) =>
+      Stream.value(utf8.encode(files[filePath]!));
+
+  @override
+  Future<PortableThumbnailMutation> stagePortableThumbnail(
+    String entryId, {
+    required String? extension,
+    required Stream<List<int>>? bytes,
+    String? existingPath,
+  }) async {
+    whileStoring();
+    final path = extension == null ? null : 'synced/$entryId$extension';
+    files.remove(existingPath);
+    if (path != null) {
+      files[path] = utf8.decode(await bytes!.expand((part) => part).toList());
+    }
+    return PortableThumbnailMutation(path, null, const {});
+  }
+}
+
+class _MarkingCompressor extends TagLibraryThumbnailCompressor {
+  const _MarkingCompressor(this.onCompress);
+
+  final void Function() onCompress;
+
+  /// Like the real one, this changes its own output once more.
+  @override
+  Future<CompressedTagThumbnail> compress(Stream<List<int>> source) async {
+    onCompress();
+    final content = utf8.decode(await source.expand((part) => part).toList());
+    return CompressedTagThumbnail(
+      utf8.encode(switch (content) {
+        _ when content.startsWith('small ') => 'smaller${content.substring(5)}',
+        _ when content.startsWith('smaller ') => content,
+        _ => 'small $content',
+      }),
+    );
+  }
+}

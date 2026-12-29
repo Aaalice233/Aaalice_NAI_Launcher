@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'coordinator_test_backend.dart';
 import 'coordinator_test_source.dart';
+import 'record_review.dart';
 
 void main() {
   test(
@@ -83,7 +84,7 @@ void main() {
     };
 
     await expectLater(
-      fixture.coordinator.downloadRemote(),
+      fixture.coordinator.pullEverything(),
       throwsA(
         isA<CloudBackendException>().having(
           (error) => error.kind,
@@ -116,7 +117,7 @@ void main() {
     backend.advanceAfterNextHeadRead = true;
 
     await expectLater(
-      fixture.coordinator.downloadRemote(),
+      fixture.coordinator.pullEverything(),
       throwsA(
         isA<CloudBackendException>().having(
           (error) => error.kind,
@@ -168,7 +169,9 @@ void main() {
       ]);
       final changed = await fixture.coordinator.synchronize();
       expect(changed.snapshotId, isNot(first.snapshotId));
-      final restored = await fixture.coordinator.restore(first.snapshotId);
+      final restored = await fixture.coordinator.restoreEverything(
+        first.snapshotId,
+      );
       expect(restored.snapshotId, isNot(first.snapshotId));
       expect(fixture.source.local.records['note']!.bytes, [1, 2, 3]);
       expect(
@@ -233,14 +236,16 @@ void main() {
       ]);
       await fixture.coordinator.uploadLocal();
 
-      await fixture.coordinator.previewRestore(original.snapshotId);
+      final review = await fixture.coordinator.previewRestore(
+        original.snapshotId,
+      );
       final readsAfterPreview = fixture.backend.objectReads;
       final rebuilt = SyncCoordinator(
         backend: fixture.backend,
         dataSource: fixture.source,
         journalStore: fixture.journal,
       );
-      await rebuilt.restore(original.snapshotId);
+      await rebuilt.restore(original.snapshotId, accepted: review.everyId);
 
       expect(fixture.backend.objectReads, readsAfterPreview);
     },
@@ -261,7 +266,7 @@ void main() {
       );
 
       await expectLater(
-        fixture.coordinator.restore(original.snapshotId),
+        fixture.coordinator.restore(original.snapshotId, accepted: const {}),
         throwsA(isA<CloudPreviewStaleException>()),
       );
     },

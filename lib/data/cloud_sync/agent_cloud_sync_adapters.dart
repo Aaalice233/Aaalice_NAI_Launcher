@@ -6,14 +6,20 @@ import 'package:path/path.dart' as p;
 
 import '../../core/agent/skill_archive_service.dart';
 import '../../core/agent/skill_catalog.dart';
+import '../../core/cloud_sync/change_review.dart';
 import '../../core/cloud_sync/telemetry_log.dart';
 import '../../core/constants/storage_keys.dart';
 import '../../core/storage/local_storage_service.dart';
 import '../models/agent/agent_settings.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/app_review_sections.dart';
+import 'review/record_shape.dart';
+import 'review/review_section.dart';
+import 'review/skill_review_section.dart';
 
-class AgentSystemPromptCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
+class AgentSystemPromptCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
+    implements CloudSyncReviewableAdapter {
   AgentSystemPromptCloudSyncAdapter(this._storage);
 
   final LocalStorageService _storage;
@@ -23,6 +29,23 @@ class AgentSystemPromptCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
 
   @override
   Set<String> get allowedKinds => const {'configuration'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    singleRecordSection(
+      CloudSyncItemCategory.assistants,
+      id,
+      RecordShape(
+        CloudSyncItemType.agentPrompt,
+        title: (_) => null,
+        fields: const {
+          'customSystemPrompt': RecordField(CloudSyncDetailField.content),
+        },
+        ignoredKeys: const {'version'},
+        isBlank: (chat) => '${chat['customSystemPrompt'] ?? ''}'.trim().isEmpty,
+      ),
+    ),
+  ];
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
@@ -131,7 +154,12 @@ class AgentSystemPromptCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
 }
 
 class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
-    implements CloudSyncSnapshotValidatingAdapter, CloudSyncRollbackAdapter {
+    implements
+        CloudSyncSnapshotValidatingAdapter,
+        CloudSyncRollbackAdapter,
+        CloudSyncReviewableAdapter,
+        CloudSyncUnlistedContentAdapter,
+        CloudSyncReencodingAdapter {
   AgentSkillsCloudSyncAdapter({
     required List<SkillRoot> roots,
     required List<SkillCatalogEntry> localEntries,
@@ -157,6 +185,43 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   Set<String> get allowedKinds => const {'selection', 'skill'};
 
   @override
+  List<ReviewSection> get reviewSections => [SkillReviewSection(id)];
+
+  @override
+  Future<List<PortableSyncRecord>> readUnlisted(Set<String> ids) async => [
+    for (final entry in _localEntries)
+      if (ids.contains(entry.backupId) &&
+          !_selectedSkillIds.contains(entry.backupId))
+        await _exportSkill(entry.backupId, File(entry.skill.filePath)),
+  ];
+
+  @override
+  Future<Set<String>> findSameContent(Map<String, BinaryCopies> copies) async =>
+      {
+        for (final MapEntry(key: backupId, value: copy) in copies.entries)
+          if (await _holdSameFiles(backupId, copy)) backupId,
+      };
+
+  Future<bool> _holdSameFiles(String backupId, BinaryCopies copies) async {
+    final (:source, :name) = parseSkillBackupId(backupId);
+    final target = _roots[source];
+    if (target == null) return false;
+    Future<String> contentHash(PortableSyncResource archive) async =>
+        (await _previewArchive(
+          await _readArchive(archive),
+          name: name,
+          target: target,
+        )).contentHash;
+    try {
+      return await contentHash(copies.exported) ==
+          await contentHash(copies.backup);
+    } on Exception {
+      // A damaged archive is refused once it is about to be installed.
+      return false;
+    }
+  }
+
+  @override
   Stream<PortableSyncRecord> exportRecords() async* {
     if (_selectedSkillIds.length > 500) {
       throw const CloudSyncPreflightException(
@@ -175,28 +240,35 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       data: {'version': 1, 'skillIds': manifests.keys.toList()},
     );
     for (final MapEntry(key: backupId, value: manifest) in manifests.entries) {
-      final (:source, :name) = parseSkillBackupId(backupId);
-      final bytes = await _archiveService.exportSkills([
-        (name: name, manifest: manifest),
-      ]);
-      yield PortableSyncRecord(
-        adapterId: id,
-        id: backupId,
-        kind: 'skill',
-        data: {
-          'version': 1,
-          'skillId': backupId,
-          'name': name,
-          'source': source.name,
-        },
-        resource: PortableSyncResource(
-          relativePath: 'agent-skills/${source.name}/$name.zip',
-          mediaType: 'application/zip',
-          length: bytes.length,
-          openRead: () => Stream.value(bytes),
-        ),
-      );
+      yield await _exportSkill(backupId, manifest);
     }
+  }
+
+  Future<PortableSyncRecord> _exportSkill(
+    String backupId,
+    File manifest,
+  ) async {
+    final (:source, :name) = parseSkillBackupId(backupId);
+    final bytes = await _archiveService.exportSkills([
+      (name: name, manifest: manifest),
+    ]);
+    return PortableSyncRecord(
+      adapterId: id,
+      id: backupId,
+      kind: 'skill',
+      data: {
+        'version': 1,
+        'skillId': backupId,
+        'name': name,
+        'source': source.name,
+      },
+      resource: PortableSyncResource(
+        relativePath: 'agent-skills/${source.name}/$name.zip',
+        mediaType: 'application/zip',
+        length: bytes.length,
+        openRead: () => Stream.value(bytes),
+      ),
+    );
   }
 
   Future<File> _selectedManifest(String backupId) async {

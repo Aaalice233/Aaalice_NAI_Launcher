@@ -2,10 +2,14 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../../core/cloud_sync/change_review.dart';
 import '../models/gallery/gallery_album.dart';
 import '../services/gallery/gallery_album_sidecar_service.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/record_review_section.dart';
+import 'review/record_shape.dart';
+import 'review/review_section.dart';
 
 /// 单次云恢复中的相簿定义与相对成员路径。
 class GalleryAlbumCloudImport {
@@ -24,7 +28,7 @@ class GalleryAlbumCloudImport {
 /// 与在线收藏等适配器一致无条件参与同步。旧数据格式（v1）不含
 /// coverPath / description 字段时按缺省处理。
 class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
-    implements CloudSyncRollbackAdapter {
+    implements CloudSyncReviewableAdapter, CloudSyncRollbackAdapter {
   GalleryAlbumCloudSyncAdapter({
     required this.readAlbums,
     required this.readMemberPaths,
@@ -46,6 +50,45 @@ class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 
   @override
   Set<String> get allowedKinds => const {'album'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    RecordReviewSection(
+      CloudSyncItemCategory.galleryAlbums,
+      id,
+      (_) => RecordShape(
+        CloudSyncItemType.galleryAlbum,
+        title: (album) => shortTitle(album['name']),
+        fields: const {
+          'name': RecordField(CloudSyncDetailField.name),
+          'description': RecordField(CloudSyncDetailField.description),
+          'images': RecordField(
+            CloudSyncDetailField.images,
+            compare: _asSet,
+            show: _count,
+          ),
+          // 没有设置图库目录的设备导不出封面
+          'coverPath': RecordField(
+            CloudSyncDetailField.cover,
+            mayBeOmitted: true,
+          ),
+        },
+        container: RecordContainer(
+          'parentId',
+          (albumId) => '$id/${_portableId(albumId)}',
+        ),
+        orderKey: 'sortOrder',
+        ignoredKeys: const {'albumId', 'createdAt', 'updatedAt'},
+      ),
+    ),
+  ];
+
+  // 成员先后只取决于加入时间，不算改动
+  static Object? _asSet(Object? images) =>
+      images is Iterable ? images.toSet() : images;
+
+  static Object? _count(Object? images) =>
+      images is Iterable ? images.length : null;
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {

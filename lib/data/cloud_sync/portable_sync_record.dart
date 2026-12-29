@@ -40,6 +40,7 @@ class PortableRecordChange {
     required this.recordId,
     required this.before,
     required this.after,
+    required this.sameResource,
   });
 
   /// ID of the metadata record in the snapshots.
@@ -50,6 +51,9 @@ class PortableRecordChange {
 
   /// The record to write, marked as deleted if it has to go.
   final PortableSyncRecord after;
+
+  /// Whether the binary content stays as it is.
+  final bool sameResource;
 }
 
 typedef PortableResourceReader = Stream<List<int>> Function();

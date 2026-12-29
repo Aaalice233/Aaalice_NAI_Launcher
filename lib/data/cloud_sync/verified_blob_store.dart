@@ -54,10 +54,25 @@ final class VerifiedBlobStore {
   final Map<String, _VerifiedFileState> _verified = {};
   final Random _random = Random.secure();
 
-  Future<VerifiedBlobPayload> putBytes(List<int> bytes) => putStream(
-    () => Stream<List<int>>.value(bytes),
-    expectedLength: bytes.length,
-  );
+  Future<VerifiedBlobPayload> putBytes(List<int> bytes) async {
+    if (bytes.length > maxCloudRecordPayloadBytes) {
+      throw const CloudFormatException('record is too large');
+    }
+    CloudSyncTelemetry.recordHashPass();
+    final digest = sha256.convert(bytes).toString();
+    // Most of a library is stored already and needs no file written.
+    final stored = await tryOpen(length: bytes.length, sha256: digest);
+    if (stored != null) return stored;
+    final temporary = await _temporaryFile();
+    try {
+      await temporary.writeAsBytes(bytes);
+      CloudSyncTelemetry.recordLocalWrite(bytes.length, flushed: true);
+    } catch (_) {
+      if (await temporary.exists()) await temporary.delete();
+      rethrow;
+    }
+    return _publish(temporary, bytes.length, digest);
+  }
 
   Future<VerifiedBlobPayload> putStream(
     CloudPayloadReader openRead, {
@@ -72,11 +87,7 @@ final class VerifiedBlobStore {
         !RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedSha256)) {
       throw const CloudFormatException('invalid payload checksum');
     }
-    await _temporary.create(recursive: true);
-    final temporary = File(
-      '${_temporary.path}/${DateTime.now().microsecondsSinceEpoch}-'
-      '${_random.nextInt(1 << 32).toRadixString(16)}',
-    );
+    final temporary = await _temporaryFile();
     final sink = temporary.openWrite(mode: FileMode.writeOnly);
     Digest? computedDigest;
     CloudSyncTelemetry.recordHashPass();
@@ -111,7 +122,22 @@ final class VerifiedBlobStore {
       await temporary.delete();
       throw const CloudFormatException('record payload verification failed');
     }
+    return _publish(temporary, length, digest);
+  }
 
+  Future<File> _temporaryFile() async {
+    await _temporary.create(recursive: true);
+    return File(
+      '${_temporary.path}/${DateTime.now().microsecondsSinceEpoch}-'
+      '${_random.nextInt(1 << 32).toRadixString(16)}',
+    );
+  }
+
+  Future<VerifiedBlobPayload> _publish(
+    File temporary,
+    int length,
+    String digest,
+  ) async {
     await root.create(recursive: true);
     final target = _file(digest);
     if (await target.exists()) {

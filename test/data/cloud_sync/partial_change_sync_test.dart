@@ -6,6 +6,7 @@ import 'package:nai_launcher/data/cloud_sync/agent_cloud_sync_adapters.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 import 'package:nai_launcher/data/cloud_sync/gallery_album_cloud_sync_adapter.dart';
 
+import '../../core/cloud_sync/record_review.dart';
 import 'library_test_device.dart';
 
 typedef _Change = ({
@@ -70,7 +71,7 @@ void main() {
         change.edit(there);
         await there.coordinator.uploadLocal();
 
-        await here.coordinator.downloadRemote();
+        await here.coordinator.pullEverything();
 
         expect(here.content, there.content);
         expect(await here.pendingPhase, isNull);
@@ -101,7 +102,7 @@ void main() {
         final after = here.content;
         await here.coordinator.uploadLocal();
 
-        await here.coordinator.restore(first.snapshotId);
+        await here.coordinator.restoreEverything(first.snapshotId);
 
         expect(here.content, {
           ...before,
@@ -128,7 +129,7 @@ void main() {
         ..offline = () => written;
 
       await expectLater(
-        here.coordinator.downloadRemote(),
+        here.coordinator.pullEverything(),
         throwsA(isA<CloudBackendException>()),
       );
 
@@ -137,7 +138,7 @@ void main() {
     });
   }
 
-  group('a backup that contradicts itself is rejected before any write', () {
+  group('a backup that contradicts itself', () {
     final broken = <String, _Change>{
       'a missing parent album': (
         fill: nestedAlbums,
@@ -165,7 +166,7 @@ void main() {
       change.fill(here);
       change.fill(faulty);
       await here.coordinator.uploadLocal();
-      await faulty.coordinator.downloadRemote();
+      await faulty.coordinator.pullEverything();
       change.edit(faulty);
       return (here, (await faulty.coordinator.uploadLocal()).snapshotId);
     }
@@ -194,26 +195,67 @@ void main() {
     }
 
     for (final MapEntry(key: name, value: change) in broken.entries) {
-      test('$name, pulled', () async {
-        final (here, _) = await publish(change);
-
-        await expectRejected(here, here.coordinator.downloadRemote);
-      });
-
-      test('$name, merged', () async {
+      test('is not merged: $name', () async {
         final (here, _) = await publish(change);
         here.notes['mine'] = 'here';
 
         await expectRejected(here, here.coordinator.synchronize);
       });
 
-      test('$name, restored', () async {
+      Future<void> expectStraightened(LibraryTestDevice here) async {
+        final expected = cloud.device('expected');
+        change.fill(expected);
+        if (change == broken['a missing parent album']) {
+          expected.putAlbum('orphan');
+        }
+        expect(here.content, expected.content);
+        expect(await here.pendingPhase, isNull);
+
+        await here.coordinator.uploadLocal();
+        expect(await cloud.download(), expected.content);
+      }
+
+      test('is straightened out by a pull: $name', () async {
+        final (here, _) = await publish(change);
+
+        await here.coordinator.pullEverything();
+
+        await expectStraightened(here);
+      });
+
+      test('is straightened out by a restore: $name', () async {
         final (here, snapshotId) = await publish(change);
         await here.coordinator.uploadLocal();
 
-        await expectRejected(here, () => here.coordinator.restore(snapshotId));
+        await here.coordinator.restoreEverything(snapshotId);
+
+        await expectStraightened(here);
       });
     }
+  });
+
+  test('a pull that cannot be written completely writes nothing', () async {
+    final (here, there) = await cloud.syncedDevices(nestedAlbums);
+    there
+      ..notes['theirs'] = 'there'
+      ..putAlbum('new')
+      ..writeSkill('demo', 'v1');
+    await there.coordinator.uploadLocal();
+    final obstacle = await File(
+      '${here.skillFolder.path}/demo',
+    ).create(recursive: true);
+    final before = here.content;
+
+    await expectLater(
+      here.coordinator.pullEverything(),
+      throwsA(isA<CloudSyncPreflightException>()),
+    );
+    expect(here.content, before);
+    expect(await here.pendingPhase, isNull);
+
+    await obstacle.delete();
+    await here.coordinator.pullEverything();
+    expect(here.content, there.content);
   });
 
   group('when local data stops accepting a merge during its upload', () {

@@ -170,6 +170,15 @@ class CloudSyncSnapshotData {
   final Map<String, CloudSyncRecord> records;
 }
 
+/// Thrown by [CloudSyncDataSource.apply] when local data was edited after its
+/// recovery point had been read. Nothing has been written then.
+class CloudSyncLocalDataChangedException implements Exception {
+  const CloudSyncLocalDataChangedException();
+
+  @override
+  String toString() => 'CloudSyncLocalDataChangedException';
+}
+
 abstract interface class CloudSyncDataSource {
   Future<CloudSyncSnapshotData> captureLocal();
 
@@ -179,10 +188,15 @@ abstract interface class CloudSyncDataSource {
     String operationId,
     CloudSyncSnapshotData snapshot, {
     CloudSyncSnapshotData? recoveryPoint,
+    CloudSyncSnapshotData? base,
   });
 
   /// Reads the validated, durable target written by [stage].
   Future<CloudSyncSnapshotData> readStaged(String operationId);
+
+  /// Reads what later syncs compare against once the operation is done: the
+  /// base given to [stage], or its target when there was none.
+  Future<CloudSyncSnapshotData> readStagedBase(String operationId);
 
   /// Stable digest of the complete staged target index.
   Future<String> stagedFingerprint(String operationId);
@@ -205,7 +219,11 @@ abstract interface class CloudSyncDataSource {
 
   /// Restores the recovery point without deleting the staged target. Used
   /// after a process dies while adapters may have been partially applied.
-  Future<void> rollbackForRecovery(String operationId);
+  /// [keepEdits] spares what has been edited since.
+  Future<void> rollbackForRecovery(
+    String operationId, {
+    bool keepEdits = false,
+  });
 
   /// Restores the base that was current when [stage] began. This is separate
   /// from local rollback because [saveBase] may have published a new base

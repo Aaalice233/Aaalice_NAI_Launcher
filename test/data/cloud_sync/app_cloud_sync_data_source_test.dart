@@ -13,6 +13,7 @@ import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 
 import '../../core/cloud_sync/coordinator_test_backend.dart';
 import '../../core/cloud_sync/packed_snapshot_contract.dart';
+import '../../core/cloud_sync/record_review.dart';
 
 void main() {
   late Directory root;
@@ -139,7 +140,7 @@ void main() {
       cloudSyncPagedSchemaVersion,
     );
 
-    await device('reader', reader).downloadRemote();
+    await device('reader', reader).pullEverything();
     expect(reader.applied, hasLength(30));
     expect(reader.applied.every((record) => record.deleted), isTrue);
   });
@@ -412,6 +413,61 @@ void main() {
     expect(adapter.applied.single.deleted, isTrue);
     expect(adapter.applied.single.data, isEmpty);
   });
+
+  test('local data that cannot be read gets its recovery point back', () async {
+    final adapter = _Adapter()
+      ..exported = [
+        _portable('test-adapter', 'record', [1]),
+      ];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final recovery = await source.captureLocal();
+    adapter.exported = [
+      _portable('test-adapter', 'record', [2]),
+    ];
+    final target = await source.captureLocal();
+    await source.stage('unreadable', target, recoveryPoint: recovery);
+    adapter.exportError = const FileSystemException('half-written file');
+
+    await source.rollbackForRecovery('unreadable', keepEdits: true);
+
+    expect(adapter.applied.single.data, {'revision': 1});
+  });
+
+  for (final (name, resource) in [('files', true), ('data only', false)]) {
+    test('items with $name that are gone after a crash', () async {
+      PortableSyncRecord version(int number) => resource
+          ? _portable('test-adapter', 'record', [number])
+          : PortableSyncRecord(
+              adapterId: 'test-adapter',
+              id: 'record',
+              kind: 'item',
+              data: {'revision': number},
+            );
+      final adapter = _Adapter()..exported = [version(1)];
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: root,
+      );
+      final recovery = await source.captureLocal();
+      adapter.exported = [version(2)];
+      final target = await source.captureLocal();
+      await source.stage('gone', target, recoveryPoint: recovery);
+      adapter.exported = [];
+
+      await source.rollbackForRecovery('gone', keepEdits: true);
+
+      // Without a file only the user can have removed it.
+      expect(
+        [for (final record in adapter.applied) record.data],
+        [
+          if (resource) {'revision': 1},
+        ],
+      );
+    });
+  }
 
   test('corrupt staged ref cannot block durable recovery rollback', () async {
     final adapter = _Adapter();
@@ -927,6 +983,9 @@ void main() {
         _portable('test-adapter', 'asset', [2]),
       ];
       final target = await source.captureLocal();
+      adapter.exported = [
+        _portable('test-adapter', 'asset', [1]),
+      ];
       await source.stage(
         'base-publication-crash',
         target,
@@ -1096,6 +1155,10 @@ void main() {
         _portable(adapter.id, 'changed', [3]),
       ];
       final target = await source.captureLocal();
+      adapter.exported = [
+        _portable(adapter.id, 'unchanged', [1]),
+        _portable(adapter.id, 'changed', [2]),
+      ];
       await source.stage('changed-op', target, recoveryPoint: local);
       await source.apply('changed-op');
 
@@ -1247,6 +1310,7 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
 
   List<PortableSyncRecord> exported = [];
   List<PortableSyncRecord> applied = [];
+  Exception? exportError;
   int exportCalls = 0;
   int applyCalls = 0;
 
@@ -1259,6 +1323,7 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
     exportCalls++;
+    if (exportError case final error?) throw error;
     yield* Stream.fromIterable(exported);
   }
 

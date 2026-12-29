@@ -13,6 +13,7 @@ import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 import 'package:nai_launcher/data/cloud_sync/gallery_album_cloud_sync_adapter.dart';
 import 'package:nai_launcher/data/models/gallery/gallery_album.dart';
 
+import '../../core/cloud_sync/record_review.dart';
 import '../../core/cloud_sync/sync_test_device.dart';
 
 /// The cloud shared by every [device] of one user.
@@ -36,14 +37,14 @@ class LibraryTestCloud extends UnreliableHeadBackend {
     fill(here);
     fill(there);
     await here.coordinator.uploadLocal();
-    await there.coordinator.downloadRemote();
+    await there.coordinator.pullEverything();
     return (here, there);
   }
 
   /// What a new installation receives.
   Future<Map<String, Map<String, String?>>> download() async {
     final reader = device('reader');
-    await reader.coordinator.downloadRemote();
+    await reader.coordinator.pullEverything();
     return reader.content;
   }
 
@@ -78,6 +79,12 @@ class LibraryTestDevice {
   final albums = <String, GalleryAlbum>{};
   final backedUpSkills = <String>{};
 
+  /// Encodes Skills like another version of the zip library.
+  var packsDifferently = false;
+
+  /// Lists album members in an order of its own, like every gallery database.
+  var listsImagesBackwards = false;
+
   /// IDs of the adapters whose content is not part of the backup.
   final excluded = <String>{};
 
@@ -103,14 +110,19 @@ class LibraryTestDevice {
     'skills': {for (final name in _installedSkills) name: readSkill(name)},
   };
 
-  void putAlbum(String id, {String? name, String? parent}) =>
-      albums[id] = GalleryAlbum(
-        id: id,
-        name: name ?? id,
-        parentId: parent,
-        createdAt: DateTime.utc(2026),
-        updatedAt: DateTime.utc(2026),
-      );
+  void putAlbum(
+    String id, {
+    String? name,
+    String? parent,
+    List<String> images = const [],
+  }) => albums[id] = GalleryAlbum(
+    id: id,
+    name: name ?? id,
+    parentId: parent,
+    createdAt: DateTime.utc(2026),
+    updatedAt: DateTime.utc(2026),
+    pendingPaths: images,
+  );
 
   /// Follows the gallery database: nested albums move up to the root.
   void deleteAlbum(String id) => writeAlbums(const [], {id});
@@ -123,7 +135,8 @@ class LibraryTestDevice {
           album.id: deleted.contains(album.parentId)
               ? album.copyWith(parentId: null)
               : album,
-      for (final item in imports) item.album.id: item.album,
+      for (final item in imports)
+        item.album.id: item.album.copyWith(pendingPaths: item.imagePaths),
     };
     for (final album in next.values) {
       final seen = <String>{};
@@ -181,7 +194,14 @@ class LibraryTestDevice {
   List<CloudSyncDataAdapter> buildAdapters() => [
     _NotesAdapter(this),
     GalleryAlbumCloudSyncAdapter(
-      readAlbums: () async => albums.values.toList(),
+      readAlbums: () async => [
+        for (final album in albums.values)
+          listsImagesBackwards
+              ? album.copyWith(
+                  pendingPaths: album.pendingPaths.reversed.toList(),
+                )
+              : album,
+      ],
       readMemberPaths: () async => const {},
       getRootPath: () async => null,
       applyAlbums: (imports, deleted) async {
@@ -296,6 +316,16 @@ class _ObservedInstaller extends SkillArchiveService {
   const _ObservedInstaller(this.device);
 
   final LibraryTestDevice device;
+
+  @override
+  Future<Uint8List> exportSkills(
+    List<({String name, File manifest})> selectedSkills,
+  ) async {
+    final bytes = await super.exportSkills(selectedSkills);
+    // Modification time in the header of the first file.
+    if (device.packsDifferently) bytes[10] ^= 1;
+    return bytes;
+  }
 
   @override
   Future<void> install({

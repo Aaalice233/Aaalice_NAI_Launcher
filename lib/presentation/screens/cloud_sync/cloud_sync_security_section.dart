@@ -125,11 +125,6 @@ class CloudSyncSecuritySection extends ConsumerWidget {
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    try {
-      await action();
-    } catch (error) {
-      if (!context.mounted) return;
-      showCloudSyncActionError(context, error);
-    }
+    await runCloudSyncAction(context, action);
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/journal.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 
+import '../../core/cloud_sync/record_review.dart';
 import 'library_test_device.dart';
 
 void main() {
@@ -46,7 +47,7 @@ void main() {
     });
     there.notes['shared'] = 'v2';
     await there.coordinator.uploadLocal();
-    await here.killWhileChecking(here.coordinator.downloadRemote);
+    await here.killWhileChecking(here.coordinator.pullEverything);
 
     here.notes['shared'] = 'edited';
     await here.coordinator.uploadLocal();
@@ -54,6 +55,31 @@ void main() {
     expect(here.notes, {'shared': 'edited'});
     expect((await cloud.download())['notes'], {'shared': 'edited'});
   });
+
+  test(
+    'a killed pull goes on when albums only list images differently',
+    () async {
+      final (here, there) = await cloud.syncedDevices(
+        (device) => device
+          ..putAlbum('shared', images: ['a.png', 'b.png'])
+          ..writeSkill('demo', 'v1'),
+      );
+      here.listsImagesBackwards = true;
+      there
+        ..putAlbum('shared', images: ['b.png', 'c.png'])
+        ..writeSkill('demo', 'v2');
+      await there.coordinator.uploadLocal();
+      await here.killWhileWriting(here.coordinator.pullEverything);
+      expect(here.albums['shared']!.pendingPaths, ['b.png', 'c.png']);
+      expect(here.readSkill('demo'), 'v1');
+
+      await here.coordinator.recoverPending();
+
+      expect(here.albums['shared']!.pendingPaths, ['b.png', 'c.png']);
+      expect(here.readSkill('demo'), 'v2');
+      expect(await here.pendingPhase, isNull);
+    },
+  );
 
   test('content selected after a crash is not touched by its pull', () async {
     final here = cloud.device('here')
@@ -64,7 +90,7 @@ void main() {
       ..notes['shared'] = 'there'
       ..notes['added'] = 'there';
     await there.coordinator.uploadLocal();
-    await here.killWhileWriting(here.coordinator.downloadRemote);
+    await here.killWhileWriting(here.coordinator.pullEverything);
 
     here
       ..excluded.clear()
@@ -106,7 +132,7 @@ void main() {
       await killBeforeWriting(
         here,
         JournalPhase.prepared,
-        here.coordinator.downloadRemote,
+        here.coordinator.pullEverything,
       );
       await markStuck(here, _rejectedBeforeWriting);
 
@@ -146,7 +172,7 @@ void main() {
       test('is put back to its old state when $reason', () async {
         final here = await outdatedDevice();
         final before = here.content;
-        await here.killWhileWriting(here.coordinator.downloadRemote);
+        await here.killWhileWriting(here.coordinator.pullEverything);
         expect(here.content, isNot(before));
         await markStuck(here, trace);
 
@@ -160,7 +186,7 @@ void main() {
 
     test('recovers although the old parent album was deleted since', () async {
       final here = await outdatedDevice();
-      await here.killWhileWriting(here.coordinator.downloadRemote);
+      await here.killWhileWriting(here.coordinator.pullEverything);
       await markStuck(here, _rejectedRollback);
 
       here.deleteAlbum('parent');
@@ -171,7 +197,7 @@ void main() {
 
     test('recovers although the old parent is below its child now', () async {
       final here = await outdatedDevice();
-      await here.killWhileWriting(here.coordinator.downloadRemote);
+      await here.killWhileWriting(here.coordinator.pullEverything);
       await markStuck(here, _rejectedRollback);
 
       here.putAlbum('parent', parent: 'child');
@@ -216,7 +242,7 @@ void main() {
       await there.coordinator.uploadLocal();
       interruptInstall(here);
 
-      await here.coordinator.downloadRemote();
+      await here.coordinator.pullEverything();
 
       expect(here.content, there.content);
     });
@@ -227,7 +253,7 @@ void main() {
       );
       there.writeSkill('demo', 'v2 is longer');
       await there.coordinator.uploadLocal();
-      await here.killWhileWriting(here.coordinator.downloadRemote);
+      await here.killWhileWriting(here.coordinator.pullEverything);
       interruptInstall(here);
 
       await here.coordinator.recoverPending();
