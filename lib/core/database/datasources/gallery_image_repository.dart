@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../../../data/models/gallery/local_image_record.dart'
     show MetadataStatus;
 import '../../utils/app_logger.dart';
+import '../bound_value_list.dart';
 import '../single_message_transaction.dart';
 import 'gallery_database_gateway.dart';
 import 'gallery_records.dart';
@@ -48,6 +49,7 @@ abstract interface class GalleryImageRepository {
     String orderBy = 'modified_at',
     bool descending = true,
   });
+  Future<List<String>> getFilePathsByIds(Iterable<int> ids);
   Future<void> markAsDeleted(String filePath);
   Future<List<int>> batchUpsertImages(
     List<GalleryImageRecord> records, {
@@ -518,6 +520,23 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
         }
       });
     }, details: 'limit=$limit, offset=$offset');
+  }
+
+  @override
+  Future<List<String>> getFilePathsByIds(Iterable<int> ids) async {
+    if (ids.isEmpty) return const [];
+
+    return context.trackQuery(
+      'getFilePathsByIds',
+      () => gateway.execute('getFilePathsByIds', (db) async {
+        final rows = await db.rawQuery(
+          'SELECT file_path FROM ${GalleryTables.images} '
+          'WHERE is_deleted = 0 AND id $inBoundValueList',
+          [boundValueList(ids)],
+        );
+        return [for (final row in rows) row['file_path']! as String];
+      }),
+    );
   }
 
   @override

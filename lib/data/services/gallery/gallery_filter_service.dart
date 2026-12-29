@@ -532,14 +532,12 @@ class GalleryFilterService {
         maxCfgScale: criteria.filterMaxCfg,
         resolution: criteria.filterResolution,
         limit: max(1, allFiles.length),
+        isCancelled: () => cancelToken.isCancelled,
       );
 
       if (cancelToken.isCancelled) return [];
 
-      final images = await _dataSource.getImagesByIds(imageIds);
-      final matchedKeys = {
-        for (final image in images) galleryFilePathKey(image.filePath),
-      };
+      final matchedKeys = await _filePathKeysOf(imageIds);
 
       // 未入库的图片无法满足索引条件，这里一并排除。
       return allFiles
@@ -554,6 +552,11 @@ class GalleryFilterService {
       );
     }
   }
+
+  Future<Set<String>> _filePathKeysOf(List<int> imageIds) async => {
+    for (final path in await _dataSource.getFilePathsByIds(imageIds))
+      galleryFilePathKey(path),
+  };
 
   /// 应用索引之外、只能在本地判定的条件
   Future<List<File>> _applyLocalFilters(
@@ -636,14 +639,12 @@ class GalleryFilterService {
         segments,
         limit: max(1, files.length),
         candidatePaths: files.map((file) => file.path).toList(),
+        isCancelled: () => cancelToken.isCancelled,
       );
 
       if (cancelToken.isCancelled) return [];
 
-      final images = await _dataSource.getImagesByIds(imageIds);
-      final matchedKeys = {
-        for (final image in images) galleryFilePathKey(image.filePath),
-      };
+      final matchedKeys = await _filePathKeysOf(imageIds);
 
       return files.where((file) {
         if (cancelToken.isCancelled) return false;
