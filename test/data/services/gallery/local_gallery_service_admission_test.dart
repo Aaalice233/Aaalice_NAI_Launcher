@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:image/image.dart' as image_lib;
 import 'package:nai_launcher/core/constants/storage_keys.dart';
+import 'package:nai_launcher/core/database/base_data_source.dart';
 import 'package:nai_launcher/core/database/datasources/gallery_data_source.dart';
+import 'package:nai_launcher/core/database/datasources/gallery_tables.dart';
 import 'package:nai_launcher/core/save_naming/image_save_naming.dart';
 import 'package:nai_launcher/core/services/system_gallery_publisher.dart';
 import 'package:nai_launcher/data/models/gallery/gallery_index_admission.dart';
@@ -137,6 +139,17 @@ void main() {
     expect(await service.toggleFavorite(image.path), isFalse);
     expect(await service.isFavorite(image.path), isFalse);
     expect(await service.getFilteredImagePaths(), isNot(contains(image.path)));
+  });
+
+  test('按路径读取时，只有要求报错才抛出读不到索引的错误', () async {
+    final path = p.join(galleryRoot.path, 'existing.png');
+    await sandbox.breakTable(GalleryTables.metadata);
+
+    expect((await service.getRecordsByPaths([path])).single.path, path);
+    await expectLater(
+      service.getRecordsByPaths([path], failOnError: true),
+      throwsA(isA<DataSourceOperationException>()),
+    );
   });
 }
 

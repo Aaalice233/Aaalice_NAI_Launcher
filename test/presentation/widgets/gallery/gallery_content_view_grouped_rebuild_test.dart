@@ -111,6 +111,49 @@ void main() {
     expect(reads, hasLength(2));
   });
 
+  testWidgets('a card whose record failed to load reads it when shown again', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(600, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final records = List.generate(
+      60,
+      (index) => LocalImageRecord(
+        path: 'G:/gallery/retry-$index.png',
+        size: index + 1,
+        modifiedAt: DateTime(2026, 7, 1),
+        metadata: const NaiImageMetadata(width: 160, height: 200),
+      ),
+    );
+    final first = records.first.path;
+    var databaseBusy = true;
+    await _pumpGroupedView(
+      tester,
+      records: records,
+      loadRecords: (paths) async {
+        if (databaseBusy) throw StateError('database busy');
+        return [
+          for (final record in records)
+            if (paths.contains(record.path))
+              record.copyWith(metadata: const NaiImageMetadata(seed: 7)),
+        ];
+      },
+    );
+    expect(_mountedCardsByPath(tester)[first]!.record.metadata?.seed, isNull);
+    databaseBusy = false;
+
+    Future<void> scrollBy(double offset) async {
+      await tester.drag(find.byType(CustomScrollView), Offset(0, offset));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+
+    await scrollBy(-1500);
+    expect(_mountedCardsByPath(tester)[first], isNull);
+    await scrollBy(1500);
+    expect(_mountedCardsByPath(tester)[first]!.record.metadata?.seed, 7);
+  });
+
   group('GroupedGalleryCard', () {
     testWidgets('reads a missing aspect ratio once and rebuilds only itself', (
       tester,
