@@ -464,7 +464,7 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
     'getImageSummaries',
     () => gateway.execute('getImageSummaries', (db) async {
       final rows = await db.rawQuery('''
-        SELECT i.file_path, i.file_size, i.modified_at, i.width, i.height,
+        SELECT i.file_path, i.width, i.height, i.metadata_status,
                f.image_id IS NOT NULL AS is_favorite
         FROM ${GalleryTables.images} i
         LEFT JOIN ${GalleryTables.favorites} f ON f.image_id = i.id

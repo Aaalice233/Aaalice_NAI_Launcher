@@ -21,17 +21,19 @@ class GroupedRecordDetails {
       LinkedHashMap<LocalImageRecord, Completer<LocalImageRecord?>>.identity();
   bool _loading = false;
 
-  /// 收藏状态以摘要为准：列表里切换收藏后，已读到的完整记录不会跟着变。
+  /// 完整记录读得更晚，只有收藏以摘要为准：切换收藏后已读到的记录不会跟着变。
   static LocalImageRecord merge(
     LocalImageRecord summary,
     LocalImageRecord? details,
-  ) => details == null
-      ? summary
-      : summary.copyWith(
-          metadata: details.metadata,
-          metadataStatus: details.metadataStatus,
-          tags: details.tags,
-        );
+  ) => details?.copyWith(isFavorite: summary.isFavorite) ?? summary;
+
+  // 数据库查询失败时底层返回空结果，靠索引里的状态分辨是没读到还是本来就没有
+  static bool _isIncomplete(
+    LocalImageRecord summary,
+    LocalImageRecord details,
+  ) =>
+      summary.metadataStatus == MetadataStatus.success &&
+      details.metadata == null;
 
   /// 读取失败或文件已不在时返回 null，下次挂载会重试。
   Future<LocalImageRecord?> resolve(LocalImageRecord summary) {
@@ -81,7 +83,9 @@ class GroupedRecordDetails {
     }
     for (final MapEntry(key: summary, value: completer) in batch) {
       final details = byPath[summary.path];
-      if (details != null) _remember(summary, details);
+      if (details != null && !_isIncomplete(summary, details)) {
+        _remember(summary, details);
+      }
       completer.complete(details);
     }
   }

@@ -647,7 +647,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
     }
     if (!state.isInitialized) return;
     final failure = await _startPageRead(page);
-    if (state.isGroupedView) await _loadGroupedImages();
+    if (state.isGroupedView) await loadGroupedImages();
     if (failure != null) {
       Error.throwWithStackTrace(failure.error, failure.stackTrace);
     }
@@ -1023,7 +1023,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       ),
     );
     if (value) {
-      await _loadGroupedImages();
+      await loadGroupedImages();
     } else {
       await _applyFilters();
     }
@@ -1031,15 +1031,16 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
 
   Future<void> _reloadView(int page) async {
     if (state.isGroupedView) {
-      await _loadGroupedImages();
+      await loadGroupedImages();
     } else {
       await loadPage(page, showLoading: false);
     }
   }
 
-  Future<void> _loadGroupedImages() async {
+  /// 重新读取分组视图的列表，不扫描磁盘
+  Future<void> loadGroupedImages() async {
     final request = ++_groupRequestSerial;
-    _setState(state.copyWith(isGroupedLoading: true));
+    _setState(state.copyWith(isGroupedLoading: true, error: null));
     try {
       final service = await getService();
       final summaries = await service.getFilteredSummaries();
@@ -1119,7 +1120,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
       );
 
       if (state.isGroupedView) {
-        await _loadGroupedImages();
+        await loadGroupedImages();
       } else {
         await loadPage(0);
       }

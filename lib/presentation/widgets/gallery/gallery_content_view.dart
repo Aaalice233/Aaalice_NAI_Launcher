@@ -119,9 +119,7 @@ class _GenericGalleryContentViewState<T>
     extends ConsumerState<GenericGalleryContentView<T>>
     with TickerProviderStateMixin {
   final GalleryAspectRatioCache _aspectRatios = GalleryAspectRatioCache();
-  late final GroupedRecordDetails _groupedDetails = GroupedRecordDetails(
-    load: (paths) => widget.loadGroupedRecords(paths),
-  );
+  late GroupedRecordDetails _groupedDetails = _createGroupedDetails();
   bool _showSkeleton = false;
   late final AnimationController _emptyStateController;
   late final Animation<double> _emptyStateAnimation;
@@ -154,9 +152,16 @@ class _GenericGalleryContentViewState<T>
     }
   }
 
+  GroupedRecordDetails _createGroupedDetails() =>
+      GroupedRecordDetails(load: (paths) => widget.loadGroupedRecords(paths));
+
   @override
   void didUpdateWidget(GenericGalleryContentView<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.state.isGroupedView && !widget.state.isGroupedView) {
+      // 换新实例而不是清空：在途的一批读完后也随旧实例一起释放
+      _groupedDetails = _createGroupedDetails();
+    }
     if (oldWidget.state.isPageLoading && !widget.state.isPageLoading) {
       _showSkeleton = false;
     }

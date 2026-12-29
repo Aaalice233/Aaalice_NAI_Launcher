@@ -9,14 +9,19 @@ import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/grouped_gallery_card.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/grouped_record_details.dart';
 
-LocalImageRecord _summary(String path, {bool isFavorite = false}) =>
-    LocalImageRecord(
-      path: path,
-      size: 1,
-      modifiedAt: DateTime(2026),
-      isFavorite: isFavorite,
-      metadata: const NaiImageMetadata(width: 100, height: 200),
-    );
+LocalImageRecord _summary(
+  String path, {
+  int size = 1,
+  bool isFavorite = false,
+  MetadataStatus status = MetadataStatus.none,
+}) => LocalImageRecord(
+  path: path,
+  size: size,
+  modifiedAt: DateTime(2026),
+  isFavorite: isFavorite,
+  metadata: const NaiImageMetadata(width: 100, height: 200),
+  metadataStatus: status,
+);
 
 LocalImageRecord _full(String path) => _summary(path).copyWith(
   metadata: NaiImageMetadata(prompt: 'prompt of $path', seed: 1),
@@ -158,18 +163,53 @@ void main() {
       expect((await details.resolve(summary))?.path, 'a');
     });
 
-    test('合并后收藏与文件属性以摘要为准，元数据与标签以完整记录为准', () {
-      final summary = _summary('a', isFavorite: true);
-
-      final merged = GroupedRecordDetails.merge(
-        summary,
-        _full('a').copyWith(size: 99),
+    test('索引里有元数据却没读到时不当成没有，下次重新读取', () async {
+      var databaseBusy = true;
+      final details = GroupedRecordDetails(
+        load: (paths) async => [
+          for (final path in paths)
+            databaseBusy
+                ? _full(path).copyWith(
+                    metadata: null,
+                    metadataStatus: MetadataStatus.none,
+                  )
+                : _full(path),
+        ],
       );
+      final summary = _summary('a', status: MetadataStatus.success);
+      expect((await details.resolve(summary))?.metadata, isNull);
 
-      expect(merged.isFavorite, isTrue);
-      expect(merged.size, 1);
-      expect(merged.metadata?.seed, 1);
-      expect(merged.tags, ['tag']);
+      databaseBusy = false;
+      expect((await details.resolve(summary))?.metadata?.seed, 1);
+    });
+
+    test('索引里本来就没有元数据的图只读一次', () async {
+      var reads = 0;
+      final details = GroupedRecordDetails(
+        load: (paths) async {
+          reads++;
+          return [
+            for (final path in paths) _full(path).copyWith(metadata: null),
+          ];
+        },
+      );
+      final summary = _summary('a', status: MetadataStatus.failed);
+
+      await details.resolve(summary);
+      await details.resolve(summary);
+
+      expect(reads, 1);
+    });
+
+    test('合并后收藏以摘要为准，其余以完整记录为准', () {
+      final summary = _summary('a', isFavorite: true);
+      final details = _full(
+        'a',
+      ).copyWith(size: 99, modifiedAt: DateTime(2026, 2));
+
+      final merged = GroupedRecordDetails.merge(summary, details);
+
+      expect(merged, details.copyWith(isFavorite: true));
       expect(GroupedRecordDetails.merge(summary, null), same(summary));
     });
   });
@@ -251,6 +291,27 @@ void main() {
 
       expect(built.last.$1.isFavorite, isTrue);
       expect(built.last.$1.metadata?.prompt, 'prompt of a');
+    });
+
+    testWidgets('图片换了内容后不再套用旧的完整记录', (tester) async {
+      var gate = Completer<void>()..complete();
+      final details = GroupedRecordDetails(
+        load: (paths) async {
+          await gate.future;
+          return paths.map(_full).toList();
+        },
+      );
+      final aspectRatios = GalleryAspectRatioCache();
+      await pumpCard(tester, _summary('a'), details, aspectRatios);
+      await tester.pump();
+      await tester.pump();
+      expect(built.last.$1.metadata?.prompt, 'prompt of a');
+      gate = Completer<void>();
+
+      await pumpCard(tester, _summary('a', size: 2), details, aspectRatios);
+
+      expect(built.last.$1.size, 2);
+      expect(built.last.$1.hasMetadata, isFalse);
     });
 
     testWidgets('卡片移除后迟到的结果不再触发重建', (tester) async {

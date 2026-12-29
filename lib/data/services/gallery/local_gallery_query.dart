@@ -32,6 +32,8 @@ class LocalGalleryQuery {
   final GalleryFilterService _filterService;
 
   List<File> _allFiles = [];
+  // 枚举时读到的文件属性；索引可能还没跟上文件的改动，之后才加入的文件不在其中
+  Map<String, GalleryFileEntry> _listed = {};
   Map<String, File>? _filesByKey;
   final folderCounts = GalleryFolderCounts();
   List<File> _filteredFiles = [];
@@ -58,15 +60,16 @@ class LocalGalleryQuery {
     final excluded = <String>{};
     _listingExclusions.add(excluded);
     try {
-      final files = await _repository.findGalleryFiles(rootPath);
-      replaceAll(
-        excluded.isEmpty
-            ? files
-            : [
-                for (final file in files)
-                  if (!excluded.contains(galleryFilePathKey(file.path))) file,
-              ],
-      );
+      final entries = await _repository.findGalleryFiles(rootPath);
+      final kept = excluded.isEmpty
+          ? entries
+          : [
+              for (final entry in entries)
+                if (!excluded.contains(galleryFilePathKey(entry.file.path)))
+                  entry,
+            ];
+      replaceAll([for (final entry in kept) entry.file]);
+      _listed = {for (final entry in kept) entry.file.path: entry};
       return _allFiles;
     } finally {
       _listingExclusions.remove(excluded);
@@ -75,6 +78,7 @@ class LocalGalleryQuery {
 
   void replaceAll(List<File> files) {
     _allFiles = files;
+    _listed = {};
     _filesByKey = null;
     folderCounts.replaceFiles(files);
     _fileListGeneration++;
@@ -130,6 +134,7 @@ class LocalGalleryQuery {
     for (final file in _allFiles) {
       if (keys.contains(galleryFilePathKey(file.path))) {
         removed.add(file.path);
+        _listed.remove(file.path);
         folderCounts.addToFolder(p.dirname(file.path), -1);
       } else {
         remaining.add(file);
@@ -280,7 +285,7 @@ class LocalGalleryQuery {
       ], includeMissing: false);
 
   Future<List<LocalImageRecord>> getFilteredSummaries() =>
-      _repository.loadSummaries(effectiveFiles);
+      _repository.loadSummaries(effectiveFiles, listed: _listed);
 
   List<String> getFilteredImagePaths() =>
       effectiveFiles.map((file) => file.path).toList(growable: false);
@@ -293,6 +298,7 @@ class LocalGalleryQuery {
     if (operationId != null) _filterService.cancelFilter(operationId);
     _activeFilterOperationId = null;
     _allFiles = [];
+    _listed = {};
     _filesByKey = null;
     folderCounts.replaceFiles(const []);
     _filteredFiles = [];

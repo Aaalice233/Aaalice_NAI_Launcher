@@ -57,7 +57,7 @@ void main() {
     }
     final grid = LocalGalleryRepository(dataSource: GalleryDataSource());
     final files = await grid.findGalleryFiles();
-    expect(files.map((f) => p.relative(f.path, from: root)),
+    expect(files.map((f) => p.relative(f.file.path, from: root)),
         unorderedEquals(visible.map(p.normalize)));
     final category = GalleryCategory.create(name: 'top', folderPath: 'top');
     expect(await repository.countImagesInCategory(category), files.length);

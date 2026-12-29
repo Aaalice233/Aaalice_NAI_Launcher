@@ -26,8 +26,10 @@ class _Files extends Fake implements LocalGalleryRepository {
   ];
 
   @override
-  Future<List<LocalImageRecord>> loadSummaries(List<File> files) =>
-      loadRecords(files);
+  Future<List<LocalImageRecord>> loadSummaries(
+    List<File> files, {
+    Map<String, GalleryFileEntry> listed = const {},
+  }) => loadRecords(files);
 }
 
 class _Filters extends Fake implements GalleryFilterService {

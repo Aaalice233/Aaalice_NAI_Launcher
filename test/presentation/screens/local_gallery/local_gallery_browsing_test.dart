@@ -38,9 +38,14 @@ import 'package:visibility_detector/visibility_detector.dart';
 class _Gallery extends Fake implements LocalGalleryService {
   final records = <LocalImageRecord>[];
   Completer<void>? readGate;
+  Completer<void>? refreshGate;
+  bool databaseBusy = false;
   final refreshes = <bool>[];
   @override
-  Future<void> refresh({bool scan = true}) async => refreshes.add(scan);
+  Future<void> refresh({bool scan = true}) async {
+    refreshes.add(scan);
+    await refreshGate?.future;
+  }
 
   @override
   FilterCriteria currentFilter = const FilterCriteria();
@@ -78,6 +83,7 @@ class _Gallery extends Fake implements LocalGalleryService {
   @override
   Future<List<LocalImageRecord>> getFilteredSummaries() async {
     await readGate?.future;
+    if (databaseBusy) throw StateError('database busy');
     return matches.toList();
   }
 
@@ -408,6 +414,54 @@ void main() {
       'one.png',
     );
     expect(find.byType(PaginationBar), findsNothing);
+  });
+
+  group('分组列表读取失败后', () {
+    late _Gallery service;
+
+    Future<void> pumpFailedGroups(WidgetTester tester) async {
+      service = _Gallery()..records.add(_record('one.png'));
+      final container = await _pumpGallery(tester, service);
+      service.databaseBusy = true;
+      await container
+          .read(localGalleryNotifierProvider.notifier)
+          .setGroupedView(true);
+      await tester.pump();
+      expect(find.byType(GalleryErrorView), findsOneWidget);
+      service
+        ..databaseBusy = false
+        ..refreshes.clear();
+    }
+
+    testWidgets('重试只重读列表，期间显示加载中', (tester) async {
+      await pumpFailedGroups(tester);
+      final gate = service.readGate = Completer<void>();
+
+      await tester.tap(find.text('重试'));
+      await tester.pump();
+      expect(find.byType(GalleryLoadingView), findsOneWidget);
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(LocalImageCard3D), findsOneWidget);
+      expect(service.refreshes, isEmpty);
+    });
+
+    testWidgets('重新扫描期间显示加载中，不显示图库为空', (tester) async {
+      await pumpFailedGroups(tester);
+      final gate = service.refreshGate = Completer<void>();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+      await tester.pump();
+      expect(service.refreshes, [true]);
+      expect(find.byType(GalleryLoadingView), findsOneWidget);
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(LocalImageCard3D), findsOneWidget);
+    });
   });
 
   testWidgets('空分组的加载态及第一张新图出现在页面上', (tester) async {

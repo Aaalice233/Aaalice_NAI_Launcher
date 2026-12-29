@@ -12,6 +12,9 @@ import '../../repositories/gallery_folder_repository.dart';
 import '../image_metadata_service.dart';
 import 'gallery_image_files.dart';
 
+/// 图库里的一个图片文件，连同读到它时磁盘上的大小和修改时间。
+typedef GalleryFileEntry = ({File file, int size, DateTime modifiedAt});
+
 /// File-system and persistence boundary for the local gallery.
 class LocalGalleryRepository {
   LocalGalleryRepository({required GalleryDataSource dataSource})
@@ -19,7 +22,8 @@ class LocalGalleryRepository {
 
   final GalleryDataSource _dataSource;
 
-  Future<List<File>> findGalleryFiles([String? rootPath]) async {
+  /// 按修改时间从新到旧列出图库里的全部图片。
+  Future<List<GalleryFileEntry>> findGalleryFiles([String? rootPath]) async {
     rootPath ??= await GalleryFolderRepository.instance.getRootPath();
     if (rootPath == null || rootPath.isEmpty) {
       throw GalleryPermissionDeniedException(
@@ -37,15 +41,10 @@ class LocalGalleryRepository {
     }
 
     try {
-      final files = await const GalleryImageFiles().list(rootDir);
-
-      final stats = await GalleryImageFiles.stat(files);
-      final validStats = [
-        for (final (index, stat) in stats.indexed)
-          if (stat != null) (file: files[index], stat: stat),
-      ];
-      validStats.sort((a, b) => b.stat.modified.compareTo(a.stat.modified));
-      return validStats.map((entry) => entry.file).toList();
+      final entries = await _readEntries(
+        await const GalleryImageFiles().list(rootDir),
+      );
+      return entries..sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
     } on FileSystemException catch (error) {
       AppLogger.e(
         'Failed to get image files',
@@ -62,53 +61,58 @@ class LocalGalleryRepository {
     }
   }
 
-  /// 列表摘要只带尺寸和收藏状态，完整元数据由 [loadRecords] 按需读取。
-  Future<List<LocalImageRecord>> loadSummaries(List<File> files) async {
+  /// 读不到属性或已经不在磁盘上的文件不返回。
+  static Future<List<GalleryFileEntry>> _readEntries(List<File> files) async {
+    final stats = await GalleryImageFiles.stat(files);
+    return [
+      for (final (index, stat) in stats.indexed)
+        if (stat != null && stat.type == FileSystemEntityType.file)
+          (file: files[index], size: stat.size, modifiedAt: stat.modified),
+    ];
+  }
+
+  /// 列表摘要只带尺寸、收藏和元数据状态，完整元数据由 [loadRecords] 按需读取。
+  ///
+  /// [listed] 是枚举时按路径记下的文件属性，不在其中的文件现读磁盘。
+  Future<List<LocalImageRecord>> loadSummaries(
+    List<File> files, {
+    Map<String, GalleryFileEntry> listed = const {},
+  }) async {
     if (files.isEmpty) return const [];
 
     final indexed = {
       for (final summary in await _dataSource.getImageSummaries())
         summary.filePath: summary,
     };
-    final unindexed = [
-      for (final file in files)
-        if (!indexed.containsKey(file.path)) file,
-    ];
-    final unindexedStats = Map.fromIterables(
-      unindexed,
-      await GalleryImageFiles.stat(unindexed),
-    );
+    final unlisted = {
+      for (final entry in await _readEntries([
+        for (final file in files)
+          if (!listed.containsKey(file.path)) file,
+      ]))
+        entry.file.path: entry,
+    };
     // 图库里的尺寸种类很少，同尺寸共用一个实例
     final dimensions = <(int, int), NaiImageMetadata>{};
     final records = <LocalImageRecord>[];
     for (final file in files) {
+      final entry = listed[file.path] ?? unlisted[file.path];
+      if (entry == null) continue;
       final summary = indexed[file.path];
-      if (summary != null) {
-        final width = summary.width;
-        final height = summary.height;
-        records.add(
-          LocalImageRecord(
-            path: file.path,
-            size: summary.fileSize,
-            modifiedAt: summary.modifiedAt,
-            isFavorite: summary.isFavorite,
-            metadata: width == null || height == null
-                ? null
-                : dimensions[(width, height)] ??= NaiImageMetadata(
-                    width: width,
-                    height: height,
-                  ),
-          ),
-        );
-        continue;
-      }
-      final stat = unindexedStats[file];
-      if (stat == null || stat.type != FileSystemEntityType.file) continue;
+      final width = summary?.width;
+      final height = summary?.height;
       records.add(
         LocalImageRecord(
           path: file.path,
-          size: stat.size,
-          modifiedAt: stat.modified,
+          size: entry.size,
+          modifiedAt: entry.modifiedAt,
+          isFavorite: summary?.isFavorite ?? false,
+          metadata: width == null || height == null
+              ? null
+              : dimensions[(width, height)] ??= NaiImageMetadata(
+                  width: width,
+                  height: height,
+                ),
+          metadataStatus: summary?.metadataStatus ?? MetadataStatus.none,
         ),
       );
     }

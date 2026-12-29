@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -90,9 +92,15 @@ void main() {
     expect(state().error?.code, LocalGalleryErrorCode.databaseFailed);
     expect(state().isGroupedLoading, isFalse);
 
-    when(service.getFilteredSummaries).thenAnswer((_) async => records);
-    await gallery.setGroupedView(true);
+    final gate = Completer<List<LocalImageRecord>>();
+    when(service.getFilteredSummaries).thenAnswer((_) => gate.future);
+    final retry = gallery.loadGroupedImages();
     expect(state().error, isNull);
+    expect(state().isGroupedLoading, isTrue);
+
+    gate.complete(records);
+    await retry;
+    expect(state().isGroupedLoading, isFalse);
     expect(state().groupedImages, records);
   });
 }

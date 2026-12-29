@@ -83,6 +83,34 @@ void main() {
     expect(toggled, ['G:/gallery/select-2.png']);
   });
 
+  testWidgets('leaving the grouped view releases the loaded records', (
+    tester,
+  ) async {
+    final record = LocalImageRecord(
+      path: 'G:/gallery/released.png',
+      size: 1,
+      modifiedAt: DateTime(2026, 7, 1),
+      metadata: const NaiImageMetadata(width: 160, height: 160),
+    );
+    final reads = <List<String>>[];
+    Future<void> pumpView({required bool grouped}) => _pumpGroupedView(
+      tester,
+      records: [record],
+      grouped: grouped,
+      loadRecords: (paths) async {
+        reads.add(paths);
+        return [record];
+      },
+    );
+
+    await pumpView(grouped: true);
+    expect(reads, hasLength(1));
+
+    await pumpView(grouped: false);
+    await pumpView(grouped: true);
+    expect(reads, hasLength(2));
+  });
+
   group('GroupedGalleryCard', () {
     testWidgets('reads a missing aspect ratio once and rebuilds only itself', (
       tester,
@@ -211,7 +239,9 @@ Finder _cardFor(String path) => find.byWidgetPredicate(
 Future<void> _pumpGroupedView(
   WidgetTester tester, {
   required List<LocalImageRecord> records,
+  bool grouped = true,
   SelectionState selection = const _SelectionState(),
+  GroupedRecordLoader? loadRecords,
   void Function(LocalImageRecord record)? onSelectionToggle,
 }) async {
   await tester.pumpWidget(
@@ -224,10 +254,10 @@ Future<void> _pumpGroupedView(
           body: GenericGalleryContentView<LocalImageRecord>(
             columns: 3,
             itemWidth: 160,
-            state: _GroupedState(records),
+            state: _GroupedState(records, isGroupedView: grouped),
             selectionState: selection,
             idExtractor: (item) => item.path,
-            loadGroupedRecords: (_) async => const [],
+            loadGroupedRecords: loadRecords ?? (_) async => const [],
             onSelectionToggle: onSelectionToggle,
           ),
         ),
@@ -282,9 +312,12 @@ class _AspectRatioProbe extends StatelessWidget {
 }
 
 class _GroupedState implements GalleryState<LocalImageRecord> {
-  const _GroupedState(this.records);
+  const _GroupedState(this.records, {required this.isGroupedView});
 
   final List<LocalImageRecord> records;
+
+  @override
+  final bool isGroupedView;
 
   // 与 freezed 的列表 getter 一致：每次读取都是新视图
   @override
@@ -292,9 +325,6 @@ class _GroupedState implements GalleryState<LocalImageRecord> {
 
   @override
   List<LocalImageRecord> get currentImages => records;
-
-  @override
-  bool get isGroupedView => true;
 
   @override
   bool get isPageLoading => false;

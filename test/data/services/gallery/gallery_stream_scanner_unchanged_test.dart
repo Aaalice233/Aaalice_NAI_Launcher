@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -115,6 +116,57 @@ void main() {
     expect(await dataSource.getImageIdByPath(listed.path), isNotNull);
     expect(await dataSource.getImageIdByPath(unlisted.path), isNotNull);
     expect(await dataSource.getImageIdByPath(gone.path), isNull);
+  });
+
+  group('一致性检查时取消', () {
+    const indexedCount = 200;
+
+    // 索引里的图都已不在磁盘上，没有取消时会全部标记删除
+    Future<List<String>> scanCancelledBy(
+      void Function(int statCount) onStat, {
+      bool cancelUpFront = false,
+    }) async {
+      for (var index = 0; index < indexedCount; index++) {
+        final path = p.join(gallery.path, 'gone_$index.png');
+        await sandbox.dataSource.upsertImage(
+          filePath: path,
+          fileName: p.basename(path),
+          fileSize: 1,
+          createdAt: DateTime(2026),
+          modifiedAt: DateTime(2026),
+        );
+      }
+      final statted = <String>[];
+      await IOOverrides.runZoned(
+        () {
+          final scanning = scanner.startScanning(gallery, fileSnapshot: []);
+          if (cancelUpFront) scanner.cancel();
+          return scanning;
+        },
+        stat: (path) {
+          statted.add(path);
+          onStat(statted.length);
+          return Zone.root.run(() => FileStat.stat(path));
+        },
+      );
+      return statted;
+    }
+
+    test('开始前已取消时不读磁盘', () async {
+      final statted = await scanCancelledBy((_) {}, cancelUpFront: true);
+
+      expect(statted, isEmpty);
+      expect(await sandbox.dataSource.countImages(), indexedCount);
+    });
+
+    test('途中取消时最多读完当前一批，不标记删除', () async {
+      final statted = await scanCancelledBy((statCount) {
+        if (statCount == 1) scanner.cancel();
+      });
+
+      expect(statted.length, lessThan(indexedCount));
+      expect(await sandbox.dataSource.countImages(), indexedCount);
+    });
   });
 
   test('排队期间被替换的新图按写库时的属性入库', () async {

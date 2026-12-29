@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -68,15 +69,16 @@ void main() {
       ]);
       expect(summaries.map((record) => record.size), [20, 10]);
       expect(summaries.map((record) => record.isFavorite), [false, true]);
+      expect(summaries.map((record) => record.metadataStatus), [
+        MetadataStatus.failed,
+        MetadataStatus.success,
+      ]);
       expect(summaries.first.metadata, isNull);
       final metadata = summaries.last.metadata!;
       expect((metadata.width, metadata.height), (832, 1216));
       expect(metadata.hasData, isFalse);
       expect(metadata.rawJson, isNull);
-      expect(
-        summaries.last.modifiedAt.millisecondsSinceEpoch,
-        (await favorite.stat()).modified.millisecondsSinceEpoch,
-      );
+      expect(summaries.last.modifiedAt, (await favorite.stat()).modified);
     });
 
     test('还没入库的图从磁盘取属性，已经不在的不进列表', () async {
@@ -100,6 +102,68 @@ void main() {
       final summary = (await repository.loadSummaries([file])).single;
       expect(summary.isFavorite, isFalse);
       expect(summary.metadata, isNull);
+    });
+  });
+
+  group('摘要的大小和修改时间', () {
+    // 索引停在旧内容，磁盘上已经换成新内容
+    Future<File> writeEditedSinceIndexing(String name) async {
+      final file = await writeFile(name, bytes: 10);
+      await file.setLastModified(DateTime(2026, 1, 2));
+      await index(file, metadata: parsed);
+      await writeFile(name, bytes: 30);
+      await file.setLastModified(DateTime(2026, 3, 4));
+      return file;
+    }
+
+    test('索引落后于磁盘时按枚举读到的属性，尺寸仍来自索引', () async {
+      final file = await writeEditedSinceIndexing('edited.png');
+      await query.reloadFiles(sandbox.root.path);
+
+      final summary = (await query.getFilteredSummaries()).single;
+
+      expect(summary.path, file.path);
+      expect(summary.size, 30);
+      expect(summary.modifiedAt, DateTime(2026, 3, 4));
+      expect(summary.metadata?.width, 832);
+    });
+
+    test('枚举过的图不再逐张读磁盘，之后才加入的图现读', () async {
+      await writeFile('listed.png');
+      await query.reloadFiles(sandbox.root.path);
+      final added = await writeEditedSinceIndexing('added.png');
+      query.addFirst(added);
+      final statted = <String>[];
+
+      final summaries = await IOOverrides.runZoned(
+        query.getFilteredSummaries,
+        stat: (path) {
+          statted.add(path);
+          return Zone.root.run(() => FileStat.stat(path));
+        },
+      );
+
+      expect(statted, [added.path]);
+      expect(summaries.map((record) => record.size), [30, 8]);
+    });
+
+    test('删掉后同名重建的图不沿用枚举时的属性', () async {
+      final file = await writeFile('reused.png', bytes: 10);
+      await query.reloadFiles(sandbox.root.path);
+      query.removePaths([file.path]);
+      await writeFile('reused.png', bytes: 30);
+      query.addFirst(file);
+
+      expect((await query.getFilteredSummaries()).single.size, 30);
+    });
+
+    test('整表替换后不沿用上一次枚举的属性', () async {
+      final file = await writeFile('replaced.png', bytes: 10);
+      await query.reloadFiles(sandbox.root.path);
+      await writeFile('replaced.png', bytes: 30);
+      query.replaceAll([file]);
+
+      expect((await query.getFilteredSummaries()).single.size, 30);
     });
   });
 

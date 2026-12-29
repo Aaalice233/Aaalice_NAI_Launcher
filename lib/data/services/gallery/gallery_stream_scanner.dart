@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:synchronized/synchronized.dart';
@@ -449,6 +450,8 @@ class GalleryStreamScanner {
   /// 检查数据库中所有未删除的记录，如果文件不存在则标记为已删除
   /// 返回被标记为删除的记录数量
   Future<int> _fixDataConsistency(List<File> snapshot) async {
+    if (_shouldCancel) return 0;
+
     AppLogger.i(
       '[StreamScan] Checking data consistency...',
       'GalleryStreamScanner',
@@ -460,13 +463,16 @@ class GalleryStreamScanner {
       for (final path in _existingMap.keys)
         if (!listed.contains(path)) File(path),
     ];
-    final unlistedStats = await GalleryImageFiles.stat(unlisted);
-    if (_shouldCancel) return 0;
-    final orphanedPaths = [
-      for (final (index, stat) in unlistedStats.indexed)
-        if (stat != null && stat.type != FileSystemEntityType.file)
-          unlisted[index].path,
-    ];
+    final orphanedPaths = <String>[];
+    for (final batch in unlisted.slices(_statBatchSize)) {
+      final stats = await GalleryImageFiles.stat(batch);
+      if (_shouldCancel) return 0;
+      for (final (index, stat) in stats.indexed) {
+        if (stat != null && stat.type != FileSystemEntityType.file) {
+          orphanedPaths.add(batch[index].path);
+        }
+      }
+    }
 
     if (orphanedPaths.isNotEmpty) {
       await _dataSource.batchMarkAsDeleted(orphanedPaths);

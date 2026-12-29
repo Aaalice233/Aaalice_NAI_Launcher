@@ -50,12 +50,15 @@ class _GroupedGalleryCardState extends State<GroupedGalleryCard> {
   @override
   void didUpdateWidget(GroupedGalleryCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.record, widget.record) ||
+    final recordChanged = !identical(oldWidget.record, widget.record);
+    if (recordChanged ||
         !identical(oldWidget.aspectRatios, widget.aspectRatios)) {
+      final previousSource = _source;
       _syncAspectRatio();
+      // 图片换了内容，读过的完整记录不再对应
+      if (_source != previousSource) _details = null;
     }
-    if (!identical(oldWidget.record, widget.record) ||
-        !identical(oldWidget.details, widget.details)) {
+    if (recordChanged || !identical(oldWidget.details, widget.details)) {
       oldWidget.details.cancel(oldWidget.record);
       _loadDetails();
     }
