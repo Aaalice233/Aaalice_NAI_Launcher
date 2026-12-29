@@ -60,7 +60,12 @@ abstract class LocalGalleryService {
   Future<void> setPageSize(int size);
   Future<void> clearFilters();
   Future<void> dispose();
-  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths);
+
+  /// 读不到索引时默认按没有收藏、标签和元数据处理，[failOnError] 为 true 时抛出。
+  Future<List<LocalImageRecord>> getRecordsByPaths(
+    List<String> paths, {
+    bool failOnError = false,
+  });
 
   /// 当前筛选结果的全部图片，元数据只有尺寸；完整记录用 [getRecordsByPaths] 取。
   Future<List<LocalImageRecord>> getFilteredSummaries();

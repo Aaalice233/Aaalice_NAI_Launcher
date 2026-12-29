@@ -279,10 +279,14 @@ class LocalGalleryQuery {
     );
   }
 
-  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) =>
-      _repository.loadRecords([
-        for (final path in paths) File(resolveTrackedPath(path)),
-      ], includeMissing: false);
+  Future<List<LocalImageRecord>> getRecordsByPaths(
+    List<String> paths, {
+    bool failOnError = false,
+  }) => _repository.loadRecords(
+    [for (final path in paths) File(resolveTrackedPath(path))],
+    includeMissing: false,
+    failOnError: failOnError,
+  );
 
   Future<List<LocalImageRecord>> getFilteredSummaries() =>
       _repository.loadSummaries(effectiveFiles, listed: _listed);

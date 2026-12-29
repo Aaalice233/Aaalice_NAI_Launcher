@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_launcher/core/database/base_data_source.dart';
+import 'package:nai_launcher/core/database/datasources/gallery_tables.dart';
 import 'package:nai_launcher/data/models/gallery/local_image_record.dart';
 import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
 import 'package:nai_launcher/data/services/gallery/gallery_filter_service.dart';
@@ -69,10 +71,6 @@ void main() {
       ]);
       expect(summaries.map((record) => record.size), [20, 10]);
       expect(summaries.map((record) => record.isFavorite), [false, true]);
-      expect(summaries.map((record) => record.metadataStatus), [
-        MetadataStatus.failed,
-        MetadataStatus.success,
-      ]);
       expect(summaries.first.metadata, isNull);
       final metadata = summaries.last.metadata!;
       expect((metadata.width, metadata.height), (832, 1216));
@@ -193,6 +191,27 @@ void main() {
       expect((await query.getPage(0)).single.path, gone.path);
       expect(await query.getRecordsByPaths([gone.path]), isEmpty);
     });
+
+    for (final table in [
+      GalleryTables.images,
+      GalleryTables.favorites,
+      GalleryTables.tags,
+      GalleryTables.metadata,
+    ]) {
+      test('$table 读不到时，默认仍返回文件，要求报错时抛出', () async {
+        final file = await writeFile('a.png');
+        await index(file, metadata: parsed);
+        query.replaceAll([file]);
+        await sandbox.breakTable(table);
+
+        await expectLater(
+          query.getRecordsByPaths([file.path], failOnError: true),
+          throwsA(isA<DataSourceOperationException>()),
+        );
+        final records = await query.getRecordsByPaths([file.path]);
+        expect(records.single.path, file.path);
+      });
+    }
   });
 
   group('路径查找跟随列表变化', () {

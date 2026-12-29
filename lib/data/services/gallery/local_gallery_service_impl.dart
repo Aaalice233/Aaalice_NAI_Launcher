@@ -155,9 +155,12 @@ class LocalGalleryServiceImpl implements LocalGalleryService {
   }
 
   @override
-  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) {
+  Future<List<LocalImageRecord>> getRecordsByPaths(
+    List<String> paths, {
+    bool failOnError = false,
+  }) {
     _ensureInitialized();
-    return _query.getRecordsByPaths(paths);
+    return _query.getRecordsByPaths(paths, failOnError: failOnError);
   }
 
   @override

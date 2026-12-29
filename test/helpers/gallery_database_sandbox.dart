@@ -28,6 +28,10 @@ final class GalleryDatabaseSandbox {
   Future<void> allowMetadataWrites() =>
       _execute('DROP TRIGGER IF EXISTS $_rejectMetadataTrigger');
 
+  /// 之后读写 [table] 都在 SQLite 层报错。
+  Future<void> breakTable(String table) =>
+      _execute('ALTER TABLE $table RENAME TO ${table}_broken');
+
   Future<void> _execute(String sql) async {
     final pool = ConnectionPoolHolder.instance;
     final db = await pool.acquire();

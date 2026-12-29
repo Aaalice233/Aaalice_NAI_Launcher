@@ -33,7 +33,10 @@ abstract interface class GalleryImageRepository {
     String? newFileName,
   });
   Future<void> updateMetadataStatus(int imageId, MetadataStatus status);
-  Future<Map<String, int?>> getImageIdsByPaths(List<String> filePaths);
+  Future<Map<String, int?>> getImageIdsByPaths(
+    List<String> filePaths, {
+    bool failOnError = false,
+  });
   Future<GalleryImageRecord?> getImageById(int id);
   Future<List<GalleryImageRecord>> getImagesByIds(List<int> ids);
   Future<List<GalleryImageSummary>> getImageSummaries();
@@ -242,7 +245,10 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
   }
 
   @override
-  Future<Map<String, int?>> getImageIdsByPaths(List<String> filePaths) async {
+  Future<Map<String, int?>> getImageIdsByPaths(
+    List<String> filePaths, {
+    bool failOnError = false,
+  }) async {
     if (filePaths.isEmpty) return {};
 
     return context.trackQuery('getImageIdsByPaths', () async {
@@ -286,6 +292,7 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
           stack,
           'GalleryDS',
         );
+        if (failOnError) rethrow;
         return {for (final path in filePaths) path: null};
       }
     }, details: '${filePaths.length} paths');
@@ -464,7 +471,7 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
     'getImageSummaries',
     () => gateway.execute('getImageSummaries', (db) async {
       final rows = await db.rawQuery('''
-        SELECT i.file_path, i.width, i.height, i.metadata_status,
+        SELECT i.file_path, i.width, i.height,
                f.image_id IS NOT NULL AS is_favorite
         FROM ${GalleryTables.images} i
         LEFT JOIN ${GalleryTables.favorites} f ON f.image_id = i.id

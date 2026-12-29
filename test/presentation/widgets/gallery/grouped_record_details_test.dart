@@ -13,14 +13,12 @@ LocalImageRecord _summary(
   String path, {
   int size = 1,
   bool isFavorite = false,
-  MetadataStatus status = MetadataStatus.none,
 }) => LocalImageRecord(
   path: path,
   size: size,
   modifiedAt: DateTime(2026),
   isFavorite: isFavorite,
   metadata: const NaiImageMetadata(width: 100, height: 200),
-  metadataStatus: status,
 );
 
 LocalImageRecord _full(String path) => _summary(path).copyWith(
@@ -163,27 +161,7 @@ void main() {
       expect((await details.resolve(summary))?.path, 'a');
     });
 
-    test('索引里有元数据却没读到时不当成没有，下次重新读取', () async {
-      var databaseBusy = true;
-      final details = GroupedRecordDetails(
-        load: (paths) async => [
-          for (final path in paths)
-            databaseBusy
-                ? _full(path).copyWith(
-                    metadata: null,
-                    metadataStatus: MetadataStatus.none,
-                  )
-                : _full(path),
-        ],
-      );
-      final summary = _summary('a', status: MetadataStatus.success);
-      expect((await details.resolve(summary))?.metadata, isNull);
-
-      databaseBusy = false;
-      expect((await details.resolve(summary))?.metadata?.seed, 1);
-    });
-
-    test('索引里本来就没有元数据的图只读一次', () async {
+    test('没有元数据的图也只读一次', () async {
       var reads = 0;
       final details = GroupedRecordDetails(
         load: (paths) async {
@@ -193,7 +171,7 @@ void main() {
           ];
         },
       );
-      final summary = _summary('a', status: MetadataStatus.failed);
+      final summary = _summary('a');
 
       await details.resolve(summary);
       await details.resolve(summary);

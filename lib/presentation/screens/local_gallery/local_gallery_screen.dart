@@ -320,7 +320,9 @@ class _LocalGalleryShell extends ConsumerWidget {
           if (!onlyReadFailed) {
             notifier.refresh();
           } else if (gallery.isGroupedView) {
-            notifier.loadGroupedImages();
+            notifier
+              ..clearError()
+              ..loadGroupedImages();
           } else {
             notifier.loadPage(gallery.currentPage);
           }

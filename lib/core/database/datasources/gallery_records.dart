@@ -66,6 +66,13 @@ class GalleryImageRecord {
   };
 
   factory GalleryImageRecord.fromMap(Map<String, dynamic> map) {
+    final metadataStatusIndex = (map['metadata_status'] as num?)?.toInt() ?? 2;
+    final safeMetadataStatus =
+        metadataStatusIndex >= 0 &&
+            metadataStatusIndex < MetadataStatus.values.length
+        ? MetadataStatus.values[metadataStatusIndex]
+        : MetadataStatus.none;
+
     return GalleryImageRecord(
       id: (map['id'] as num?)?.toInt(),
       filePath: map['file_path'] as String? ?? map['path'] as String? ?? '',
@@ -93,7 +100,7 @@ class GalleryImageRecord {
           : null,
       dateYmd: (map['date_ymd'] as num?)?.toInt() ?? 0,
       resolutionKey: map['resolution_key'] as String?,
-      metadataStatus: _readMetadataStatus(map),
+      metadataStatus: safeMetadataStatus,
       isFavorite: (map['is_favorite'] as num?)?.toInt() == 1,
       isDeleted: (map['is_deleted'] as num?)?.toInt() == 1,
     );
@@ -509,20 +516,12 @@ class GalleryQueryCacheKey {
   }
 }
 
-MetadataStatus _readMetadataStatus(Map<String, dynamic> map) {
-  final index = (map['metadata_status'] as num?)?.toInt();
-  return index != null && index >= 0 && index < MetadataStatus.values.length
-      ? MetadataStatus.values[index]
-      : MetadataStatus.none;
-}
-
 /// 整个图库的列表只需要这些列：不带体积巨大的元数据，文件大小和修改时间以磁盘为准。
 class GalleryImageSummary {
   const GalleryImageSummary({
     required this.filePath,
     required this.width,
     required this.height,
-    required this.metadataStatus,
     required this.isFavorite,
   });
 
@@ -531,13 +530,11 @@ class GalleryImageSummary {
         filePath: map['file_path'] as String,
         width: (map['width'] as num?)?.toInt(),
         height: (map['height'] as num?)?.toInt(),
-        metadataStatus: _readMetadataStatus(map),
         isFavorite: map['is_favorite'] == 1,
       );
 
   final String filePath;
   final int? width;
   final int? height;
-  final MetadataStatus metadataStatus;
   final bool isFavorite;
 }

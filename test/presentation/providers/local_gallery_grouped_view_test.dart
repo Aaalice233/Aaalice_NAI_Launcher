@@ -95,11 +95,11 @@ void main() {
     final gate = Completer<List<LocalImageRecord>>();
     when(service.getFilteredSummaries).thenAnswer((_) => gate.future);
     final retry = gallery.loadGroupedImages();
-    expect(state().error, isNull);
     expect(state().isGroupedLoading, isTrue);
 
     gate.complete(records);
     await retry;
+    expect(state().error, isNull);
     expect(state().isGroupedLoading, isFalse);
     expect(state().groupedImages, records);
   });

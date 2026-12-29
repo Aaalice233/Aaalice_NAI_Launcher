@@ -1040,7 +1040,7 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
   /// 重新读取分组视图的列表，不扫描磁盘
   Future<void> loadGroupedImages() async {
     final request = ++_groupRequestSerial;
-    _setState(state.copyWith(isGroupedLoading: true, error: null));
+    _setState(state.copyWith(isGroupedLoading: true));
     try {
       final service = await getService();
       final summaries = await service.getFilteredSummaries();
@@ -1061,7 +1061,13 @@ class LocalGalleryNotifier extends _$LocalGalleryNotifier {
         null,
         'LocalGalleryNotifier',
       );
-      _setState(state.copyWith(error: _readError(e), isGroupedLoading: false));
+      // 初始化或筛选已经报过错时保留原因，不改写成读取失败
+      _setState(
+        state.copyWith(
+          error: state.error ?? _readError(e),
+          isGroupedLoading: false,
+        ),
+      );
     }
   }
 

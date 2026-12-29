@@ -20,6 +20,7 @@ class _Files extends Fake implements LocalGalleryRepository {
   Future<List<LocalImageRecord>> loadRecords(
     List<File> files, {
     bool includeMissing = true,
+    bool failOnError = false,
   }) async => [
     for (final f in files)
       LocalImageRecord(path: f.path, size: 1, modifiedAt: DateTime(2026)),
@@ -110,9 +111,10 @@ class _Service extends Fake implements LocalGalleryService {
 
 class _Ids extends Fake implements GalleryDataSource {
   @override
-  Future<Map<String, int>> getImageIdsByPaths(List<String> paths) async => {
-    for (final (i, p) in paths.indexed) p: i + 1,
-  };
+  Future<Map<String, int>> getImageIdsByPaths(
+    List<String> paths, {
+    bool failOnError = false,
+  }) async => {for (final (i, p) in paths.indexed) p: i + 1};
 }
 
 class _Database extends Fake implements DatabaseManager {

@@ -271,10 +271,8 @@ class GalleryStreamScanner {
 
         var fileStats = const <FileStat?>[];
         for (final (index, file) in filesToScan.indexed) {
-          if (_shouldCancel) break;
-
           final batchIndex = index % _statBatchSize;
-          if (batchIndex == 0) {
+          if (batchIndex == 0 && !_shouldCancel) {
             fileStats = await GalleryImageFiles.stat(
               filesToScan.sublist(
                 index,
@@ -282,6 +280,8 @@ class GalleryStreamScanner {
               ),
             );
           }
+          // 读取这一批属性期间也可能取消
+          if (_shouldCancel) break;
 
           final result =
               _skipUnchanged(
@@ -763,6 +763,7 @@ class GalleryStreamScanner {
 
   @visibleForTesting
   Future<List<File>> createFileSnapshot(Directory rootDir) async {
+    if (_shouldCancel) return const [];
     final files = await const GalleryImageFiles().list(rootDir.absolute);
     if (_shouldCancel) return const [];
     return freezeFileSnapshot(rootDir, files);

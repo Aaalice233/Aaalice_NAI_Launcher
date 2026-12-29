@@ -84,12 +84,21 @@ class _Gallery extends Fake implements LocalGalleryService {
   Future<List<LocalImageRecord>> getFilteredSummaries() async {
     await readGate?.future;
     if (databaseBusy) throw StateError('database busy');
-    return matches.toList();
+    return matches.map(_withoutDetails).toList();
   }
 
   @override
-  Future<List<LocalImageRecord>> getRecordsByPaths(List<String> paths) async =>
-      records.where((record) => paths.contains(record.path)).toList();
+  Future<List<LocalImageRecord>> getRecordsByPaths(
+    List<String> paths, {
+    bool failOnError = false,
+  }) async {
+    if (databaseBusy && failOnError) throw StateError('database busy');
+    final found = records.where((record) => paths.contains(record.path));
+    return (databaseBusy ? found.map(_withoutDetails) : found).toList();
+  }
+
+  @override
+  Future<bool> toggleFavorite(String filePath) async => true;
 
   @override
   Future<GalleryIndexAdmission> addNewImageImmediately(
@@ -106,6 +115,9 @@ class _Gallery extends Fake implements LocalGalleryService {
 
 LocalImageRecord _record(String path) =>
     LocalImageRecord(path: path, modifiedAt: DateTime(2026, 11, 18), size: 1);
+
+LocalImageRecord _withoutDetails(LocalImageRecord record) =>
+    record.copyWith(metadata: null, tags: const []);
 
 class _Scan extends GalleryScanProgressNotifier {
   _Scan(this.scanning);
@@ -462,6 +474,34 @@ void main() {
 
       expect(find.byType(LocalImageCard3D), findsOneWidget);
     });
+  });
+
+  testWidgets('分组视图里切换收藏时读不到数据库，卡片已有的元数据和标签不丢', (tester) async {
+    final service = _Gallery()
+      ..records.add(
+        _record('one.png').copyWith(
+          metadata: const NaiImageMetadata(prompt: '1girl', seed: 7),
+          tags: ['tagged'],
+        ),
+      );
+    final container = await _pumpGallery(tester, service);
+    final gallery = container.read(localGalleryNotifierProvider.notifier);
+    LocalImageRecord shown() =>
+        tester.widget<LocalImageCard3D>(find.byType(LocalImageCard3D)).record;
+    await gallery.setGroupedView(true);
+    await tester.pump();
+    await tester.pump();
+    expect(shown().metadata?.seed, 7);
+    expect(shown().isFavorite, isFalse);
+
+    service.databaseBusy = true;
+    await gallery.toggleFavorite('one.png');
+    await tester.pump();
+    await tester.pump();
+
+    expect(shown().isFavorite, isTrue);
+    expect(shown().metadata?.seed, 7);
+    expect(shown().tags, ['tagged']);
   });
 
   testWidgets('空分组的加载态及第一张新图出现在页面上', (tester) async {

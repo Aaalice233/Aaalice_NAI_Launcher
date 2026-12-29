@@ -71,7 +71,7 @@ class LocalGalleryRepository {
     ];
   }
 
-  /// 列表摘要只带尺寸、收藏和元数据状态，完整元数据由 [loadRecords] 按需读取。
+  /// 列表摘要的元数据只有尺寸，完整元数据由 [loadRecords] 按需读取。
   ///
   /// [listed] 是枚举时按路径记下的文件属性，不在其中的文件现读磁盘。
   Future<List<LocalImageRecord>> loadSummaries(
@@ -112,16 +112,17 @@ class LocalGalleryRepository {
                   width: width,
                   height: height,
                 ),
-          metadataStatus: summary?.metadataStatus ?? MetadataStatus.none,
         ),
       );
     }
     return records;
   }
 
+  /// 读不到索引时默认按没有收藏、标签和元数据处理，[failOnError] 为 true 时抛出。
   Future<List<LocalImageRecord>> loadRecords(
     List<File> requestedFiles, {
     bool includeMissing = true,
+    bool failOnError = false,
   }) async {
     if (requestedFiles.isEmpty) return [];
 
@@ -141,19 +142,22 @@ class LocalGalleryRepository {
     if (files.isEmpty) return [];
 
     final paths = files.map((file) => file.path).toList();
-    final pathToId = await _dataSource.getImageIdsByPaths(paths);
+    final pathToId = await _dataSource.getImageIdsByPaths(
+      paths,
+      failOnError: failOnError,
+    );
     final imageIds = pathToId.values.whereType<int>().toList();
     final results = await Future.wait([
       if (imageIds.isNotEmpty)
-        _dataSource.getFavoritesByImageIds(imageIds)
+        _dataSource.getFavoritesByImageIds(imageIds, failOnError: failOnError)
       else
         Future.value(<int, bool>{}),
       if (imageIds.isNotEmpty)
-        _dataSource.getTagsByImageIds(imageIds)
+        _dataSource.getTagsByImageIds(imageIds, failOnError: failOnError)
       else
         Future.value(<int, List<String>>{}),
       if (imageIds.isNotEmpty)
-        _dataSource.getMetadataByImageIds(imageIds)
+        _dataSource.getMetadataByImageIds(imageIds, failOnError: failOnError)
       else
         Future.value(<int, GalleryMetadataRecord?>{}),
     ]);

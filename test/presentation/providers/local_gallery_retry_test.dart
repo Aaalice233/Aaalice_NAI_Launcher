@@ -74,6 +74,21 @@ void main() {
     });
   }
 
+  test('初始化失败后切到分组视图，仍显示初始化失败的原因', () async {
+    when(
+      service.initialize,
+    ).thenThrow(const GalleryScanException(message: 'denied'));
+    await gallery.initialize();
+    final failure = container.read(localGalleryNotifierProvider).error;
+    expect(failure?.code, LocalGalleryErrorCode.initializationFailed);
+
+    await gallery.setGroupedView(true);
+
+    final state = container.read(localGalleryNotifierProvider);
+    expect(state.error, same(failure));
+    expect(state.isGroupedLoading, isFalse);
+  });
+
   test('刷新、分页和分组成功后撤销旧错误', () async {
     when(service.initialize).thenAnswer((_) async => [File(image.path)]);
     await gallery.initialize();

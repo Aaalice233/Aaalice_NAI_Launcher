@@ -9,6 +9,26 @@ import 'package:path/path.dart' as p;
 
 import '../../../helpers/gallery_database_sandbox.dart';
 
+class _WatchedDirectory extends Fake implements Directory {
+  _WatchedDirectory(this.path);
+
+  @override
+  final String path;
+  int listCount = 0;
+
+  @override
+  Directory get absolute => this;
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) {
+    listCount++;
+    return const Stream.empty();
+  }
+}
+
 void main() {
   final sandbox = useGalleryDatabaseSandbox('gallery_stream_scanner_skip_');
   late IsolateMetadataService metadataService;
@@ -167,6 +187,36 @@ void main() {
       expect(statted.length, lessThan(indexedCount));
       expect(await sandbox.dataSource.countImages(), indexedCount);
     });
+  });
+
+  test('读索引期间取消时不再枚举目录', () async {
+    final root = _WatchedDirectory(gallery.path);
+    await scanner.startScanning(root);
+    expect(root.listCount, 1);
+
+    final scanning = scanner.startScanning(root);
+    scanner.cancel();
+    await scanning;
+
+    expect(root.listCount, 1);
+  });
+
+  test('读取一批属性期间取消时，这一批一张也不处理', () async {
+    final files = [
+      for (var index = 0; index < 3; index++)
+        await writePng('$index.png', size: index + 1),
+    ];
+
+    final stages = await IOOverrides.runZoned(
+      () => scan(files: files),
+      stat: (path) {
+        scanner.cancel();
+        return Zone.root.run(() => FileStat.stat(path));
+      },
+    );
+
+    expect(stages, isEmpty);
+    expect(await sandbox.dataSource.countImages(), 0);
   });
 
   test('排队期间被替换的新图按写库时的属性入库', () async {

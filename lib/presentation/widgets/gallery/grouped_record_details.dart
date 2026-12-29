@@ -4,6 +4,7 @@ import 'dart:collection';
 import '../../../core/utils/app_logger.dart';
 import '../../../data/models/gallery/local_image_record.dart';
 
+/// 读不到数据库时要抛出：返回残缺的记录会被当成图片本来就没有元数据。
 typedef GroupedRecordLoader =
     Future<List<LocalImageRecord>> Function(List<String> paths);
 
@@ -26,14 +27,6 @@ class GroupedRecordDetails {
     LocalImageRecord summary,
     LocalImageRecord? details,
   ) => details?.copyWith(isFavorite: summary.isFavorite) ?? summary;
-
-  // 数据库查询失败时底层返回空结果，靠索引里的状态分辨是没读到还是本来就没有
-  static bool _isIncomplete(
-    LocalImageRecord summary,
-    LocalImageRecord details,
-  ) =>
-      summary.metadataStatus == MetadataStatus.success &&
-      details.metadata == null;
 
   /// 读取失败或文件已不在时返回 null，下次挂载会重试。
   Future<LocalImageRecord?> resolve(LocalImageRecord summary) {
@@ -83,9 +76,7 @@ class GroupedRecordDetails {
     }
     for (final MapEntry(key: summary, value: completer) in batch) {
       final details = byPath[summary.path];
-      if (details != null && !_isIncomplete(summary, details)) {
-        _remember(summary, details);
-      }
+      if (details != null) _remember(summary, details);
       completer.complete(details);
     }
   }

@@ -636,7 +636,10 @@ class LocalGalleryContentView extends ConsumerWidget {
       idExtractor: (record) => record.path,
       loadGroupedRecords: (paths) async {
         final gallery = ref.read(localGalleryNotifierProvider.notifier);
-        return (await gallery.getService()).getRecordsByPaths(paths);
+        return (await gallery.getService()).getRecordsByPaths(
+          paths,
+          failOnError: true,
+        );
       },
       onSelectionToggle: (record) => ref
           .read(localGallerySelectionNotifierProvider.notifier)
