@@ -29,13 +29,27 @@ class _WatchedDirectory extends Fake implements Directory {
   }
 }
 
+/// 执行 [body]，期间每次读取磁盘属性都先调用 [onStat]。
+Future<T> _observeStats<T>(
+  Future<T> Function() body,
+  void Function(String path) onStat,
+) => IOOverrides.runZoned(
+  body,
+  stat: (path) {
+    onStat(path);
+    return Zone.root.run(() => FileStat.stat(path));
+  },
+);
+
 void main() {
   final sandbox = useGalleryDatabaseSandbox('gallery_stream_scanner_skip_');
   late IsolateMetadataService metadataService;
   late GalleryStreamScanner scanner;
   late Directory gallery;
+  late DateTime lastModified;
 
   setUp(() async {
+    lastModified = DateTime(2026);
     gallery = await Directory(p.join(sandbox.root.path, 'gallery')).create();
     metadataService = IsolateMetadataService.forTesting();
     scanner = GalleryStreamScanner.forTesting(
@@ -49,11 +63,16 @@ void main() {
     metadataService.dispose();
   });
 
-  Future<File> writePng(String name, {required int size}) =>
-      File(p.join(gallery.path, name)).writeAsBytes(
-        img.encodePng(img.Image(width: size, height: size)),
-        flush: true,
-      );
+  Future<File> writePng(String name, {required int size}) async {
+    final file = await File(p.join(gallery.path, name)).writeAsBytes(
+      img.encodePng(img.Image(width: size, height: size)),
+      flush: true,
+    );
+    // 小图的字节数常相同，修改时间再相同就会被扫描器当成移动过的图
+    lastModified = lastModified.add(const Duration(seconds: 1));
+    await file.setLastModified(lastModified);
+    return file;
+  }
 
   Future<Map<String, FileProcessingStage>> scan({
     List<File>? files,
@@ -72,7 +91,7 @@ void main() {
     return stages;
   }
 
-  test('没变的图跳过且不改记录，改过的图重新入库', () async {
+  test('没变的图只读一次属性就跳过且不改记录，改过的图重新入库', () async {
     // 超过一个批次，覆盖批次边界
     for (var index = 0; index < 70; index++) {
       await writePng('$index.png', size: index + 1);
@@ -84,8 +103,10 @@ void main() {
     final before = await sandbox.dataSource.getImageById(keptId);
     final changed = await writePng('69.png', size: 200);
 
-    final stages = await scan();
+    final statted = <String>[];
+    final stages = await _observeStats(scan, statted.add);
 
+    expect(statted.where((path) => path != changed.path), hasLength(69));
     expect(stages, hasLength(70));
     expect(
       stages.entries
@@ -157,16 +178,15 @@ void main() {
         );
       }
       final statted = <String>[];
-      await IOOverrides.runZoned(
+      await _observeStats(
         () {
           final scanning = scanner.startScanning(gallery, fileSnapshot: []);
           if (cancelUpFront) scanner.cancel();
           return scanning;
         },
-        stat: (path) {
+        (path) {
           statted.add(path);
           onStat(statted.length);
-          return Zone.root.run(() => FileStat.stat(path));
         },
       );
       return statted;
@@ -207,12 +227,9 @@ void main() {
         await writePng('$index.png', size: index + 1),
     ];
 
-    final stages = await IOOverrides.runZoned(
+    final stages = await _observeStats(
       () => scan(files: files),
-      stat: (path) {
-        scanner.cancel();
-        return Zone.root.run(() => FileStat.stat(path));
-      },
+      (_) => scanner.cancel(),
     );
 
     expect(stages, isEmpty);
