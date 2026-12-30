@@ -3118,6 +3118,18 @@
   "localGallery_gotIt": "知道了",
   "localGallery_undone": "已撤销",
   "localGallery_redone": "已重做",
+  "localGallery_undoneWithMissing": "已撤销，但有 {count} 张图片已移动或删除，没有恢复",
+  "@localGallery_undoneWithMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localGallery_redoneWithMissing": "已重做，但有 {count} 张图片已移动或删除，没有改动",
+  "@localGallery_redoneWithMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "localGallery_confirmBulkDelete": "确认批量删除",
   "localGallery_confirmBulkDeleteContent": "确定要删除选中的 {count} 张图片吗？\n\n此操作将从文件系统中永久删除这些图片，无法恢复。",
   "@localGallery_confirmBulkDeleteContent": {
@@ -3282,6 +3294,12 @@
   "@bulkProgress_errorRedoFailed": {
     "placeholders": {
       "error": {"type": "String"}
+    }
+  },
+  "bulkProgress_replayIncomplete": "{count} 张图片没有处理成功，可以再试一次",
+  "@bulkProgress_replayIncomplete": {
+    "placeholders": {
+      "count": {"type": "int"}
     }
   },
   "collectionSelect_filterHint": "搜索集合...",

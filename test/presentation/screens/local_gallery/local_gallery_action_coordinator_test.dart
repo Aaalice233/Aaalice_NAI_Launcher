@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/models/gallery/local_image_record.dart';
+import 'package:nai_launcher/data/services/bulk_operation_service.dart'
+    show BulkOperationService;
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/bulk_operation_provider.dart';
 import 'package:nai_launcher/presentation/providers/local_gallery_provider.dart';
@@ -14,6 +16,8 @@ import 'package:nai_launcher/presentation/providers/selection_mode_provider.dart
 import 'package:nai_launcher/presentation/screens/local_gallery/local_gallery_action_coordinator.dart';
 import 'package:nai_launcher/presentation/services/local_gallery_deletion.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/local_image_context_menu.dart';
+
+import '../../../helpers/recording_bulk_gallery_store.dart';
 
 void main() {
   test('single-image route request keeps its typed record and action', () {
@@ -150,7 +154,105 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+
+  for (final redo in [false, true]) {
+    final action = redo ? '重做' : '撤销';
+
+    testWidgets('$action没有写成时提示张数，恢复后再按一次就能完成', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final store = RecordingBulkGalleryStore()..indexImages(['/a.png']);
+      final replay = await _pumpBulkEdit(tester, store, '/a.png', redo: redo);
+      final before = store.tagsOf('/a.png');
+      final reason = l10n.bulkProgress_replayIncomplete(1);
+
+      store.failingTagWriteIds.add(store.idOf('/a.png'));
+      await replay();
+      await tester.pump();
+
+      expect(store.tagsOf('/a.png'), before);
+      expect(
+        find.text(
+          redo
+              ? l10n.bulkProgress_errorRedoFailed(reason)
+              : l10n.bulkProgress_errorUndoFailed(reason),
+        ),
+        findsOneWidget,
+      );
+      final completed = find.text(
+        redo ? l10n.localGallery_redone : l10n.localGallery_undone,
+      );
+      expect(completed, findsNothing);
+
+      store.failingTagWriteIds.clear();
+      await replay();
+      await tester.pump();
+
+      expect(store.tagsOf('/a.png'), redo ? ['added'] : isEmpty);
+      expect(completed, findsOneWidget);
+      await _dismissToasts(tester);
+    });
+
+    testWidgets('$action时图片已移动或删除，说明张数', (tester) async {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final directory = Directory.systemTemp.createTempSync('gallery_undo_');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final gone = File('${directory.path}/gone.png');
+      final store = RecordingBulkGalleryStore()..indexImages([gone.path]);
+      final replay = await _pumpBulkEdit(tester, store, gone.path, redo: redo);
+
+      store.forgetImage(gone.path);
+      await IOOverrides.runZoned(
+        replay,
+        createFile: (_) => _TestFile(gone, action),
+      );
+      await tester.pump();
+
+      expect(
+        find.text(
+          redo
+              ? l10n.localGallery_redoneWithMissing(1)
+              : l10n.localGallery_undoneWithMissing(1),
+        ),
+        findsOneWidget,
+      );
+      await _dismissToasts(tester);
+    });
+  }
 }
+
+/// 批量加一个标签后停在可以撤销或重做的状态，返回对应的界面操作。
+Future<Future<void> Function()> _pumpBulkEdit(
+  WidgetTester tester,
+  RecordingBulkGalleryStore store,
+  String path, {
+  required bool redo,
+}) async {
+  final container = ProviderContainer(
+    overrides: [
+      localGalleryNotifierProvider.overrideWith(
+        () => _Gallery(false, null, _record(path)),
+      ),
+      bulkOperationServiceProvider.overrideWithValue(
+        BulkOperationService(store: store),
+      ),
+    ],
+  );
+  addTearDown(container.dispose);
+  final actions = await _pumpCoordinator(tester, container);
+  final bulk = container.read(bulkOperationNotifierProvider.notifier);
+  await bulk.bulkEditMetadata([path], tagsToAdd: const ['added']);
+  if (!redo) return actions.undo;
+  await bulk.undo();
+  return actions.redo;
+}
+
+Future<void> _dismissToasts(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 6));
+  await tester.pumpAndSettle();
+}
+
+LocalImageRecord _record(String path) =>
+    LocalImageRecord(path: path, size: 1, modifiedAt: DateTime(2026));
 
 Future<LocalGalleryActionCoordinator> _pumpCoordinator(
   WidgetTester tester,
@@ -283,4 +385,7 @@ class _Gallery extends LocalGalleryNotifier {
     if (fail) throw StateError('index write failed');
     await finishCleanup;
   }
+
+  @override
+  Future<void> refresh({bool scan = true}) async {}
 }

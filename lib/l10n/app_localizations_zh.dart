@@ -6545,6 +6545,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localGallery_redone => '已重做';
 
   @override
+  String localGallery_undoneWithMissing(int count) {
+    return '已撤销，但有 $count 张图片已移动或删除，没有恢复';
+  }
+
+  @override
+  String localGallery_redoneWithMissing(int count) {
+    return '已重做，但有 $count 张图片已移动或删除，没有改动';
+  }
+
+  @override
   String get localGallery_confirmBulkDelete => '确认批量删除';
 
   @override
@@ -6778,6 +6788,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String bulkProgress_errorRedoFailed(String error) {
     return '重做失败：$error';
+  }
+
+  @override
+  String bulkProgress_replayIncomplete(int count) {
+    return '$count 张图片没有处理成功，可以再试一次';
   }
 
   @override
@@ -22674,6 +22689,16 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get localGallery_redone => '已重做';
 
   @override
+  String localGallery_undoneWithMissing(int count) {
+    return '已撤銷，但有 $count 張圖片已移動或刪除，沒有還原';
+  }
+
+  @override
+  String localGallery_redoneWithMissing(int count) {
+    return '已重做，但有 $count 張圖片已移動或刪除，沒有變更';
+  }
+
+  @override
   String get localGallery_confirmBulkDelete => '確認批次刪除';
 
   @override
@@ -22907,6 +22932,11 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   @override
   String bulkProgress_errorRedoFailed(String error) {
     return '重做失敗：$error';
+  }
+
+  @override
+  String bulkProgress_replayIncomplete(int count) {
+    return '$count 張圖片沒有處理成功，可以再試一次';
   }
 
   @override

@@ -3067,6 +3067,18 @@
   "localGallery_gotIt": "わかりました",
   "localGallery_undone": "元に戻しました",
   "localGallery_redone": "やり直し",
+  "localGallery_undoneWithMissing": "元に戻しましたが、移動または削除された {count} 枚は対象外です",
+  "@localGallery_undoneWithMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localGallery_redoneWithMissing": "やり直しましたが、移動または削除された {count} 枚は対象外です",
+  "@localGallery_redoneWithMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "localGallery_confirmBulkDelete": "一括削除の確認",
   "localGallery_confirmBulkDeleteContent": "{count} 個の選択した画像を削除してもよろしいですか?\n\nこれにより、それらはファイル システムから永久に削除され、元に戻すことはできません。",
   "@localGallery_confirmBulkDeleteContent": {
@@ -3229,6 +3241,12 @@
   "@bulkProgress_errorRedoFailed": {
     "placeholders": {
       "error": {"type": "String"}
+    }
+  },
+  "bulkProgress_replayIncomplete": "{count} 枚の画像を更新できませんでした。もう一度お試しください",
+  "@bulkProgress_replayIncomplete": {
+    "placeholders": {
+      "count": {"type": "int"}
     }
   },
   "collectionSelect_filterHint": "コレクションを検索...",
