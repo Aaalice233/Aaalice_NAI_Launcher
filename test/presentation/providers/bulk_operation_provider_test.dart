@@ -40,7 +40,7 @@ void main() {
     when(
       () => dataSource.getImageIdsByPaths(paths),
     ).thenAnswer((_) async => {paths.single: 1});
-    when(() => dataSource.getTagsByImageIds([1])).thenAnswer(
+    when(() => dataSource.getTagsByImageIds([1], failOnError: true)).thenAnswer(
       (_) async => {
         1: ['original'],
       },
@@ -49,7 +49,7 @@ void main() {
       () => dataSource.setImageTags(1, ['original', 'added']),
     ).thenAnswer((_) async {});
     when(
-      () => dataSource.getFavoritesByImageIds([1]),
+      () => dataSource.getFavoritesByImageIds([1], failOnError: true),
     ).thenAnswer((_) async => {1: false});
     when(() => dataSource.toggleFavorite(1)).thenAnswer((_) async => true);
     final container = ProviderContainer(

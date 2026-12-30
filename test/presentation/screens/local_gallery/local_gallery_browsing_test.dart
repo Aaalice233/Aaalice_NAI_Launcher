@@ -41,6 +41,7 @@ class _Gallery extends Fake implements LocalGalleryService {
   Completer<void>? refreshGate;
   bool databaseBusy = false;
   final refreshes = <bool>[];
+  final toggled = <String>[];
   @override
   Future<void> refresh({bool scan = true}) async {
     refreshes.add(scan);
@@ -93,12 +94,20 @@ class _Gallery extends Fake implements LocalGalleryService {
     bool failOnError = false,
   }) async {
     if (databaseBusy && failOnError) throw StateError('database busy');
-    final found = records.where((record) => paths.contains(record.path));
-    return (databaseBusy ? found.map(_withoutDetails) : found).toList();
+    return [
+      for (final record in records)
+        if (paths.contains(record.path))
+          databaseBusy
+              ? _withoutDetails(record).copyWith(isFavorite: false)
+              : record,
+    ];
   }
 
   @override
-  Future<bool> toggleFavorite(String filePath) async => true;
+  Future<bool> toggleFavorite(String filePath) async {
+    toggled.add(filePath);
+    return true;
+  }
 
   @override
   Future<GalleryIndexAdmission> addNewImageImmediately(
@@ -502,6 +511,29 @@ void main() {
     expect(shown().isFavorite, isTrue);
     expect(shown().metadata?.seed, 7);
     expect(shown().tags, ['tagged']);
+  });
+
+  testWidgets('拖到收藏时只收藏还没收藏的图，读不到收藏状态就报错', (tester) async {
+    final service = _Gallery()
+      ..records.addAll([
+        _record('favorite.png').copyWith(isFavorite: true),
+        _record('plain.png'),
+      ]);
+    await _pumpGallery(tester, service);
+    final drop = tester
+        .widget<LocalGalleryCategoryPanel>(
+          find.byType(LocalGalleryCategoryPanel),
+        )
+        .onImagesFavoriteDrop!;
+    const paths = ['favorite.png', 'plain.png'];
+
+    service.databaseBusy = true;
+    await expectLater(drop(paths), throwsStateError);
+    expect(service.toggled, isEmpty);
+
+    service.databaseBusy = false;
+    await drop(paths);
+    expect(service.toggled, ['plain.png']);
   });
 
   testWidgets('空分组的加载态及第一张新图出现在页面上', (tester) async {
