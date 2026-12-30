@@ -4,6 +4,7 @@ import '../../../../core/cloud_sync/change_review.dart';
 import '../../../../core/utils/localization_extension.dart';
 import '../../../themes/core/layered_surface_style.dart';
 import '../../../themes/design_tokens.dart';
+import '../../../widgets/common/heading_semantics.dart';
 import 'cloud_sync_review_comparison.dart';
 import 'cloud_sync_review_labels.dart';
 
@@ -39,8 +40,8 @@ class CloudSyncReviewGroupHeader extends StatelessWidget {
           spacing: DesignTokens.spacingXs,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Semantics(
-              header: true,
+            HeadingSemantics(
+              level: 3,
               child: Text(
                 title,
                 style: theme.textTheme.titleSmall?.copyWith(
