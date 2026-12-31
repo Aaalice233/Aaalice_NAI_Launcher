@@ -194,14 +194,12 @@ class DirectorResultRegistration {
   bool get selectedFailed => failedIndices.contains(selectedIndex);
 }
 
-/// 一次还没返回的运行。
+/// 从发起到结果登记完的一次运行。
 class _DirectorRun {
   _DirectorRun(this.source);
 
   final Uint8List source;
-
-  /// 期间页面换了图，结果不再写回页面。
-  bool isDetached = false;
+  bool isSettled = false;
 }
 
 final directorToolsNotifierProvider =
@@ -213,22 +211,29 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
   @override
   DirectorToolsState build() => const DirectorToolsState();
 
+  /// 还没返回结果的运行；有它在就不能再运行。
   _DirectorRun? _activeRun;
 
+  /// 页面对应的运行。换图或再次运行后，旧运行的结果和提示都不再写到页面上。
+  _DirectorRun? _shownRun;
+
   /// 每次打开都从默认参数开始，与官网关掉再打开工具弹窗一致。
-  /// 例外是上次的运行还没返回：同一张图接着等它，换了图则等它结束才能再运行。
+  /// 例外是上次的运行还没返回或还没登记完：同一张图接着用它；
+  /// 换了图则要等它返回才能再运行。
   Future<void> init(Uint8List sourceImage) async {
-    final run = _activeRun;
-    if (run != null) {
-      if (!run.isDetached && ByteContent.equals(run.source, sourceImage)) {
-        return;
-      }
-      run.isDetached = true;
-      cancelRun();
+    final run = _shownRun;
+    final source = state.sourceImage;
+    if (run != null &&
+        !run.isSettled &&
+        source != null &&
+        ByteContent.equals(source, sourceImage)) {
+      return;
     }
+    _shownRun = null;
+    cancelRun();
     state = DirectorToolsState(
       sourceImage: sourceImage,
-      isRunning: run != null,
+      isRunning: _activeRun != null,
     );
     await _resolveImageDimensions(sourceImage);
   }
@@ -300,14 +305,25 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
       return;
     }
 
-    final run = _activeRun = _DirectorRun(source);
+    final run = _activeRun = _shownRun = _DirectorRun(source);
     state = request.copyWith(
       isRunning: true,
       clearError: true,
       clearResult: true,
       clearProgress: true,
     );
+    try {
+      await _execute(run, request, adopt);
+    } finally {
+      run.isSettled = true;
+    }
+  }
 
+  Future<void> _execute(
+    _DirectorRun run,
+    DirectorToolsState request,
+    Future<void> Function()? adopt,
+  ) async {
     if (request.selectedTool == DirectorToolType.pixelSnap) {
       await _runPixelSnap(run, request.pixelSnap);
       if (state.result != null) await adopt?.call();
@@ -316,12 +332,12 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
 
     final images = await _runRemoteTool(run, request);
     if (images.isEmpty) return;
-    if (run.isDetached) {
+    if (identical(run, _shownRun)) {
+      await adopt?.call();
+    } else {
       await _register(
         request.copyWith(results: images, selectedResultIndex: 0),
       );
-    } else {
-      await adopt?.call();
     }
   }
 
@@ -331,7 +347,7 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
     DirectorToolsState Function(DirectorToolsState state) apply,
   ) {
     _activeRun = null;
-    final next = run.isDetached ? state : apply(state);
+    final next = identical(run, _shownRun) ? apply(state) : state;
     state = next.copyWith(isRunning: false, clearProgress: true);
   }
 
@@ -430,18 +446,21 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
     state = state.copyWith(selectedResultIndex: index);
   }
 
-  /// 登记当前结果，并把结局写进状态供页面提示。
+  /// 登记当前结果，并把结局写进状态供页面提示；期间换图或再次运行就不提示了。
   /// 工具和提示词取自发起时的 [request]，运行期间页面上的选择可能已经改了。
   Future<DirectorResultRegistration> registerResult(
     DirectorToolsState request,
   ) async {
+    final run = _shownRun;
     final registration = await _register(
       request.copyWith(
         results: state.results,
         selectedResultIndex: state.selectedResultIndex,
       ),
     );
-    state = state.copyWith(registration: registration);
+    if (identical(run, _shownRun)) {
+      state = state.copyWith(registration: registration);
+    }
     return registration;
   }
 

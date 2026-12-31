@@ -178,6 +178,70 @@ void main() {
     });
   }
 
+  testWidgets('叠着两个页面时只提示一次，关掉上面那个也不补弹', (tester) async {
+    await pumpApp(tester);
+    unawaited(
+      DirectorToolsScreen.show(
+        tester.element(find.byType(DirectorToolsScreen)),
+        sourceImage: _source,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byType(DirectorToolsScreen, skipOffstage: false),
+      findsNWidgets(2),
+    );
+    billing.result.complete(SubscriptionBillingView.unverified);
+    await tester.tap(runButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    api.requests.single.complete(
+      DirectorToolOutput.single(Uint8List.fromList(_source)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Remove Background completed'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove Background completed'), findsNothing);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(DirectorToolsScreen), findsOneWidget);
+    expect(find.text('Remove Background completed'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('写盘期间再点运行，确认框盖着页面时仍提示保存失败', (tester) async {
+    await pumpApp(tester, canSave: false);
+    final writing = registrar.writing = Completer<void>();
+    billing.result.complete(SubscriptionBillingView.unverified);
+    await tester.tap(runButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    api.requests.single.complete(
+      DirectorToolOutput.single(Uint8List.fromList(_source)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(runButton);
+    await tester.pumpAndSettle();
+    expect(confirmTitle, findsOneWidget);
+
+    writing.complete();
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Remove Background completed, but the result could not be saved',
+      ),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('运行中关掉页面，结果照样存进图库；重新打开时不能再付费', (tester) async {
     await pumpApp(tester);
     billing.result.complete(SubscriptionBillingView.unverified);

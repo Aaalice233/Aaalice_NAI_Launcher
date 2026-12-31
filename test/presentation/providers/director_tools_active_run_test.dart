@@ -199,6 +199,72 @@ void main() {
     expect(registrar.saved, [_result]);
   });
 
+  for (final (name, moveOn) in <(String, Future<void> Function())>[
+    ('换一张图打开', () => notifier.init(_imageB)),
+    ('再次运行', () async => unawaited(run())),
+  ]) {
+    test('结果写盘期间$name，不受阻塞，也收不到旧结果的提示', () async {
+      await notifier.init(_imageA);
+      final first = run();
+      await pumpEventQueue();
+      final writing = registrar.writing = Completer<void>();
+      api.requests.single.complete(DirectorToolOutput.single(_result));
+      await pumpEventQueue();
+      expect(read().result, _result);
+
+      registrar.writing = null;
+      await moveOn();
+      if (!read().isRunning) unawaited(run());
+      await pumpEventQueue();
+      expect(api.requests, hasLength(2));
+
+      writing.complete();
+      await first;
+      expect(registrar.saved, [_result]);
+      expect(read().registration, isNull);
+
+      api.requests.last.complete(DirectorToolOutput.single(_result));
+      await pumpEventQueue();
+      expect(registrar.saved, hasLength(2));
+      expect(read().registration?.succeeded, isTrue);
+    });
+  }
+
+  test('结果写盘期间用同一张图重新打开，保留结果并收到提示；写完再打开才重置', () async {
+    await notifier.init(_imageA);
+    final first = run();
+    await pumpEventQueue();
+    final writing = registrar.writing = Completer<void>();
+    api.requests.single.complete(DirectorToolOutput.single(_result));
+    await pumpEventQueue();
+
+    await notifier.init(Uint8List.fromList(_imageA));
+    expect(read().result, _result);
+    writing.complete();
+    await first;
+    expect(read().registration?.succeeded, isTrue);
+
+    await notifier.init(_imageA);
+    expect(read().result, isNull);
+    expect(read().registration, isNull);
+  });
+
+  test('结果写盘期间把结果换成源图，再打开原图时重新开始', () async {
+    await notifier.init(_imageA);
+    final first = run();
+    await pumpEventQueue();
+    final writing = registrar.writing = Completer<void>();
+    api.requests.single.complete(DirectorToolOutput.single(_result));
+    await pumpEventQueue();
+    notifier.applyResultAsSource();
+
+    await notifier.init(_imageA);
+    expect(read().sourceImage, _imageA);
+    writing.complete();
+    await first;
+    expect(read().registration, isNull);
+  });
+
   test('本机工具运行中换图会取消，来不及停下的结果也不写到新图上', () async {
     await notifier.init(_imageA);
     notifier.selectTool(DirectorToolType.pixelSnap);

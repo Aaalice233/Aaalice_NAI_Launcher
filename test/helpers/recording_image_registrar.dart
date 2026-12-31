@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:nai_launcher/data/models/image/image_params.dart';
@@ -9,6 +10,9 @@ class RecordingImageRegistrar extends ImageGenerationNotifier {
 
   final bool canSave;
   final saved = <Uint8List>[];
+
+  /// 非空时，写盘要等它完成。
+  Completer<void>? writing;
   final prompts = <String>[];
 
   @override
@@ -32,6 +36,7 @@ class RecordingImageRegistrar extends ImageGenerationNotifier {
   }) async {
     saved.add(imageBytes);
     prompts.add(params.prompt);
+    await writing?.future;
     return canSave ? 'gallery/${saved.length}.png' : null;
   }
 }
