@@ -101,7 +101,7 @@ class CloudSnapshotTransfer {
         ],
         token: token,
         transfer: (item) async {
-          objects.addAll(await _readMembers(item, sizes, proofs));
+          objects.addAll(await _readMembers(item, sizes, token, proofs));
           bytesCompleted += item.bytes;
           objectsCompleted++;
           onProgress?.call(
@@ -154,15 +154,17 @@ class CloudSnapshotTransfer {
   Future<Map<String, _DownloadedObject>> _readMembers(
     _Transfer transfer,
     Map<String, int> sizes,
+    OperationToken token,
     VerifiedObjectLog? proofs,
   ) async {
     final objects = <String, _DownloadedObject>{};
     await mapInBatches(transfer.members, (id) async {
       final local = await _resolveLocally(id, sizes[id]!);
       if (local != null) objects[id] = local;
-    });
+    }, token: token);
     if (objects.length == transfer.members.length) return objects;
 
+    await token.checkpoint();
     final read = await backend.readObject(transfer.objectId);
     if (read == null) {
       throw CloudFormatException('object ${transfer.objectId} is missing');
@@ -185,7 +187,7 @@ class CloudSnapshotTransfer {
     await mapInBatches(missing.entries, (entry) async {
       final MapEntry(key: id, value: bytes) = entry;
       objects[id] = await _materializeObject(id, bytes.length, bytes);
-    });
+    }, token: token);
     return objects;
   }
 

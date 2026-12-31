@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
+import 'package:nai_launcher/core/cloud_sync/item_batches.dart';
 import 'package:nai_launcher/core/cloud_sync/models.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
@@ -155,6 +157,88 @@ void main() {
     });
   }
 
+  group('a pack', () {
+    late _ConcurrentReadBackend backend;
+    late _PackSource source;
+    late OperationToken token;
+
+    setUp(() {
+      backend = _ConcurrentReadBackend();
+      source = _PackSource();
+      token = OperationToken();
+    });
+
+    Future<CloudSyncSnapshotData> download(int count) {
+      final members = [
+        for (var index = 0; index < count; index++)
+          Uint8List(4)..buffer.asByteData().setUint32(0, index),
+      ];
+      final ids = [for (final bytes in members) '${sha256.convert(bytes)}'];
+      final pack = Uint8List.fromList(members.flattenedToList);
+      final packId = '${sha256.convert(pack)}';
+      backend.objects[packId] = CloudObjectRead(bytes: pack, revision: 'r1');
+      return CloudSnapshotTransfer(
+        backend: backend,
+        dataSource: source,
+      ).downloadManifest(
+        SnapshotManifest(
+          snapshotId: 'snapshot',
+          createdAt: DateTime.utc(2025),
+          records: [
+            for (final (index, id) in ids.indexed)
+              SnapshotRecordRef(
+                recordId: 'record-${'$index'.padLeft(5, '0')}',
+                kind: 'metadata',
+                binary: false,
+                deleted: false,
+                objectId: id,
+                size: 4,
+              ),
+          ],
+          packs: {packId: ids},
+        ),
+        token,
+        null,
+      );
+    }
+
+    test('is not looked up any further once cancelled', () async {
+      source.onLookUp = token.cancel;
+
+      await expectLater(
+        download(maxBatchItems * 2),
+        throwsA(isA<OperationCancelledException>()),
+      );
+
+      expect(source.lookUps, maxBatchItems);
+      expect(backend.readCalls, 0);
+    });
+
+    test('is not stored any further once cancelled', () async {
+      source.onStore = token.cancel;
+
+      await expectLater(
+        download(maxBatchItems * 2),
+        throwsA(isA<OperationCancelledException>()),
+      );
+
+      expect(source.stored, maxBatchItems);
+    });
+
+    test('is not downloaded while the operation is paused', () async {
+      source.onLookUp = token.pause;
+
+      final snapshot = download(2);
+      await pumpEventQueue();
+      expect(source.lookUps, 2);
+      expect(backend.readCalls, 0);
+
+      token.resume();
+      expect((await snapshot).records, hasLength(2));
+      expect(backend.readCalls, 1);
+    });
+  });
+
   test('a pull that breaks off remembers what it verified', () async {
     final backend = _ConcurrentReadBackend();
     final records = [
@@ -298,6 +382,40 @@ class _ResolvingSource extends _NoopSource
     ),
     _ => null,
   };
+}
+
+/// Has nothing yet and counts what it is asked for and given.
+class _PackSource extends _CountingSource
+    implements CloudSyncLocalPayloadResolver {
+  void Function()? onLookUp;
+  void Function()? onStore;
+  var lookUps = 0;
+
+  int get stored => materializations;
+
+  @override
+  Future<CloudSyncPayload?> resolveLocalPayload({
+    required int expectedLength,
+    required String expectedSha256,
+  }) async {
+    lookUps++;
+    onLookUp?.call();
+    return null;
+  }
+
+  @override
+  Future<CloudSyncPayload> materializeRemotePayload(
+    List<int> bytes, {
+    required int expectedLength,
+    required String expectedSha256,
+  }) {
+    onStore?.call();
+    return super.materializeRemotePayload(
+      bytes,
+      expectedLength: expectedLength,
+      expectedSha256: expectedSha256,
+    );
+  }
 }
 
 class _NoopSource implements CloudSyncDataSource {

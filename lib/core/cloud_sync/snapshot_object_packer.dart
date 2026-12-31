@@ -160,7 +160,9 @@ class SnapshotObjectPacker {
   Future<void> _packGroup(List<String> group) async {
     if (group.length < 2) return;
     final members = [for (final id in group) _payloads[id]!];
-    final digest = await hashes.sha256.bind(_readMembers(members)).single;
+    final digest = await hashes.sha256
+        .bind(_readMembers(members, _token))
+        .single;
     _add(digest.toString(), group);
   }
 
@@ -178,8 +180,14 @@ class SnapshotObjectPacker {
     return true;
   }
 
-  static Stream<List<int>> _readMembers(List<CloudSyncPayload> members) =>
-      Stream.fromFuture(
-        mapInBatches(members, (member) => member.readBytes()),
-      ).expand((contents) => contents);
+  static Stream<List<int>> _readMembers(
+    List<CloudSyncPayload> members, [
+    OperationToken? token,
+  ]) => Stream.fromFuture(
+    mapInBatches(
+      members,
+      (member) => member.readBytes(),
+      token: token ?? OperationToken.current,
+    ),
+  ).expand((contents) => contents);
 }
