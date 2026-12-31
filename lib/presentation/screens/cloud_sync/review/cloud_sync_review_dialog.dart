@@ -55,6 +55,7 @@ class _CloudSyncReviewBodyState extends ConsumerState<_CloudSyncReviewBody> {
   static const _maxContentSizedItems = 12;
 
   final _footerKey = GlobalKey();
+  final _searchKey = GlobalKey();
   final _search = TextEditingController();
   final _collapsed = <CloudSyncItemCategory>{};
   final _expanded = <String>{};
@@ -102,6 +103,7 @@ class _CloudSyncReviewBodyState extends ConsumerState<_CloudSyncReviewBody> {
       items: _items,
       kind: _kind,
       search: _search,
+      searchKey: _searchKey,
       selected: visible.where((item) => selection.contains(item.id)).length,
       total: visible.length,
       isDefault: choice.isDefault,

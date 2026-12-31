@@ -14466,11 +14466,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cloudSync_reviewPullHint =>
-      '勾选的项目改用云端版本，没勾选的保留本机版本。本机改过的内容和所有删除，默认都不勾选。';
+      '勾选的项目改用云端版本，没勾选的保留本机版本。本机改过的内容和删除项默认不勾选。';
 
   @override
   String get cloudSync_reviewRestoreHint =>
-      '勾选的项目恢复成备份里的版本，没勾选的保留本机版本。没推送过的修改和所有删除，默认都不勾选。';
+      '勾选的项目恢复成备份版本，没勾选的保留本机版本。没推送的修改和删除项默认不勾选。';
 
   @override
   String get cloudSync_reviewSearch => '搜索名称或内容';
@@ -30691,11 +30691,11 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get cloudSync_reviewPullHint =>
-      '勾選的項目改用雲端版本，沒勾選的保留本機版本。本機改過的內容和所有刪除，預設都不勾選。';
+      '勾選的項目改用雲端版本，沒勾選的保留本機版本。本機改過的內容和刪除項預設不勾選。';
 
   @override
   String get cloudSync_reviewRestoreHint =>
-      '勾選的項目恢復成備份裡的版本，沒勾選的保留本機版本。沒推送過的修改和所有刪除，預設都不勾選。';
+      '勾選的項目恢復成備份版本，沒勾選的保留本機版本。沒推送的修改和刪除項預設不勾選。';
 
   @override
   String get cloudSync_reviewSearch => '搜尋名稱或內容';

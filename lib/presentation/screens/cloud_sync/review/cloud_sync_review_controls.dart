@@ -17,6 +17,7 @@ class CloudSyncReviewControls extends StatelessWidget {
     required this.items,
     required this.kind,
     required this.search,
+    required this.searchKey,
     required this.selected,
     required this.total,
     required this.isDefault,
@@ -32,6 +33,9 @@ class CloudSyncReviewControls extends StatelessWidget {
   final CloudSyncItemChangeKind? kind;
   final TextEditingController search;
 
+  /// Keeps the field and its focus when it moves to another row.
+  final GlobalKey searchKey;
+
   /// Ticked ones among the [total] items the filters let through.
   final int selected;
   final int total;
@@ -42,7 +46,10 @@ class CloudSyncReviewControls extends StatelessWidget {
   final VoidCallback onRestoreDefaults;
 
   static const _maxItemsWithoutSearch = 8;
-  static const _oneRowExtent = 640.0;
+
+  /// From this width on, the search fits between the ends of the selection row.
+  /// A phone held sideways has no height left for a row of its own.
+  static const _sharedRowExtent = 560.0;
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +58,7 @@ class CloudSyncReviewControls extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         DesignTokens.spacingMd,
-        DesignTokens.spacingMd,
+        DesignTokens.spacingSm,
         DesignTokens.spacingMd,
         DesignTokens.spacingXs,
       ),
@@ -67,36 +74,32 @@ class CloudSyncReviewControls extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          _filters(
-            context,
-            kinds: kinds.length > 1 ? _kinds(context, kinds) : null,
-            search: items.length > _maxItemsWithoutSearch
-                ? _searchField(context)
-                : null,
-          ),
-          _selectionRow(context),
-        ].nonNulls.toList(),
+          if (kinds.length > 1) _kinds(context, kinds),
+          items.length > _maxItemsWithoutSearch
+              ? _searchAndSelection(context)
+              : _selectionRow(context),
+        ],
       ),
     );
   }
 
-  Widget? _filters(BuildContext context, {Widget? kinds, Widget? search}) {
-    if (kinds == null || search == null) return kinds ?? search;
+  Widget _searchAndSelection(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(1);
     return LayoutBuilder(
       builder: (context, constraints) =>
-          constraints.maxWidth >= _oneRowExtent * scale
+          constraints.maxWidth >= _sharedRowExtent * scale
           ? Row(
               spacing: DesignTokens.spacingMd,
               children: [
-                Expanded(flex: 3, child: kinds),
-                Expanded(flex: 2, child: search),
+                _selectAll(context),
+                Expanded(child: _searchField(context)),
+                _restoreDefaults(context),
               ],
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: DesignTokens.spacingSm,
-              children: [kinds, search],
+              children: [_searchField(context), _selectionRow(context)],
             ),
     );
   }
@@ -127,64 +130,72 @@ class CloudSyncReviewControls extends StatelessWidget {
     );
   }
 
-  Widget _searchField(BuildContext context) => TextField(
-    key: const ValueKey('cloud-sync-review-search'),
-    controller: search,
-    onChanged: (_) => onSearchChanged(),
-    decoration: InputDecoration(
-      hintText: context.l10n.cloudSync_reviewSearch,
-      prefixIcon: const Icon(Icons.search),
-      suffixIcon: search.text.isEmpty
-          ? null
-          : IconButton(
-              tooltip: context.l10n.common_clear,
-              onPressed: () {
-                search.clear();
-                onSearchChanged();
-              },
-              icon: const Icon(Icons.close),
-            ),
+  Widget _searchField(BuildContext context) => KeyedSubtree(
+    key: searchKey,
+    child: TextField(
+      key: const ValueKey('cloud-sync-review-search'),
+      controller: search,
+      onChanged: (_) => onSearchChanged(),
+      decoration: InputDecoration(
+        // As high as the checkbox it shares a row with.
+        contentPadding: const EdgeInsets.symmetric(
+          vertical: DesignTokens.spacingSm,
+        ),
+        hintText: context.l10n.cloudSync_reviewSearch,
+        prefixIcon: const Icon(Icons.search),
+        suffixIcon: search.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: context.l10n.common_clear,
+                onPressed: () {
+                  search.clear();
+                  onSearchChanged();
+                },
+                icon: const Icon(Icons.close),
+              ),
+      ),
     ),
   );
 
   Widget _selectionRow(BuildContext context) => OverflowBar(
     alignment: MainAxisAlignment.spaceBetween,
-    children: [
-      MergeSemantics(
-        child: InkWell(
-          key: const ValueKey('cloud-sync-review-select-all'),
-          onTap: total == 0 ? null : () => onSelected(selected != total),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(width: DesignTokens.spacingXxs),
-              SizedBox.square(
-                dimension: 48,
-                child: Checkbox(
-                  value: tickOf(selected, total),
-                  tristate: true,
-                  onChanged: total == 0
-                      ? null
-                      : (_) => onSelected(selected != total),
-                ),
-              ),
-              Flexible(
-                child: Text(
-                  context.l10n.cloudSync_reviewSelectedCount(selected, total),
-                  key: const ValueKey('cloud-sync-review-selected-count'),
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-              ),
-              const SizedBox(width: DesignTokens.spacingXs),
-            ],
+    children: [_selectAll(context), _restoreDefaults(context)],
+  );
+
+  Widget _selectAll(BuildContext context) => MergeSemantics(
+    child: InkWell(
+      key: const ValueKey('cloud-sync-review-select-all'),
+      onTap: total == 0 ? null : () => onSelected(selected != total),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(width: DesignTokens.spacingXxs),
+          SizedBox.square(
+            dimension: 48,
+            child: Checkbox(
+              value: tickOf(selected, total),
+              tristate: true,
+              onChanged: total == 0
+                  ? null
+                  : (_) => onSelected(selected != total),
+            ),
           ),
-        ),
+          Flexible(
+            child: Text(
+              context.l10n.cloudSync_reviewSelectedCount(selected, total),
+              key: const ValueKey('cloud-sync-review-selected-count'),
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+          ),
+          const SizedBox(width: DesignTokens.spacingXs),
+        ],
       ),
-      TextButton(
-        key: const ValueKey('cloud-sync-review-defaults'),
-        onPressed: isDefault ? null : onRestoreDefaults,
-        child: Text(context.l10n.cloudSync_reviewRestoreDefaults),
-      ),
-    ],
+    ),
+  );
+
+  Widget _restoreDefaults(BuildContext context) => TextButton(
+    key: const ValueKey('cloud-sync-review-defaults'),
+    onPressed: isDefault ? null : onRestoreDefaults,
+    child: Text(context.l10n.cloudSync_reviewRestoreDefaults),
   );
 }

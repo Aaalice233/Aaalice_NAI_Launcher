@@ -423,6 +423,37 @@ void main() {
     });
   });
 
+  testWidgets('手机横过来后不用滑动就能看到条目，搜索内容和焦点还在', (tester) async {
+    final page = await _Page.open(tester, size: const Size(412, 915));
+    const insets = FakeViewPadding(top: 24, bottom: 24);
+    tester.view
+      ..padding = insets
+      ..viewPadding = insets;
+    await page.pull(reviewSamples);
+    await tester.tap(_key('search'));
+    await tester.enterText(_key('search'), 'light');
+    await page.resize(const Size(915, 412));
+
+    expect(tester.widget<TextField>(_key('search')).controller!.text, 'light');
+    final focused = tester
+        .state<EditableTextState>(
+          find.descendant(
+            of: _key('search'),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .widget
+        .focusNode;
+    expect(focused.hasFocus, isTrue);
+    await tester.enterText(_key('search'), '');
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.text('固定词')).bottom,
+      lessThanOrEqualTo(tester.getRect(_key('list')).bottom),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('从页面上的卡片继续时，卡片消失后仍说明结果', (tester) async {
     final page = await _Page.open(tester);
     page.port.report = const CloudSyncPullReport(applied: 6);
