@@ -1264,7 +1264,7 @@ void main() {
 
     await expectLater(
       rebuilt.readStaged('truncated-op'),
-      throwsA(isA<CloudFormatException>()),
+      throwsA(isA<CloudDamagedLocalStateException>()),
     );
     expect(adapter.applied, isEmpty);
   });
@@ -1307,7 +1307,7 @@ void main() {
       registry: CloudSyncDataAdapterRegistry([_Adapter()]),
       root: root,
     );
-    final damaged = Directory('${root.path}/staging/damaged');
+    final damaged = Directory('${root.path}/base');
     await File('${damaged.path}/refs/1.ref').create(recursive: true);
     await expectLater(source.captureLocal(), throwsA(anything));
     await damaged.delete(recursive: true);

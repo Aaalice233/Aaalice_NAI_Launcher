@@ -195,7 +195,10 @@ class CloudSyncOperationRunner {
       );
       final outcome = result.outcome;
       if (outcome == null) {
-        _awaitConfirmation(CloudSyncPreviewView.items(result.review.changes));
+        final CloudSyncChangeReview(:changes, :isBaseLost) = result.review;
+        _awaitConfirmation(
+          CloudSyncPreviewView.items(changes, isBaseLost: isBaseLost),
+        );
         return null;
       }
       return await _finishPull(outcome, result.review.everyId);
@@ -214,7 +217,7 @@ class CloudSyncOperationRunner {
     final coordinator = _requireCoordinator();
     _start(clearError: false);
     try {
-      final CloudSyncChangeReview(:changes) = await _trace(
+      final CloudSyncChangeReview(:changes, :isBaseLost) = await _trace(
         'previewRestore',
         () => coordinator.previewRestore(
           snapshotId,
@@ -227,7 +230,11 @@ class CloudSyncOperationRunner {
         return const CloudSyncPullReport(applied: 0);
       }
       _awaitConfirmation(
-        CloudSyncPreviewView.items(changes, snapshotId: snapshotId),
+        CloudSyncPreviewView.items(
+          changes,
+          snapshotId: snapshotId,
+          isBaseLost: isBaseLost,
+        ),
       );
       return null;
     } catch (error) {

@@ -14787,6 +14787,10 @@ class AppLocalizationsJa extends AppLocalizations {
       'チェックした項目はバックアップの版に戻り、チェックしない項目はこのデバイスの版を残します。未プッシュの変更とすべての削除は、最初はチェックされていません。';
 
   @override
+  String get cloudSync_reviewBaseLostHint =>
+      'この端末の同期記録が破損しているため、どちら側で変更されたか判別できません。変更と削除は既定では選択されません。この端末で削除した項目は新規として表示されるので、不要なものは選択を外してください。';
+
+  @override
   String get cloudSync_reviewSearch => '名前や内容を検索';
 
   @override

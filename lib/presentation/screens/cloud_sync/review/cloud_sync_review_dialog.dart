@@ -98,7 +98,7 @@ class _CloudSyncReviewBodyState extends ConsumerState<_CloudSyncReviewBody> {
     final visible = _visibleItems(labels);
     final header = AdaptivePanelHeaderScope.maybeHeaderOf(context)!;
     final controls = CloudSyncReviewControls(
-      purpose: widget.preview.purpose,
+      hint: labels.hint(isBaseLost: widget.preview.isBaseLost),
       labels: labels,
       items: _items,
       kind: _kind,

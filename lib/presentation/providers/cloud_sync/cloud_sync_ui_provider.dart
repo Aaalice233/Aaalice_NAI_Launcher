@@ -65,19 +65,26 @@ class CloudSyncPreviewView {
   const CloudSyncPreviewView({required this.changes})
     : purpose = CloudSyncPreviewPurpose.merge,
       snapshotId = null,
-      items = const [];
+      items = const [],
+      isBaseLost = false;
 
   /// A pull, or a restore of [snapshotId], confirmed item by item.
-  const CloudSyncPreviewView.items(this.items, {this.snapshotId})
-    : purpose = snapshotId == null
-          ? CloudSyncPreviewPurpose.pull
-          : CloudSyncPreviewPurpose.restore,
-      changes = const [];
+  const CloudSyncPreviewView.items(
+    this.items, {
+    this.snapshotId,
+    this.isBaseLost = false,
+  }) : purpose = snapshotId == null
+           ? CloudSyncPreviewPurpose.pull
+           : CloudSyncPreviewPurpose.restore,
+       changes = const [];
 
   final CloudSyncPreviewPurpose purpose;
   final String? snapshotId;
   final List<CloudSyncChangeSummary> changes;
   final List<CloudSyncItemChange> items;
+
+  /// 上次同步的记录损坏后丢失，分不清哪边改过。
+  final bool isBaseLost;
   int get conflictSafeDeletionCount =>
       changes.fold(0, (sum, row) => sum + row.deleted);
 }

@@ -264,6 +264,20 @@ abstract interface class CloudSyncAppendOnlyRecords {
   Future<Set<String>> appendOnlyRecordIds(CloudSyncSnapshotData snapshot);
 }
 
+/// Optional repair of local sync state that was damaged, which would otherwise
+/// fail every later sync. Local data itself is never touched.
+abstract interface class CloudSyncStateRepairer {
+  /// The snapshot that the base was taken from, or null if nothing tells.
+  Future<String?> readBaseSnapshotId();
+
+  /// Continues as if this device had never synced. Reviews say so until the
+  /// next base is saved.
+  Future<void> forgetBase();
+
+  /// Deletes what operations left behind that no journal knows of anymore.
+  Future<void> discardOperations();
+}
+
 /// Optional hook for data sources that must augment a captured local recovery
 /// point with allowlisted tombstones for records introduced by [target].
 abstract interface class CloudSyncRecoveryPointBuilder {

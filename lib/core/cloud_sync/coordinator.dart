@@ -11,6 +11,7 @@ import 'operation.dart';
 import 'record_merge.dart';
 import 'snapshot_transfer.dart';
 import 'step_progress.dart';
+import 'sync_base_repair.dart';
 import 'sync_operation_runner.dart';
 import 'sync_types.dart';
 
@@ -47,6 +48,9 @@ class SyncCoordinator {
     now: _now,
   );
 
+  SyncBaseRepair get _baseRepair =>
+      SyncBaseRepair(dataSource: dataSource, transfer: _transfer);
+
   Future<SyncPreview> preview({
     ConflictResolver<CloudSyncRecord>? resolve,
     OperationToken? token,
@@ -62,6 +66,7 @@ class SyncCoordinator {
         ),
       );
     }
+    await _baseRepair.run(cancellation, onProgress);
     final local = await _readLocal(onProgress, dataSource.captureLocal);
     final base =
         await dataSource.readBase() ?? const CloudSyncSnapshotData.empty();
@@ -240,8 +245,12 @@ class SyncCoordinator {
         () => recoverPending(token: cancellation, onProgress: onProgress),
       );
     }
-    if (await journalStore.read() == null) return;
-    await _runner.recoverPending(token: cancellation, onProgress: onProgress);
+    final hasSettled = await _runner.recoverPending(
+      token: cancellation,
+      onProgress: onProgress,
+    );
+    final hasRepaired = await _baseRepair.run(cancellation, onProgress);
+    if (!hasSettled && !hasRepaired) return;
     // Recovery can change the persisted base without changing local records or
     // remote HEAD. Cached merge inputs are therefore no longer trustworthy;
     // restore previews do not depend on the base.
@@ -303,6 +312,7 @@ class SyncCoordinator {
         ),
       );
     }
+    await _baseRepair.run(cancellation, onProgress);
     final head = await backend.readHead();
     final target = await _transfer.downloadId(
       snapshotId,

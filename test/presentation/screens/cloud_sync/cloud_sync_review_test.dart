@@ -64,6 +64,31 @@ void main() {
     }
   }
 
+  for (final (size, scale, locale) in const [
+    (Size(320, 640), 1.0, Locale('zh')),
+    (Size(320, 640), 3.0, Locale('en')),
+    (Size(740, 360), 3.0, Locale('ja')),
+    (Size(1180, 900), 1.0, Locale('zh', 'TW')),
+  ]) {
+    testWidgets('同步记录丢失时说明原因：${size.width}、$scale 倍、$locale', (tester) async {
+      final page = await _Page.open(
+        tester,
+        size: size,
+        textScale: scale,
+        locale: locale,
+      );
+      page.port.isBaseLost = true;
+      await page.pull(reviewSamples);
+
+      final l10n = AppLocalizations.of(page.context)!;
+      await page.reveal(find.text(l10n.cloudSync_reviewBaseLostHint));
+      expect(find.text(l10n.cloudSync_reviewPullHint), findsNothing);
+      await page.reveal(_row('mine'));
+      await page.reveal(_key('confirm'));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('四种语言下没有溢出', (tester) async {
     for (final locale in AppLocalizations.supportedLocales) {
       for (final width in const [340.0, 1180.0]) {
@@ -674,6 +699,7 @@ class _FakePort extends CloudSyncUiPortAdapter {
 
   final _State _state;
   List<CloudSyncItemChange>? review;
+  var isBaseLost = false;
 
   /// Holds the next comparison or update back until it completes.
   Completer<void>? gate;
@@ -708,6 +734,7 @@ class _FakePort extends CloudSyncUiPortAdapter {
         pendingPreview: CloudSyncPreviewView.items(
           review!,
           snapshotId: snapshotId,
+          isBaseLost: isBaseLost,
         ),
       ),
     );

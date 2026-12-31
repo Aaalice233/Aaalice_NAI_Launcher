@@ -244,17 +244,17 @@ class JournalStore {
 
   Future<SyncJournal?> read() async {
     if (!await file.exists()) return null;
-    try {
-      final bytes = await file.readAsBytes();
-      if (bytes.length > _maxJournalReadBytes) {
-        throw const CloudFormatException('journal is too large');
-      }
-      return SyncJournal.fromJson(jsonDecode(utf8.decode(bytes)));
-    } on CloudFormatException {
-      rethrow;
-    } catch (error) {
-      throw CloudFormatException('invalid journal: $error');
+    final bytes = await file.readAsBytes();
+    if (bytes.length > _maxJournalReadBytes) {
+      throw const CloudFormatException('journal is too large');
     }
+    final Object? json;
+    try {
+      json = jsonDecode(utf8.decode(bytes));
+    } on FormatException catch (error) {
+      throw CloudDamagedLocalStateException('invalid journal: $error');
+    }
+    return SyncJournal.fromJson(json);
   }
 
   Future<void> delete() async {

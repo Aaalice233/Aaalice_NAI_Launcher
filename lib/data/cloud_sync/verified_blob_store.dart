@@ -50,7 +50,7 @@ final class VerifiedBlobStore {
   final Map<String, BlobFileState> _verified = {};
 
   /// Fails without storing anything if [bytes] are not what [expectedSha256]
-  /// says.
+  /// says. Replaces what is left of the same content if it was damaged.
   Future<VerifiedBlobPayload> putBytes(
     List<int> bytes, {
     String? expectedSha256,
@@ -81,10 +81,10 @@ final class VerifiedBlobStore {
     return _handle(blob);
   }
 
-  /// Null if there is no such blob. A damaged one is an error.
+  /// Null if there is no such blob, or none that is intact.
   Future<VerifiedBlobPayload?> tryOpen(BlobIdentity blob) async {
     final [result] = await _run([_check(blob)]);
-    return result.isMissing ? null : _handle(blob);
+    return result.isIntact ? _handle(blob) : null;
   }
 
   /// Handles by SHA-256.
@@ -157,8 +157,8 @@ final class VerifiedBlobStore {
 
   Future<Uint8List> _read(BlobIdentity blob) async {
     final [result] = await _run([_check(blob, wantsContent: true)]);
-    return result.content ??
-        (throw const CloudFormatException('verified blob is missing'));
+    _requireIntact(result);
+    return result.content!;
   }
 
   Future<void> _requireAll(Iterable<BlobIdentity> blobs) async {
@@ -166,9 +166,14 @@ final class VerifiedBlobStore {
     final results = await _run([
       for (final blob in blobs.toSet()) _check(blob),
     ]);
-    if (results.any((result) => result.isMissing)) {
-      throw const CloudFormatException('verified blob is missing');
-    }
+    results.forEach(_requireIntact);
+  }
+
+  static void _requireIntact(BlobFileResult result) {
+    if (result.isIntact) return;
+    throw CloudDamagedLocalStateException(
+      result.failure ?? 'verified blob is missing',
+    );
   }
 
   BlobFileRequest _check(BlobIdentity blob, {bool wantsContent = false}) =>
@@ -179,11 +184,11 @@ final class VerifiedBlobStore {
         wantsContent: wantsContent,
       );
 
-  /// Remembers which blobs are intact and fails if one is damaged.
+  /// Remembers which blobs are intact.
   Future<List<BlobFileResult>> _run(List<BlobFileRequest> requests) async {
     final results = await _files.run(requests);
     for (final (index, request) in requests.indexed) {
-      final BlobFileResult(:state, :failure, :isHashed) = results[index];
+      final BlobFileResult(:state, :isHashed) = results[index];
       if (isHashed) {
         CloudSyncTelemetry.recordHashPass();
         CloudSyncTelemetry.recordLocalRead(request.length);
@@ -193,7 +198,6 @@ final class VerifiedBlobStore {
       } else {
         _verified[request.sha256] = state;
       }
-      if (failure != null) throw CloudFormatException(failure);
     }
     return results;
   }

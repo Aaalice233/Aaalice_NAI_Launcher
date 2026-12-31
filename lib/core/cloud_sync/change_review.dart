@@ -175,6 +175,7 @@ class CloudSyncChangeReview {
     required this.target,
     required this.base,
     required this.changes,
+    this.isBaseLost = false,
   });
 
   final CloudSyncSnapshotData local;
@@ -182,7 +183,12 @@ class CloudSyncChangeReview {
   final CloudSyncSnapshotData? base;
   final List<CloudSyncItemChange> changes;
 
+  /// Whether there was a [base] until it was damaged. What was deleted here
+  /// then looks like an addition.
+  final bool isBaseLost;
+
   bool get needsConfirmation =>
+      isBaseLost && changes.isNotEmpty ||
       changes.any((change) => change.needsConfirmation);
 
   Set<String> get everyId => {for (final change in changes) change.id};
