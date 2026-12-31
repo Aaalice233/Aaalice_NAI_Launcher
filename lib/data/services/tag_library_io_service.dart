@@ -35,6 +35,15 @@ class TagLibraryIOService {
 
   Stream<List<int>> openThumbnail(String filePath) => File(filePath).openRead();
 
+  /// 文件大小和修改时间，不读内容也能看出预览图是否换过。
+  Future<String?> thumbnailStamp(String? filePath) async {
+    if (filePath == null || filePath.isEmpty) return null;
+    final stat = await File(filePath).stat();
+    return stat.type == FileSystemEntityType.notFound
+        ? null
+        : '${stat.size} ${stat.modified.microsecondsSinceEpoch}';
+  }
+
   Future<String> importPortableThumbnail(
     String entryId,
     String extension,

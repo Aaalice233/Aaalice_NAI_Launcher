@@ -28,6 +28,7 @@ class CloudSyncOperationStorage {
   Future<void> _mutationTail = Future<void>.value();
 
   Directory stage(String id) => Directory('${root.path}/staging/$id');
+  Directory nextBase(String id) => Directory('${root.path}/next-base/$id');
   Directory recovery(String id) => Directory('${root.path}/recovery/$id');
   Directory baseRecovery(String id) =>
       Directory('${root.path}/base-recovery/$id');
@@ -310,6 +311,7 @@ class CloudSyncOperationStorage {
   Future<void> deleteOperation(String operationId) async {
     for (final directory in [
       stage(operationId),
+      nextBase(operationId),
       recovery(operationId),
       baseRecovery(operationId),
       upload(operationId),
@@ -324,6 +326,7 @@ class CloudSyncOperationStorage {
     if (await base.exists()) owners.add(base);
     for (final parent in [
       Directory('${root.path}/staging'),
+      Directory('${root.path}/next-base'),
       Directory('${root.path}/recovery'),
       Directory('${root.path}/base-recovery'),
     ]) {

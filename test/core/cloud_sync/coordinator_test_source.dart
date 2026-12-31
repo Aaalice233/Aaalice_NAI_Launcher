@@ -2,7 +2,9 @@ import 'dart:typed_data';
 
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 
-class MemorySyncSource implements CloudSyncDataSource, CloudSyncPreviewStore {
+import 'record_review.dart';
+
+class MemorySyncSource with RecordReview implements CloudSyncPreviewStore {
   MemorySyncSource(this.local);
   CloudSyncSnapshotData local;
   CloudSyncSnapshotData? base;
@@ -16,6 +18,7 @@ class MemorySyncSource implements CloudSyncDataSource, CloudSyncPreviewStore {
   final List<CloudSyncSnapshotData?> stagedRecoveryPoints = [];
   final Map<String, Uint8List> artifacts = {};
   final Map<String, CloudSyncSnapshotData> stages = {};
+  final Map<String, CloudSyncSnapshotData> stagedBases = {};
   final Map<String, CloudSyncSnapshotData?> recoveryPoints = {};
   final Map<String, CloudSyncSnapshotData?> baseRecoveryPoints = {};
   CloudSyncPreparedPreview? syncPreview;
@@ -61,17 +64,22 @@ class MemorySyncSource implements CloudSyncDataSource, CloudSyncPreviewStore {
     String operationId,
     CloudSyncSnapshotData snapshot, {
     CloudSyncSnapshotData? recoveryPoint,
+    CloudSyncSnapshotData? base,
   }) async {
     staged = snapshot;
+    stagedBases[operationId] = base ?? snapshot;
     stagedRecoveryPoints.add(recoveryPoint);
     stages[operationId] = snapshot;
     recoveryPoints[operationId] = recoveryPoint;
-    baseRecoveryPoints[operationId] = base;
+    baseRecoveryPoints[operationId] = this.base;
   }
 
   @override
   Future<CloudSyncSnapshotData> readStaged(String operationId) async =>
       stages[operationId]!;
+  @override
+  Future<CloudSyncSnapshotData> readStagedBase(String operationId) async =>
+      stagedBases[operationId]!;
   @override
   Future<String> stagedFingerprint(String operationId) async =>
       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -79,7 +87,13 @@ class MemorySyncSource implements CloudSyncDataSource, CloudSyncPreviewStore {
   Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) async =>
       recoveryPoints[operationId];
   @override
-  Future<void> apply(String operationId) async {
+  Future<void> preflight(String operationId) async {}
+  @override
+  Future<void> apply(
+    String operationId, {
+    Future<void> Function()? beforeWriting,
+  }) async {
+    await beforeWriting?.call();
     await beforeApply?.call();
     local = staged!;
   }
@@ -95,7 +109,10 @@ class MemorySyncSource implements CloudSyncDataSource, CloudSyncPreviewStore {
   }
 
   @override
-  Future<void> rollbackForRecovery(String operationId) async {
+  Future<void> rollbackForRecovery(
+    String operationId, {
+    bool keepEdits = false,
+  }) async {
     rollbacks++;
     final recovery = recoveryPoints[operationId];
     if (recovery != null) local = recovery;

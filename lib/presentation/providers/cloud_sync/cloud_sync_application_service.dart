@@ -381,7 +381,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
   }
 
   @override
-  Future<void> pullNow() {
+  Future<CloudSyncPullReport?> pullNow() {
     _state.ensureNoPendingPreview();
     if (_coordinator == null) {
       return Future.error(StateError('Cloud sync connection is not ready.'));
@@ -389,12 +389,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
     if (_state.remoteExists != true) {
       return Future.error(StateError('Remote snapshot is missing.'));
     }
-    return _gate.run(
-      (operation) => _operations.runSync(
-        operation,
-        direction: CloudSyncInitialAction.download,
-      ),
-    );
+    return _gate.run(_operations.pull);
   }
 
   @override
@@ -404,7 +399,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
         StateError('Merge is unavailable in manual backup mode.'),
       );
     }
-    if (_state.pendingPreview == null || _state.pendingPreview!.isRestore) {
+    if (_state.pendingPreview?.purpose != CloudSyncPreviewPurpose.merge) {
       return Future.error(
         StateError('No merge preview is awaiting confirmation.'),
       );
@@ -440,7 +435,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
   }
 
   @override
-  Future<void> previewRestoreSnapshot(String snapshotId) async {
+  Future<CloudSyncPullReport?> previewRestoreSnapshot(String snapshotId) async {
     _state.ensureRestoreAvailable();
     _state.ensureNoPendingPreview();
     return _gate.run(
@@ -449,22 +444,24 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
   }
 
   @override
-  Future<void> confirmRestoreSnapshot() {
-    if (_state.capabilityMode == CloudSyncCapabilityMode.manualBackupOnly) {
-      return Future.error(
-        StateError('Restore is unavailable in manual backup mode.'),
-      );
-    }
+  Future<CloudSyncPullReport> confirmPreview(Set<String> accepted) async {
     final preview = _state.pendingPreview;
-    if (preview == null || !preview.isRestore || preview.snapshotId == null) {
-      return Future.error(
-        StateError('No restore preview is awaiting confirmation.'),
-      );
+    switch (preview?.purpose) {
+      case CloudSyncPreviewPurpose.pull:
+        break;
+      case CloudSyncPreviewPurpose.restore:
+        _state.ensureRestoreAvailable();
+      case CloudSyncPreviewPurpose.merge || null:
+        throw StateError('No pull or restore is awaiting confirmation.');
     }
     return _gate.run(
-      (operation) => _operations.restore(preview.snapshotId!, operation),
+      (operation) => _operations.confirmPreview(preview!, accepted, operation),
     );
   }
+
+  @override
+  Future<void> discardPreview() =>
+      _gate.run((_) => _operations.discardPreview());
 
   @override
   Future<void> refreshHistory() => _gate.run((_) => _operations.loadHistory());

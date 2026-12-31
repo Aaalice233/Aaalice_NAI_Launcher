@@ -1,3 +1,4 @@
+import 'change_review.dart';
 import 'data_source.dart';
 import 'merge.dart';
 import 'operation.dart';
@@ -31,34 +32,28 @@ class SyncPreview {
   bool get canApply => conflicts.isEmpty;
 }
 
-enum SnapshotChangeKind { added, modified, deleted }
-
-class SnapshotChange {
-  const SnapshotChange({
-    required this.id,
-    required this.kind,
-    required this.record,
-  });
-  final String id;
-  final SnapshotChangeKind kind;
-  final CloudSyncRecord record;
-}
-
-class RestorePreview {
-  const RestorePreview({required this.snapshotId, required this.changes});
-  final String snapshotId;
-  final List<SnapshotChange> changes;
-}
-
 class SyncOutcome {
   const SyncOutcome({
     required this.snapshotId,
     required this.uploaded,
     required this.snapshot,
+    this.keptIds = const {},
   });
   final String snapshotId;
   final bool uploaded;
   final CloudSyncSnapshotData snapshot;
+
+  /// Accepted items left as they are, because they were edited meanwhile.
+  final Set<String> keptIds;
+}
+
+/// What a pull did, or what it has to ask first.
+class PullResult {
+  const PullResult(this.review, {this.outcome});
+  final CloudSyncChangeReview review;
+
+  /// Null while [review] waits to be confirmed.
+  final SyncOutcome? outcome;
 }
 
 class DeferredSyncConflictException implements Exception {

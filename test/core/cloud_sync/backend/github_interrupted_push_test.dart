@@ -7,6 +7,7 @@ import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/github_cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 
+import '../record_review.dart';
 import '../sync_test_device.dart';
 import 'github_fake_api.dart';
 
@@ -34,7 +35,7 @@ void main() {
 
   Future<Map<String, String>> cloudItems() async {
     final reader = device('reader', const {});
-    await reader.coordinator.downloadRemote();
+    await reader.coordinator.pullEverything();
     return reader.items;
   }
 
