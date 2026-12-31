@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -42,11 +43,67 @@ void main() {
     expectUniformGray(img.decodeJpg(thumbnail.bytes)!, 32);
   });
 
-  group('recognizes', () {
-    final exported = File(
-      'test/fixtures/tag_previews/exported.jpg',
-    ).readAsBytesSync();
+  final exported = File(
+    'test/fixtures/tag_previews/exported.jpg',
+  ).readAsBytesSync();
 
+  test('a preview from a backup is not compressed again', () async {
+    final thumbnail = await compressor.compress(
+      Stream.fromIterable([exported.sublist(0, 100), exported.sublist(100)]),
+    );
+
+    expect(thumbnail.bytes, orderedEquals(exported));
+  });
+
+  group('a JPEG original is compressed if it', () {
+    img.Image picture(int width, int height) {
+      final random = Random(1);
+      final picture = img.Image(width: width, height: height);
+      for (final pixel in picture) {
+        pixel.setRgb(random.nextInt(256), random.nextInt(256), 0);
+      }
+      return picture;
+    }
+
+    for (final (reason, original) in <(String, Uint8List Function())>[
+      ('is larger than a preview', () => img.encodeJpg(picture(513, 20))),
+      ('has more bytes', () => img.encodeJpg(picture(512, 512))),
+      (
+        'has to be turned',
+        () => img.encodeJpg(picture(40, 20)..exif.imageIfd.orientation = 6),
+      ),
+    ]) {
+      test(reason, () async {
+        final bytes = original();
+        expect(TagLibraryThumbnailCompressor.isBackupFormat(bytes), isFalse);
+
+        final thumbnail = await compressor.compress(Stream.value(bytes));
+
+        expect(
+          TagLibraryThumbnailCompressor.isBackupFormat(thumbnail.bytes),
+          isTrue,
+        );
+      });
+    }
+
+    test('was cut off', () {
+      for (final part in [
+        exported.sublist(0, exported.length - 2),
+        Uint8List.fromList(exported)..last = 0,
+        exported.sublist(0, 300),
+        exported.sublist(0, 3),
+        Uint8List(0),
+      ]) {
+        expect(
+          TagLibraryThumbnailCompressor.isBackupFormat(part),
+          isFalse,
+          reason: '${part.length} bytes',
+        );
+      }
+    });
+  });
+
+  group('recognizes', () {
     Uint8List edited(void Function(img.Image picture) edit) {
       final picture = img.decodeJpg(exported)!;
       edit(picture);
@@ -64,6 +121,19 @@ void main() {
         await compressor.isRecompressed(exported: exported, backup: backup),
         isTrue,
       );
+    });
+
+    test('what other devices compressed up to four more times', () {
+      var backup = exported;
+      for (var times = 1; times <= 4; times++) {
+        backup = TagLibraryThumbnailCompressor.compressBytes(backup).bytes;
+
+        expect(
+          TagLibraryThumbnailCompressor.isRecompressedBytes(exported, backup),
+          isTrue,
+          reason: '$times times',
+        );
+      }
     });
 
     test('no picture that was edited, down to its last pixels', () {

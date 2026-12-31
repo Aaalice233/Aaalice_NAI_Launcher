@@ -11,7 +11,9 @@ import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/cloud_sync/agent_cloud_sync_adapters.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
+import 'package:nai_launcher/data/cloud_sync/compressed_preview_cache.dart';
 import 'package:nai_launcher/data/cloud_sync/tag_library_thumbnail_compressor.dart';
+import 'package:nai_launcher/data/cloud_sync/verified_blob_store.dart';
 import 'package:nai_launcher/data/repositories/online_gallery_blacklist_repository.dart';
 import 'package:nai_launcher/data/services/tag_library_io_service.dart';
 import 'package:nai_launcher/data/services/tag_library_portable_thumbnail_store.dart';
@@ -41,6 +43,10 @@ class ReviewTestDevice {
   bool appSettings;
   bool prompts;
   bool previews;
+
+  /// Whether a push compresses previews that already are, as in app version
+  /// 4.4.2.
+  bool recompressesPreviews = false;
   final settings = MemorySettings();
 
   /// Content of the preview files on this device, by path.
@@ -57,6 +63,7 @@ class ReviewTestDevice {
 
   void restart() {
     settings.beforeWrite = null;
+    final blobs = VerifiedBlobStore(root);
     source = AppCloudSyncDataSource(
       registry: CloudSyncDataAdapterRegistry([
         SettingsCloudSyncAdapter(
@@ -68,8 +75,12 @@ class ReviewTestDevice {
           UserTagLibraryCloudSyncAdapter(
             settings,
             _PreviewFiles(previewFiles, () => whileStoringPreview?.call()),
+            previewCache: CompressedPreviewCache(root, blobs),
             includeThumbnails: previews,
-            thumbnailCompressor: _MarkingCompressor(() => compressions++),
+            thumbnailCompressor: _MarkingCompressor(
+              () => compressions++,
+              recompresses: recompressesPreviews,
+            ),
           ),
         GalleryBlacklistCloudSyncAdapter(
           OnlineGalleryBlacklistRepository(settings),
@@ -77,6 +88,7 @@ class ReviewTestDevice {
         AgentSystemPromptCloudSyncAdapter(settings),
       ]),
       root: root,
+      blobs: blobs,
     );
     coordinator = SyncCoordinator(
       backend: backend,
@@ -246,30 +258,34 @@ class _PreviewFiles extends TagLibraryIOService {
 }
 
 class _MarkingCompressor extends TagLibraryThumbnailCompressor {
-  const _MarkingCompressor(this.onCompress);
+  const _MarkingCompressor(this.onCompress, {required this.recompresses});
 
   final void Function() onCompress;
+  final bool recompresses;
 
   @override
   Future<bool> isRecompressed({
     required Uint8List exported,
     required Uint8List backup,
-  }) async {
-    final again = await compress(Stream.value(exported));
-    return listEquals(again.bytes, backup);
+  }) async => listEquals(_compress(exported), backup);
+
+  @override
+  Future<CompressedTagThumbnail> compress(Stream<List<int>> source) async {
+    final bytes = utf8.encode(await source.map(utf8.decode).join());
+    final isCompressed = utf8.decode(bytes).startsWith('small');
+    return CompressedTagThumbnail(
+      isCompressed && !recompresses ? bytes : _compress(bytes),
+    );
   }
 
   /// Like the real one, this changes its own output once more.
-  @override
-  Future<CompressedTagThumbnail> compress(Stream<List<int>> source) async {
+  Uint8List _compress(Uint8List bytes) {
     onCompress();
-    final content = utf8.decode(await source.expand((part) => part).toList());
-    return CompressedTagThumbnail(
-      utf8.encode(switch (content) {
-        _ when content.startsWith('small ') => 'smaller${content.substring(5)}',
-        _ when content.startsWith('smaller ') => content,
-        _ => 'small $content',
-      }),
-    );
+    final content = utf8.decode(bytes);
+    return utf8.encode(switch (content) {
+      _ when content.startsWith('small ') => 'smaller${content.substring(5)}',
+      _ when content.startsWith('smaller ') => content,
+      _ => 'small $content',
+    });
   }
 }

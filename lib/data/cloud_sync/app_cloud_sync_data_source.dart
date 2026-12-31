@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import '../../core/cloud_sync/change_review.dart';
 import '../../core/cloud_sync/data_source.dart';
 import '../../core/cloud_sync/models.dart';
+import '../../core/cloud_sync/operation.dart';
 import '../../core/cloud_sync/record_merge.dart';
 import '../../core/cloud_sync/snapshot_layout.dart';
 import '../../core/cloud_sync/telemetry_log.dart';
@@ -40,13 +41,15 @@ class AppCloudSyncDataSource
         CloudSyncAppendOnlyRecords,
         CloudSyncRecoveryPointBuilder,
         CloudSyncConflictRecordCopier {
+  /// [blobs] is shared with adapters that keep content there themselves.
   AppCloudSyncDataSource({
     required CloudSyncDataAdapterRegistry registry,
     required Directory root,
+    VerifiedBlobStore? blobs,
     this.chunkSize = maxCloudRecordPayloadBytes,
   }) : _registry = registry,
        _root = root,
-       _blobs = VerifiedBlobStore(root) {
+       _blobs = blobs ?? VerifiedBlobStore(root) {
     if (chunkSize <= 0 || chunkSize > maxCloudRecordPayloadBytes) {
       throw ArgumentError.value(
         chunkSize,
@@ -803,6 +806,13 @@ class AppCloudSyncDataSource
   Future<void> rollbackForRecovery(
     String operationId, {
     bool keepEdits = false,
+  }) => OperationToken.runUninterrupted(
+    () => _rollbackForRecovery(operationId, keepEdits: keepEdits),
+  );
+
+  Future<void> _rollbackForRecovery(
+    String operationId, {
+    required bool keepEdits,
   }) async {
     final recovery = await readRecoveryPoint(operationId);
     if (recovery != null) {

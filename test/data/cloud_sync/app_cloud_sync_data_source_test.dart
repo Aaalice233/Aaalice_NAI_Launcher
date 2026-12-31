@@ -503,6 +503,38 @@ void main() {
     expect(adapter.applied.single.data, {'revision': 1});
   });
 
+  test('cancelling a rollback does not undo later edits', () async {
+    final adapter = _Adapter()
+      ..exported = [
+        _portable('test-adapter', 'record', [1]),
+      ];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final recovery = await source.captureLocal();
+    adapter.exported = [
+      _portable('test-adapter', 'record', [2]),
+    ];
+    final target = await source.captureLocal();
+    await source.stage('cancelled', target, recoveryPoint: recovery);
+    adapter.exported = [
+      _portable('test-adapter', 'record', [3]),
+    ];
+    final token = OperationToken();
+    adapter.whileExporting = () {
+      token.cancel();
+      OperationToken.current?.throwIfCancelled();
+    };
+
+    await token.runInScope(
+      () => source.rollbackForRecovery('cancelled', keepEdits: true),
+    );
+
+    expect(token.isCancelled, isTrue);
+    expect(adapter.applied, isEmpty);
+  });
+
   for (final (name, resource) in [('files', true), ('data only', false)]) {
     test('items with $name that are gone after a crash', () async {
       PortableSyncRecord version(int number) => resource
@@ -1381,6 +1413,7 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
   List<PortableSyncRecord> exported = [];
   List<PortableSyncRecord> applied = [];
   Exception? exportError;
+  void Function()? whileExporting;
   int exportCalls = 0;
   int applyCalls = 0;
 
@@ -1393,6 +1426,7 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
     exportCalls++;
+    whileExporting?.call();
     if (exportError case final error?) throw error;
     yield* Stream.fromIterable(exported);
   }

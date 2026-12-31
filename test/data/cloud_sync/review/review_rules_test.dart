@@ -262,239 +262,273 @@ void main() {
     });
   });
 
-  group('previews', () {
-    setUp(
-      () => syncBoth(
+  test(
+    'previews are not uploaded again by a device that pulled them',
+    () async {
+      await syncBoth(
         (device) => device
           ..previewFiles['original.png'] = 'photo'
           ..put(libraryEntries, 'entry', {'thumbnail': 'original.png'}),
-      ),
-    );
-
-    test('are no difference after a trip through another device', () async {
-      await there.push();
-
-      final result = await here.coordinator.pull();
-      expect(result.review.changes, isEmpty);
-      expect(here.previewFiles, {'original.png': 'photo'});
-
-      await here.push();
-      final back = await there.coordinator.pull();
-      expect(back.review.changes, isEmpty);
-      expect(there.previewFiles.values, ['small photo']);
-    });
-
-    test('are not replaced by their compressed copy', () async {
-      there.put(libraryEntries, 'entry', {'content': 'there'});
-      await there.push();
-
-      final change = (await here.review()).single;
-      expect(change.selectedByDefault, isTrue);
-      expect(change.details.map((detail) => detail.field), [
-        CloudSyncDetailField.content,
-      ]);
-      await here.pullDefaults();
-
-      expect(here.field(libraryEntries, 'entry', 'content'), 'there');
-      expect(here.field(libraryEntries, 'entry', 'thumbnail'), 'original.png');
-      expect(here.previewFiles, {'original.png': 'photo'});
-    });
-
-    test('are shown and taken when they really differ', () async {
-      there.previewFiles.updateAll((_, _) => 'another photo');
-      await there.push();
-
-      final change = (await here.review()).single;
-      expect(change.details.single.field, CloudSyncDetailField.preview);
-      await here.coordinator.confirmPull({change.id});
-
-      expect(here.previewFiles.values, ['small another photo']);
-    });
-
-    test('keep their own format when an older backup had another', () async {
-      final legacy = StoredRecords('user-tag-library', const []);
-      final folder = Directory('${root.path}/legacy');
-      legacy.put(
-        'entry:old',
-        'entry',
-        {
-          'entry': {'id': 'old', 'name': 'old', 'content': 'older'},
-          'thumbnailExtension': '.png',
-        },
-        content: 'photo',
-        path: 'tag-library/old/thumbnail.png',
       );
-      final backup = await SyncCoordinator(
-        backend: backend,
-        dataSource: AppCloudSyncDataSource(
-          registry: CloudSyncDataAdapterRegistry([legacy]),
-          root: folder,
-        ),
-        journalStore: JournalStore(File('${folder.path}/journal.json')),
-      ).uploadLocal();
-      here
-        ..previewFiles['old.png'] = 'photo'
-        ..put(libraryEntries, 'old', {
-          'content': 'newer',
-          'thumbnail': 'old.png',
-        });
+      final before = backend.objects.keys.toSet();
+
+      await there.push();
       await here.push();
 
-      final review = await here.coordinator.previewRestore(backup.snapshotId);
-      final change = review.changes.named('old');
-      expect(change.details.map((detail) => detail.field), [
-        CloudSyncDetailField.content,
-      ]);
-      await here.coordinator.restore(backup.snapshotId, accepted: {change.id});
-      await there.coordinator.pullEverything();
+      expect(
+        backend.objects.keys.toSet().difference(before),
+        everyElement(startsWith('snapshot.')),
+      );
+    },
+  );
 
-      for (final device in [here, there]) {
-        expect(device.field(libraryEntries, 'old', 'content'), 'older');
-      }
-      expect(here.previewFiles['old.png'], 'photo');
-      expect(there.previewFiles['synced/old.jpg'], 'small photo');
-    });
-
-    test('are compressed once for a pull and its confirmation', () async {
-      there
-        ..put(fixedTags, 'a')
-        ..put(libraryEntries, 'entry', {'content': 'there'});
-      await there.push();
-      final changes = await here.review();
-      here
-        ..compressions = 0
-        ..put(fixedTags, 'just now');
-
-      await here.coordinator.confirmPull({
-        for (final change in changes) change.id,
+  for (final (title, recompresses) in [
+    ('keeps them as they are', false),
+    ('compresses them again, like version 4.4.2', true),
+  ]) {
+    group('previews beside a device that $title', () {
+      setUp(() async {
+        there
+          ..recompressesPreviews = recompresses
+          ..restart();
+        await syncBoth(
+          (device) => device
+            ..previewFiles['original.png'] = 'photo'
+            ..put(libraryEntries, 'entry', {'thumbnail': 'original.png'}),
+        );
       });
 
-      expect(here.models(fixedTags).keys, containsAll(['a', 'just now']));
-      expect(here.field(libraryEntries, 'entry', 'content'), 'there');
-      expect(here.compressions, 0);
+      test('are no difference after a trip through another device', () async {
+        await there.push();
+
+        final result = await here.coordinator.pull();
+        expect(result.review.changes, isEmpty);
+        expect(here.previewFiles, {'original.png': 'photo'});
+
+        await here.push();
+        final back = await there.coordinator.pull();
+        expect(back.review.changes, isEmpty);
+        expect(there.previewFiles.values, ['small photo']);
+      });
+
+      test('are not replaced by their compressed copy', () async {
+        there.put(libraryEntries, 'entry', {'content': 'there'});
+        await there.push();
+
+        final change = (await here.review()).single;
+        expect(change.selectedByDefault, isTrue);
+        expect(change.details.map((detail) => detail.field), [
+          CloudSyncDetailField.content,
+        ]);
+        await here.pullDefaults();
+
+        expect(here.field(libraryEntries, 'entry', 'content'), 'there');
+        expect(
+          here.field(libraryEntries, 'entry', 'thumbnail'),
+          'original.png',
+        );
+        expect(here.previewFiles, {'original.png': 'photo'});
+      });
+
+      test('are shown and taken when they really differ', () async {
+        there.previewFiles.updateAll((_, _) => 'another photo');
+        await there.push();
+
+        final change = (await here.review()).single;
+        expect(change.details.single.field, CloudSyncDetailField.preview);
+        await here.coordinator.confirmPull({change.id});
+
+        expect(here.previewFiles.values, ['small another photo']);
+      });
+
+      test('keep their own format when an older backup had another', () async {
+        final legacy = StoredRecords('user-tag-library', const []);
+        final folder = Directory('${root.path}/legacy');
+        legacy.put(
+          'entry:old',
+          'entry',
+          {
+            'entry': {'id': 'old', 'name': 'old', 'content': 'older'},
+            'thumbnailExtension': '.png',
+          },
+          content: 'photo',
+          path: 'tag-library/old/thumbnail.png',
+        );
+        final backup = await SyncCoordinator(
+          backend: backend,
+          dataSource: AppCloudSyncDataSource(
+            registry: CloudSyncDataAdapterRegistry([legacy]),
+            root: folder,
+          ),
+          journalStore: JournalStore(File('${folder.path}/journal.json')),
+        ).uploadLocal();
+        here
+          ..previewFiles['old.png'] = 'photo'
+          ..put(libraryEntries, 'old', {
+            'content': 'newer',
+            'thumbnail': 'old.png',
+          });
+        await here.push();
+
+        final review = await here.coordinator.previewRestore(backup.snapshotId);
+        final change = review.changes.named('old');
+        expect(change.details.map((detail) => detail.field), [
+          CloudSyncDetailField.content,
+        ]);
+        await here.coordinator.restore(
+          backup.snapshotId,
+          accepted: {change.id},
+        );
+        await there.coordinator.pullEverything();
+
+        for (final device in [here, there]) {
+          expect(device.field(libraryEntries, 'old', 'content'), 'older');
+        }
+        expect(here.previewFiles['old.png'], 'photo');
+        expect(there.previewFiles['synced/old.jpg'], 'small photo');
+      });
+
+      test('are compressed once for a pull and its confirmation', () async {
+        there
+          ..put(fixedTags, 'a')
+          ..put(libraryEntries, 'entry', {'content': 'there'});
+        await there.push();
+        final changes = await here.review();
+        here
+          ..compressions = 0
+          ..put(fixedTags, 'just now');
+
+        await here.coordinator.confirmPull({
+          for (final change in changes) change.id,
+        });
+
+        expect(here.models(fixedTags).keys, containsAll(['a', 'just now']));
+        expect(here.field(libraryEntries, 'entry', 'content'), 'there');
+        expect(here.compressions, 0);
+      });
+
+      test('are not compressed again after the library was edited', () async {
+        there.put(libraryEntries, 'entry', {'content': 'there'});
+        await there.push();
+        final change = (await here.review()).single;
+        here
+          ..compressions = 0
+          ..put(libraryEntries, 'just-now');
+
+        await here.coordinator.confirmPull({change.id});
+
+        expect(here.models(libraryEntries), contains('just-now'));
+        expect(here.field(libraryEntries, 'entry', 'content'), 'there');
+        expect(here.compressions, 0);
+      });
+
+      test('stay when they are replaced while the table is open', () async {
+        there.put(libraryEntries, 'entry', {'content': 'there'});
+        await there.push();
+        final change = (await here.review()).single;
+        here.previewFiles['original.png'] = 'just now';
+
+        final outcome = await here.coordinator.confirmPull({change.id});
+
+        expect(outcome.keptIds, {change.id});
+        expect(here.previewFiles, {'original.png': 'just now'});
+        expect(here.field(libraryEntries, 'entry', 'content'), 'entry content');
+      });
+
+      test('leave time to edit other entries while they are stored', () async {
+        there.previewFiles.updateAll((_, _) => 'another photo');
+        await there.push();
+        final change = (await here.review()).single;
+        here.whileStoringPreview = () => here.put(libraryEntries, 'just now');
+
+        await here.coordinator.confirmPull({change.id});
+
+        expect(here.previewFiles.values, ['small another photo']);
+        expect(here.models(libraryEntries), contains('just now'));
+      });
+
+      for (final writes in [0, 1]) {
+        test(
+          'arrive after all when a pull was killed after $writes writes',
+          () async {
+            there
+              ..previewFiles.updateAll((_, _) => 'another photo')
+              ..put(libraryEntries, 'entry', {'content': 'there'});
+            await there.push();
+            final change = (await here.review()).single;
+            await here.crashWhileWriting(
+              () => here.coordinator.confirmPull({change.id}),
+              writes: writes,
+            );
+
+            await here.coordinator.recoverPending();
+
+            expect(here.field(libraryEntries, 'entry', 'content'), 'there');
+            expect(here.previewFiles.values, ['small another photo']);
+            expect(await here.journal.read(), isNull);
+          },
+        );
+
+        test(
+          'come back when a pull killed after $writes writes is undone',
+          () async {
+            there
+              ..previewFiles.updateAll((_, _) => 'another photo')
+              ..put(libraryEntries, 'entry', {'content': 'there'});
+            await there.push();
+            final change = (await here.review()).single;
+            await here.crashWhileWriting(
+              () => here.coordinator.confirmPull({change.id}),
+              writes: writes,
+            );
+            expect(here.previewFiles.values, ['small another photo']);
+            here.put(libraryEntries, 'later');
+
+            await here.push();
+
+            expect(
+              here.field(libraryEntries, 'entry', 'content'),
+              'entry content',
+            );
+            expect(here.previewFiles.values, ['small photo']);
+            expect(here.models(libraryEntries), contains('later'));
+          },
+        );
+      }
+
+      test('stay when the other device leaves them out', () async {
+        there
+          ..previews = false
+          ..restart()
+          ..put(libraryEntries, 'entry', {'content': 'there'});
+        await there.push();
+
+        await here.pullDefaults();
+
+        expect(here.field(libraryEntries, 'entry', 'content'), 'there');
+        expect(here.previewFiles, {'original.png': 'photo'});
+      });
+
+      test('stay when this device leaves them out', () async {
+        here
+          ..previews = false
+          ..restart();
+        there
+          ..previewFiles.updateAll((_, _) => 'another photo')
+          ..put(libraryEntries, 'entry', {'content': 'there'});
+        await there.push();
+
+        final change = (await here.review()).single;
+        expect(change.details.map((detail) => detail.field), [
+          CloudSyncDetailField.content,
+        ]);
+        await here.coordinator.confirmPull({change.id});
+
+        expect(here.field(libraryEntries, 'entry', 'content'), 'there');
+        expect(here.previewFiles, {'original.png': 'photo'});
+      });
     });
-
-    test('are compressed once more after the library was edited', () async {
-      there.put(libraryEntries, 'entry', {'content': 'there'});
-      await there.push();
-      final change = (await here.review()).single;
-      here
-        ..compressions = 0
-        ..put(libraryEntries, 'just-now');
-
-      await here.coordinator.confirmPull({change.id});
-
-      expect(here.models(libraryEntries), contains('just-now'));
-      expect(here.field(libraryEntries, 'entry', 'content'), 'there');
-      expect(here.compressions, 1);
-    });
-
-    test('stay when they are replaced while the table is open', () async {
-      there.put(libraryEntries, 'entry', {'content': 'there'});
-      await there.push();
-      final change = (await here.review()).single;
-      here.previewFiles['original.png'] = 'just now';
-
-      final outcome = await here.coordinator.confirmPull({change.id});
-
-      expect(outcome.keptIds, {change.id});
-      expect(here.previewFiles, {'original.png': 'just now'});
-      expect(here.field(libraryEntries, 'entry', 'content'), 'entry content');
-    });
-
-    test('leave time to edit other entries while they are stored', () async {
-      there.previewFiles.updateAll((_, _) => 'another photo');
-      await there.push();
-      final change = (await here.review()).single;
-      here.whileStoringPreview = () => here.put(libraryEntries, 'just now');
-
-      await here.coordinator.confirmPull({change.id});
-
-      expect(here.previewFiles.values, ['small another photo']);
-      expect(here.models(libraryEntries), contains('just now'));
-    });
-
-    for (final writes in [0, 1]) {
-      test(
-        'arrive after all when a pull was killed after $writes writes',
-        () async {
-          there
-            ..previewFiles.updateAll((_, _) => 'another photo')
-            ..put(libraryEntries, 'entry', {'content': 'there'});
-          await there.push();
-          final change = (await here.review()).single;
-          await here.crashWhileWriting(
-            () => here.coordinator.confirmPull({change.id}),
-            writes: writes,
-          );
-
-          await here.coordinator.recoverPending();
-
-          expect(here.field(libraryEntries, 'entry', 'content'), 'there');
-          expect(here.previewFiles.values, ['small another photo']);
-          expect(await here.journal.read(), isNull);
-        },
-      );
-
-      test(
-        'come back when a pull killed after $writes writes is undone',
-        () async {
-          there
-            ..previewFiles.updateAll((_, _) => 'another photo')
-            ..put(libraryEntries, 'entry', {'content': 'there'});
-          await there.push();
-          final change = (await here.review()).single;
-          await here.crashWhileWriting(
-            () => here.coordinator.confirmPull({change.id}),
-            writes: writes,
-          );
-          expect(here.previewFiles.values, ['small another photo']);
-          here.put(libraryEntries, 'later');
-
-          await here.push();
-
-          expect(
-            here.field(libraryEntries, 'entry', 'content'),
-            'entry content',
-          );
-          expect(here.previewFiles.values, ['small photo']);
-          expect(here.models(libraryEntries), contains('later'));
-        },
-      );
-    }
-
-    test('stay when the other device leaves them out', () async {
-      there
-        ..previews = false
-        ..restart()
-        ..put(libraryEntries, 'entry', {'content': 'there'});
-      await there.push();
-
-      await here.pullDefaults();
-
-      expect(here.field(libraryEntries, 'entry', 'content'), 'there');
-      expect(here.previewFiles, {'original.png': 'photo'});
-    });
-
-    test('stay when this device leaves them out', () async {
-      here
-        ..previews = false
-        ..restart();
-      there
-        ..previewFiles.updateAll((_, _) => 'another photo')
-        ..put(libraryEntries, 'entry', {'content': 'there'});
-      await there.push();
-
-      final change = (await here.review()).single;
-      expect(change.details.map((detail) => detail.field), [
-        CloudSyncDetailField.content,
-      ]);
-      await here.coordinator.confirmPull({change.id});
-
-      expect(here.field(libraryEntries, 'entry', 'content'), 'there');
-      expect(here.previewFiles, {'original.png': 'photo'});
-    });
-  });
+  }
 
   group('content that always exists', () {
     void setPrompt(ReviewTestDevice device, String prompt) =>

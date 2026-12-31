@@ -9,12 +9,14 @@ import 'package:nai_launcher/core/cloud_sync/coordinator.dart';
 import 'package:nai_launcher/core/cloud_sync/journal.dart';
 import 'package:nai_launcher/data/cloud_sync/agent_cloud_sync_adapters.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
+import 'package:nai_launcher/data/cloud_sync/compressed_preview_cache.dart';
 import 'package:nai_launcher/data/cloud_sync/gallery_album_cloud_sync_adapter.dart';
 import 'package:nai_launcher/data/cloud_sync/review/app_review_sections.dart';
 import 'package:nai_launcher/data/cloud_sync/review/review_section.dart';
 import 'package:nai_launcher/data/cloud_sync/review/setting_review_section.dart';
 import 'package:nai_launcher/data/cloud_sync/review/silent_review_section.dart';
 import 'package:nai_launcher/data/cloud_sync/review/skill_review_section.dart';
+import 'package:nai_launcher/data/cloud_sync/verified_blob_store.dart';
 import 'package:nai_launcher/data/repositories/online_gallery_local_favorites_repository.dart';
 import 'package:nai_launcher/data/services/precise_ref_library_storage_service.dart';
 import 'package:nai_launcher/data/services/tag_library_io_service.dart';
@@ -572,6 +574,7 @@ void main() {
       preciseRefLibrary: PreciseRefLibraryStorageService(),
       onlineFavorites: _NoFavorites(),
       tagLibraryIO: TagLibraryIOService(),
+      tagPreviewCache: CompressedPreviewCache(root, VerifiedBlobStore(root)),
       isFfdkjInstalled: () => false,
       recordPendingFfdkjInstallIntent: () async {},
       contentSelection: const CloudSyncContentSelection(),

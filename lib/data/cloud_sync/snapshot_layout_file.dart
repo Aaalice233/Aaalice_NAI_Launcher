@@ -1,56 +1,17 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-
-import '../../core/cloud_sync/models.dart';
 import '../../core/cloud_sync/snapshot_layout.dart';
-import '../../core/cloud_sync/telemetry_log.dart';
+import 'best_effort_json_file.dart';
 
-/// Keeps the last known [SnapshotLayout]. An unreadable file only makes the
-/// next upload larger, so nothing here may fail a sync.
+/// Keeps the last known [SnapshotLayout]. Without it the next upload is only
+/// larger.
 class SnapshotLayoutFile {
-  const SnapshotLayoutFile(this._file);
+  SnapshotLayoutFile(File file)
+    : _file = BestEffortJsonFile(file, 'snapshot layout');
 
-  final File _file;
+  final BestEffortJsonFile _file;
 
-  Future<SnapshotLayout?> read() => _tolerate('read', () async {
-    if (!await _file.exists()) return null;
-    final json = strictJsonMap(jsonDecode(await _file.readAsString()), const {
-      'sha256',
-      'layout',
-    });
-    if (json['sha256'] != _checksum(json['layout'])) {
-      throw const CloudFormatException('snapshot layout checksum mismatch');
-    }
-    return SnapshotLayout.fromJson(json['layout']);
-  });
+  Future<SnapshotLayout?> read() => _file.read(SnapshotLayout.fromJson);
 
-  Future<void> write(SnapshotLayout layout) => _tolerate('write', () async {
-    final content = layout.toJson();
-    await _file.parent.create(recursive: true);
-    final temporary = File('${_file.path}.tmp');
-    await temporary.writeAsString(
-      jsonEncode({'sha256': _checksum(content), 'layout': content}),
-      flush: true,
-    );
-    await temporary.rename(_file.path);
-  });
-
-  static String _checksum(Object? layout) =>
-      '${sha256.convert(utf8.encode(jsonEncode(layout)))}';
-
-  static Future<T?> _tolerate<T>(
-    String action,
-    Future<T?> Function() access,
-  ) async {
-    try {
-      return await access();
-    } catch (error) {
-      logCloudSyncMetrics(
-        'Unable to $action the snapshot layout: type=${error.runtimeType}',
-      );
-      return null;
-    }
-  }
+  Future<void> write(SnapshotLayout layout) => _file.write(layout.toJson());
 }

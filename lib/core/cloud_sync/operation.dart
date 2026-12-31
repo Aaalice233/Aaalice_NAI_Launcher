@@ -27,6 +27,11 @@ class OperationToken {
     return runZoned(action, zoneValues: {_zoneKey: this});
   }
 
+  /// Hides the current operation from [action], which then runs to its end even
+  /// if the user cancels or pauses.
+  static T runUninterrupted<T>(T Function() action) =>
+      runZoned(action, zoneValues: {_zoneKey: null});
+
   /// Registers synchronous cancellation work and returns an idempotent remover.
   void Function() addCancellationListener(void Function() listener) {
     if (_cancelled) {

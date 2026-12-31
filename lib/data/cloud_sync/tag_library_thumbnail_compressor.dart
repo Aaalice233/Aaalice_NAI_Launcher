@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import '../../core/utils/decoded_image_size.dart';
+import '../../core/utils/exif_container.dart';
 import '../../core/utils/exif_orientation.dart';
 import '../../core/utils/isolate_pool.dart';
 import '../../core/utils/pica_lanczos_resizer.dart';
@@ -10,9 +12,10 @@ import '../../core/utils/pica_lanczos_resizer.dart';
 class CompressedTagThumbnail {
   const CompressedTagThumbnail(this.bytes);
 
+  static const extension = '.jpg';
+  static const mediaType = 'image/jpeg';
+
   final Uint8List bytes;
-  String get extension => '.jpg';
-  String get mediaType => 'image/jpeg';
 }
 
 typedef _RgbPixels = ({int width, int height, Uint8List bytes});
@@ -28,13 +31,28 @@ class TagLibraryThumbnailCompressor {
   /// 每压一次，整块颜色朝同一方向偏约 1 级；肉眼可辨的改动在 4 级以上。
   static const int _blockTolerance = 3;
 
-  /// 读完源图后在后台 isolate 解码、缩放并编码。
+  /// 比较时最多再压几次。每压一次抵消掉一次偏移，经多台设备转手的图也认得出。
+  static const int _maximumRepeats = 2;
+
+  /// 已是备份格式的图原样返回，其余在后台 isolate 解码、缩放并编码。
   Future<CompressedTagThumbnail> compress(Stream<List<int>> source) async {
     final builder = BytesBuilder(copy: false);
-    await for (final chunk in source) {
-      builder.add(chunk);
+    await source.forEach(builder.add);
+    final bytes = builder.takeBytes();
+    return isBackupFormat(bytes)
+        ? CompressedTagThumbnail(bytes)
+        : _compressInBackground(bytes);
+  }
+
+  /// 再压一次会降低画质，字节也会变，没改过的图就要重传。只看文件头和结尾，不解码。
+  static bool isBackupFormat(Uint8List bytes) {
+    if (bytes.length > targetBytes || !ExifContainer.isCompleteJpeg(bytes)) {
+      return false;
     }
-    return _compressInBackground(builder.takeBytes());
+    final size = DecodedImageSize.readHeader(bytes);
+    return size != null &&
+        math.max(size.$1, size.$2) <= maximumEdge &&
+        !ExifOrientation.transformsPixels(bytes);
   }
 
   static Future<CompressedTagThumbnail> _compressInBackground(
@@ -100,13 +118,14 @@ class TagLibraryThumbnailCompressor {
   static bool isRecompressedBytes(Uint8List exported, Uint8List backup) {
     final there = _decodeRgb(backup);
     if (there == null) return false;
-    bool matches(Uint8List candidate) {
+    var candidate = exported;
+    for (var repeats = 0; ; repeats++) {
       final here = _decodeRgb(candidate);
-      return here != null && _looksSame(here, there);
+      if (here == null) return false;
+      if (_looksSame(here, there)) return true;
+      if (repeats == _maximumRepeats) return false;
+      candidate = compressBytes(candidate).bytes;
     }
-
-    // 再压一次可以抵消掉一次偏移，经多台设备转手的图也认得出。
-    return matches(exported) || matches(compressBytes(exported).bytes);
   }
 
   static _RgbPixels? _decodeRgb(Uint8List bytes) {
