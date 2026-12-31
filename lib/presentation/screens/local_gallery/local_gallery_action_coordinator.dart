@@ -209,7 +209,7 @@ class LocalGalleryActionCoordinator {
     final (:error, :missing) = await replay(
       _ref.read(bulkOperationNotifierProvider.notifier),
     );
-    await gallery.refresh();
+    await gallery.refresh(scan: false);
     if (!_mounted()) return;
     if (error != null) {
       AppToast.error(_context(), error.localized(_context().l10n));

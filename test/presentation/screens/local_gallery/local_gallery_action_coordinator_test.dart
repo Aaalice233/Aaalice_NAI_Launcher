@@ -161,7 +161,12 @@ void main() {
     testWidgets('$action没有写成时提示张数，恢复后再按一次就能完成', (tester) async {
       final l10n = lookupAppLocalizations(const Locale('en'));
       final store = RecordingBulkGalleryStore()..indexImages(['/a.png']);
-      final replay = await _pumpBulkEdit(tester, store, '/a.png', redo: redo);
+      final (:replay, gallery: _) = await _pumpBulkEdit(
+        tester,
+        store,
+        '/a.png',
+        redo: redo,
+      );
       final before = store.tagsOf('/a.png');
       final reason = l10n.bulkProgress_replayIncomplete(1);
 
@@ -198,7 +203,12 @@ void main() {
       addTearDown(() => directory.deleteSync(recursive: true));
       final gone = File('${directory.path}/gone.png');
       final store = RecordingBulkGalleryStore()..indexImages([gone.path]);
-      final replay = await _pumpBulkEdit(tester, store, gone.path, redo: redo);
+      final (:replay, gallery: _) = await _pumpBulkEdit(
+        tester,
+        store,
+        gone.path,
+        redo: redo,
+      );
 
       store.forgetImage(gone.path);
       await IOOverrides.runZoned(
@@ -217,21 +227,35 @@ void main() {
       );
       await _dismissToasts(tester);
     });
+
+    testWidgets('$action后刷新图库列表，但不重扫整个图库', (tester) async {
+      final store = RecordingBulkGalleryStore()..indexImages(['/a.png']);
+      final (:replay, :gallery) = await _pumpBulkEdit(
+        tester,
+        store,
+        '/a.png',
+        redo: redo,
+      );
+
+      await replay();
+
+      expect(gallery.refreshScans, [false]);
+      await _dismissToasts(tester);
+    });
   }
 }
 
 /// 批量加一个标签后停在可以撤销或重做的状态，返回对应的界面操作。
-Future<Future<void> Function()> _pumpBulkEdit(
+Future<({Future<void> Function() replay, _Gallery gallery})> _pumpBulkEdit(
   WidgetTester tester,
   RecordingBulkGalleryStore store,
   String path, {
   required bool redo,
 }) async {
+  final gallery = _Gallery(false, null, _record(path));
   final container = ProviderContainer(
     overrides: [
-      localGalleryNotifierProvider.overrideWith(
-        () => _Gallery(false, null, _record(path)),
-      ),
+      localGalleryNotifierProvider.overrideWith(() => gallery),
       bulkOperationServiceProvider.overrideWithValue(
         BulkOperationService(store: store),
       ),
@@ -241,9 +265,8 @@ Future<Future<void> Function()> _pumpBulkEdit(
   final actions = await _pumpCoordinator(tester, container);
   final bulk = container.read(bulkOperationNotifierProvider.notifier);
   await bulk.bulkEditMetadata([path], tagsToAdd: const ['added']);
-  if (!redo) return actions.undo;
-  await bulk.undo();
-  return actions.redo;
+  if (redo) await bulk.undo();
+  return (replay: redo ? actions.redo : actions.undo, gallery: gallery);
 }
 
 Future<void> _dismissToasts(WidgetTester tester) async {
@@ -386,6 +409,8 @@ class _Gallery extends LocalGalleryNotifier {
     await finishCleanup;
   }
 
+  final refreshScans = <bool>[];
+
   @override
-  Future<void> refresh({bool scan = true}) async {}
+  Future<void> refresh({bool scan = true}) async => refreshScans.add(scan);
 }
