@@ -26210,6 +26210,12 @@ abstract class AppLocalizations {
   /// **'Checked items go back to the version in this backup. Unchecked items keep this device\'s version. Changes not pushed yet and every deletion start unchecked.'**
   String get cloudSync_reviewRestoreHint;
 
+  /// No description provided for @cloudSync_reviewBaseLostHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This device\'s sync record was damaged, so it is unclear which side was edited. Changes and deletions are not selected by default. Items you deleted here appear as new; clear the ones you do not want.'**
+  String get cloudSync_reviewBaseLostHint;
+
   /// No description provided for @cloudSync_reviewSearch.
   ///
   /// In en, this message translates to:

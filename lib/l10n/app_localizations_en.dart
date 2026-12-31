@@ -15187,6 +15187,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Checked items go back to the version in this backup. Unchecked items keep this device\'s version. Changes not pushed yet and every deletion start unchecked.';
 
   @override
+  String get cloudSync_reviewBaseLostHint =>
+      'This device\'s sync record was damaged, so it is unclear which side was edited. Changes and deletions are not selected by default. Items you deleted here appear as new; clear the ones you do not want.';
+
+  @override
   String get cloudSync_reviewSearch => 'Search names or content';
 
   @override

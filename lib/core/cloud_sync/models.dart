@@ -32,6 +32,13 @@ class CloudDamagedDocumentException extends CloudFormatException {
   const CloudDamagedDocumentException(super.message);
 }
 
+/// Local sync state that is gone or no longer matches its checksum, as a power
+/// cut or a failing disk leaves it. A file that merely cannot be opened right
+/// now is not damaged.
+class CloudDamagedLocalStateException extends CloudFormatException {
+  const CloudDamagedLocalStateException(super.message);
+}
+
 class SnapshotRecordRef {
   SnapshotRecordRef({
     required this.recordId,

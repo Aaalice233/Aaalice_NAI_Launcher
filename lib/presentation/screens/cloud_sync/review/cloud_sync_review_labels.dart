@@ -13,6 +13,14 @@ class CloudSyncReviewLabels {
 
   bool get _restores => _purpose == CloudSyncPreviewPurpose.restore;
 
+  /// Explains what a tick means and what is ticked to begin with.
+  String hint({required bool isBaseLost}) {
+    if (isBaseLost) return _l10n.cloudSync_reviewBaseLostHint;
+    return _restores
+        ? _l10n.cloudSync_reviewRestoreHint
+        : _l10n.cloudSync_reviewPullHint;
+  }
+
   String get localSide => _l10n.cloudSync_reviewLocal;
 
   String get remoteSide =>

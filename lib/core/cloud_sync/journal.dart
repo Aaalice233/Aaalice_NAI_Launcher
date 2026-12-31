@@ -43,9 +43,9 @@ class SyncJournal {
     this.manifestSha256,
     this.error,
     this.stackTrace,
-    this.version = 3,
+    this.version = currentVersion,
   }) : completedObjectIds = List.unmodifiable(completedObjectIds) {
-    if (version != 3) {
+    if (version != currentVersion) {
       throw const CloudFormatException('unsupported journal version');
     }
     _identity(operationId, 'operation id');
@@ -71,6 +71,8 @@ class SyncJournal {
       throw const CloudFormatException('journal manifest is missing');
     }
   }
+
+  static const int currentVersion = 3;
 
   final int version;
   final String operationId;
@@ -244,16 +246,26 @@ class JournalStore {
 
   Future<SyncJournal?> read() async {
     if (!await file.exists()) return null;
+    final bytes = await file.readAsBytes();
+    if (bytes.length > _maxJournalReadBytes) {
+      throw const CloudFormatException('journal is too large');
+    }
+    final Object? json;
     try {
-      final bytes = await file.readAsBytes();
-      if (bytes.length > _maxJournalReadBytes) {
-        throw const CloudFormatException('journal is too large');
+      json = jsonDecode(utf8.decode(bytes));
+    } on FormatException catch (error) {
+      throw CloudDamagedLocalStateException('invalid journal: $error');
+    }
+    try {
+      return SyncJournal.fromJson(json);
+    } on CloudFormatException catch (error) {
+      // The release that wrote it can still finish it.
+      if (json case {
+        'version': final int version,
+      } when version > SyncJournal.currentVersion) {
+        rethrow;
       }
-      return SyncJournal.fromJson(jsonDecode(utf8.decode(bytes)));
-    } on CloudFormatException {
-      rethrow;
-    } catch (error) {
-      throw CloudFormatException('invalid journal: $error');
+      throw CloudDamagedLocalStateException(error.message);
     }
   }
 

@@ -14521,6 +14521,10 @@ class AppLocalizationsZh extends AppLocalizations {
       '勾选的项目恢复成备份版本，没勾选的保留本机版本。没推送的修改和删除项默认不勾选。';
 
   @override
+  String get cloudSync_reviewBaseLostHint =>
+      '本机的同步记录已损坏，分不清是哪边改过。修改和删除项默认不勾选；本机删过的内容会显示为新增，不需要的请取消勾选。';
+
+  @override
   String get cloudSync_reviewSearch => '搜索名称或内容';
 
   @override
@@ -30925,6 +30929,10 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   @override
   String get cloudSync_reviewRestoreHint =>
       '勾選的項目恢復成備份版本，沒勾選的保留本機版本。沒推送的修改和刪除項預設不勾選。';
+
+  @override
+  String get cloudSync_reviewBaseLostHint =>
+      '本機的同步記錄已損壞，分不清是哪邊改過。修改和刪除項預設不勾選；本機刪過的內容會顯示為新增，不需要的請取消勾選。';
 
   @override
   String get cloudSync_reviewSearch => '搜尋名稱或內容';

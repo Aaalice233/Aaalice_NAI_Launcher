@@ -411,7 +411,11 @@ void main() {
       addTearDown(fixture.dispose);
       final uploaded = await fixture.coordinator.synchronize();
       const operationId = 'recover-apply';
-      await fixture.source.stage(operationId, uploaded.snapshot);
+      await fixture.source.stage(
+        operationId,
+        uploaded.snapshot,
+        recoveryPoint: uploaded.snapshot,
+      );
       fixture.source.local = CloudSyncSnapshotData([
         _record('note', [9]),
       ]);
@@ -446,7 +450,11 @@ void main() {
       addTearDown(fixture.dispose);
       final uploaded = await fixture.coordinator.synchronize();
       const operationId = 'restore-crash';
-      await fixture.source.stage(operationId, uploaded.snapshot);
+      await fixture.source.stage(
+        operationId,
+        uploaded.snapshot,
+        recoveryPoint: uploaded.snapshot,
+      );
       fixture.source.local = CloudSyncSnapshotData([
         _record('note', [8]),
       ]);

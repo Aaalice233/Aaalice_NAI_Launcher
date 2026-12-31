@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/cloud_sync/data_source.dart';
 import '../../core/cloud_sync/models.dart';
@@ -35,6 +37,7 @@ class CloudSyncOperationStorage {
   final Expando<Map<String, CloudSyncStoredSnapshot>> _readByOperation =
       Expando();
 
+  Directory get base => Directory('${root.path}/base');
   Directory stage(String id) => Directory('${root.path}/staging/$id');
   Directory nextBase(String id) => Directory('${root.path}/next-base/$id');
   Directory recovery(String id) => Directory('${root.path}/recovery/$id');
@@ -164,25 +167,34 @@ class CloudSyncOperationStorage {
         await _readGeneration(directory, selected);
   }
 
-  Future<CloudSyncStoredSnapshot> _readGeneration(
+  /// The id that the snapshot in [directory] was saved with, even if some of
+  /// its content is damaged. Null if the id itself cannot be read.
+  Future<String?> readSnapshotId(Directory directory) async {
+    try {
+      final selected = await _selectedGeneration(directory);
+      if (selected == null) return null;
+      return (await _readIndex(directory, selected)).id;
+    } on CloudFormatException {
+      return null;
+    }
+  }
+
+  /// Checks the description of a snapshot, but not the content it refers to.
+  Future<({String? id, List<Map<String, dynamic>> records})> _readIndex(
     Directory directory,
     _SnapshotRef selected,
   ) async {
-    final generationDirectory = Directory(
-      '${directory.path}/generations/${selected.generation}',
-    );
-    final indexFile = File('${generationDirectory.path}/index.json');
-    final readyFile = File('${generationDirectory.path}/READY');
-    if (!await indexFile.exists() || !await readyFile.exists()) {
-      throw const CloudFormatException('snapshot generation is not READY');
+    final generation = '${directory.path}/generations/${selected.generation}';
+    final index = await _readPublished(File('$generation/index.json'));
+    final ready = await _readPublished(File('$generation/READY'));
+    final digest = sha256.convert(index).toString();
+    if (digest != selected.indexSha256 ||
+        digest != utf8.decode(ready, allowMalformed: true).trim()) {
+      throw const CloudDamagedLocalStateException(
+        'snapshot index fingerprint mismatch',
+      );
     }
-    final indexBytes = await indexFile.readAsBytes();
-    final indexDigest = sha256.convert(indexBytes).toString();
-    if (indexDigest != selected.indexSha256 ||
-        indexDigest != (await readyFile.readAsString()).trim()) {
-      throw const CloudFormatException('snapshot index fingerprint mismatch');
-    }
-    final raw = _decodeJsonBytes(indexBytes, 'invalid snapshot index');
+    final raw = _decodeJsonBytes(index, 'invalid snapshot index');
     if (raw is! Map<String, dynamic> ||
         raw.keys.toSet().difference({
           'version',
@@ -195,13 +207,30 @@ class CloudSyncOperationStorage {
         raw['records'] is! List) {
       throw const CloudFormatException('invalid snapshot index');
     }
-    final index = <Map<String, dynamic>>[];
+    final records = <Map<String, dynamic>>[];
     for (final value in raw['records']! as List) {
       if (value is! Map<String, dynamic> || !_validRecordIndex(value)) {
         throw const CloudFormatException('invalid snapshot record index');
       }
-      index.add(value);
+      records.add(value);
     }
+    return (id: raw['snapshotId'] as String?, records: records);
+  }
+
+  static Future<Uint8List> _readPublished(File file) async {
+    if (!await file.exists()) {
+      throw const CloudDamagedLocalStateException(
+        'snapshot generation is not READY',
+      );
+    }
+    return file.readAsBytes();
+  }
+
+  Future<CloudSyncStoredSnapshot> _readGeneration(
+    Directory directory,
+    _SnapshotRef selected,
+  ) async {
+    final (:id, records: index) = await _readIndex(directory, selected);
     final payloads = await blobs.openAll([
       for (final value in index)
         if (value case {
@@ -211,7 +240,7 @@ class CloudSyncOperationStorage {
           (length: length, sha256: sha256),
     ]);
     return (
-      id: raw['snapshotId'] as String?,
+      id: id,
       data: CloudSyncSnapshotData([
         for (final value in index)
           CloudSyncRecord(
@@ -251,6 +280,8 @@ class CloudSyncOperationStorage {
   /// Deletes only unreferenced immutable blobs older than [gracePeriod], then
   /// removes descriptor generations that readers can no longer select.
   /// Marking is fail-closed: malformed published state aborts before deletion.
+  /// Only what an operation or preview left behind is deleted once it is
+  /// damaged, because nothing can use it anymore.
   Future<int> collectUnreferencedBlobs({
     Duration gracePeriod = const Duration(days: 7),
   }) => _exclusiveMutation(
@@ -261,12 +292,23 @@ class CloudSyncOperationStorage {
     final owners = await _snapshotOwners();
     final selected = <String, _SnapshotRef>{};
     final live = <String>{};
-    for (final owner in owners) {
-      final ref = await _selectedGeneration(owner);
-      if (ref == null) continue;
-      selected[owner.path] = ref;
-      await for (final descriptor in _descriptorRefs(owner, ref)) {
-        live.add(descriptor.sha256);
+    for (final owner in [...owners]) {
+      try {
+        final ref = await _selectedGeneration(owner);
+        if (ref == null) continue;
+        await for (final descriptor in _descriptorRefs(owner, ref)) {
+          live.add(descriptor.sha256);
+        }
+        selected[owner.path] = ref;
+      } on CloudFormatException {
+        if (owner.path == base.path) rethrow;
+        // A preview is of no use without one of its snapshots.
+        final useless = _previewOf(owner) ?? owner;
+        if (await useless.exists()) await useless.delete(recursive: true);
+        owners.removeWhere(
+          (other) =>
+              other.path == owner.path || p.isWithin(useless.path, other.path),
+        );
       }
     }
     final deleted = await blobs.sweep(live, gracePeriod: gracePeriod);
@@ -331,22 +373,43 @@ class CloudSyncOperationStorage {
     }
   }
 
+  /// Deletes what every operation left behind.
+  Future<void> deleteOperations() async {
+    for (final directory in _operationRoots) {
+      if (await directory.exists()) await directory.delete(recursive: true);
+    }
+  }
+
+  List<Directory> get _operationRoots => [
+    ..._operationSnapshotRoots,
+    Directory('${root.path}/upload'),
+  ];
+
+  List<Directory> get _operationSnapshotRoots => [
+    for (final name in const [
+      'staging',
+      'next-base',
+      'recovery',
+      'base-recovery',
+    ])
+      Directory('${root.path}/$name'),
+  ];
+
+  Directory get _previews => Directory('${root.path}/previews');
+
+  Directory? _previewOf(Directory owner) =>
+      p.isWithin(_previews.path, owner.path) ? owner.parent : null;
+
   Future<List<Directory>> _snapshotOwners() async {
     final owners = <Directory>[];
-    final base = Directory('${root.path}/base');
     if (await base.exists()) owners.add(base);
-    for (final parent in [
-      Directory('${root.path}/staging'),
-      Directory('${root.path}/next-base'),
-      Directory('${root.path}/recovery'),
-      Directory('${root.path}/base-recovery'),
-    ]) {
+    for (final parent in _operationSnapshotRoots) {
       if (!await parent.exists()) continue;
       await for (final entity in parent.list()) {
         if (entity is Directory) owners.add(entity);
       }
     }
-    final previewRoot = Directory('${root.path}/previews');
+    final previewRoot = _previews;
     if (await previewRoot.exists()) {
       await for (final entity in previewRoot.list(recursive: true)) {
         if (entity is Directory &&
@@ -363,37 +426,12 @@ class CloudSyncOperationStorage {
     Directory owner,
     _SnapshotRef selected,
   ) async* {
-    final indexFile = File(
-      '${owner.path}/generations/${selected.generation}/index.json',
-    );
-    if (!await indexFile.exists()) {
-      throw const CloudFormatException('published descriptor index is missing');
-    }
-    final bytes = await indexFile.readAsBytes();
-    if (sha256.convert(bytes).toString() != selected.indexSha256) {
-      throw const CloudFormatException('published descriptor hash mismatch');
-    }
-    final raw = jsonDecode(utf8.decode(bytes));
-    if (raw is! Map<String, dynamic> ||
-        raw.keys.toSet().difference({
-          'version',
-          'snapshotId',
-          'records',
-        }).isNotEmpty ||
-        raw.keys.length != 3 ||
-        raw['version'] != 2 ||
-        raw['records'] is! List) {
-      throw const CloudFormatException('invalid published descriptor');
-    }
-    for (final value in raw['records']! as List) {
-      if (value is! Map<String, dynamic> || !_validRecordIndex(value)) {
-        throw const CloudFormatException('invalid published record descriptor');
-      }
-      if (value['length'] is int && value['sha256'] is String) {
-        yield CloudSyncBlobDescriptor(
-          sha256: value['sha256']! as String,
-          length: value['length']! as int,
-        );
+    for (final value in (await _readIndex(owner, selected)).records) {
+      if (value case {
+        'length': final int length,
+        'sha256': final String sha256,
+      }) {
+        yield CloudSyncBlobDescriptor(sha256: sha256, length: length);
       }
     }
   }
@@ -471,11 +509,11 @@ class CloudSyncOperationStorage {
   }
 
   Future<_SnapshotRef> _decodeRef(File file) async {
-    Object? raw;
+    final Object? raw;
     try {
-      raw = jsonDecode(await file.readAsString());
+      raw = jsonDecode(utf8.decode(await file.readAsBytes()));
     } on FormatException {
-      throw const CloudFormatException('invalid snapshot ref');
+      throw const CloudDamagedLocalStateException('invalid snapshot ref');
     }
     if (raw is! Map<String, dynamic> ||
         raw.keys.toSet().difference({

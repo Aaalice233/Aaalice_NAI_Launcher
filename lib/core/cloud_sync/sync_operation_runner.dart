@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'backend/cloud_sync_backend.dart';
 import 'data_source.dart';
 import 'journal.dart';
 import 'models.dart';
+import 'oauth/cloud_drive_oauth_client.dart';
 import 'operation.dart';
 import 'snapshot_uploader.dart';
 import 'sync_types.dart';
@@ -103,23 +106,47 @@ class SyncOperationRunner {
   }
 
   /// Finishes local writes that had begun and drops anything earlier, because
-  /// local data may have been edited since.
-  Future<void> recoverPending({
+  /// local data may have been edited since. Returns whether there was an
+  /// interrupted operation.
+  Future<bool> recoverPending({
     required OperationToken token,
     SyncProgressCallback? onProgress,
   }) async {
-    final journal = await journalStore.read();
-    if (journal == null) return;
+    final SyncJournal? journal;
+    try {
+      journal = await journalStore.read();
+    } on CloudDamagedLocalStateException catch (error) {
+      _logAbandoned(error);
+      if (dataSource case final CloudSyncStateRepairer repairer) {
+        await repairer.discardOperations();
+      }
+      await journalStore.delete();
+      return true;
+    }
+    if (journal == null) return false;
     logCloudSyncMetrics(
       'Cloud sync settles an interrupted operation: '
       'operation=${journal.operation.name}, phase=${journal.phase.name}',
     );
-    await _cleaningUpFailures(
-      journal,
-      onProgress,
-      () => _settle(journal, token, onProgress),
-    );
+    try {
+      await _settle(journal, token, onProgress);
+    } catch (error) {
+      if (!_isDamage(error)) rethrow;
+      // Nothing can finish or undo it anymore. Local data stays as it is, and
+      // the old base makes the next pull list whatever is half written.
+      _logAbandoned(error);
+      await _close(journal);
+    }
+    return true;
   }
+
+  static bool _isDamage(Object error) => switch (error) {
+    CloudFormatException() => true,
+    CloudSyncRollbackException(:final rollbackError) => _isDamage(
+      rollbackError,
+    ),
+    _ => false,
+  };
 
   Future<void> _settle(
     SyncJournal journal,
@@ -136,20 +163,14 @@ class SyncOperationRunner {
         if (await _isCurrentHead(journal)) await _saveUnappliedBase(journal);
         await _close(journal);
       case JournalPhase.applyStarted:
+        await _requireRecoveryPoint(journal);
+        // Cleaning up after a failure here would undo later edits as well.
         final restored = await _undoLocalWrites(journal);
-        if (await _isCurrentHead(restored)) {
-          await _readTarget(restored);
-          final SyncJournal applied;
-          try {
-            applied = await _applyLocally(restored, token, onProgress);
-          } on CloudSyncLocalDataChangedException {
-            await _close(restored);
-            return;
-          }
-          await _saveBase(applied, onProgress);
-        } else {
-          await _close(restored);
-        }
+        await _cleaningUpFailures(
+          restored,
+          onProgress,
+          () => _applyAgain(restored, token, onProgress),
+        );
       case JournalPhase.savingBase:
         await _readTarget(journal);
         await _saveBase(journal, onProgress);
@@ -158,6 +179,7 @@ class SyncOperationRunner {
         await _settle(untouched, token, onProgress);
       case JournalPhase.rollbackStarted:
         if (journal.appliesLocally) {
+          await _requireRecoveryPoint(journal);
           await dataSource.rollbackForRecovery(
             journal.operationId,
             keepEdits: true,
@@ -167,11 +189,36 @@ class SyncOperationRunner {
     }
   }
 
+  Future<void> _applyAgain(
+    SyncJournal journal,
+    OperationToken token,
+    SyncProgressCallback? onProgress,
+  ) async {
+    if (!await _isCurrentHead(journal)) return _close(journal);
+    await _readTarget(journal);
+    final SyncJournal applied;
+    try {
+      applied = await _applyLocally(journal, token, onProgress);
+    } on CloudSyncLocalDataChangedException {
+      return _close(journal);
+    }
+    await _saveBase(applied, onProgress);
+  }
+
+  /// Without it nothing tells later edits apart, and writing the target again
+  /// would undo them.
+  Future<void> _requireRecoveryPoint(SyncJournal journal) async {
+    if (await dataSource.readRecoveryPoint(journal.operationId) != null) return;
+    throw const CloudDamagedLocalStateException('recovery point is missing');
+  }
+
   Future<CloudSyncSnapshotData> _readTarget(SyncJournal journal) async {
     final target = await dataSource.readStaged(journal.operationId);
     if (await dataSource.stagedFingerprint(journal.operationId) !=
         journal.targetFingerprint) {
-      throw const CloudFormatException('staged target fingerprint mismatch');
+      throw const CloudDamagedLocalStateException(
+        'staged target fingerprint mismatch',
+      );
     }
     return target;
   }
@@ -342,6 +389,10 @@ class SyncOperationRunner {
   }
 }
 
+void _logAbandoned(Object error) => logCloudSyncMetrics(
+  'Cloud sync abandons an operation whose local state is damaged: $error',
+);
+
 void _logOperationFailure(Object error, SyncJournal journal) {
   final details = error is CloudBackendException
       ? 'kind=${error.kind.name}, status=${error.statusCode ?? 'none'}, '
@@ -363,7 +414,9 @@ bool _mustRemainRecoverable(
   JournalPhase.uploadingManifest => false,
   // Only a conflict proves that HEAD did not take the snapshot.
   JournalPhase.committingHead => switch (error) {
-    OperationCancelledException() => true,
+    OperationCancelledException() ||
+    CloudDriveOAuthException() ||
+    FileSystemException() => true,
     CloudBackendException(:final kind) =>
       kind != CloudBackendErrorKind.conflict,
     _ => false,

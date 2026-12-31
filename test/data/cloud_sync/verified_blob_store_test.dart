@@ -104,9 +104,10 @@ void main() {
 
       expect(await store.tryOpen(identity(intact)), isNotNull);
       expect(await store.tryOpen(identity(missing)), isNull);
+      expect(await store.tryOpen(identity(truncated)), isNull);
       for (final fails in [
         () => store.open(identity(missing)),
-        () => store.tryOpen(identity(truncated)),
+        () => store.open(identity(truncated)),
         () => store.openAll([identity(intact), identity(missing)]),
         () => store.openAll([identity(truncated), identity(intact)]),
         () => store.assertVerifiedHandles([intact, truncated]),
@@ -193,7 +194,7 @@ void main() {
     expect(await opened, isEmpty);
   });
 
-  test('existing corrupted blob is rejected and never overwritten', () async {
+  test('a corrupted blob is replaced by the intact content', () async {
     final first = VerifiedBlobStore(root);
     const bytes = [1, 2, 3, 4];
     final digest = sha256.convert(bytes).toString();
@@ -202,12 +203,27 @@ void main() {
     await blob.writeAsBytes(const [4, 3, 2, 1], flush: true);
 
     final rebuilt = VerifiedBlobStore(root);
-    await expectLater(
-      rebuilt.putBytes(bytes, expectedSha256: digest),
-      throwsA(isA<CloudFormatException>()),
-    );
-    expect(await blob.readAsBytes(), const [4, 3, 2, 1]);
+    final handle = await rebuilt.putBytes(bytes, expectedSha256: digest);
+
+    expect(await handle.readBytes(), bytes);
+    expect(await blob.readAsBytes(), bytes);
+    expect(Directory('${root.path}/blob-temporary').listSync(), isEmpty);
   });
+
+  test('a corrupted blob that cannot be replaced stays an error', () async {
+    const bytes = [1, 2, 3, 4];
+    final digest = sha256.convert(bytes).toString();
+    await VerifiedBlobStore(root).putBytes(bytes);
+    final blob = File('${root.path}/blobs/$digest');
+    await blob.writeAsBytes(const [4, 3, 2, 1], flush: true);
+    final file = blob.openSync();
+    addTearDown(file.closeSync);
+
+    await expectLater(
+      VerifiedBlobStore(root).putBytes(bytes),
+      throwsA(isA<FileSystemException>()),
+    );
+  }, skip: Platform.isWindows ? false : 'Open files can be replaced');
 
   test('same-process cache rejects same-size blob replacement', () async {
     final store = VerifiedBlobStore(root);
@@ -468,20 +484,87 @@ void main() {
     },
   );
 
-  test('invalid published descriptor makes blob GC delete nothing', () async {
+  test('a damaged base makes blob GC delete nothing', () async {
     final store = VerifiedBlobStore(root);
     final storage = CloudSyncOperationStorage(root, store);
     final orphan = await store.putBytes(const [7, 7, 7]);
-    final refs = Directory('${storage.stage('broken').path}/refs');
+    final refs = Directory('${storage.base.path}/refs');
     await refs.create(recursive: true);
     await File('${refs.path}/000.ref').writeAsString('{broken');
     await _ageBlob(root, orphan.sha256);
 
     await expectLater(
       storage.collectUnreferencedBlobs(gracePeriod: Duration.zero),
-      throwsA(anything),
+      throwsA(isA<CloudDamagedLocalStateException>()),
     );
     expect(File('${root.path}/blobs/${orphan.sha256}').existsSync(), isTrue);
+  });
+
+  test('blob GC removes a damaged operation and nothing else', () async {
+    final store = VerifiedBlobStore(root);
+    final storage = CloudSyncOperationStorage(root, store);
+    final [kept, orphan] = [
+      await store.putBytes(const [1]),
+      await store.putBytes(const [2]),
+    ];
+    final snapshot = CloudSyncSnapshotData([
+      CloudSyncRecord(
+        id: 'record',
+        kind: 'item',
+        binary: true,
+        deleted: false,
+        payload: kept,
+      ),
+    ]);
+    final [damaged, intact] = [storage.stage('damaged'), storage.stage('ok')];
+    await storage.writeSnapshots([
+      for (final owner in [damaged, intact, storage.base])
+        (owner, (id: 'id', data: snapshot)),
+    ]);
+    for (final file in damaged.listSync(recursive: true)) {
+      if (file.path.endsWith('index.json')) {
+        (file as File).writeAsBytesSync(const []);
+      }
+    }
+    await _ageBlob(root, kept.sha256);
+    await _ageBlob(root, orphan.sha256);
+
+    await storage.collectUnreferencedBlobs(gracePeriod: Duration.zero);
+
+    expect(damaged.existsSync(), isFalse);
+    expect((await storage.readSnapshot(intact))!.records.keys, ['record']);
+    expect(await storage.readSnapshot(storage.base), isNotNull);
+    expect(File('${root.path}/blobs/${orphan.sha256}').existsSync(), isFalse);
+  });
+
+  test('blob GC removes all of a damaged preview', () async {
+    final storage = CloudSyncOperationStorage(root, VerifiedBlobStore(root));
+    Directory preview(String id) =>
+        Directory('${root.path}/previews/restore/$id');
+    for (final id in ['damaged', 'intact']) {
+      await storage.writeSnapshots([
+        for (final part in ['local', 'target'])
+          (
+            Directory('${preview(id).path}/$part'),
+            (id: null, data: const CloudSyncSnapshotData.empty()),
+          ),
+      ]);
+      File('${preview(id).path}/preview.json').writeAsStringSync('{}');
+    }
+    for (final file in Directory(
+      '${preview('damaged').path}/local/refs',
+    ).listSync()) {
+      (file as File).writeAsBytesSync(const []);
+    }
+
+    await storage.collectUnreferencedBlobs(gracePeriod: Duration.zero);
+
+    expect(preview('damaged').existsSync(), isFalse);
+    expect(File('${preview('intact').path}/preview.json').existsSync(), isTrue);
+    for (final part in ['local', 'target']) {
+      final kept = Directory('${preview('intact').path}/$part');
+      expect(await storage.readSnapshot(kept), isNotNull);
+    }
   });
 }
 

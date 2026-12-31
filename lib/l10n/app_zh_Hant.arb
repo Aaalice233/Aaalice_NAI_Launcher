@@ -7548,6 +7548,7 @@
   "cloudSync_reviewRestoreTitle": "選擇要恢復的內容",
   "cloudSync_reviewPullHint": "勾選的項目改用雲端版本，沒勾選的保留本機版本。本機改過的內容和刪除項預設不勾選。",
   "cloudSync_reviewRestoreHint": "勾選的項目恢復成備份版本，沒勾選的保留本機版本。沒推送的修改和刪除項預設不勾選。",
+  "cloudSync_reviewBaseLostHint": "本機的同步記錄已損壞，分不清是哪邊改過。修改和刪除項預設不勾選；本機刪過的內容會顯示為新增，不需要的請取消勾選。",
   "cloudSync_reviewSearch": "搜尋名稱或內容",
   "cloudSync_reviewAllKinds": "全部",
   "cloudSync_reviewSelectedCount": "已勾選 {selected} / {total}",

@@ -13,7 +13,7 @@ typedef BlobFileState = ({int size, int modified, int changed});
 
 /// Work on the file of one blob.
 class BlobFileRequest {
-  /// Writes [content], or checks the file if there is one already.
+  /// Makes sure that the file holds [content], whose hash is [sha256].
   BlobFileRequest.store(Uint8List this.content, this.sha256, {this.known})
     : length = content.length,
       wantsContent = false;
@@ -38,7 +38,7 @@ class BlobFileRequest {
   int get _bytesInMemory => content != null || wantsContent ? length : 0;
 }
 
-/// An intact blob has a [state], a damaged one a [failure].
+/// An intact blob has a [state], a damaged one a [failure], a missing one none.
 class BlobFileResult {
   const BlobFileResult({
     this.state,
@@ -54,7 +54,7 @@ class BlobFileResult {
   final bool isWritten;
   final bool isHashed;
 
-  bool get isMissing => state == null && failure == null;
+  bool get isIntact => state != null;
 }
 
 typedef _Job = ({
@@ -164,7 +164,7 @@ class BlobFileWorker {
   ) {
     // Most of a library is stored already and needs no file written.
     final existing = _check(target, request, known);
-    if (!existing.isMissing) return existing;
+    if (existing.isIntact) return existing;
     try {
       temporary
         ..writeAsBytesSync(request.content!)
@@ -173,7 +173,7 @@ class BlobFileWorker {
       if (temporary.existsSync()) temporary.deleteSync();
       // Another process may have stored the same content meanwhile.
       final stored = _check(target, request, known);
-      if (stored.isMissing) rethrow;
+      if (!stored.isIntact) rethrow;
       return stored;
     }
     return BlobFileResult(state: _stateOf(target.statSync()), isWritten: true);

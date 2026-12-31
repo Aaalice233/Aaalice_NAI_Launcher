@@ -42,6 +42,7 @@ class AppCloudSyncDataSource
         CloudObjectVerificationDataSource,
         CloudSyncLayoutStore,
         CloudSyncAppendOnlyRecords,
+        CloudSyncStateRepairer,
         CloudSyncRecoveryPointBuilder,
         CloudSyncConflictRecordCopier {
   /// [blobs] is shared with adapters that keep content there themselves.
@@ -101,7 +102,13 @@ class AppCloudSyncDataSource
     Iterable<Map<String, Object?>> known = const [],
   }) => _decodedSnapshots[snapshot] ??= _codec.decode(snapshot, known: known);
 
-  Directory get _base => Directory('${_root.path}/base');
+  Directory get _base => _operations.base;
+
+  /// Marks operations whose next base differs from their target.
+  static const _ownBase = 'own-base';
+
+  /// Exists from the loss of the base until the next one is saved.
+  File get _lostBase => File('${_root.path}/base-lost');
   Directory _stage(String id) => _operations.stage(id);
   Directory _nextBase(String id) => _operations.nextBase(id);
   Directory _recovery(String id) => _operations.recovery(id);
@@ -244,6 +251,7 @@ class AppCloudSyncDataSource
       local: here,
       target: target,
       base: base,
+      isBaseLost: base == null && await _lostBase.exists(),
       changes: await _reviewer.compare(
         local: await _reviewSide(here),
         remote: await _reviewSide(target, like: [here]),
@@ -524,6 +532,9 @@ class AppCloudSyncDataSource
       } else if (previousBase.id == null) {
         throw const CloudFormatException('base snapshot id is missing');
       }
+      if (base != null) {
+        await _operations.writeArtifact(operationId, _ownBase, const [1]);
+      }
       await _operations.writeSnapshots([
         if (previousBase != null) (_baseRecovery(operationId), previousBase),
         if (base != null) (_nextBase(operationId), (id: null, data: base)),
@@ -551,7 +562,7 @@ class AppCloudSyncDataSource
     if (cached != null) return cached;
     final snapshot = await _operations.readSnapshot(_stage(operationId));
     if (snapshot == null) {
-      throw const CloudFormatException('staged target is not READY');
+      throw const CloudDamagedLocalStateException('staged target is missing');
     }
     await _decodeSnapshot(snapshot);
     _stagedSnapshots[operationId] = snapshot;
@@ -562,7 +573,16 @@ class AppCloudSyncDataSource
   Future<CloudSyncSnapshotData> readStagedBase(String operationId) async =>
       _stagedBases[operationId] ??=
           await _operations.readSnapshot(_nextBase(operationId)) ??
-          await readStaged(operationId);
+          await _stagedAsBase(operationId);
+
+  /// Taking the target for a base that was lost would hide what the user chose
+  /// not to pull.
+  Future<CloudSyncSnapshotData> _stagedAsBase(String operationId) async {
+    if (await _operations.readArtifact(operationId, _ownBase) != null) {
+      throw const CloudDamagedLocalStateException('staged base is missing');
+    }
+    return readStaged(operationId);
+  }
 
   @override
   Future<String> stagedFingerprint(String operationId) async {
@@ -804,12 +824,13 @@ class AppCloudSyncDataSource
       CloudSyncSnapshotData? failedTarget;
       try {
         failedTarget = await readStaged(operationId);
-      } on CloudFormatException {
-        // A damaged target must not prevent restoring the independently
-        // verified recovery snapshot.
+      } on CloudFormatException catch (error) {
+        // Without the target, later edits look like an interrupted write.
+        if (keepEdits) throw CloudDamagedLocalStateException(error.message);
       } on FileSystemException {
         // Recovery has its own verified descriptor and does not depend on the
         // failed target remaining readable.
+        if (keepEdits) rethrow;
       }
       final changes = await changesBetween(failedTarget, recovery);
       var edited = const <String>{};
@@ -820,6 +841,8 @@ class AppCloudSyncDataSource
             {for (final change in changes) change.after.adapterId},
             filesMayBeLost: true,
           );
+        } on PathAccessException {
+          rethrow;
         } catch (error) {
           // Data that cannot even be read needs its recovery point.
           logCloudSyncMetrics(
@@ -927,6 +950,24 @@ class AppCloudSyncDataSource
   ) async {
     await _decodeSnapshot(snapshot);
     await _operations.writeSnapshot(_base, snapshot, snapshotId: snapshotId);
+    if (await _lostBase.exists()) await _lostBase.delete();
+  }
+
+  @override
+  Future<String?> readBaseSnapshotId() => _operations.readSnapshotId(_base);
+
+  @override
+  Future<void> forgetBase() async {
+    await _lostBase.create(recursive: true);
+    await _operations.deleteSnapshot(_base);
+  }
+
+  @override
+  Future<void> discardOperations() async {
+    await _operations.deleteOperations();
+    _stagedSnapshots.clear();
+    _stagedBases.clear();
+    _recoverySnapshots.clear();
   }
 
   Future<void> _ensureStartupMaintenance() async {

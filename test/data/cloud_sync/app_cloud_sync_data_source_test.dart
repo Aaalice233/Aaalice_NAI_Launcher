@@ -612,8 +612,17 @@ void main() {
     ];
     final target = await source.captureLocal();
     await source.stage('unreadable', target, recoveryPoint: recovery);
-    adapter.exportError = const FileSystemException('half-written file');
+    adapter.exportError = const PathAccessException(
+      'note.json',
+      OSError('used by another program', 32),
+    );
+    await expectLater(
+      source.rollbackForRecovery('unreadable', keepEdits: true),
+      throwsA(isA<PathAccessException>()),
+    );
+    expect(adapter.applied, isEmpty);
 
+    adapter.exportError = const FileSystemException('half-written file');
     await source.rollbackForRecovery('unreadable', keepEdits: true);
 
     expect(adapter.applied.single.data, {'revision': 1});
@@ -1264,7 +1273,7 @@ void main() {
 
     await expectLater(
       rebuilt.readStaged('truncated-op'),
-      throwsA(isA<CloudFormatException>()),
+      throwsA(isA<CloudDamagedLocalStateException>()),
     );
     expect(adapter.applied, isEmpty);
   });
@@ -1307,7 +1316,7 @@ void main() {
       registry: CloudSyncDataAdapterRegistry([_Adapter()]),
       root: root,
     );
-    final damaged = Directory('${root.path}/staging/damaged');
+    final damaged = Directory('${root.path}/base');
     await File('${damaged.path}/refs/1.ref').create(recursive: true);
     await expectLater(source.captureLocal(), throwsA(anything));
     await damaged.delete(recursive: true);

@@ -99,6 +99,25 @@ void main() {
       expect((await pull())!.applied, 0);
     });
 
+    test('additions wait as well once the sync record was lost', () async {
+      await pull();
+      expect(state.pendingPreview, isNull);
+      there.put(fixedTags, 'c');
+      await there.push();
+      Directory('${here.root.path}/base')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .forEach((file) => file.writeAsBytesSync(const []));
+
+      expect(await pull(), isNull);
+
+      expect(state.pendingPreview!.isBaseLost, isTrue);
+      expect(state.pendingPreview!.items.map((item) => item.title), ['c']);
+      expect(here.models(fixedTags).keys, ['a', 'b']);
+      expect(errors, isEmpty);
+      expectIdle();
+    });
+
     test('anything else waits and then follows the choice', () async {
       await pull();
       saved.clear();

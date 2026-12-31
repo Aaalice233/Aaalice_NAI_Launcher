@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/cloud_sync/change_review.dart';
 import '../../../../core/utils/localization_extension.dart';
-import '../../../providers/cloud_sync/cloud_sync_ui_provider.dart';
 import '../../../themes/design_tokens.dart';
 import '../../../widgets/common/horizontal_segmented_control.dart';
 import 'cloud_sync_review_labels.dart';
@@ -12,7 +11,7 @@ import 'cloud_sync_review_rows.dart';
 class CloudSyncReviewControls extends StatelessWidget {
   const CloudSyncReviewControls({
     super.key,
-    required this.purpose,
+    required this.hint,
     required this.labels,
     required this.items,
     required this.kind,
@@ -27,7 +26,7 @@ class CloudSyncReviewControls extends StatelessWidget {
     required this.onRestoreDefaults,
   });
 
-  final CloudSyncPreviewPurpose purpose;
+  final String hint;
   final CloudSyncReviewLabels labels;
   final List<CloudSyncItemChange> items;
   final CloudSyncItemChangeKind? kind;
@@ -67,9 +66,7 @@ class CloudSyncReviewControls extends StatelessWidget {
         spacing: DesignTokens.spacingSm,
         children: [
           Text(
-            purpose == CloudSyncPreviewPurpose.restore
-                ? context.l10n.cloudSync_reviewRestoreHint
-                : context.l10n.cloudSync_reviewPullHint,
+            hint,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
