@@ -25,14 +25,12 @@ class TagPreviewExporter {
   /// 返回各原图的备份内容；已经不存在的原图不在其中。
   Future<Map<String, CloudSyncPayload>> export(Set<String> paths) async {
     final previews = <String, CloudSyncPayload>{};
-    final changed = <({String path, String stamp})>[];
+    final unknown = <String>[];
     Future<void> lookUp(String path) async {
       final stamp = await _io.thumbnailStamp(path);
       if (stamp == null) return;
       final known = await _cache.find(path, stamp);
-      known == null
-          ? changed.add((path: path, stamp: stamp))
-          : previews[path] = known;
+      known == null ? unknown.add(path) : previews[path] = known;
     }
 
     await mapInBatches(paths, lookUp, token: OperationToken.current);
@@ -40,16 +38,14 @@ class TagPreviewExporter {
     try {
       await BoundedTransferScheduler(maxConcurrentItems: _concurrency).run(
         items: [
-          for (final original in changed)
-            BoundedTransferItem(value: original, bytes: 0),
+          for (final path in unknown)
+            BoundedTransferItem(value: path, bytes: 0),
         ],
         token: OperationToken.current ?? OperationToken(),
-        transfer: (original) async {
-          final (:path, :stamp) = original;
-          final CompressedTagThumbnail(:bytes) = await _compressor.compress(
-            _io.openThumbnail(path),
-          );
-          previews[path] = await _cache.add(path, stamp, bytes);
+        transfer: (path) async {
+          if (await _compress(path) case final preview?) {
+            previews[path] = preview;
+          }
           StepProgress.add(1);
         },
       );
@@ -57,5 +53,16 @@ class TagPreviewExporter {
       await _cache.save();
     }
     return previews;
+  }
+
+  /// 压缩几百张要好一阵，轮到时条目可能已经换了图、旧图也删了，这时返回 null。
+  Future<CloudSyncPayload?> _compress(String path) async {
+    final stamp = await _io.thumbnailStamp(path);
+    final original = stamp == null ? null : await _io.readThumbnail(path);
+    if (original == null) return null;
+    // 读取期间被换掉的图，不能记在原来那张名下。
+    final isSettled = await _io.thumbnailStamp(path) == stamp;
+    final CompressedTagThumbnail(:bytes) = await _compressor.compress(original);
+    return _cache.add(path, isSettled ? stamp : null, bytes);
   }
 }

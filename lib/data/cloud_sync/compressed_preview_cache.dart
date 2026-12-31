@@ -42,12 +42,14 @@ class CompressedPreviewCache {
     }
   }
 
+  /// Without a [stamp] the result only serves this backup.
   Future<CloudSyncPayload> add(
     String path,
-    String stamp,
+    String? stamp,
     List<int> compressed,
   ) async {
     final payload = await _blobs.putBytes(compressed);
+    if (stamp == null) return payload;
     (await _previews)[path] = (
       stamp: stamp,
       length: payload.length,

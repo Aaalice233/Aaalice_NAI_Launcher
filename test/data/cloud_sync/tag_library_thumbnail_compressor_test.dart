@@ -18,7 +18,7 @@ void main() {
     final bytes = Uint8List.fromList(img.encodePng(source));
 
     final thumbnail = await expectQueuedBehindSharedComputeGate(
-      () => compressor.compress(Stream.value(bytes)),
+      () => compressor.compress(bytes),
     );
 
     final expected = TagLibraryThumbnailCompressor.compressBytes(bytes);
@@ -48,9 +48,7 @@ void main() {
   ).readAsBytesSync();
 
   test('a preview from a backup is not compressed again', () async {
-    final thumbnail = await compressor.compress(
-      Stream.fromIterable([exported.sublist(0, 100), exported.sublist(100)]),
-    );
+    final thumbnail = await compressor.compress(exported);
 
     expect(thumbnail.bytes, orderedEquals(exported));
   });
@@ -77,7 +75,7 @@ void main() {
         final bytes = original();
         expect(TagLibraryThumbnailCompressor.isBackupFormat(bytes), isFalse);
 
-        final thumbnail = await compressor.compress(Stream.value(bytes));
+        final thumbnail = await compressor.compress(bytes);
 
         expect(
           TagLibraryThumbnailCompressor.isBackupFormat(thumbnail.bytes),
@@ -201,7 +199,7 @@ void main() {
 
   test('rejects undecodable sources from the isolate', () async {
     await expectLater(
-      compressor.compress(Stream.value(Uint8List(64))),
+      compressor.compress(Uint8List(64)),
       throwsA(isA<FormatException>()),
     );
   });

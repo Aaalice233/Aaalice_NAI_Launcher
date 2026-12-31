@@ -242,8 +242,11 @@ class _PreviewFiles extends TagLibraryIOService {
   Future<String?> thumbnailStamp(String? filePath) async => files[filePath];
 
   @override
-  Stream<List<int>> openThumbnail(String filePath) =>
-      Stream.value(utf8.encode(files[filePath]!));
+  Future<Uint8List?> readThumbnail(String filePath) async =>
+      switch (files[filePath]) {
+        final content? => utf8.encode(content),
+        null => null,
+      };
 
   @override
   Future<PortableThumbnailMutation> stagePortableThumbnail(
@@ -275,11 +278,10 @@ class _MarkingCompressor extends TagLibraryThumbnailCompressor {
   }) async => listEquals(_compress(exported), backup);
 
   @override
-  Future<CompressedTagThumbnail> compress(Stream<List<int>> source) async {
-    final bytes = utf8.encode(await source.map(utf8.decode).join());
-    final isCompressed = utf8.decode(bytes).startsWith('small');
+  Future<CompressedTagThumbnail> compress(Uint8List original) async {
+    final isCompressed = utf8.decode(original).startsWith('small');
     return CompressedTagThumbnail(
-      isCompressed && !recompresses ? bytes : _compress(bytes),
+      isCompressed && !recompresses ? original : _compress(original),
     );
   }
 

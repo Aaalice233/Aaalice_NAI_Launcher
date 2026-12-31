@@ -125,10 +125,9 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   /// and further compressed if other devices have pushed ours again.
   Future<bool> _isSamePreview(String? path, BinaryCopies copies) async {
     final backup = await _readAll(copies.backup.openRead());
-    if (path != null &&
-        await _io.thumbnailLength(path) == backup.length &&
-        ByteContent.equals(await _readAll(_io.openThumbnail(path)), backup)) {
-      return true;
+    if (path != null && await _io.thumbnailLength(path) == backup.length) {
+      final shown = await _io.readThumbnail(path);
+      if (shown != null && ByteContent.equals(shown, backup)) return true;
     }
     try {
       return await _thumbnailCompressor.isRecompressed(

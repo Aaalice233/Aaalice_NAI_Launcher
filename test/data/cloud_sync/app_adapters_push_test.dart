@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +39,7 @@ const _usageRecords = maxBatchItems + 20;
 void main() {
   late Directory root;
   late MemorySettings settings;
+  late _Originals originals;
   late CoordinatorTestBackend cloud;
   late SyncCoordinator coordinator;
 
@@ -51,14 +53,15 @@ void main() {
       ..writeAsBytesSync(img.encodePng(picture));
   }
 
-  void putEntries() =>
+  void putEntries({Map<int, String> images = const {}}) =>
       settings.values[StorageKeys.tagLibraryEntriesData] = jsonEncode([
         for (var index = 0; index < _entries; index++)
           {
             'id': 'entry-$index',
             'name': 'Entry $index',
             'content': 'content $index',
-            if (index < _originals) 'thumbnail': originalPath(index),
+            if (index < _originals)
+              'thumbnail': images[index] ?? originalPath(index),
           },
       ]);
 
@@ -77,6 +80,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('app-adapters-push-');
     Hive.init('${root.path}/hive');
     settings = MemorySettings();
+    originals = _Originals();
     for (var index = 0; index < _originals; index++) {
       writeOriginal(originalPath(index), index);
     }
@@ -96,7 +100,7 @@ void main() {
       vibeLibrary: VibeLibraryStorageService(),
       preciseRefLibrary: PreciseRefLibraryStorageService(),
       onlineFavorites: _NoFavorites(),
-      tagLibraryIO: TagLibraryIOService(),
+      tagLibraryIO: originals,
       tagPreviewCache: CompressedPreviewCache(root, blobs),
       isFfdkjInstalled: () => false,
       recordPendingFfdkjInstallIntent: () async {},
@@ -137,6 +141,11 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  Future<int> previewsInCloud() async => (await cloud.publishedManifest())
+      .records
+      .where((record) => record.kind == 'resource')
+      .length;
+
   test('what is done only goes up while local data is read', () async {
     final shown = <(int, double?)>[];
 
@@ -157,6 +166,34 @@ void main() {
     expect(counts.toSet().length, greaterThan(_originals));
     expect({for (final (_, fraction) in shown) fraction}, {null});
   });
+
+  test('an entry can get another image while others are compressed', () async {
+    originals.onFirstRead = () {
+      // The last one still has to wait for its turn.
+      const last = _originals - 1;
+      final replacement = originalPath(1000);
+      File(originalPath(last)).deleteSync();
+      writeOriginal(replacement, 200);
+      putEntries(images: {last: replacement});
+    };
+
+    await coordinator.uploadLocal();
+    expect(await previewsInCloud(), _skills + _originals - 1);
+
+    await coordinator.uploadLocal();
+    expect(await previewsInCloud(), _skills + _originals);
+  });
+}
+
+class _Originals extends TagLibraryIOService {
+  void Function()? onFirstRead;
+
+  @override
+  Future<Uint8List?> readThumbnail(String filePath) {
+    onFirstRead?.call();
+    onFirstRead = null;
+    return super.readThumbnail(filePath);
+  }
 }
 
 class _NoFavorites extends Fake

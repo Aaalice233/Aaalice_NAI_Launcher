@@ -35,14 +35,10 @@ class TagLibraryThumbnailCompressor {
   static const int _maximumRepeats = 2;
 
   /// 已是备份格式的图原样返回，其余在后台 isolate 解码、缩放并编码。
-  Future<CompressedTagThumbnail> compress(Stream<List<int>> source) async {
-    final builder = BytesBuilder(copy: false);
-    await source.forEach(builder.add);
-    final bytes = builder.takeBytes();
-    return isBackupFormat(bytes)
-        ? CompressedTagThumbnail(bytes)
-        : _compressInBackground(bytes);
-  }
+  Future<CompressedTagThumbnail> compress(Uint8List original) async =>
+      isBackupFormat(original)
+      ? CompressedTagThumbnail(original)
+      : _compressInBackground(original);
 
   /// 再压一次会降低画质，字节也会变，没改过的图就要重传。只看文件头和结尾，不解码。
   static bool isBackupFormat(Uint8List bytes) {
