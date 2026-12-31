@@ -6,6 +6,7 @@ import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 import 'package:nai_launcher/core/cloud_sync/models.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
+import 'package:nai_launcher/core/cloud_sync/snapshot_object_packer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_upload_plan.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_uploader.dart';
@@ -182,6 +183,32 @@ void main() {
       expect(plan.payloads, contains(records.last.payload!.sha256));
     },
   );
+
+  test('a pack lists no more members than one manifest page holds', () async {
+    const maxMembers = SnapshotObjectPacker.maxMembers;
+    final plan = await _plan(
+      PackedSnapshotArtifacts(),
+      CloudSyncSnapshotData([
+        for (var index = 0; index < maxMembers + 2; index++)
+          CloudSyncRecord(
+            id: 'r$index',
+            kind: 'metadata',
+            binary: false,
+            deleted: false,
+            bytes: Uint8List(4)..buffer.asByteData().setUint32(0, index),
+          ),
+      ]),
+    );
+    expect(
+      plan.manifest.packs.values.map((members) => members.length),
+      unorderedEquals([maxMembers, 2]),
+    );
+    expect(plan.version, cloudSyncPagedSchemaVersion);
+    expect(
+      plan.payloads.values.map((payload) => payload.length),
+      everyElement(lessThanOrEqualTo(maxCloudManifestBytes)),
+    );
+  });
 
   test(
     'corrupt pack and corrupt member identities fail before returning a snapshot',

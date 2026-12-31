@@ -12,6 +12,7 @@ import 'package:nai_launcher/core/cloud_sync/operation.dart';
 
 import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
+import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
 
 void main() {
@@ -22,6 +23,29 @@ void main() {
       mode: CloudBackendMode.manualBackupOnly,
     ),
   );
+
+  runCloudUploadRejectionContract(
+    provider: 'Google Drive',
+    createBackend: (rejection) => _backend(
+      UploadRejectingAdapter(
+        _FakeDriveApi(),
+        rejection,
+        isUpload: (request) => request.uri.path.startsWith('/upload/'),
+      ),
+    ),
+    rejections: const {
+      TestHttpResponse(413): CloudBackendErrorKind.payloadTooLarge,
+      TestHttpResponse(
+        403,
+        '{"error":{"errors":[{"reason":"storageQuotaExceeded"}]}}',
+      ): CloudBackendErrorKind.quota,
+    },
+  );
+
+  test('paged manifests roundtrip through Google Drive', () async {
+    final api = _FakeDriveApi();
+    await verifyPagedSnapshotRoundTrip(_backend(api), _backend(api));
+  });
 
   test('uploaded objects stay trusted in the next session', () async {
     final api = _FakeDriveApi();

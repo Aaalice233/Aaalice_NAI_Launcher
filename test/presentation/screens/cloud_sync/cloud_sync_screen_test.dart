@@ -10,6 +10,7 @@ import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_config.dart
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_models.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
+import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_error_reporter.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_flight_gate.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_provider_wiring.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_ui_provider.dart';
@@ -816,6 +817,41 @@ void main() {
 
     expect(find.text('操作失败：无法连接云存储，请检查网络后重试。'), findsOneWidget);
     expect(find.textContaining('CloudBackendException'), findsNothing);
+  });
+
+  testWidgets('备份文件过大与云存储空间不足使用不同提示', (tester) async {
+    final messages = {
+      const Locale('zh'): ('有一个备份文件超过允许的大小，无法上传。', '云存储空间不足。'),
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'): (
+        '有一個備份檔案超過允許的大小，無法上傳。',
+        '雲端儲存空間不足。',
+      ),
+      const Locale('en'): (
+        'One of the backup files exceeds the allowed size and could not be uploaded.',
+        'The cloud storage does not have enough free space.',
+      ),
+      const Locale('ja'): (
+        'バックアップファイルの 1 つが許容サイズを超えているため、アップロードできませんでした。',
+        'クラウドストレージの空き容量が不足しています。',
+      ),
+    };
+    for (final MapEntry(key: locale, value: (tooLarge, quota))
+        in messages.entries) {
+      for (final (kind, message) in [
+        (CloudBackendErrorKind.payloadTooLarge, tooLarge),
+        (CloudBackendErrorKind.quota, quota),
+      ]) {
+        final code = cloudSyncErrorMessage(CloudBackendException(kind, ''));
+        await tester.pumpWidget(
+          _subject(
+            state: CloudSyncUiState(error: code),
+            locale: locale,
+          ),
+        );
+        await tester.pump();
+        expect(find.text(message), findsOneWidget, reason: '$locale $code');
+      }
+    }
   });
 }
 

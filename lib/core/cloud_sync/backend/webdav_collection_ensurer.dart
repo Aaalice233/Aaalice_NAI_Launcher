@@ -151,7 +151,8 @@ class WebDavCollectionEnsurer {
       401 => CloudBackendErrorKind.authentication,
       403 => CloudBackendErrorKind.authorization,
       409 || 412 => CloudBackendErrorKind.conflict,
-      413 || 507 => CloudBackendErrorKind.quota,
+      413 => CloudBackendErrorKind.payloadTooLarge,
+      507 => CloudBackendErrorKind.quota,
       _ => CloudBackendErrorKind.invalidResponse,
     },
     status == 400

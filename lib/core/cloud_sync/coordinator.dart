@@ -256,7 +256,7 @@ class SyncCoordinator {
       if (read == null) {
         throw const CloudFormatException('history manifest is missing');
       }
-      final manifest = SnapshotManifest.decode(read.bytes);
+      final manifest = SnapshotManifestDocument.decode(read.bytes);
       if (manifest.snapshotId != id) {
         throw const CloudFormatException('history manifest identity mismatch');
       }
@@ -264,9 +264,7 @@ class SyncCoordinator {
         SnapshotHistoryEntry(
           id: id,
           createdAt: manifest.createdAt,
-          objectCount: manifest.records
-              .where((record) => !record.deleted)
-              .length,
+          objectCount: manifest.liveRecordCount,
         ),
       );
     }

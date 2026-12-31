@@ -47,4 +47,28 @@ class RecordingAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// Answers the requests chosen by [isUpload] with [rejection] and leaves the
+/// others to [api].
+class UploadRejectingAdapter implements HttpClientAdapter {
+  UploadRejectingAdapter(this.api, this.rejection, {required this.isUpload});
+
+  final HttpClientAdapter api;
+  final TestHttpResponse rejection;
+  final bool Function(RequestOptions request) isUpload;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => isUpload(options)
+      ? RecordingAdapter(
+          (_) => rejection,
+        ).fetch(options, requestStream, cancelFuture)
+      : api.fetch(options, requestStream, cancelFuture);
+
+  @override
+  void close({bool force = false}) => api.close(force: force);
+}
+
 String jsonBody(Object? value) => jsonEncode(value);

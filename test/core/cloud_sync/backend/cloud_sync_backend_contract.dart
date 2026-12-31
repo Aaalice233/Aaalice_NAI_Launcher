@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 
+import 'backend_test_support.dart';
+
 typedef CloudSyncBackendFactory = CloudSyncBackend Function();
 
 class CloudSyncBackendContractExpectations {
@@ -174,6 +176,29 @@ void runCloudSyncBackendContract({
       expect(await backend.listSnapshotIds(), isEmpty);
     });
 
+    test('uploads above the protocol limits are too large', () async {
+      final backend = createBackend();
+      final object = Uint8List(maxCloudObjectResponseBytes + 1);
+      final manifest = Uint8List(maxCloudManifestResponseBytes + 1);
+      for (final upload in [
+        () => backend.putObject(_hash(object), object, sha256: _hash(object)),
+        () => backend.putSnapshotManifest(
+          'oversized',
+          manifest,
+          sha256: _hash(manifest),
+        ),
+        () => backend.commitHead(
+          Uint8List(maxCloudHeadResponseBytes + 1),
+          expectedRevision: null,
+        ),
+      ]) {
+        await expectLater(
+          upload(),
+          throwsA(_failure(CloudBackendErrorKind.payloadTooLarge)),
+        );
+      }
+    });
+
     test('reports the declared capability mode', () async {
       final capability = await createBackend().testCapability();
 
@@ -188,11 +213,42 @@ void runCloudSyncBackendContract({
   });
 }
 
-final Matcher _conflict = isA<CloudBackendException>().having(
-  (error) => error.kind,
-  'kind',
-  CloudBackendErrorKind.conflict,
-);
+/// A rejected size and a full storage call for different user actions.
+void runCloudUploadRejectionContract({
+  required String provider,
+  required CloudSyncBackend Function(TestHttpResponse rejection) createBackend,
+  required Map<TestHttpResponse, CloudBackendErrorKind> rejections,
+}) {
+  for (final MapEntry(key: rejection, value: kind) in rejections.entries) {
+    test('$provider uploads refused with HTTP ${rejection.status} are '
+        'reported as ${kind.name}', () async {
+      final backend = createBackend(rejection);
+      final bytes = _bytes('refused');
+      for (final upload in [
+        () => backend.putObject(_hash(bytes), bytes, sha256: _hash(bytes)),
+        () =>
+            backend.putSnapshotManifest('refused', bytes, sha256: _hash(bytes)),
+        () => backend.commitHead(bytes, expectedRevision: null),
+      ]) {
+        await expectLater(
+          upload(),
+          throwsA(
+            _failure(kind).having(
+              (error) => error.statusCode,
+              'statusCode',
+              rejection.status,
+            ),
+          ),
+        );
+      }
+    });
+  }
+}
+
+final Matcher _conflict = _failure(CloudBackendErrorKind.conflict);
+
+TypeMatcher<CloudBackendException> _failure(CloudBackendErrorKind kind) =>
+    isA<CloudBackendException>().having((error) => error.kind, 'kind', kind);
 
 Uint8List _bytes(String value) => Uint8List.fromList(utf8.encode(value));
 

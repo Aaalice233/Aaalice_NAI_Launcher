@@ -8,7 +8,7 @@
 |---|---|
 | 协议模型与限制 | [models.dart](../lib/core/cloud_sync/models.dart) |
 | 同步协调、上传与下载 | [coordinator.dart](../lib/core/cloud_sync/coordinator.dart)、[snapshot_uploader.dart](../lib/core/cloud_sync/snapshot_uploader.dart)、[snapshot_transfer.dart](../lib/core/cloud_sync/snapshot_transfer.dart) |
-| 小对象打包与上传产物 | [snapshot_object_packer.dart](../lib/core/cloud_sync/snapshot_object_packer.dart)、[snapshot_upload_plan.dart](../lib/core/cloud_sync/snapshot_upload_plan.dart) |
+| 小对象打包、清单分页与上传产物 | [snapshot_object_packer.dart](../lib/core/cloud_sync/snapshot_object_packer.dart)、[snapshot_manifest_encoder.dart](../lib/core/cloud_sync/snapshot_manifest_encoder.dart)、[snapshot_upload_plan.dart](../lib/core/cloud_sync/snapshot_upload_plan.dart) |
 | 有界调度 | [bounded_transfer_scheduler.dart](../lib/core/cloud_sync/bounded_transfer_scheduler.dart) |
 | 后端契约与四种实现 | [backend/](../lib/core/cloud_sync/backend/) |
 | 本地准备与持久化 | [app_cloud_sync_data_source.dart](../lib/data/cloud_sync/app_cloud_sync_data_source.dart)、[verified_blob_store.dart](../lib/data/cloud_sync/verified_blob_store.dart) |
@@ -20,13 +20,22 @@
 
 远端 namespace 内使用 `HEAD.json`、`snapshots/<snapshotId>.json` 和 `objects/<sha256>`。对象保存明文 payload，内容 SHA-256 是对象身份；manifest 保存记录身份与对象引用，HEAD 是可变的快照入口。
 
-当前写入 schema 3，继续读取 schema 2 的 HEAD 和 manifest，namespace 不变。schema 3 的 `packs` 将一个传输对象映射到按顺序拼接的记录 payload SHA-256 列表；每个成员的长度仍来自原始记录引用。小于等于 64 KiB 的文本/元数据对象按约 1 MiB 分包，单个二进制资源和大记录继续独立传输。打包只减少网络对象数，不改变记录 ID、删除标记、内容 SHA-256 或逐条合并语义，也不增加总备份大小上限。
+清单能放进单个文档（1 MiB）时写入 schema 3，放不下时写入分页的 schema 4；继续读取 schema 2 的 HEAD 和 manifest，namespace 不变。schema 3 的 `packs` 将一个传输对象映射到按顺序拼接的记录 payload SHA-256 列表；每个成员的长度仍来自原始记录引用。小于等于 64 KiB 的文本/元数据对象按约 1 MiB 分包，单个二进制资源和大记录继续独立传输。打包只减少网络对象数，不改变记录 ID、删除标记、内容 SHA-256 或逐条合并语义，也不增加总备份大小上限。
+
+schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活记录数，以及按顺序列出的清单页 `{objectId, size}`。清单页是普通的 `objects/<sha256>` 对象，不超过 1 MiB，内容为 `{"version":4,"kind":"records","records":[…]}` 或 `{"version":4,"kind":"packs","packs":{…}}`，其中的记录与分包写法和 schema 3 相同。单个索引可引用约一万页，记录数不再受单个文档的大小限制。
+
+- 只有放不下的清单才分页，较小的备份仍与已发布客户端互通；记录减少后，下一次上传自动回到 schema 3。
+- 读取端逐页校验长度与 SHA-256，合并后按记录 ID 排序，再按完整清单校验；缺页、重复、未知页类型或存活记录数不符必须报错。写入端可以改变记录在页间的分组，不需要升级 schema。
+- 历史列表只读索引，不下载清单页。
+- 每个分包的成员列表必须能放进一页，分包上限因此同时受字节数和成员数约束。
+- 已发布版本可能写出比 1 MiB 多 64 字节以内的内联清单，读取端必须接受。
+
+以下规则适用于所有 schema：
 
 - 下载先校验完整对象，再按声明长度拆分并逐个校验成员；重复引用、未知成员、错误长度或哈希不匹配必须报错。
-- 未完成上传复用已经持久化的 manifest 与分包顺序；schema 2 未完成上传继续提交 schema 2 HEAD，不在恢复过程中切换格式。
-- 历史对象与快照不会因升级自动删除、迁移或重写。新版可拉取和恢复旧备份；旧客户端不支持 schema 3 新备份，跨设备使用新备份前需更新客户端。
-
-- 发布顺序为不可变 objects → immutable manifest → HEAD。条件提交冲突必须显式处理，不能令 HEAD 指向不完整快照。
+- 未完成上传复用已经持久化的 manifest、清单页与分包顺序；schema 2 未完成上传继续提交 schema 2 HEAD，不在恢复过程中切换格式。已发布版本留下的超限内联草稿任何后端都不接受，也从未提交或应用：恢复时直接丢弃，由随后的操作按当前本地数据重新开始，已上传的对象照常复用。
+- 历史对象与快照不会因升级自动删除、迁移或重写。新版可拉取和恢复旧备份；旧客户端不支持比自己更新的 schema，跨设备使用新备份前需更新客户端。4.4.2 及更早版本不支持 schema 4：遇到分页备份时推送、拉取与合并都报格式错误，不改动本地数据和远端 HEAD；在逐个写入对象的后端上，失败的推送会留下对象和一份未被 HEAD 引用的快照，它会出现在历史列表中。
+- 发布顺序为不可变 objects（含清单页）→ immutable manifest → HEAD。条件提交冲突必须显式处理，不能令 HEAD 指向不完整快照。
 - manifest/HEAD 按当前模型严格解析；损坏、缺失或不匹配的对象必须在应用前报错。
 - 不同记录和快照可以复用相同内容；tombstone 不需要创建空 payload 对象。
 - 单对象上限与传输并发是内存/协议约束，不是备份总量上限。大数据应按协议分块，不能静默跳过用户选择的内容。
@@ -40,6 +49,7 @@
 - 进程内可复用已验证句柄；跨进程重建引用后在实际读取时验证内容。文件大小、mtime、provider eTag 或 MD5 不能代替协议 SHA-256。
 - 预览确认前复核本地状态与远端 HEAD；变化时报告预览过期，不能用旧结果覆盖新数据。
 - 应用前完成 preflight、恢复数据与 journal 的持久化；中断后按实际 journal 恢复，不能把异常吞掉后继续宣布成功。
+- journal 只列出有限数量的已完成对象，文件始终小于已发布版本能读取的 1 MiB；未列出的对象在续传时由后端 inventory 或逐个读取重新确认，不重复上传。已发布版本中断后可能留下更长的 journal，读取端必须接受。
 - 本地对象回收必须尊重 base、operation、recovery 和 preview 引用。引用损坏须报错，不能把无法解析的对象当作未引用对象删除。
 
 ## 传输与后端能力
@@ -57,6 +67,8 @@
 | GitHub | 读取固定 commit/tree；对象通过 Git Database API 组织，tree/commit/ref 一次发布，禁止逐文件 Contents API 替代原子提交 |
 | WebDAV | 根据实际 ETag/条件写能力决定模式；能力不足保持手动备份；坚果云单并发，不自动合并或恢复历史 |
 | WebDAV 远端维护 | 不执行自动 GC；缺少可证明安全的删除协调时不能猜测共享对象已无引用 |
+
+单个文件超过大小限制（上传前的本地检查或 HTTP 413）归为 `payloadTooLarge`，只有服务端明确表示空间已满（WebDAV 与 OneDrive 的 HTTP 507、Google Drive 的存储配额错误）才归为 `quota`；两者的提示文案不同，不能互相替代。
 
 重试须区分不可变对象与可变提交；429、Retry-After、响应丢失、409/412 等保留原始错误与上下文。不能盲目重放 HEAD 提交，只有重读确认内容 revision 未变时才能换用新的条件令牌重试。
 

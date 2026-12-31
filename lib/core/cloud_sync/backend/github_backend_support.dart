@@ -66,7 +66,7 @@ class GitHubBackendSupport {
       403 => CloudBackendErrorKind.authorization,
       404 => CloudBackendErrorKind.notFound,
       409 || 422 => CloudBackendErrorKind.conflict,
-      413 => CloudBackendErrorKind.quota,
+      413 => CloudBackendErrorKind.payloadTooLarge,
       _ => CloudBackendErrorKind.invalidResponse,
     };
     final diagnosis = switch (status) {
@@ -111,7 +111,7 @@ class GitHubBackendSupport {
   static void checkContentsSize(Uint8List bytes, int limit) {
     if (bytes.length > limit) {
       throw const CloudBackendException(
-        CloudBackendErrorKind.quota,
+        CloudBackendErrorKind.payloadTooLarge,
         '文件超过 GitHub Contents API 100 MiB 限制；本后端不使用 LFS 或 Releases。',
       );
     }

@@ -11,6 +11,7 @@ String localizeCloudSyncError(BuildContext context, String code) =>
       'backend.notFound' => context.l10n.cloudSync_errorNotFound,
       'backend.conflict' => context.l10n.cloudSync_errorConflict,
       'backend.quota' => context.l10n.cloudSync_errorQuota,
+      'backend.payloadTooLarge' => context.l10n.cloudSync_errorPayloadTooLarge,
       'backend.rateLimited' => context.l10n.cloudSync_errorRateLimited,
       'backend.redirectRejected' => context.l10n.cloudSync_errorRedirect,
       'backend.invalidResponse' => context.l10n.cloudSync_errorInvalidResponse,

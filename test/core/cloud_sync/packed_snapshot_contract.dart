@@ -90,9 +90,11 @@ Future<void> verifyPackedSnapshotRoundTrip(
     checkpoint: (_) async {},
   );
   final head = SnapshotHead.decode((await reader.readHead())!.bytes);
-  final manifest = SnapshotManifest.decode(
-    (await reader.readSnapshotManifest(head.snapshotId))!.bytes,
-  );
+  final manifest =
+      SnapshotManifestDocument.decode(
+            (await reader.readSnapshotManifest(head.snapshotId))!.bytes,
+          )
+          as SnapshotManifest;
   expect(manifest.packs, hasLength(1));
   expect(manifest.packs.values.single, hasLength(800));
   final progress = <int>[];
@@ -118,6 +120,39 @@ Future<void> verifyPackedSnapshotRoundTrip(
   expect(historical.records, restoredOld.records);
 }
 
+/// Publishes a manifest that needs pages and reads it back.
+Future<void> verifyPagedSnapshotRoundTrip(
+  CloudSyncBackend writer,
+  CloudSyncBackend reader,
+) async {
+  await writer.testCapability();
+  final source = PackedSnapshotArtifacts();
+  final snapshot = CloudSyncSnapshotData([
+    configRecord('config-a', 1),
+    configRecord('config-b', 2),
+    for (var index = 0; index < 20; index++) largeDeletion(index),
+  ]);
+  await ResumableSnapshotUploader(
+    backend: writer,
+    dataSource: source,
+    now: () => DateTime.utc(2026),
+  ).resume(
+    journal: uploadJournal(),
+    snapshot: snapshot,
+    token: OperationToken(),
+    checkpoint: (_) async {},
+  );
+
+  final head = SnapshotHead.decode((await reader.readHead())!.bytes);
+  expect(head.version, cloudSyncPagedSchemaVersion);
+  expect(await reader.listSnapshotIds(), [head.snapshotId]);
+  final downloaded = await CloudSnapshotTransfer(
+    backend: reader,
+    dataSource: source,
+  ).downloadHead(head, OperationToken(), null);
+  expect(downloaded.records, snapshot.records);
+}
+
 CloudSyncRecord configRecord(String id, int index) => CloudSyncRecord(
   id: id,
   kind: 'metadata',
@@ -126,6 +161,15 @@ CloudSyncRecord configRecord(String id, int index) => CloudSyncRecord(
   bytes: Uint8List.fromList(
     utf8.encode(jsonEncode({'value': index, 'text': '跨设备保留的固定词与设置 $index'})),
   ),
+);
+
+/// Deletion marker of which twenty exceed the size of one manifest document.
+CloudSyncRecord largeDeletion(int index) => CloudSyncRecord(
+  id: 'removed-$index',
+  kind: 'metadata',
+  binary: false,
+  deleted: true,
+  tombstoneIdentity: '$index'.padRight(60 * 1024, '.'),
 );
 
 SnapshotRecordRef recordRef(CloudSyncRecord record) => SnapshotRecordRef(

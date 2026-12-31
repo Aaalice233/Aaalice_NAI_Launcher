@@ -532,7 +532,8 @@ class WebDavCloudSyncBackend
       403 => CloudBackendErrorKind.authorization,
       404 => CloudBackendErrorKind.notFound,
       409 || 412 => CloudBackendErrorKind.conflict,
-      413 || 507 => CloudBackendErrorKind.quota,
+      413 => CloudBackendErrorKind.payloadTooLarge,
+      507 => CloudBackendErrorKind.quota,
       429 => CloudBackendErrorKind.rateLimited,
       _ => CloudBackendErrorKind.invalidResponse,
     };
@@ -590,7 +591,7 @@ class WebDavCloudSyncBackend
   static void _checkUploadSize(Uint8List bytes, int maxBytes) {
     if (bytes.length > maxBytes) {
       throw const CloudBackendException(
-        CloudBackendErrorKind.quota,
+        CloudBackendErrorKind.payloadTooLarge,
         '上传内容超过云同步允许的大小上限。',
       );
     }
