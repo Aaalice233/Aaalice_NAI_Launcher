@@ -10,12 +10,20 @@ final class SubscriptionBillingFreshness {
 
   final void Function() _onSettled;
   DateTime? _verifiedAt;
+  DateTime? _lastVerifiedAt;
+  int _unverifiedBilledRequests = 0;
   int _epoch = 0;
   Completer<void>? _settling;
   Timer? _settleTimer;
 
   /// 计费请求已结束、扣点可能还没落库。
   bool get isSettling => _settling != null;
+
+  /// 本会话最近一次成功核实的时间，计费请求结束后仍保留。
+  DateTime? get lastVerifiedAt => _lastVerifiedAt;
+
+  /// 最近一次成功核实之后结束的、可能扣点的请求数。
+  int get unverifiedBilledRequests => _unverifiedBilledRequests;
 
   Future<void> whenSettled() => _settling?.future ?? Future<void>.value();
 
@@ -31,12 +39,15 @@ final class SubscriptionBillingFreshness {
   void recordVerified(int? token, DateTime now) {
     if (token == null || token != _epoch) return;
     _verifiedAt = now;
+    _lastVerifiedAt = now;
+    _unverifiedBilledRequests = 0;
   }
 
   /// 每次可能扣点的请求结束都使核实时间失效，并重新计时 [settleDelay]。
-  void billingRequestEnded(Duration settleDelay) {
+  void billingRequestsEnded(int count, Duration settleDelay) {
     _epoch += 1;
     _verifiedAt = null;
+    _unverifiedBilledRequests += count;
     _settling ??= Completer<void>();
     _settleTimer?.cancel();
     _settleTimer = Timer(settleDelay, _finishWindow);
@@ -69,6 +80,8 @@ final class SubscriptionBillingFreshness {
   void reset() {
     _epoch += 1;
     _verifiedAt = null;
+    _lastVerifiedAt = null;
+    _unverifiedBilledRequests = 0;
     _settle();
   }
 }

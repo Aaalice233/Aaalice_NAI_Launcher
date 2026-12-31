@@ -21,13 +21,13 @@ class CriticalNetworkActivityCoordinator extends ChangeNotifier {
 
   final Map<CriticalNetworkActivityType, int> _counts = {};
   int _activeLeaseCount = 0;
-  int _endedActivityCount = 0;
+  int _billedRequestCount = 0;
 
   bool get isActive => _activeLeaseCount > 0;
 
-  /// Times the last held lease was released, so a listener that was detached
-  /// for a while can tell whether it missed an end of activity.
-  int get endedActivityCount => _endedActivityCount;
+  /// Leases released after a request the server may have billed, so a listener
+  /// that was detached for a while can tell how many it missed.
+  int get billedRequestCount => _billedRequestCount;
   int get activeLeaseCount => _activeLeaseCount;
   Set<CriticalNetworkActivityType> get activeTypes => Set.unmodifiable(
     _counts.entries.where((entry) => entry.value > 0).map((entry) => entry.key),
@@ -60,11 +60,16 @@ class CriticalNetworkActivityCoordinator extends ChangeNotifier {
     return CriticalNetworkActivityLease._(this, type, DateTime.now());
   }
 
-  void _release(CriticalNetworkActivityType type, DateTime startedAt) {
+  void _release(
+    CriticalNetworkActivityType type,
+    DateTime startedAt, {
+    required bool mayHaveBilled,
+  }) {
     final count = _counts[type] ?? 0;
     if (count <= 0 || _activeLeaseCount <= 0) {
       throw StateError('Unbalanced critical network activity lease: $type');
     }
+    if (mayHaveBilled) _billedRequestCount++;
     if (count == 1) {
       _counts.remove(type);
     } else {
@@ -73,14 +78,11 @@ class CriticalNetworkActivityCoordinator extends ChangeNotifier {
     _activeLeaseCount--;
     AppLogger.d(
       'Critical network activity end: type=${type.name}, '
-          'active=$_activeLeaseCount, elapsedMs='
-          '${DateTime.now().difference(startedAt).inMilliseconds}',
+          'active=$_activeLeaseCount, mayHaveBilled=$mayHaveBilled, '
+          'elapsedMs=${DateTime.now().difference(startedAt).inMilliseconds}',
       'NetworkQoS',
     );
-    if (!isActive) {
-      _endedActivityCount++;
-      notifyListeners();
-    }
+    if (!isActive) notifyListeners();
   }
 }
 
@@ -92,9 +94,9 @@ class CriticalNetworkActivityLease {
   final DateTime _startedAt;
   bool _released = false;
 
-  void release() {
+  void release({bool mayHaveBilled = true}) {
     if (_released) return;
     _released = true;
-    _owner._release(type, _startedAt);
+    _owner._release(type, _startedAt, mayHaveBilled: mayHaveBilled);
   }
 }

@@ -2056,6 +2056,31 @@ void main() {
     expect(image.containsKey('save_error'), isFalse);
   });
 
+  test('returns its own image after the page starts the next generation', () async {
+    final workspace = await Directory.systemTemp.createTemp(
+      'generation-save-path-owned-',
+    );
+    addTearDown(() => workspace.delete(recursive: true));
+    final fake = _FakeImageGenerationNotifier()
+      ..onCompleted = (notifier) => notifier.startNextGeneration();
+    final container = _savePathContainer(
+      overrides: [imageGenerationNotifierProvider.overrideWith(() => fake)],
+    );
+    addTearDown(container.dispose);
+
+    final image = await _submitWithSavePath(container, workspace);
+
+    expect(
+      container.read(imageGenerationNotifierProvider).currentImages,
+      isEmpty,
+    );
+    expect((image['resource_ref'] as Map).values, contains('generated-1'));
+    expect(
+      image['saved_path'],
+      '${workspace.path.replaceAll(r'\', '/')}/exports/shot.png',
+    );
+  });
+
   test('a failed save_path write never fails the generation', () async {
     final workspace = await Directory.systemTemp.createTemp(
       'generation-save-path-conflict-',
@@ -2198,6 +2223,57 @@ void main() {
     expect(image.containsKey('saved_path'), isFalse);
     expect(await workspace.list().isEmpty, isTrue);
   });
+
+  test(
+    'aborting while waiting for a busy generation page does not cancel it',
+    () async {
+      final fake = _FakeImageGenerationNotifier()
+        ..initial = const ImageGenerationState(isSubmitting: true);
+      final container = ProviderContainer(
+        overrides: [
+          imageGenerationNotifierProvider.overrideWith(() => fake),
+          generationParamsNotifierProvider.overrideWith(
+            _TestGenerationParamsNotifier.new,
+          ),
+          characterPromptNotifierProvider.overrideWith(
+            _TestCharacterPromptNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final runtime = GenerationPreparationRuntime();
+      final prepared = runtime.add(
+        GenerationPreparation(
+          kind: GenerationPreparationKind.generate,
+          baseParams: const ImageParams(prompt: 'wait'),
+          params: const ImageParams(prompt: 'wait'),
+          batchSize: 1,
+          count: 1,
+          autoStart: false,
+          estimatedAnlas: 0,
+          billing: const SubscriptionBillingView(
+            isOpus: true,
+            opusQuotaExhausted: false,
+          ),
+          arguments: const {'prompt': 'wait'},
+        ),
+      );
+      final submit = GenerationToolbox(
+        _makeRef(container),
+        runtime: runtime,
+      ).tools().firstWhere((tool) => tool.name == 'submit_generation');
+      final controller = AbortController();
+      final pending = submit.execute('wait-abort', {
+        'preparation_id': prepared.id,
+      }, controller.signal);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      controller.abort();
+
+      await expectLater(pending, throwsStateError);
+      expect(fake.cancelCalls, 0);
+      expect(fake.generateCalls, 0);
+    },
+  );
 }
 
 /// 以引用图库原图的工具箱准备并提交一次生成，返回唯一一张图的模型侧报告。
@@ -2394,14 +2470,26 @@ class _FakeImageGenerationNotifier extends ImageGenerationNotifier {
   GenerationOutcome? unstartedOutcome;
   ImageGenerationState initial = const ImageGenerationState();
   int generateCalls = 0;
+  int cancelCalls = 0;
   int? batchSize;
   ImageParams? params;
   bool? preserveCharacterSnapshot;
   GenerationFocusedSnapshot? focusedOverride;
   bool? bypassRandomPrompt;
+  void Function(_FakeImageGenerationNotifier notifier)? onCompleted;
 
   @override
   ImageGenerationState build() => initial;
+
+  @override
+  void cancel() {
+    cancelCalls++;
+  }
+
+  void startNextGeneration() => state = ImageGenerationState(
+    status: GenerationStatus.generating,
+    history: state.currentImages,
+  );
 
   @override
   Future<GenerationOutcome> generate(
@@ -2432,6 +2520,9 @@ class _FakeImageGenerationNotifier extends ImageGenerationNotifier {
         ),
       ],
     );
+    if (onCompleted case final callback?) {
+      Timer(const Duration(milliseconds: 50), () => callback(this));
+    }
     return const GenerationRunCompleted();
   }
 }

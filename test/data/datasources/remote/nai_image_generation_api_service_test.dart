@@ -1580,6 +1580,52 @@ void main() {
 
     await generation;
   });
+
+  test('unbilled stream failures (429, 520, connectionError) do not advance '
+      'billedRequestCount, while 500 does', () async {
+    final adapter = _PendingDioAdapter();
+    final dio = Dio()..httpClientAdapter = adapter;
+    addTearDown(dio.close);
+    final endpointService = NaiApiEndpointService();
+    final networkActivity = CriticalNetworkActivityCoordinator();
+    final service = NAIImageGenerationApiService(
+      dio,
+      NAIImageEnhancementApiService(dio, endpointService, networkActivity),
+      endpointService,
+      networkActivity,
+    );
+
+    Future<void> runStatus(int statusCode) async {
+      final done = service
+          .generateImageStream(const ImageParams(prompt: 'status'))
+          .toList();
+      await _waitForRequestCount(adapter, adapter.requests.length + 1);
+      adapter.requests.last.completeWithStatus(statusCode, 'err');
+      await done;
+    }
+
+    await runStatus(429);
+    expect(networkActivity.billedRequestCount, 0);
+
+    await runStatus(520);
+    expect(networkActivity.billedRequestCount, 0);
+
+    final connDone = service
+        .generateImageStream(const ImageParams(prompt: 'conn'))
+        .toList();
+    await _waitForRequestCount(adapter, adapter.requests.length + 1);
+    adapter.requests.last.completeWithError(
+      DioException(
+        requestOptions: adapter.requests.last.options,
+        type: DioExceptionType.connectionError,
+      ),
+    );
+    await connDone;
+    expect(networkActivity.billedRequestCount, 0);
+
+    await runStatus(500);
+    expect(networkActivity.billedRequestCount, 1);
+  });
 }
 
 Future<void> _waitForRequestCount(

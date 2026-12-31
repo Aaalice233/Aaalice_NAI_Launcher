@@ -325,4 +325,40 @@ void main() {
 
     expect(find.byType(AnlasCostBadge), findsNothing);
   });
+
+  testWidgets(
+    'pointer down on cancel before transitioning to idle does not trigger '
+    'onGenerate',
+    (tester) async {
+      var generateCalled = false;
+      var cancelCalled = false;
+      await pumpButton(
+        tester,
+        isGenerating: true,
+        showCancel: true,
+        onGenerate: () => generateCalled = true,
+        onCancel: () => cancelCalled = true,
+      );
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(FilledButton)),
+      );
+      await tester.pump();
+
+      await pumpButton(
+        tester,
+        isGenerating: false,
+        showCancel: false,
+        onGenerate: () => generateCalled = true,
+        onCancel: () => cancelCalled = true,
+      );
+      await tester.pump();
+
+      await gesture.up();
+      await tester.pump();
+
+      expect(generateCalled, isFalse);
+      expect(cancelCalled, isFalse);
+    },
+  );
 }
