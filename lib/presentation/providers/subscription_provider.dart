@@ -62,7 +62,7 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
   int _networkFailureCount = 0;
   bool _isAppVisible = true;
   bool _criticalActivityListenerAttached = false;
-  int? _seenEndedBilledActivityCount;
+  int? _seenBilledRequestCount;
   bool _refreshDeferred = false;
   bool _refreshCycleDeferred = false;
   SubscriptionRefreshPriority _deferredRefreshPriority =
@@ -82,9 +82,9 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
   static const Duration billingRefreshTimeout = Duration(seconds: 3);
   // 1% 约够生成 17 张 1MP 图，5% 可覆盖一次大批量请求和短时间内尚未刷新的消耗。
   static const double _trustedQuotaPercent = 5;
-  // 核实临时超时/网络抖动时，仅采信本会话最近一次成功核实的订阅，且最多延续 10 分钟。
+  // 核实失败时，本会话实测过的订阅最多再沿用这么久。
   static const Duration billingFallbackTrustWindow = Duration(minutes: 10);
-  // 每次尚未重新核实的计费请求保守扣减 1% 配额裕度（约 17 张 1MP 图），防止离线无限透支。
+  // 每个未重新核实的计费请求都预留约 17 张 1MP 图的消耗，防止一直连不上时无限放行。
   static const double _conservativeQuotaPercentPerRequest = 1.0;
 
   @override
@@ -209,11 +209,21 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
     _criticalActivityListenerAttached = true;
     coordinator.addListener(_handleCriticalNetworkActivityChanged);
     _billingFreshness.resume(postBillingRefreshDelay);
-    final seen = _seenEndedBilledActivityCount;
-    _seenEndedBilledActivityCount = coordinator.endedBilledActivityCount;
-    if (seen != null && seen != coordinator.endedBilledActivityCount) {
-      _billingFreshness.billingRequestEnded(postBillingRefreshDelay);
-    }
+    _seenBilledRequestCount ??= coordinator.billedRequestCount;
+    _recordEndedBilledRequests();
+  }
+
+  int get _unseenBilledRequests =>
+      CriticalNetworkActivityCoordinator.instance.billedRequestCount -
+      (_seenBilledRequestCount ?? 0);
+
+  bool _recordEndedBilledRequests() {
+    final ended = _unseenBilledRequests;
+    if (ended == 0) return false;
+    _seenBilledRequestCount =
+        CriticalNetworkActivityCoordinator.instance.billedRequestCount;
+    _billingFreshness.billingRequestsEnded(ended, postBillingRefreshDelay);
+    return true;
   }
 
   void _updateState(SubscriptionState nextState) {
@@ -393,14 +403,8 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
       }
       return;
     }
-    // 租约随传输结束释放；只有可能发生服务端计费的请求才需要使核实失效并等待落库。
-    final coordinator = CriticalNetworkActivityCoordinator.instance;
-    if (coordinator.endedBilledActivityCount != _seenEndedBilledActivityCount) {
-      _seenEndedBilledActivityCount = coordinator.endedBilledActivityCount;
-      _billingFreshness.billingRequestEnded(postBillingRefreshDelay);
-      return;
-    }
-    _resumeDeferredRefresh();
+    // 租约随传输结束释放，延后的刷新要等最后一次扣点落库；没扣点就不用等。
+    if (!_recordEndedBilledRequests()) _resumeDeferredRefresh();
   }
 
   void _resumeDeferredRefresh() {
@@ -726,11 +730,7 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
     return refresh;
   }
 
-  /// 需要先核实的计费操作使用本次核实结果。
-  ///
-  /// 临时刷新失败或有其他请求仍在途时，若本会话近期刚成功核实过订阅且扣除待核实
-  /// 请求的安全裕度后仍达到可信配额阈值，则沿用已核实的 Opus 视图，避免代理抖动或
-  /// 并发生成把 0 Anlas 免费单误判为付费单；否则按保守上限处理。
+  /// 需要先核实的计费操作使用本次核实结果；核实失败时只在配额仍有余裕时沿用近期实测。
   Future<SubscriptionBillingView> freshBillingView() async {
     final sessionGeneration = _balanceRefreshGeneration;
     if (await ensureFreshForBilling()) {
@@ -767,6 +767,7 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
     }
     final pendingRequests =
         _billingFreshness.unverifiedBilledRequests +
+        _unseenBilledRequests +
         CriticalNetworkActivityCoordinator.instance.activeLeaseCount;
     final conservativeAvailable =
         usage.availablePercent -
@@ -774,7 +775,7 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
     if (!usage.isNegative && conservativeAvailable >= _trustedQuotaPercent) {
       return known;
     }
-    // 配额偏低或已透支时保守按配额已用尽估价，同时保留本地可判定的 Opus 身份。
+    // 只把配额当作用尽，不受配额池限制的模型仍按 Opus 免费。
     return SubscriptionBillingView(
       isOpus: known.isOpus,
       opusQuotaExhausted: true,
@@ -801,9 +802,10 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
 
   Future<bool> _refreshForBilling() async {
     final sessionGeneration = _balanceRefreshGeneration;
-    final refreshed = await _awaitFreshSubscription(
-      sessionGeneration,
-    ).timeout(billingRefreshTimeout, onTimeout: () => false);
+    final refreshed = await _awaitFreshSubscription(sessionGeneration).timeout(
+      billingRefreshTimeout,
+      onTimeout: () => false,
+    );
     if (refreshed) return true;
     if (sessionGeneration != _balanceRefreshGeneration) return false;
     final stillSettling =
@@ -812,22 +814,13 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
     final fallback = _fallbackBillingViewOnVerificationFailure(
       sessionGeneration,
     );
-    final keepsTrustedOpusQuota =
-        fallback.isOpus && !fallback.opusQuotaExhausted;
-    AppLogger.w(
-      keepsTrustedOpusQuota
-          ? (stillSettling
-                ? 'A billed request has not settled; keeping recently '
-                      'verified Opus quota.'
-                : 'Subscription verification failed; keeping recently '
-                      'verified Opus quota.')
-          : (stillSettling
-                ? 'A billed request has not settled. This estimate excludes '
-                      'the Opus allowance.'
-                : 'Subscription verification failed. This estimate excludes '
-                      'the Opus allowance.'),
-      'Subscription',
-    );
+    final reason = stillSettling
+        ? 'A billed request has not settled.'
+        : 'Subscription verification failed.';
+    final estimate = fallback.isOpus && !fallback.opusQuotaExhausted
+        ? 'This estimate keeps the recently verified Opus allowance.'
+        : 'This estimate excludes the Opus allowance.';
+    AppLogger.w('$reason $estimate', 'Subscription');
     return false;
   }
 

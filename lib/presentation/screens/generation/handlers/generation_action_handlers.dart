@@ -10,8 +10,13 @@ import '../../../providers/krita/krita_bridge_notifier.dart';
 import '../../../utils/asset_protection_guard.dart';
 import '../../../widgets/common/app_toast.dart';
 
-final Expando<bool> _pendingGenerationSubmissions = Expando<bool>(
-  'pendingGenerationSubmissions',
+class _PendingSubmission {
+  bool isActive = false;
+}
+
+/// 从点击到提交之间要等估价和确认，这段时间生成状态还不是忙碌。
+final _pendingSubmissionProvider = Provider<_PendingSubmission>(
+  (_) => _PendingSubmission(),
 );
 
 /// 带资产保护确认的生成入口（经典布局与官网式布局共用）
@@ -39,12 +44,12 @@ Future<void> submitGenerationWithProtection(
   VoidCallback? closePromptEditor,
 }) async {
   final container = ProviderScope.containerOf(context, listen: false);
-  if (_pendingGenerationSubmissions[container] == true ||
+  final pending = container.read(_pendingSubmissionProvider);
+  if (pending.isActive ||
       container.read(imageGenerationNotifierProvider).isBusy ||
       container.read(generationCooldownProvider).isActive) {
     return;
   }
-  _pendingGenerationSubmissions[container] = true;
   final request = readGenerationPageRequest(container);
   var accountChanged = false;
   var becameBusy = false;
@@ -58,6 +63,7 @@ Future<void> submitGenerationWithProtection(
       if (isBusy) becameBusy = true;
     },
   );
+  pending.isActive = true;
   try {
     if (closePromptEditor != null) {
       closePromptEditor();
@@ -81,7 +87,7 @@ Future<void> submitGenerationWithProtection(
       focusedOverride: workflow.focusedSnapshot,
     );
   } finally {
-    _pendingGenerationSubmissions[container] = false;
+    pending.isActive = false;
     busy.close();
     account.close();
   }

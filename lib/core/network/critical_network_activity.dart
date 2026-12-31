@@ -21,21 +21,13 @@ class CriticalNetworkActivityCoordinator extends ChangeNotifier {
 
   final Map<CriticalNetworkActivityType, int> _counts = {};
   int _activeLeaseCount = 0;
-  int _endedActivityCount = 0;
-  int _endedBilledActivityCount = 0;
-  bool _currentSpanMayHaveBilled = false;
+  int _billedRequestCount = 0;
 
   bool get isActive => _activeLeaseCount > 0;
 
-  /// Times the last held lease was released, so a listener that was detached
-  /// for a while can tell whether it missed an end of activity.
-  int get endedActivityCount => _endedActivityCount;
-
-  /// Times an active span ended with at least one lease that may have been
-  /// billed by the server. Spans whose leases all exited with
-  /// `mayHaveBilled: false` (e.g. 429/connection failure/pre-send cancel) do
-  /// not advance this counter.
-  int get endedBilledActivityCount => _endedBilledActivityCount;
+  /// Leases released after a request the server may have billed, so a listener
+  /// that was detached for a while can tell how many it missed.
+  int get billedRequestCount => _billedRequestCount;
   int get activeLeaseCount => _activeLeaseCount;
   Set<CriticalNetworkActivityType> get activeTypes => Set.unmodifiable(
     _counts.entries.where((entry) => entry.value > 0).map((entry) => entry.key),
@@ -77,9 +69,7 @@ class CriticalNetworkActivityCoordinator extends ChangeNotifier {
     if (count <= 0 || _activeLeaseCount <= 0) {
       throw StateError('Unbalanced critical network activity lease: $type');
     }
-    if (mayHaveBilled) {
-      _currentSpanMayHaveBilled = true;
-    }
+    if (mayHaveBilled) _billedRequestCount++;
     if (count == 1) {
       _counts.remove(type);
     } else {
@@ -92,14 +82,7 @@ class CriticalNetworkActivityCoordinator extends ChangeNotifier {
           'elapsedMs=${DateTime.now().difference(startedAt).inMilliseconds}',
       'NetworkQoS',
     );
-    if (!isActive) {
-      _endedActivityCount++;
-      if (_currentSpanMayHaveBilled) {
-        _endedBilledActivityCount++;
-        _currentSpanMayHaveBilled = false;
-      }
-      notifyListeners();
-    }
+    if (!isActive) notifyListeners();
   }
 }
 

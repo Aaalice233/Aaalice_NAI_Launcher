@@ -421,4 +421,48 @@ void main() {
       SubscriptionBillingView.unverified,
     );
   });
+
+  test('overlapping billed requests each reserve quota margin', () async {
+    harness.answerSubscription(
+      () => {
+        ...billingSubscriptionJson(quotaExhausted: false),
+        'usage': const OpusUsageInfo(percent: 6).toJson(),
+      },
+    );
+    final container = harness.createContainer(AuthenticatedBillingAuth.new);
+    final notifier = container.read(subscriptionNotifierProvider.notifier);
+    await notifier.fetchSubscription();
+    harness.failSubscription(DioExceptionType.receiveTimeout);
+
+    final leases = [
+      for (var i = 0; i < 2; i++)
+        CriticalNetworkActivityCoordinator.instance.acquire(
+          CriticalNetworkActivityType.imageGeneration,
+        ),
+    ];
+    for (final lease in leases) {
+      lease.release();
+    }
+
+    expect(
+      await notifier.freshBillingView(),
+      const SubscriptionBillingView(isOpus: true, opusQuotaExhausted: true),
+    );
+  });
+
+  test('an unbilled request ending resumes the refresh it deferred without '
+      'waiting for a charge', () async {
+    final container = await harness.loadedContainer();
+    final notifier = container.read(subscriptionNotifierProvider.notifier);
+    final lease = CriticalNetworkActivityCoordinator.instance.acquire(
+      CriticalNetworkActivityType.imageGeneration,
+    );
+    await notifier.refreshBalance();
+    expect(harness.requestCount(), 1);
+
+    lease.release(mayHaveBilled: false);
+    await pumpEventQueue();
+
+    expect(harness.requestCount(), 1);
+  });
 }

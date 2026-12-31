@@ -694,10 +694,7 @@ void main() {
       );
       expect(event.error, 'StateError');
       expect(event.stackTrace.toString(), 'original enqueue stack');
-      expect(
-        '${event.message} ${event.error}',
-        isNot(contains('must not leak')),
-      );
+      expect('${event.message} ${event.error}', isNot(contains('must not leak')));
     },
   );
 
@@ -984,77 +981,80 @@ void main() {
   );
 
   for (final route in ['submit_generation', 'generate_image']) {
-    test('$route sends the prompt text resolved during preparation', () async {
-      final fake = _FakeImageGenerationNotifier();
-      final container = ProviderContainer(
-        overrides: [
-          imageGenerationNotifierProvider.overrideWith(() => fake),
-          generationParamsNotifierProvider.overrideWith(
-            _TestGenerationParamsNotifier.new,
-          ),
-          characterPromptNotifierProvider.overrideWith(
-            _TestCharacterPromptNotifier.new,
-          ),
-          subscriptionNotifierProvider.overrideWith(
-            _TestSubscriptionNotifier.new,
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-      final positive = AgentChatResourceReference(
-        kind: AgentChatResourceKind.tagLibraryEntry,
-        source: 'tag_library',
-        resourceId: 'blue-hair',
-      );
-      final negative = AgentChatResourceReference(
-        kind: AgentChatResourceKind.tagLibraryEntry,
-        source: 'tag_library',
-        resourceId: 'bad-anatomy',
-      );
-      final tools = GenerationToolbox(
-        _makeRef(container),
-        resourceResolver: _TestResourceResolver(
+    test(
+      '$route sends the prompt text resolved during preparation',
+      () async {
+        final fake = _FakeImageGenerationNotifier();
+        final container = ProviderContainer(
+          overrides: [
+            imageGenerationNotifierProvider.overrideWith(() => fake),
+            generationParamsNotifierProvider.overrideWith(
+              _TestGenerationParamsNotifier.new,
+            ),
+            characterPromptNotifierProvider.overrideWith(
+              _TestCharacterPromptNotifier.new,
+            ),
+            subscriptionNotifierProvider.overrideWith(
+              _TestSubscriptionNotifier.new,
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        final positive = AgentChatResourceReference(
+          kind: AgentChatResourceKind.tagLibraryEntry,
+          source: 'tag_library',
+          resourceId: 'blue-hair',
+        );
+        final negative = AgentChatResourceReference(
+          kind: AgentChatResourceKind.tagLibraryEntry,
+          source: 'tag_library',
+          resourceId: 'bad-anatomy',
+        );
+        final tools = GenerationToolbox(
           _makeRef(container),
-          textByResourceId: const {
-            'blue-hair': 'blue hair',
-            'bad-anatomy': 'bad anatomy',
-          },
-        ),
-      ).tools();
-      final prepareTool = route == 'generate_image'
-          ? 'generate_image'
-          : 'prepare_generation';
-      final prepared = _json(
-        await tools.firstWhere((tool) => tool.name == prepareTool).execute(
-          'prepare-$route-refs',
-          {
-            if (route == 'submit_generation') 'operation': 'generate',
-            'prompt': '1girl',
-            'negative_prompt': 'lowres',
-            'prompt_refs': [
-              AgentChatResourceReferenceCodec.encodeJsonMap(positive),
-            ],
-            'negative_prompt_refs': [
-              AgentChatResourceReferenceCodec.encodeJsonMap(negative),
-            ],
-          },
-        ),
-      );
-      expect(prepared['parameters']['prompt'], '1girl, blue hair');
+          resourceResolver: _TestResourceResolver(
+            _makeRef(container),
+            textByResourceId: const {
+              'blue-hair': 'blue hair',
+              'bad-anatomy': 'bad anatomy',
+            },
+          ),
+        ).tools();
+        final prepareTool = route == 'generate_image'
+            ? 'generate_image'
+            : 'prepare_generation';
+        final prepared = _json(
+          await tools.firstWhere((tool) => tool.name == prepareTool).execute(
+            'prepare-$route-refs',
+            {
+              if (route == 'submit_generation') 'operation': 'generate',
+              'prompt': '1girl',
+              'negative_prompt': 'lowres',
+              'prompt_refs': [
+                AgentChatResourceReferenceCodec.encodeJsonMap(positive),
+              ],
+              'negative_prompt_refs': [
+                AgentChatResourceReferenceCodec.encodeJsonMap(negative),
+              ],
+            },
+          ),
+        );
+        expect(prepared['parameters']['prompt'], '1girl, blue hair');
 
-      final submitted = await tools
-          .firstWhere((tool) => tool.name == route)
-          .execute('submit-$route-refs', {
-            'preparation_id': prepared['preparation_id'],
-            'confirmed': true,
-          });
+        final submitted = await tools
+            .firstWhere((tool) => tool.name == route)
+            .execute('submit-$route-refs', {
+              'preparation_id': prepared['preparation_id'],
+              'confirmed': true,
+            });
 
-      expect(submitted.isError, isFalse);
-      expect(fake.generateCalls, 1);
-      expect(fake.params?.prompt, '1girl, blue hair');
-      expect(fake.params?.negativePrompt, 'lowres, bad anatomy');
-      expect(fake.bypassRandomPrompt, isTrue);
-    });
+        expect(submitted.isError, isFalse);
+        expect(fake.generateCalls, 1);
+        expect(fake.params?.prompt, '1girl, blue hair');
+        expect(fake.params?.negativePrompt, 'lowres, bad anatomy');
+        expect(fake.bypassRandomPrompt, isTrue);
+      },
+    );
   }
 
   test(
@@ -2056,6 +2056,31 @@ void main() {
     expect(image.containsKey('save_error'), isFalse);
   });
 
+  test('returns its own image after the page starts the next generation', () async {
+    final workspace = await Directory.systemTemp.createTemp(
+      'generation-save-path-owned-',
+    );
+    addTearDown(() => workspace.delete(recursive: true));
+    final fake = _FakeImageGenerationNotifier()
+      ..onCompleted = (notifier) => notifier.startNextGeneration();
+    final container = _savePathContainer(
+      overrides: [imageGenerationNotifierProvider.overrideWith(() => fake)],
+    );
+    addTearDown(container.dispose);
+
+    final image = await _submitWithSavePath(container, workspace);
+
+    expect(
+      container.read(imageGenerationNotifierProvider).currentImages,
+      isEmpty,
+    );
+    expect((image['resource_ref'] as Map).values, contains('generated-1'));
+    expect(
+      image['saved_path'],
+      '${workspace.path.replaceAll(r'\', '/')}/exports/shot.png',
+    );
+  });
+
   test('a failed save_path write never fails the generation', () async {
     final workspace = await Directory.systemTemp.createTemp(
       'generation-save-path-conflict-',
@@ -2451,6 +2476,7 @@ class _FakeImageGenerationNotifier extends ImageGenerationNotifier {
   bool? preserveCharacterSnapshot;
   GenerationFocusedSnapshot? focusedOverride;
   bool? bypassRandomPrompt;
+  void Function(_FakeImageGenerationNotifier notifier)? onCompleted;
 
   @override
   ImageGenerationState build() => initial;
@@ -2459,6 +2485,11 @@ class _FakeImageGenerationNotifier extends ImageGenerationNotifier {
   void cancel() {
     cancelCalls++;
   }
+
+  void startNextGeneration() => state = ImageGenerationState(
+    status: GenerationStatus.generating,
+    history: state.currentImages,
+  );
 
   @override
   Future<GenerationOutcome> generate(
@@ -2489,6 +2520,9 @@ class _FakeImageGenerationNotifier extends ImageGenerationNotifier {
         ),
       ],
     );
+    if (onCompleted case final callback?) {
+      Timer(const Duration(milliseconds: 50), () => callback(this));
+    }
     return const GenerationRunCompleted();
   }
 }

@@ -896,8 +896,32 @@ void main() {
     });
   }
 
+  testWidgets('declining the cost confirmation leaves generation available', (
+    tester,
+  ) async {
+    final generation = _RecordingGeneration();
+    await _pumpBillingControls(
+      tester,
+      clicked: const ImageParams(prompt: 'decline first', steps: 50),
+      generation: generation,
+      threshold: 1,
+    );
+
+    await tester.tap(find.text('Generate'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel').last);
+    await tester.pumpAndSettle();
+    expect(generation.submitted, isEmpty);
+
+    await tester.tap(find.text('Generate'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue Generation'));
+    await tester.pumpAndSettle();
+    expect(generation.submitted, hasLength(1));
+  });
+
   testWidgets(
-    'repeated taps while awaiting mask extent submit generation only once',
+    'repeated taps while awaiting mask extent ask for confirmation once',
     (tester) async {
       final mask = Uint8List.fromList([1]);
       final extent = Completer<FocusedInpaintMaskExtent>();
@@ -917,7 +941,7 @@ void main() {
         tester,
         clicked: clicked,
         generation: generation,
-        threshold: 500,
+        threshold: 1,
         overrides: [
           focusedMaskExtentByImageProvider(
             mask,
@@ -939,6 +963,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final confirm = find.text('Continue Generation');
+      expect(confirm, findsOneWidget);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
       expect(generation.submitted, hasLength(1));
     },
   );

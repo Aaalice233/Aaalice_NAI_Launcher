@@ -1,11 +1,7 @@
 import 'package:dio/dio.dart';
 
-/// Returns true only when [error] proves NovelAI rejected or never received
-/// the request before any billable generation/enhancement work could start.
-///
-/// Transport timeouts after sending (e.g. `receiveTimeout`, `sendTimeout`),
-/// mid-stream cancellations, and ambiguous 500/504 errors return false so
-/// billing freshness still invalidates conservatively.
+/// Whether [error] proves NovelAI rejected or never received the request, so
+/// nothing can have been billed. Anything ambiguous counts as billed.
 bool isDefinitelyUnbilledDioError(DioException error) {
   switch (error.type) {
     case DioExceptionType.connectionTimeout:

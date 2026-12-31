@@ -1582,7 +1582,7 @@ void main() {
   });
 
   test('unbilled stream failures (429, 520, connectionError) do not advance '
-      'endedBilledActivityCount, while 500 does', () async {
+      'billedRequestCount, while 500 does', () async {
     final adapter = _PendingDioAdapter();
     final dio = Dio()..httpClientAdapter = adapter;
     addTearDown(dio.close);
@@ -1605,12 +1605,10 @@ void main() {
     }
 
     await runStatus(429);
-    expect(networkActivity.endedActivityCount, 1);
-    expect(networkActivity.endedBilledActivityCount, 0);
+    expect(networkActivity.billedRequestCount, 0);
 
     await runStatus(520);
-    expect(networkActivity.endedActivityCount, 2);
-    expect(networkActivity.endedBilledActivityCount, 0);
+    expect(networkActivity.billedRequestCount, 0);
 
     final connDone = service
         .generateImageStream(const ImageParams(prompt: 'conn'))
@@ -1623,12 +1621,10 @@ void main() {
       ),
     );
     await connDone;
-    expect(networkActivity.endedActivityCount, 3);
-    expect(networkActivity.endedBilledActivityCount, 0);
+    expect(networkActivity.billedRequestCount, 0);
 
     await runStatus(500);
-    expect(networkActivity.endedActivityCount, 4);
-    expect(networkActivity.endedBilledActivityCount, 1);
+    expect(networkActivity.billedRequestCount, 1);
   });
 }
 

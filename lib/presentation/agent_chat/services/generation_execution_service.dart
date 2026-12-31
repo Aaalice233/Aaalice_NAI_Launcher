@@ -48,7 +48,7 @@ class GenerationExecutionService {
     }
 
     // 生成页忙时按顺序排队等待（默认行为）；空闲则立即通过。
-    // 等待其他来源的生成期间，外部中止不应取消不属于本次调用的生成。
+    // 此时跑的是别人的生成，中止等待不能把它取消。
     onUpdate?.call(agentToolTextResult('Checking generation page...'));
     final pageReady = await _waitIfBusy(
       timeout: const Duration(seconds: 300),
@@ -68,6 +68,7 @@ class GenerationExecutionService {
     try {
       onUpdate?.call(agentToolTextResult('Generating $count image(s)...'));
       var lastProgress = -1;
+      var completedImages = const <GeneratedImage>[];
       final invocation = _ref
           .read(imageGenerationNotifierProvider.notifier)
           .generate(
@@ -76,7 +77,14 @@ class GenerationExecutionService {
             preserveCharacterSnapshot: true,
             focusedOverride: _unfocused,
             bypassRandomPrompt: true,
-          );
+          )
+          .then((outcome) {
+            // 轮询发现结束前，下一次生成可能已经清空当前结果
+            completedImages = List.of(
+              _ref.read(imageGenerationNotifierProvider).currentImages,
+            );
+            return outcome;
+          });
       final outcome = await _waitForCompletion(
         invocation: invocation,
         expectedImages: count,
@@ -114,22 +122,19 @@ class GenerationExecutionService {
         );
       }
       if (_unsuccessfulResult(outcome) case final error?) return error;
-      final initialImages = List<GeneratedImage>.from(
-        _ref.read(imageGenerationNotifierProvider).currentImages,
-      );
-      if (initialImages.isEmpty) {
+      if (completedImages.isEmpty) {
         return agentToolError(
           'generation_interrupted',
           'Another generation replaced the results before they were read. '
               'Check get_recent_images.',
         );
       }
-      final ownedIds = [for (final image in initialImages) image.id];
+      // 保存后的图片带 filePath，仍按 ID 取最新的那份
       List<GeneratedImage> resolveOwnedImages() {
         final state = _ref.read(imageGenerationNotifierProvider);
         return [
-          for (var i = 0; i < ownedIds.length; i++)
-            state.findImageById(ownedIds[i]) ?? initialImages[i],
+          for (final image in completedImages)
+            state.findImageById(image.id) ?? image,
         ];
       }
 

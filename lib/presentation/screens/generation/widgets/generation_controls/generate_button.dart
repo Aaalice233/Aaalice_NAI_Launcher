@@ -152,6 +152,7 @@ class GenerateButtonWithCost extends ConsumerWidget {
           : const Duration(milliseconds: 160),
       curve: Curves.easeOut,
       child: ThemedButton(
+        // 按下时是取消、松手时已变回生成，共用同一个按钮会误触发生成
         key: ValueKey(_showCancelAction ? 'cancel' : 'generate'),
         onPressed: _showCancelAction
             ? onCancel
