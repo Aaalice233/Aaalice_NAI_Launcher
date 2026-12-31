@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
+
 import '../../../core/cloud_sync/change_review.dart';
 import '../../../core/cloud_sync/data_source.dart';
 import '../cloud_sync_data_adapter.dart';
 import '../cloud_sync_data_adapter_registry.dart';
 import '../portable_record_codec.dart';
+import '../portable_sync_record.dart';
 import 'record_review_section.dart';
 import 'review_section.dart';
 import 'section_comparison.dart';
@@ -12,7 +15,11 @@ import 'silent_review_section.dart';
 
 /// The live records of one snapshot, by adapter.
 class ReviewSide {
-  ReviewSide(CloudSyncSnapshotData snapshot, DecodedPortableSnapshot decoded) {
+  ReviewSide(
+    CloudSyncSnapshotData snapshot,
+    DecodedPortableSnapshot decoded, {
+    Map<String, PortableSyncRecord> damaged = const {},
+  }) {
     for (final MapEntry(key: cloudId, value: portable)
         in decoded.records.entries) {
       if (portable.deleted) continue;
@@ -20,7 +27,9 @@ class ReviewSide {
       (_records[portable.adapterId] ??= {})[cloudId] = ReviewRecord(
         cloudId,
         portable,
-        resourceDigest: portable.resource == null
+        damagedResource: damaged[cloudId]?.damagedResource,
+        resourceDigest:
+            portable.resource == null || damaged.containsKey(cloudId)
             ? null
             : [
                 for (final id in chunks) snapshot.records[id]!.payload!.sha256,
@@ -164,6 +173,13 @@ class SnapshotReviewer {
                   // Some adapters skip an item whose file is gone.
                   filesMayBeLost &&
                       earlier.every((it) => it.resourceDigest != null)
+            : record.damagedResource != null
+            ? _isDamagedCopyOfAny(
+                earlier,
+                record,
+                sections.ownerOf(record),
+                adapter as CloudSyncDamagedResourceAdapter,
+              )
             : _isMadeOf(
                 earlier,
                 record,
@@ -198,6 +214,26 @@ class SnapshotReviewer {
         ),
       );
 
+  /// A version can have the file of a backup in place of the damaged one.
+  bool _isDamagedCopyOfAny(
+    List<ReviewRecord> versions,
+    ReviewRecord record,
+    ReviewSection section,
+    CloudSyncDamagedResourceAdapter adapter,
+  ) => versions.any((version) {
+    final data = version.portable.resource == null
+        ? record.data
+        : adapter.withResourceOf(record.portable, version.portable).data;
+    return data.entries.every(
+      (part) => section.isSamePart(
+        record.portable,
+        part.key,
+        version.data[part.key],
+        part.value,
+      ),
+    );
+  });
+
   /// The adapters among [ids] that hold more than bookkeeping.
   Set<String> withItems(Set<String> ids) => {
     for (final adapter in _registry.adapters)
@@ -208,6 +244,14 @@ class SnapshotReviewer {
           adapter.id,
   };
 
+  /// Two readings of local data, unlike a backup, also tell what is unreadable.
+  static bool _isUntouched(ReviewItem? before, ReviewItem? now) =>
+      ReviewItem.same(before, now) &&
+      const MapEquality<String, String>().equals(
+        before?.unreadable,
+        now?.unreadable,
+      );
+
   Set<String> _editedSince(
     List<SectionComparison> before,
     List<SectionComparison> now,
@@ -217,7 +261,7 @@ class SnapshotReviewer {
         ...before[index].localItems.keys,
         ...now[index].localItems.keys,
       })
-        if (!ReviewItem.same(
+        if (!_isUntouched(
           before[index].localItems[id],
           now[index].localItems[id],
         ))

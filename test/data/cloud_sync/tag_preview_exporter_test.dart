@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/core/utils/isolate_pool.dart';
+import 'package:nai_launcher/data/cloud_sync/best_effort_json_file.dart';
 import 'package:nai_launcher/data/cloud_sync/compressed_preview_cache.dart';
 import 'package:nai_launcher/data/cloud_sync/tag_library_thumbnail_compressor.dart';
 import 'package:nai_launcher/data/cloud_sync/tag_preview_exporter.dart';
@@ -23,10 +24,13 @@ void main() {
   tearDown(() => root.delete(recursive: true));
 
   /// Knows nothing but what earlier exports left on disk.
-  TagPreviewExporter open([TagLibraryIOService? files]) => TagPreviewExporter(
+  TagPreviewExporter open([
+    TagLibraryIOService? files,
+    String decoder = TagLibraryThumbnailCompressor.decoder,
+  ]) => TagPreviewExporter(
     files ?? TagLibraryIOService(),
     compressor,
-    CompressedPreviewCache(root, VerifiedBlobStore(root)),
+    CompressedPreviewCache(root, VerifiedBlobStore(root), decoder: decoder),
   );
 
   Future<String> original(String name, String content) async {
@@ -42,7 +46,7 @@ void main() {
   ) async => {
     for (final MapEntry(key: path, value: preview) in (await exporter.export(
       paths.toSet(),
-    )).entries)
+    )).previews.entries)
       path: utf8.decode(await preview.readBytes()),
   };
 
@@ -139,6 +143,96 @@ void main() {
     expect(exported.keys, unorderedEquals(paths.take(11)));
   });
 
+  group('a damaged original', () {
+    late String path;
+    late String intact;
+
+    setUp(() async {
+      path = await original('a', 'broken');
+      intact = await original('b', 'second');
+    });
+
+    Future<Set<String>> damaged([
+      String decoder = TagLibraryThumbnailCompressor.decoder,
+    ]) async => {
+      ...(await open(null, decoder).export({path, intact})).damaged.keys,
+    };
+
+    test('is not decoded again, even after a restart', () async {
+      expect(await damaged(), {path});
+      expect(await damaged(), {path});
+
+      expect(compressor.compressed, unorderedEquals(['broken', 'second']));
+      expect(await open().isKnownDamaged(path), isTrue);
+      expect(await open().isKnownDamaged(intact), isFalse);
+    });
+
+    test('is tried again once it was replaced', () async {
+      await damaged();
+      await original('a', 'repaired');
+
+      expect(await open().isKnownDamaged(path), isFalse);
+      expect(await damaged(), isEmpty);
+    });
+
+    test('is tried again with another decoder, but nothing else is', () async {
+      await damaged('image 1');
+      compressor.compressed.clear();
+
+      expect(await damaged('image 2'), {path});
+      expect(await damaged('image 2'), {path});
+
+      expect(compressor.compressed, ['broken']);
+    });
+
+    test('is tried again if there was not enough memory', () async {
+      compressor.ranOutOfMemory = true;
+      final exporter = open();
+      expect((await exporter.export({path})).damaged.keys, {path});
+      expect(await exporter.isKnownDamaged(path), isTrue);
+      expect(await open().isKnownDamaged(path), isFalse);
+      await original('a', 'replaced');
+      expect(await exporter.isKnownDamaged(path), isFalse);
+      await original('a', 'broken');
+      compressor.ranOutOfMemory = false;
+
+      expect(await damaged(), {path});
+
+      expect(
+        compressor.compressed.where((content) => content == 'broken'),
+        hasLength(2),
+      );
+    });
+  });
+
+  for (final (version, hasDecoder) in [(1, false), (3, true)]) {
+    test('a list of version $version is only made again', () async {
+      final path = await original('a', 'first');
+      await export(open(), [path]);
+      final file = File('${root.path}/compressed-previews.json');
+      final content = (jsonDecode(file.readAsStringSync()) as Map)['content'];
+      (content as Map)['version'] = version;
+      if (!hasDecoder) content.remove('decoder');
+      await BestEffortJsonFile(file, 'list').write(content);
+
+      expect(await export(open(), [path]), {path: 'small first'});
+      expect(await export(open(), [path]), {path: 'small first'});
+
+      expect(compressor.compressed, ['first', 'first']);
+    });
+  }
+
+  test('an original that cannot be opened is no damaged one', () async {
+    final files = _Files({'a': (content: 'first', stamp: 'old')})
+      ..beforeRead = (path) =>
+          throw FileSystemException('Used by another process', path);
+
+    await expectLater(
+      open(files).export({'a'}),
+      throwsA(isA<FileSystemException>()),
+    );
+  });
+
   for (final whileReading in [false, true]) {
     final moment = whileReading ? 'while it is read' : 'before its turn';
     test('an original replaced $moment is not taken for the old one', () async {
@@ -215,6 +309,7 @@ class _Files extends TagLibraryIOService {
 class _CountingCompressor extends TagLibraryThumbnailCompressor {
   final List<String> compressed = [];
   FutureOr<void> Function(int count)? onCompressed;
+  bool ranOutOfMemory = false;
   int mostAtOnce = 0;
   int _running = 0;
 
@@ -226,6 +321,9 @@ class _CountingCompressor extends TagLibraryThumbnailCompressor {
     compressed.add(content);
     await onCompressed?.call(compressed.length);
     _running--;
+    if (content == 'broken') {
+      throw UndecodableThumbnailException(ranOutOfMemory: ranOutOfMemory);
+    }
     return CompressedTagThumbnail(utf8.encode('small $content'));
   }
 }

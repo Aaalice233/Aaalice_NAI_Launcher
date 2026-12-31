@@ -88,6 +88,57 @@ void main() {
     },
   );
 
+  test('pictures nobody can decode leave the others in the export', () async {
+    final photo = img.Image(width: 40, height: 30);
+    final png = img.encodePng(photo);
+    final pictures = {
+      'intact': png,
+      'empty': Uint8List(0),
+      'text': utf8.encode('no picture at all'),
+      'cut': png.sublist(0, png.length ~/ 2),
+      'scrambled': damagedJpeg(
+        File('test/fixtures/tag_previews/exported.jpg').readAsBytesSync(),
+      ),
+      'gif': img.encodeGif(photo).sublist(0, 40),
+    };
+    for (final MapEntry(key: id, value: bytes) in pictures.entries) {
+      await File('${root.path}/$id.png').writeAsBytes(bytes);
+    }
+
+    final records = await open(
+      _FailingStorage(
+        entries: jsonEncode([
+          for (final id in [...pictures.keys, 'gone'])
+            {'id': id, 'name': id, 'thumbnail': '${root.path}/$id.png'},
+        ]),
+        categories: '[]',
+      ),
+      TagLibraryIOService(),
+    ).exportRecords().toList();
+
+    expect(
+      [for (final record in records) (record.data['entry']! as Map)['name']],
+      [...pictures.keys, 'gone'],
+    );
+    expect(
+      {
+        for (final record in records)
+          if (record.resource != null) record.id,
+      },
+      {'entry:intact'},
+    );
+    expect(
+      {
+        for (final record in records)
+          if (record.resourceIsDamaged) record.id,
+      },
+      {for (final id in pictures.keys.skip(1)) 'entry:$id'},
+    );
+    for (final MapEntry(key: id, value: bytes) in pictures.entries) {
+      expect(await File('${root.path}/$id.png').readAsBytes(), bytes);
+    }
+  });
+
   test('a damaged preview in the backup is not the same as any here', () async {
     final exported = File(
       'test/fixtures/tag_previews/exported.jpg',

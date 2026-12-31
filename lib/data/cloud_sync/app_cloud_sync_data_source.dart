@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 
 import '../../core/cloud_sync/change_review.dart';
@@ -31,6 +32,9 @@ typedef _LocalExport = ({
   List<CloudSyncRecord> records,
   Map<String, Object?> documents,
   Map<String, String> stamps,
+
+  /// Records whose local file nobody can read, by cloud id.
+  Map<String, PortableSyncRecord> damaged,
 });
 
 class AppCloudSyncDataSource
@@ -86,6 +90,12 @@ class AppCloudSyncDataSource
   /// What the adapters returned before a snapshot was read from them.
   final Expando<Map<String, String>> _changeStamps =
       Expando<Map<String, String>>();
+
+  /// The [_LocalExport.damaged] records of a snapshot made from local data, as
+  /// far as it leaves their files alone. It may hold them with the file of the
+  /// last sync, which stands in for what is here.
+  final Expando<Map<String, PortableSyncRecord>> _damagedRecords =
+      Expando<Map<String, PortableSyncRecord>>();
   final Map<String, CloudSyncSnapshotData> _stagedSnapshots = {};
   final Map<String, CloudSyncSnapshotData> _stagedBases = {};
   final Map<String, CloudSyncSnapshotData> _recoverySnapshots = {};
@@ -128,14 +138,23 @@ class AppCloudSyncDataSource
   Future<void> saveRestorePreview(
     String snapshotId,
     CloudSyncPreparedRestore preview,
-  ) => _previews.saveRestorePreview(snapshotId, preview);
+  ) => _previews.saveRestorePreview(
+    snapshotId,
+    preview,
+    damaged: _damagedRecords[preview.local] ?? const {},
+  );
 
   @override
   Future<CloudSyncPreparedRestore?> readRestorePreview(
     String snapshotId,
   ) async {
     final preview = await _previews.readRestorePreview(snapshotId);
-    if (preview != null) _unlisted.markComplete(preview.local);
+    if (preview != null) {
+      _unlisted.markComplete(preview.local);
+      _damagedRecords[preview.local] = await _previews.readDamagedRecords(
+        snapshotId,
+      );
+    }
     return preview;
   }
 
@@ -149,9 +168,15 @@ class AppCloudSyncDataSource
     CloudSyncSnapshotData? earlier,
   }) async {
     await _ensureStartupMaintenance();
-    final (:records, :documents, :stamps) = await _export(earlier: earlier);
+    final (:records, :documents, :stamps, :damaged) = await _export(
+      earlier: earlier,
+    );
     final base = await readBase();
     if (base != null) {
+      final intact = await _resourcesFromBase(damaged, base, documents);
+      records
+        ..removeWhere((record) => intact.containsKey(record.id))
+        ..addAll(intact.values.expand((group) => group));
       final currentIds = {for (final record in records) record.id};
       final decodedBase = await _codec.decode(
         CloudSyncSnapshotData([
@@ -177,7 +202,47 @@ class AppCloudSyncDataSource
     await _decodeSnapshot(snapshot, known: [documents]);
     _preparedSnapshots[snapshot] = true;
     _changeStamps[snapshot] = stamps;
+    _damagedRecords[snapshot] = damaged;
     return snapshot;
+  }
+
+  /// The [damaged] records with the files that [base] has of them. Publishing
+  /// them without would delete the last intact copy from the backup.
+  Future<Map<String, List<CloudSyncRecord>>> _resourcesFromBase(
+    Map<String, PortableSyncRecord> damaged,
+    CloudSyncSnapshotData base,
+    Map<String, Object?> documents,
+  ) async {
+    if (damaged.isEmpty) return const {};
+    final decoded = await _codec.decode(
+      CloudSyncSnapshotData([
+        for (final record in base.records.values)
+          if (record.kind == 'resource' || damaged.containsKey(record.id))
+            record,
+      ]),
+      rejectOrphans: false,
+    );
+    final backups = decoded.records.entries.where(
+      (backup) => backup.value.resource != null,
+    );
+    return Map.fromEntries(
+      await mapInBatches(backups, (backup) async {
+        final MapEntry(key: id, :value) = backup;
+        final record = damaged[id]!;
+        final adapter =
+            _registry.adapter(record.adapterId)!
+                as CloudSyncDamagedResourceAdapter;
+        final chunkIds = decoded.metadataChunks[id]!;
+        return MapEntry(id, [
+          await _encodeMetadata(
+            adapter.withResourceOf(record, value),
+            chunkIds,
+            documents,
+          ),
+          for (final chunkId in chunkIds) base.records[chunkId]!,
+        ]);
+      }),
+    );
   }
 
   /// Takes over from [earlier] what provably has not changed since.
@@ -194,6 +259,7 @@ class AppCloudSyncDataSource
     };
     final records = <CloudSyncRecord>[];
     final documents = <String, Object?>{};
+    final damaged = <String, PortableSyncRecord>{};
     for (final CloudSyncDataAdapter(:id) in _registry.adapters) {
       if (!ids.contains(id) || unchanged.contains(id)) continue;
       // One type at a time: a file listed now may be gone a while later.
@@ -210,12 +276,33 @@ class AppCloudSyncDataSource
         onBatch: StepProgress.add,
       );
       encoded.forEach(records.addAll);
+      for (final portable in exported) {
+        if (portable.resourceIsDamaged) {
+          damaged[_stableId(portable.adapterId, portable.id)] = portable;
+        }
+      }
     }
     if (unchanged.isNotEmpty) {
-      records.addAll(await _liveRecords(earlier!, unchanged));
+      final stillDamaged = {...?_damagedRecords[earlier!]}
+        ..removeWhere((_, it) => !unchanged.contains(it.adapterId));
+      records.addAll(
+        await _liveRecords(earlier, unchanged, except: stillDamaged.keys),
+      );
       documents.addAll((await _decodeSnapshot(earlier)).documents);
+      records.addAll(
+        await mapInBatches(
+          stillDamaged.values,
+          (portable) => _encodeMetadata(portable, const [], documents),
+        ),
+      );
+      damaged.addAll(stillDamaged);
     }
-    return (records: records, documents: documents, stamps: stamps);
+    return (
+      records: records,
+      documents: documents,
+      stamps: stamps,
+      damaged: damaged,
+    );
   }
 
   Future<Map<String, String>> _readChangeStamps(
@@ -228,12 +315,16 @@ class AppCloudSyncDataSource
 
   Future<List<CloudSyncRecord>> _liveRecords(
     CloudSyncSnapshotData snapshot,
-    Set<String> adapterIds,
-  ) async {
+    Set<String> adapterIds, {
+    required Iterable<String> except,
+  }) async {
     final decoded = await _decodeSnapshot(snapshot);
+    final excluded = except.toSet();
     return [
       for (final MapEntry(key: id, value: portable) in decoded.records.entries)
-        if (!portable.deleted && adapterIds.contains(portable.adapterId))
+        if (!portable.deleted &&
+            adapterIds.contains(portable.adapterId) &&
+            !excluded.contains(id))
           for (final recordId in [id, ...decoded.metadataChunks[id]!])
             snapshot.records[recordId]!,
     ];
@@ -285,9 +376,25 @@ class AppCloudSyncDataSource
         review.changes,
       ).select(const {}, accepted),
     );
+    final result = await _assemble(resolution.records, current, target);
+    final damaged = _damagedRecords[current] ?? const {};
+    final standIns = _damagedRecords[target] ?? const {};
+    assert(
+      resolution.records.every(
+        (record) =>
+            !record.fromRemote ||
+            !standIns.containsKey(record.cloudId) ||
+            damaged.containsKey(record.cloudId),
+      ),
+      'A stand-in must not be written where the damaged file is gone',
+    );
+    _damagedRecords[result] = {
+      for (final ReviewedRecord(cloudId: id, :fromRemote) in resolution.records)
+        if (!fromRemote || standIns.containsKey(id)) id: ?damaged[id],
+    };
     return CloudSyncChangeSelection(
       local: current,
-      result: await _assemble(resolution.records, current, target),
+      result: result,
       keptIds: resolution.keptIds,
     );
   }
@@ -297,6 +404,35 @@ class AppCloudSyncDataSource
     List<CloudSyncSnapshotData> others,
   ) async {
     final snapshot = await _unlisted.addTo(local, others);
+    _changeStamps[snapshot] = _changeStamps[local];
+    _damagedRecords[snapshot] = _damagedRecords[local];
+    return snapshot;
+  }
+
+  /// [local] in which damaged files are missing, except for those that [keep]
+  /// their stand-in.
+  Future<CloudSyncSnapshotData> _withoutStandIns(
+    CloudSyncSnapshotData local, {
+    required bool Function(String id) keep,
+  }) async {
+    final bare = {...?_damagedRecords[local]}
+      ..removeWhere((id, _) => keep(id));
+    if (bare.isEmpty) return local;
+    final decoded = await _decodeSnapshot(local);
+    final documents = <String, Object?>{};
+    final records = {...local.records};
+    for (final id in bare.keys) {
+      decoded.metadataChunks[id]!.forEach(records.remove);
+    }
+    for (final record in await mapInBatches(
+      bare.values,
+      (portable) => _encodeMetadata(portable, const [], documents),
+    )) {
+      records[record.id] = record;
+    }
+    final snapshot = CloudSyncSnapshotData(records.values);
+    await _decodeSnapshot(snapshot, known: [documents, decoded.documents]);
+    _unlisted.markComplete(snapshot);
     _changeStamps[snapshot] = _changeStamps[local];
     return snapshot;
   }
@@ -312,6 +448,7 @@ class AppCloudSyncDataSource
         for (final other in like) (await _decodeSnapshot(other)).documents,
       ],
     ),
+    damaged: _damagedRecords[snapshot] ?? const {},
   );
 
   /// Local data with the resolved [records]. What this device does not manage
@@ -489,9 +626,23 @@ class AppCloudSyncDataSource
     required CloudSyncSnapshotData local,
     required CloudSyncSnapshotData target,
   }) async {
-    final documents = (await _decodeSnapshot(local)).documents;
-    final decodedTarget = await _decodeSnapshot(target, known: [documents]);
-    final here = await _withUnlisted(local, [target]);
+    final known = [(await _decodeSnapshot(local)).documents];
+    final decodedTarget = await _decodeSnapshot(target, known: known);
+    final complete = await _withUnlisted(local, [target]);
+    final decodedComplete = await _decodeSnapshot(complete);
+    final untouched = _damagedRecords[target];
+    // A stand-in tells that the file stays. Anywhere else it would pass for
+    // what is here already, or replace what is here once this is undone.
+    final here = await _withoutStandIns(
+      complete,
+      keep: (id) =>
+          untouched?.containsKey(id) ??
+          _hasSameChunks(
+            (complete, decodedComplete.metadataChunks[id]),
+            (target, decodedTarget.metadataChunks[id]),
+          ),
+    );
+    known.add((await _decodeSnapshot(here)).documents);
     final recovery = await _unlisted.coveredBy(target, here);
     for (final targetRecord in target.records.values) {
       if (targetRecord.kind != 'metadata' ||
@@ -505,12 +656,20 @@ class AppCloudSyncDataSource
       recovery.add(_encodeTombstone(_tombstoneFor(portable)));
     }
     final snapshot = CloudSyncSnapshotData(recovery);
-    await _decodeSnapshot(snapshot, known: [documents]);
+    await _decodeSnapshot(snapshot, known: known);
     _preparedSnapshots[target] = true;
     _preparedSnapshots[snapshot] = true;
     _changeStamps[snapshot] = _changeStamps[local];
     return snapshot;
   }
+
+  static bool _hasSameChunks(
+    (CloudSyncSnapshotData, List<String>?) one,
+    (CloudSyncSnapshotData, List<String>?) other,
+  ) => const IterableEquality<CloudSyncRecord?>().equals(
+    one.$2?.map((id) => one.$1.records[id]),
+    other.$2?.map((id) => other.$1.records[id]),
+  );
 
   @override
   Future<void> stage(
@@ -875,6 +1034,7 @@ class AppCloudSyncDataSource
       versions,
       adapterIds: adapterIds,
     );
+    _damagedRecords[current] = export.damaged;
     return _reviewer.editedApartFrom(
       [
         for (final version in versions)

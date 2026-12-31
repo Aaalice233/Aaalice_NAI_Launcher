@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:image/image.dart' as img;
 
 import '../../core/utils/decoded_image_size.dart';
@@ -18,10 +19,22 @@ class CompressedTagThumbnail {
   final Uint8List bytes;
 }
 
+/// 源图无法解码。
+class UndecodableThumbnailException extends FormatException {
+  const UndecodableThumbnailException({this.ranOutOfMemory = false})
+    : super('Tag thumbnail is not a supported image');
+
+  /// 内存不足时图本身可能是好的，下次还要再试。
+  final bool ranOutOfMemory;
+}
+
 typedef _RgbPixels = ({int width, int height, Uint8List bytes});
 
 class TagLibraryThumbnailCompressor {
   const TagLibraryThumbnailCompressor();
+
+  /// 无法解码的结论只对这个版本有效，升级图片库后要重新尝试。
+  static const decoder = 'image 4.13.1';
 
   static const int maximumEdge = 512;
   static const int targetBytes = 256 * 1024;
@@ -35,16 +48,20 @@ class TagLibraryThumbnailCompressor {
   static const int _maximumRepeats = 2;
 
   /// 已是备份格式的图原样返回，其余解码、缩放并编码，都在后台 isolate 进行。
+  /// 源图无法解码时抛出 [UndecodableThumbnailException]。
   Future<CompressedTagThumbnail> compress(Uint8List original) =>
-      ComputeGate().runIsolate(
-        () => isBackupFormat(original)
-            ? CompressedTagThumbnail(original)
-            : compressBytes(original),
-      );
+      ComputeGate().runIsolate(() {
+        if (!_hasBackupHeader(original)) return compressBytes(original);
+        decodeOriginal(original);
+        return CompressedTagThumbnail(original);
+      });
 
   /// 再压一次会降低画质，字节也会变，没改过的图就要重传。损坏的图只看文件头认不出，
   /// 传出去会让其他设备报错，所以要完整解码一遍。
-  static bool isBackupFormat(Uint8List bytes) {
+  static bool isBackupFormat(Uint8List bytes) =>
+      _hasBackupHeader(bytes) && _tryDecode(bytes) != null;
+
+  static bool _hasBackupHeader(Uint8List bytes) {
     if (bytes.length > targetBytes || !ExifContainer.isCompleteJpeg(bytes)) {
       return false;
     }
@@ -52,8 +69,7 @@ class TagLibraryThumbnailCompressor {
     return size != null &&
         math.max(size.$1, size.$2) <= maximumEdge &&
         _hasPlainFrame(bytes) &&
-        !ExifOrientation.transformsPixels(bytes) &&
-        _tryDecode(bytes) != null;
+        !ExifOrientation.transformsPixels(bytes);
   }
 
   /// 只认 8 位灰度或三通道的基线图，帧头依次是位深、高、宽、通道数。image 包不看位深，
@@ -66,12 +82,10 @@ class TagLibraryThumbnailCompressor {
         },
       );
 
-  /// 同步压缩，供后台 isolate 调用；源图无法解码时抛出 [FormatException]。
+  /// 同步压缩，供后台 isolate 调用；源图无法解码时抛出
+  /// [UndecodableThumbnailException]。
   static CompressedTagThumbnail compressBytes(Uint8List bytes) {
-    final decoded = ExifOrientation.decodeUpright(bytes);
-    if (decoded == null) {
-      throw const FormatException('Tag thumbnail is not a supported image');
-    }
+    final decoded = decodeOriginal(bytes);
 
     var targetWidth = decoded.width;
     var targetHeight = decoded.height;
@@ -148,9 +162,26 @@ class TagLibraryThumbnailCompressor {
 
   static img.Image? _tryDecode(Uint8List bytes) {
     try {
-      return ExifOrientation.decodeUpright(bytes);
-    } on img.ImageException {
+      return decodeOriginal(bytes);
+    } on UndecodableThumbnailException {
       return null;
+    }
+  }
+
+  @visibleForTesting
+  static img.Image decodeOriginal(
+    Uint8List bytes, {
+    img.Image? Function(Uint8List bytes) decode = ExifOrientation.decodeUpright,
+  }) {
+    try {
+      return decode(bytes) ?? (throw const UndecodableThumbnailException());
+    } on img.ImageException catch (error) {
+      // image 包把解码时的一切错误都包成 ImageException，内存不足也在内。
+      throw UndecodableThumbnailException(
+        ranOutOfMemory: error.message.contains('${const OutOfMemoryError()}'),
+      );
+    } on OutOfMemoryError {
+      throw const UndecodableThumbnailException(ranOutOfMemory: true);
     }
   }
 

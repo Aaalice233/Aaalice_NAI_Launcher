@@ -96,6 +96,8 @@ class RecordShape {
   /// Tells content that is always present but has nothing in it yet.
   final bool Function(Map<String, Object?> model)? isBlank;
 
+  static const _resourceKey = 'resource';
+
   Map<String, Object?> model(Map<String, Object?> data) =>
       body == null ? data : asModel(data[body]);
 
@@ -104,6 +106,7 @@ class RecordShape {
     String id,
     Map<String, Object?> data, {
     String? resourceDigest,
+    String? damagedResource,
   }) {
     final stored = this.model(data);
     final model = unify?.call(stored) ?? stored;
@@ -143,7 +146,7 @@ class RecordShape {
     final resource =
         this.resource ?? const RecordResource(CloudSyncDetailField.other);
     if (resource.compared && resourceDigest != null) {
-      values['resource'] = ReviewValue(
+      values[_resourceKey] = ReviewValue(
         resource.field,
         resourceDigest,
         shown: const CloudSyncUnreadableValue(),
@@ -157,6 +160,7 @@ class RecordShape {
       values: values,
       container: parent,
       needs: needs?.call(model) ?? const {},
+      unreadable: {_resourceKey: ?damagedResource},
       order: orderOf(data),
       orderGroup: orderGroupKey == null ? parent : model[orderGroupKey],
     );

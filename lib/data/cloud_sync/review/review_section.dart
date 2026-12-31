@@ -9,6 +9,7 @@ class ReviewRecord {
     this.cloudId,
     this.portable, {
     this.resourceDigest,
+    this.damagedResource,
     this.hasLocalResource = false,
     this.unlisted = false,
   });
@@ -18,6 +19,11 @@ class ReviewRecord {
 
   /// Identity of the binary content, or null when the record has none.
   final String? resourceDigest;
+
+  /// Tells a local file nobody can read apart from any other. It has no
+  /// [resourceDigest], even if [portable] stands in for it with the file of the
+  /// backup.
+  final String? damagedResource;
 
   /// Set for a backup whose binary content is only encoded differently.
   /// [resourceDigest] is that of the local content then.
@@ -32,6 +38,7 @@ class ReviewRecord {
     cloudId,
     portable,
     resourceDigest: resourceDigest,
+    damagedResource: damagedResource,
     unlisted: true,
   );
 }
@@ -68,6 +75,7 @@ class ReviewItem {
     this.title,
     this.container,
     this.needs = const {},
+    this.unreadable = const {},
     this.order,
     this.orderGroup,
   });
@@ -84,6 +92,11 @@ class ReviewItem {
 
   /// Other items this one refers to.
   final Set<String> needs;
+
+  /// Tells parts that are here, but that nobody can read, apart from what else
+  /// could be in their place. They have no value and make no difference to a
+  /// backup.
+  final Map<String, String> unreadable;
   final num? order;
 
   /// Items are put in order only among those of the same group.

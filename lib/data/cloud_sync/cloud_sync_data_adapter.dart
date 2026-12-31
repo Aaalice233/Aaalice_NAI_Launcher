@@ -53,6 +53,17 @@ abstract interface class CloudSyncConflictCopyAdapter {
 /// which would replace an original with its compressed backup.
 abstract interface class CloudSyncOptionalResourceAdapter {}
 
+/// Implemented by adapters that go on without a local file nobody can read
+/// ([PortableSyncRecord.resourceIsDamaged]).
+abstract interface class CloudSyncDamagedResourceAdapter {
+  /// [record] with the file that [backup] has of it, and with everything that
+  /// only makes sense together with that file.
+  PortableSyncRecord withResourceOf(
+    PortableSyncRecord record,
+    PortableSyncRecord backup,
+  );
+}
+
 /// Implemented by adapters whose records are added but never edited. Apart from
 /// the others, they do not travel again with every edit.
 abstract interface class CloudSyncAppendOnlyAdapter {}
