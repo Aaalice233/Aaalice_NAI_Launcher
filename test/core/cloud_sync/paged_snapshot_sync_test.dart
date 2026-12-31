@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -107,7 +108,7 @@ void main() {
     expect(await reader.journal.read(), isNull);
   });
 
-  test('an interrupted paged upload continues from its saved pages', () async {
+  test('a repeated paged upload reuses the pages already stored', () async {
     final backend = CoordinatorTestBackend()..loseFirstObjectResponse = true;
     final device = _Device(root, 'device', backend, _oversizedDeletions());
     await expectLater(
@@ -116,36 +117,13 @@ void main() {
     );
     expect(backend.objects, hasLength(1));
 
-    await device.coordinatorAt(DateTime.utc(2027)).recoverPending();
+    await device.coordinatorAt(DateTime.utc(2027)).uploadLocal();
 
     expect(backend.putAttempts.values, everyElement(hasLength(1)));
     final manifest = await backend.publishedManifest();
-    expect(manifest.createdAt, DateTime.utc(2026));
     expect(manifest.records, hasLength(device.records.length));
     expect(await device.journal.read(), isNull);
     expect(device.source.artifacts, isEmpty);
-  });
-
-  test('a pending upload whose saved page is lost is discarded', () async {
-    final backend = CoordinatorTestBackend()..loseFirstObjectResponse = true;
-    final device = _Device(root, 'device', backend, _oversizedDeletions());
-    await expectLater(
-      device.coordinator.uploadLocal(),
-      throwsA(_networkFailure),
-    );
-    device.source.artifacts.remove(
-      device.source.artifacts.keys.firstWhere((name) => name.contains('page-')),
-    );
-
-    await expectLater(
-      device.coordinator.recoverPending(),
-      throwsA(isA<CloudFormatException>()),
-    );
-    expect(await device.journal.read(), isNull);
-    expect(backend.head, isNull);
-
-    await device.coordinator.uploadLocal();
-    expect(_head(backend).version, cloudSyncPagedSchemaVersion);
   });
 
   for (final (operation, phase) in [
@@ -221,9 +199,9 @@ void main() {
     });
   }
 
-  test('uploads beyond the journal checkpoint limit stay resumable', () async {
+  test('a push killed beyond the journal limit reuses its objects', () async {
     const stored = maxJournalCheckpointObjects + 200;
-    final backend = _DisconnectingBackend(stored);
+    final backend = _StallingBackend(stored);
     final device = _Device(root, 'device', backend, [
       for (var index = 0; index < stored + 10; index++)
         CloudSyncRecord(
@@ -234,16 +212,14 @@ void main() {
           bytes: utf8.encode('$index'),
         ),
     ]);
-    await expectLater(
-      device.coordinator.uploadLocal(),
-      throwsA(_networkFailure),
-    );
+    unawaited(device.coordinator.uploadLocal());
+    await backend.stalled.future;
     expect(
       (await device.journal.read())!.completedObjectIds,
       hasLength(maxJournalCheckpointObjects),
     );
 
-    await device.coordinator.recoverPending();
+    await device.coordinator.uploadLocal();
 
     expect(backend.putAttempts.values, everyElement(hasLength(1)));
     expect(
@@ -285,11 +261,12 @@ class _Device {
   );
 }
 
-/// Loses the connection right after storing [remaining] more objects.
-class _DisconnectingBackend extends CoordinatorTestBackend {
-  _DisconnectingBackend(this.remaining);
+/// Never answers the upload that stores the last of [remaining] objects.
+class _StallingBackend extends CoordinatorTestBackend {
+  _StallingBackend(this.remaining);
 
   int remaining;
+  final stalled = Completer<void>();
 
   @override
   Future<CloudCommitResult> putObject(
@@ -305,10 +282,8 @@ class _DisconnectingBackend extends CoordinatorTestBackend {
       payloadVerified: payloadVerified,
     );
     if (--remaining == 0) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.network,
-        'simulated disconnect',
-      );
+      stalled.complete();
+      return Completer<CloudCommitResult>().future;
     }
     return result;
   }

@@ -542,6 +542,52 @@ void main() {
     expect(fixture.backend.head!.revision, isNot(previousHead!.revision));
     expect(fixture.states.last.remoteExists, isTrue);
   });
+
+  group('compact rebuild after a push that broke off before publishing', () {
+    late _Fixture fixture;
+
+    setUp(() async {
+      fixture = await _Fixture.create();
+      await fixture.service.testConnection(_draft);
+      await fixture.service.connect(
+        const CloudSyncConnectRequest(
+          connection: _draft,
+          dataKinds: cloudSyncSelectableDataKinds,
+        ),
+      );
+      await fixture.service.pushNow();
+      fixture.backend.disconnectAfterManifest = true;
+      await expectLater(
+        fixture.service.pushNow(),
+        throwsA(isA<CloudBackendException>()),
+      );
+    });
+    tearDown(() => fixture.dispose());
+
+    test('publishes a new backup', () async {
+      fixture.backend.headReadError = null;
+
+      await fixture.service.rebuildCompactBackup();
+
+      expect(fixture.backend.head, isNotNull);
+      expect(await fixture.backend.listSnapshotIds(), hasLength(1));
+      expect(fixture.states.last.remoteExists, isTrue);
+    });
+
+    test('keeps the old backup while the cloud is unreachable', () async {
+      await fixture.service.refreshHistory();
+      expect(fixture.states.last.error, isNull);
+
+      await expectLater(
+        fixture.service.rebuildCompactBackup(),
+        throwsA(isA<CloudBackendException>()),
+      );
+
+      expect(fixture.backend.deleteCalls, 0);
+      expect(fixture.backend.head, isNotNull);
+      expect(fixture.states.last.error, 'backend.network');
+    });
+  });
 }
 
 const _draft = CloudSyncConnectionDraft(
@@ -638,6 +684,30 @@ class _ApplicationBackend extends CoordinatorTestBackend
   int readOnlyValidationChecks = 0;
   int historyListCalls = 0;
   int deleteCalls = 0;
+  bool disconnectAfterManifest = false;
+
+  @override
+  Future<CloudCommitResult> putSnapshotManifest(
+    String snapshotId,
+    Uint8List bytes, {
+    required String sha256,
+    bool payloadVerified = false,
+  }) async {
+    final result = await super.putSnapshotManifest(
+      snapshotId,
+      bytes,
+      sha256: sha256,
+      payloadVerified: payloadVerified,
+    );
+    if (disconnectAfterManifest) {
+      disconnectAfterManifest = false;
+      headReadError = const CloudBackendException(
+        CloudBackendErrorKind.network,
+        'simulated connection loss',
+      );
+    }
+    return result;
+  }
 
   @override
   Future<CloudBackendCapability> testCapability() async {
@@ -678,6 +748,7 @@ class _MemorySource implements CloudSyncDataSource {
   CloudSyncSnapshotData snapshot;
   final Map<String, CloudSyncSnapshotData> stages = {};
   final Map<String, Uint8List> artifacts = {};
+  final Map<String, CloudSyncSnapshotData?> recoveryPoints = {};
   final Map<String, CloudSyncSnapshotData?> baseRecoveryPoints = {};
   CloudSyncSnapshotData? base;
 
@@ -692,6 +763,7 @@ class _MemorySource implements CloudSyncDataSource {
     CloudSyncSnapshotData? recoveryPoint,
   }) async {
     stages[operationId] = value;
+    recoveryPoints[operationId] = recoveryPoint;
     baseRecoveryPoints[operationId] = base;
   }
 
@@ -701,6 +773,9 @@ class _MemorySource implements CloudSyncDataSource {
   @override
   Future<String> stagedFingerprint(String operationId) async =>
       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  @override
+  Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) async =>
+      recoveryPoints[operationId];
   @override
   Future<void> apply(String operationId) async {}
   @override
@@ -735,6 +810,7 @@ class _MemorySource implements CloudSyncDataSource {
   @override
   Future<void> completeOperation(String operationId) async {
     stages.remove(operationId);
+    recoveryPoints.remove(operationId);
     baseRecoveryPoints.remove(operationId);
     artifacts.removeWhere((key, _) => key.startsWith('$operationId/'));
   }

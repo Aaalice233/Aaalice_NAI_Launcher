@@ -18,8 +18,14 @@ enum JournalPhase {
   prepared,
   uploadingObjects,
   uploadingManifest,
+
+  /// HEAD may already hold the snapshot; local data is still untouched.
   committingHead,
+
+  /// Local data may be half written.
   applyStarted,
+
+  /// Local data is complete; only the merge base is missing.
   savingBase,
   rollbackStarted,
   completed,

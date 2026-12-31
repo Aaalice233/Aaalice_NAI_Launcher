@@ -119,7 +119,7 @@ class SyncCoordinator {
         ),
       );
     }
-    await _recoverPending(cancellation, onProgress);
+    await recoverPending(token: cancellation, onProgress: onProgress);
     final plan = await _previewForSynchronization(
       resolve: resolve,
       token: cancellation,
@@ -147,7 +147,6 @@ class SyncCoordinator {
     final target = await _runner.run(
       journal,
       token: cancellation,
-      recovering: false,
       onProgress: onProgress,
     );
     return SyncOutcome(
@@ -220,7 +219,6 @@ class SyncCoordinator {
   Future<void> discardPending() async {
     await _runner.discardPending();
     _pendingSyncPreview = null;
-    _restorePreviews.clear();
     await _deleteSyncPreview();
     await _deleteRestorePreviews();
   }
@@ -228,14 +226,20 @@ class SyncCoordinator {
   Future<void> recoverPending({
     OperationToken? token,
     SyncProgressCallback? onProgress,
-  }) {
+  }) async {
     final cancellation = token ?? OperationToken();
     if (!identical(OperationToken.current, cancellation)) {
       return cancellation.runInScope(
         () => recoverPending(token: cancellation, onProgress: onProgress),
       );
     }
-    return _runner.recoverPending(token: cancellation, onProgress: onProgress);
+    if (await journalStore.read() == null) return;
+    await _runner.recoverPending(token: cancellation, onProgress: onProgress);
+    // Recovery can change the persisted base without changing local records or
+    // remote HEAD. Cached merge inputs are therefore no longer trustworthy;
+    // restore previews do not depend on the base.
+    _pendingSyncPreview = null;
+    await _deleteSyncPreview();
   }
 
   Future<List<SnapshotHistoryEntry>> history({
@@ -295,15 +299,14 @@ class SyncCoordinator {
     onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
     onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
     final local = await dataSource.captureLocal();
-    _restorePreviews
-      ..clear()
-      ..[snapshotId] = _PendingRestorePreview(
-        target: target,
-        local: local,
-        remoteRevision: head?.revision,
-      );
     await _deleteRestorePreviews();
-    await _saveRestorePreview(snapshotId, _restorePreviews[snapshotId]!);
+    final preview = _PendingRestorePreview(
+      target: target,
+      local: local,
+      remoteRevision: head?.revision,
+    );
+    _restorePreviews[snapshotId] = preview;
+    await _saveRestorePreview(snapshotId, preview);
     final changes = <SnapshotChange>[];
     final ids = {...local.records.keys, ...target.records.keys}.toList()
       ..sort();
@@ -348,10 +351,10 @@ class SyncCoordinator {
             restore(oldSnapshotId, token: cancellation, onProgress: onProgress),
       );
     }
-    await _recoverPending(cancellation, onProgress);
+    await recoverPending(token: cancellation, onProgress: onProgress);
     final head = await backend.readHead();
     final preview =
-        _restorePreviews.remove(oldSnapshotId) ??
+        _restorePreviews[oldSnapshotId] ??
         await _readRestorePreview(oldSnapshotId);
     if (preview != null && preview.remoteRevision != head?.revision) {
       await _deleteRestorePreviews();
@@ -380,13 +383,13 @@ class SyncCoordinator {
       expectedRevision: head?.revision,
       uploadRequired: true,
     );
-    await _deleteRestorePreviews();
     final target = await _runner.run(
       journal,
       token: cancellation,
-      recovering: false,
       onProgress: onProgress,
     );
+    // Until then a failed restore is confirmed again against what was reviewed.
+    await _deleteRestorePreviews();
     return SyncOutcome(snapshotId: newId, uploaded: true, snapshot: target);
   }
 
@@ -400,7 +403,7 @@ class SyncCoordinator {
         () => uploadLocal(token: cancellation, onProgress: onProgress),
       );
     }
-    await _recoverPending(cancellation, onProgress);
+    await recoverPending(token: cancellation, onProgress: onProgress);
     onProgress?.call(const SyncProgress(phase: SyncPhase.preparing));
     final head = await backend.readHead();
     onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
@@ -419,7 +422,6 @@ class SyncCoordinator {
     final target = await _runner.run(
       journal,
       token: cancellation,
-      recovering: false,
       onProgress: onProgress,
     );
     return SyncOutcome(
@@ -439,7 +441,7 @@ class SyncCoordinator {
         () => downloadRemote(token: cancellation, onProgress: onProgress),
       );
     }
-    await _recoverPending(cancellation, onProgress);
+    await recoverPending(token: cancellation, onProgress: onProgress);
     final headRead = await backend.readHead();
     if (headRead == null) throw StateError('Remote snapshot is missing.');
     final head = SnapshotHead.decode(headRead.bytes);
@@ -474,7 +476,6 @@ class SyncCoordinator {
     final target = await _runner.run(
       journal,
       token: cancellation,
-      recovering: false,
       onProgress: onProgress,
     );
     return SyncOutcome(
@@ -550,6 +551,7 @@ class SyncCoordinator {
   }
 
   Future<void> _deleteRestorePreviews() async {
+    _restorePreviews.clear();
     final store = dataSource;
     if (store is CloudSyncPreviewStore) {
       await (store as CloudSyncPreviewStore).deleteRestorePreviews();
@@ -568,20 +570,6 @@ class SyncCoordinator {
       );
     }
     return Future.value(local);
-  }
-
-  Future<void> _recoverPending(
-    OperationToken token,
-    SyncProgressCallback? onProgress,
-  ) async {
-    if (await journalStore.read() == null) return;
-    await recoverPending(token: token, onProgress: onProgress);
-    // Recovery can change the persisted base without changing local records or
-    // remote HEAD. Cached merge inputs are therefore no longer trustworthy.
-    _pendingSyncPreview = null;
-    _restorePreviews.clear();
-    await _deleteSyncPreview();
-    await _deleteRestorePreviews();
   }
 
   bool _sameSnapshot(CloudSyncSnapshotData left, CloudSyncSnapshotData right) {

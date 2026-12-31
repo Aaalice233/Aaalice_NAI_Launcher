@@ -383,13 +383,12 @@ class ResumableSnapshotUploader {
     OperationToken token,
     JournalCheckpoint checkpoint,
   ) async {
-    final committed = current.copyWith(
-      phase: current.appliesLocally
-          ? JournalPhase.applyStarted
-          : JournalPhase.savingBase,
-      now: now(),
-    );
-    await checkpoint(committed);
+    var committed = current;
+    // Local writes are recorded as started by whoever performs them.
+    if (!current.appliesLocally) {
+      committed = current.copyWith(phase: JournalPhase.savingBase, now: now());
+      await checkpoint(committed);
+    }
     await token.checkpoint();
     return committed;
   }

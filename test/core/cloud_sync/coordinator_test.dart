@@ -588,7 +588,7 @@ void main() {
   });
 
   test(
-    'uploadLocal resumes a response-lost object with identical bytes',
+    'a failed uploadLocal leaves nothing pending and its objects are reused',
     () async {
       final fixture = await _Fixture.create();
       addTearDown(fixture.dispose);
@@ -604,13 +604,12 @@ void main() {
           ),
         ),
       );
-      final pending = await fixture.journal.read();
-      expect(pending, isNotNull);
-      expect(pending!.phase, JournalPhase.prepared);
+      expect(await fixture.journal.read(), isNull);
+      expect(fixture.source.stages, isEmpty);
       final objectId = fixture.backend.putAttempts.keys.single;
       final firstBytes = fixture.backend.putAttempts[objectId]!.single;
 
-      await fixture.coordinator.recoverPending();
+      await fixture.coordinator.uploadLocal();
 
       expect(fixture.backend.putAttempts[objectId], hasLength(1));
       expect(fixture.backend.objects[objectId]!.bytes, firstBytes);
@@ -644,26 +643,27 @@ void main() {
     },
   );
 
-  test('a pending journal is recovered before the next write', () async {
+  test('a pending journal is settled before the next write', () async {
     final fixture = await _Fixture.create();
     addTearDown(fixture.dispose);
-    fixture.backend.loseFirstObjectResponse = true;
+    fixture.backend.loseHeadResponse = true;
     await expectLater(
       fixture.coordinator.uploadLocal(),
       throwsA(isA<CloudBackendException>()),
     );
+    expect((await fixture.journal.read())!.phase, JournalPhase.committingHead);
 
     final outcome = await fixture.coordinator.synchronize();
 
-    expect(outcome.snapshotId, isNotEmpty);
+    expect(outcome.uploaded, isFalse);
     expect(await fixture.journal.read(), isNull);
     expect(fixture.source.savedSnapshotId, outcome.snapshotId);
   });
 
-  test('recovery rejects a HEAD advanced by another device', () async {
+  test('recovery gives way to a HEAD advanced by another device', () async {
     final fixture = await _Fixture.create();
     addTearDown(fixture.dispose);
-    fixture.backend.loseFirstObjectResponse = true;
+    fixture.backend.loseHeadResponse = true;
     await expectLater(
       fixture.coordinator.synchronize(),
       throwsA(isA<CloudBackendException>()),
@@ -680,19 +680,12 @@ void main() {
       revision: 'other-revision',
     );
 
-    await expectLater(
-      fixture.coordinator.recoverPending(),
-      throwsA(
-        isA<CloudBackendException>().having(
-          (error) => error.kind,
-          'kind',
-          CloudBackendErrorKind.conflict,
-        ),
-      ),
-    );
+    await fixture.coordinator.recoverPending();
 
     expect(fixture.source.base, isNull);
     expect(await fixture.journal.read(), isNull);
+    expect(fixture.source.stages, isEmpty);
+    expect(fixture.backend.head!.revision, 'other-revision');
   });
 
   test('out-of-order upload checkpoints resume as a safe object set', () async {

@@ -596,6 +596,34 @@ void main() {
     await tester.binding.setSurfaceSize(null);
   });
 
+  testWidgets('重新建立备份失败时只显示可读提示', (tester) async {
+    final port = _FakePort()
+      ..syncError = const CloudBackendException(
+        CloudBackendErrorKind.network,
+        'offline',
+      );
+    await tester.pumpWidget(
+      _subject(
+        state: _connectedState(activityStatus: CloudSyncActivityStatus.idle)
+            .copyWith(
+              clearProgress: true,
+              conflicts: const [],
+              supportsDelete: true,
+              error: 'backend.network',
+            ),
+        port: port,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _tapText(tester, '清理旧备份并重新建立');
+    await tester.tap(find.widgetWithText(FilledButton, '确认'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('操作失败：无法连接云存储，请检查网络后重试。'), findsOneWidget);
+    expect(find.text('backend.network'), findsNothing);
+  });
+
   testWidgets('合并与恢复预览展示真实摘要且必须确认后应用', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -1108,6 +1136,12 @@ class _FakePort extends CloudSyncUiPortAdapter {
   @override
   Future<void> pushNow() async {
     pushes++;
+    final error = syncError;
+    if (error != null) throw error;
+  }
+
+  @override
+  Future<void> rebuildCompactBackup() async {
     final error = syncError;
     if (error != null) throw error;
   }

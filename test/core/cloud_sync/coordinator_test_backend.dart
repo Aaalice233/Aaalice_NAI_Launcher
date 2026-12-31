@@ -73,6 +73,7 @@ class CoordinatorTestBackend
       objects['snapshot.$snapshotId'];
   @override
   Future<CloudHeadRead?> readHead() async {
+    OperationToken.current?.throwIfCancelled();
     readHeadOperation = OperationToken.current;
     return head;
   }

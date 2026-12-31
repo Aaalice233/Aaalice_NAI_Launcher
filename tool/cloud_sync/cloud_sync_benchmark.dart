@@ -645,6 +645,9 @@ final class _BenchmarkDataSource implements CloudSyncDataSource {
   Future<String> stagedFingerprint(String operationId) =>
       throw UnsupportedError('benchmark');
   @override
+  Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId) =>
+      throw UnsupportedError('benchmark');
+  @override
   Future<void> apply(String operationId) => throw UnsupportedError('benchmark');
   @override
   Future<void> rollback(String operationId) =>
