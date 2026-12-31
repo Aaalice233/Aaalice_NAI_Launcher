@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
+import 'package:nai_launcher/core/utils/isolate_pool.dart';
 import 'package:nai_launcher/data/cloud_sync/compressed_preview_cache.dart';
 import 'package:nai_launcher/data/cloud_sync/tag_library_thumbnail_compressor.dart';
 import 'package:nai_launcher/data/cloud_sync/tag_preview_exporter.dart';
@@ -173,9 +174,11 @@ void main() {
     ];
     final stuck = Completer<void>();
     final reached = Completer<void>();
+    var waiting = 0;
     compressor.onCompressed = (count) async {
       if (count <= 20) return;
-      if (!reached.isCompleted) reached.complete();
+      // Once nothing else is running, the first results have been saved.
+      if (++waiting == ComputeGate().maxConcurrentTasks) reached.complete();
       await stuck.future;
     };
     // As if the app had been killed there.
