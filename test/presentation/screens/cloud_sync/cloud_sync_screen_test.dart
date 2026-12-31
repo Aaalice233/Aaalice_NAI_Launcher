@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_config.dart
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_models.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
+import 'package:nai_launcher/data/cloud_sync/cloud_sync_data_adapter.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_error_reporter.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_flight_gate.dart';
@@ -991,6 +993,30 @@ void main() {
         (CloudBackendErrorKind.quota, quota),
       ]) {
         final code = cloudSyncErrorMessage(CloudBackendException(kind, ''));
+        await tester.pumpWidget(
+          _subject(
+            state: CloudSyncUiState(error: code),
+            locale: locale,
+          ),
+        );
+        await tester.pump();
+        expect(find.text(message), findsOneWidget, reason: '$locale $code');
+      }
+    }
+  });
+
+  testWidgets('本机文件和备份内容的问题不再让用户去检查连接', (tester) async {
+    for (final locale in AppLocalizations.supportedLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final (error, message) in [
+        (const FileSystemException('in use'), l10n.cloudSync_errorLocalFile),
+        (const CloudSyncPreflightException(''), l10n.cloudSync_errorFormat),
+        (
+          const CloudSyncLocalSkillException(''),
+          l10n.cloudSync_errorLocalSkill,
+        ),
+      ]) {
+        final code = cloudSyncErrorMessage(error);
         await tester.pumpWidget(
           _subject(
             state: CloudSyncUiState(error: code),

@@ -14915,6 +14915,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'The backup format or integrity check failed.';
 
   @override
+  String get cloudSync_errorLocalFile =>
+      'Could not read or write a local file. Another program may be using it, or the disk may be full.';
+
+  @override
+  String get cloudSync_errorLocalSkill =>
+      'A Skill on this device is missing, its folder is unavailable, or another one has the same name. Check the Skills under \"Choose backup content\".';
+
+  @override
   String get cloudSync_errorConfiguration =>
       'The saved sync configuration could not be read.';
 

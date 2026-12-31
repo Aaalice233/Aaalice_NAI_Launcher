@@ -14520,6 +14520,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudSync_errorFormat => 'バックアップ形式または整合性の検証に失敗しました。';
 
   @override
+  String get cloudSync_errorLocalFile =>
+      'ローカルファイルを読み書きできません。他のプログラムが使用中か、ディスクの空き容量が不足している可能性があります。';
+
+  @override
+  String get cloudSync_errorLocalSkill =>
+      'この端末の Skill が見つからない、フォルダーを利用できない、または同名の Skill と競合しています。「バックアップ内容を選択」で Skill を確認してください。';
+
+  @override
   String get cloudSync_errorConfiguration => '保存済みの同期設定を読み取れません。';
 
   @override

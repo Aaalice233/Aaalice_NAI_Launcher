@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../../../core/cloud_sync/backend/cloud_sync_backend.dart';
 import '../../../core/cloud_sync/data_source.dart';
 import '../../../core/cloud_sync/models.dart';
@@ -6,6 +8,8 @@ import '../../../core/cloud_sync/operation.dart';
 import '../../../core/cloud_sync/sync_types.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/log_redaction.dart';
+import '../../../data/cloud_sync/cloud_sync_data_adapter.dart';
+import '../../../data/services/precise_ref_portable_importer.dart';
 import 'cloud_sync_operation_runner.dart';
 import 'cloud_sync_ui_provider.dart';
 
@@ -59,6 +63,15 @@ class CloudSyncErrorReporter {
 }
 
 String cloudSyncErrorMessage(Object error) => switch (error) {
+  // Cancelling is no failure, so only undoing it is what went wrong.
+  CloudSyncRollbackException(
+    originalError: OperationCancelledException(),
+    :final rollbackError,
+  ) =>
+    cloudSyncErrorMessage(rollbackError),
+  CloudSyncRollbackException(:final originalError) => cloudSyncErrorMessage(
+    originalError,
+  ),
   // An overloaded service, or Nutstore once its request limit is used up.
   CloudBackendException(statusCode: 503) =>
     'backend.${CloudBackendErrorKind.rateLimited.name}',
@@ -67,9 +80,15 @@ String cloudSyncErrorMessage(Object error) => switch (error) {
     code: CloudDriveOAuthFailureCode.authorizationFailed,
   ) =>
     'oauth.authorizationFailed',
+  CloudDriveOAuthException(code: CloudDriveOAuthFailureCode.invalidGrant) =>
+    'backend.${CloudBackendErrorKind.authentication.name}',
   CloudPreviewStaleException() ||
   CloudSyncLocalDataChangedException() => 'previewStale',
-  CloudFormatException() => 'format',
+  CloudSyncLocalSkillException() => 'localSkill',
+  CloudFormatException() ||
+  CloudSyncPreflightException() ||
+  InvalidPreciseRefImageException() => 'format',
+  FileSystemException() => 'localFile',
   FormatException() => 'configuration',
   StateError() => 'state',
   _ => 'unknown',

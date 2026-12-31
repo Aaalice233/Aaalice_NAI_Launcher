@@ -14256,6 +14256,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloudSync_errorFormat => '备份格式或完整性校验失败。';
 
   @override
+  String get cloudSync_errorLocalFile => '无法读写本机文件，可能正被其他程序占用，或磁盘空间不足。';
+
+  @override
+  String get cloudSync_errorLocalSkill =>
+      '本机的 Skill 缺失、目录不可用，或有同名冲突。请在“选择备份内容”中检查 Skill。';
+
+  @override
   String get cloudSync_errorConfiguration => '保存的同步配置无法读取。';
 
   @override
@@ -30664,6 +30671,13 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get cloudSync_errorFormat => '備份格式或完整性驗證失敗。';
+
+  @override
+  String get cloudSync_errorLocalFile => '無法讀寫本機檔案，可能正被其他程式佔用，或磁碟空間不足。';
+
+  @override
+  String get cloudSync_errorLocalSkill =>
+      '本機的 Skill 遺失、目錄無法使用，或有同名衝突。請在「選擇備份內容」中檢查 Skill。';
 
   @override
   String get cloudSync_errorConfiguration => '無法讀取已儲存的同步設定。';

@@ -7146,6 +7146,8 @@
   "cloudSync_errorNetwork": "Could not reach cloud storage. Check your network and try again.",
   "cloudSync_errorPreviewStale": "Data changed after the preview. Review the updated changes before continuing.",
   "cloudSync_errorFormat": "The backup format or integrity check failed.",
+  "cloudSync_errorLocalFile": "Could not read or write a local file. Another program may be using it, or the disk may be full.",
+  "cloudSync_errorLocalSkill": "A Skill on this device is missing, its folder is unavailable, or another one has the same name. Check the Skills under \"Choose backup content\".",
   "cloudSync_errorConfiguration": "The saved sync configuration could not be read.",
   "cloudSync_errorState": "The sync state changed. Try the operation again.",
   "cloudSync_errorUnknown": "Sync failed. Check the connection and try again.",

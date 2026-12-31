@@ -7215,6 +7215,8 @@
   "cloudSync_errorNetwork": "无法连接云存储，请检查网络后重试。",
   "cloudSync_errorPreviewStale": "预览后数据发生了变化，请重新查看变化后再继续。",
   "cloudSync_errorFormat": "备份格式或完整性校验失败。",
+  "cloudSync_errorLocalFile": "无法读写本机文件，可能正被其他程序占用，或磁盘空间不足。",
+  "cloudSync_errorLocalSkill": "本机的 Skill 缺失、目录不可用，或有同名冲突。请在“选择备份内容”中检查 Skill。",
   "cloudSync_errorConfiguration": "保存的同步配置无法读取。",
   "cloudSync_errorState": "同步状态已变化，请重试当前操作。",
   "cloudSync_errorUnknown": "同步失败，请检查连接后重试。",

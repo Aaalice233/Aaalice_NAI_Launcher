@@ -243,7 +243,7 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
     if (_selectedSkillIds.length > 500) {
-      throw const CloudSyncPreflightException(
+      throw const CloudSyncLocalSkillException(
         'Too many Skills were selected for backup',
       );
     }
@@ -298,7 +298,7 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         .where((entry) => entry.backupId == backupId)
         .toList(growable: false);
     if (matches.length == 1) return File(matches.single.skill.filePath);
-    throw CloudSyncPreflightException(
+    throw CloudSyncLocalSkillException(
       'Selected Skill $backupId is missing or ambiguous',
     );
   }
@@ -498,7 +498,7 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     final (:source, :name) = parseSkillBackupId(record.id);
     final target = _roots[source];
     if (target == null) {
-      throw CloudSyncPreflightException(
+      throw CloudSyncLocalSkillException(
         'The ${source.name} Skill source is unavailable',
       );
     }
@@ -508,7 +508,7 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         .where((entry) => entry.backupId == record.id)
         .toList(growable: false);
     if (localMatches.length > 1) {
-      throw CloudSyncPreflightException(
+      throw CloudSyncLocalSkillException(
         'Local Skill ${record.id} is ambiguous',
       );
     }
@@ -527,7 +527,7 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         p.join(target.path, name, 'SKILL.md'),
       );
       if (p.normalize(local.skill.filePath) != normalizedTarget) {
-        throw CloudSyncPreflightException(
+        throw CloudSyncLocalSkillException(
           'Skill ${record.id} conflicts with a different local source',
         );
       }
@@ -537,7 +537,7 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         (!item.canReplace ||
             // Not a readable Skill, so nobody was asked about replacing it.
             localMatches.isEmpty && !await folder.list().isEmpty)) {
-      throw CloudSyncPreflightException(
+      throw CloudSyncLocalSkillException(
         'Skill ${record.id} conflicts with a non-replaceable target',
       );
     }
@@ -571,7 +571,7 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     final source = parseSkillBackupId(record.id).source;
     final target = _roots[source];
     if (target != null && await _hasInterruptedInstall(target)) {
-      throw CloudSyncPreflightException(
+      throw CloudSyncLocalSkillException(
         'The ${source.name} Skill source requires recovery first',
       );
     }
