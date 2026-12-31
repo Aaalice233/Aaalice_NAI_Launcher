@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'backend/cloud_sync_backend.dart';
 import 'data_source.dart';
 import 'journal.dart';
 import 'models.dart';
+import 'oauth/cloud_drive_oauth_client.dart';
 import 'operation.dart';
 import 'snapshot_uploader.dart';
 import 'sync_types.dart';
@@ -138,7 +141,7 @@ class SyncOperationRunner {
   }
 
   static bool _isDamage(Object error) => switch (error) {
-    CloudDamagedLocalStateException() => true,
+    CloudFormatException() => true,
     CloudSyncRollbackException(:final rollbackError) => _isDamage(
       rollbackError,
     ),
@@ -157,10 +160,8 @@ class SyncOperationRunner {
       case JournalPhase.completed:
         await _close(journal);
       case JournalPhase.committingHead:
-        await _cleaningUpFailures(journal, onProgress, () async {
-          if (await _isCurrentHead(journal)) await _saveUnappliedBase(journal);
-          await _close(journal);
-        });
+        if (await _isCurrentHead(journal)) await _saveUnappliedBase(journal);
+        await _close(journal);
       case JournalPhase.applyStarted:
         await _requireRecoveryPoint(journal);
         // Cleaning up after a failure here would undo later edits as well.
@@ -413,7 +414,9 @@ bool _mustRemainRecoverable(
   JournalPhase.uploadingManifest => false,
   // Only a conflict proves that HEAD did not take the snapshot.
   JournalPhase.committingHead => switch (error) {
-    OperationCancelledException() => true,
+    OperationCancelledException() ||
+    CloudDriveOAuthException() ||
+    FileSystemException() => true,
     CloudBackendException(:final kind) =>
       kind != CloudBackendErrorKind.conflict,
     _ => false,

@@ -536,6 +536,36 @@ void main() {
     expect(await storage.readSnapshot(storage.base), isNotNull);
     expect(File('${root.path}/blobs/${orphan.sha256}').existsSync(), isFalse);
   });
+
+  test('blob GC removes all of a damaged preview', () async {
+    final storage = CloudSyncOperationStorage(root, VerifiedBlobStore(root));
+    Directory preview(String id) =>
+        Directory('${root.path}/previews/restore/$id');
+    for (final id in ['damaged', 'intact']) {
+      await storage.writeSnapshots([
+        for (final part in ['local', 'target'])
+          (
+            Directory('${preview(id).path}/$part'),
+            (id: null, data: const CloudSyncSnapshotData.empty()),
+          ),
+      ]);
+      File('${preview(id).path}/preview.json').writeAsStringSync('{}');
+    }
+    for (final file in Directory(
+      '${preview('damaged').path}/local/refs',
+    ).listSync()) {
+      (file as File).writeAsBytesSync(const []);
+    }
+
+    await storage.collectUnreferencedBlobs(gracePeriod: Duration.zero);
+
+    expect(preview('damaged').existsSync(), isFalse);
+    expect(File('${preview('intact').path}/preview.json').existsSync(), isTrue);
+    for (final part in ['local', 'target']) {
+      final kept = Directory('${preview('intact').path}/$part');
+      expect(await storage.readSnapshot(kept), isNotNull);
+    }
+  });
 }
 
 // GC keeps files that are not strictly older than now minus the grace period,

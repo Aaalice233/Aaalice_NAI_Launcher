@@ -612,8 +612,17 @@ void main() {
     ];
     final target = await source.captureLocal();
     await source.stage('unreadable', target, recoveryPoint: recovery);
-    adapter.exportError = const FileSystemException('half-written file');
+    adapter.exportError = const PathAccessException(
+      'note.json',
+      OSError('used by another program', 32),
+    );
+    await expectLater(
+      source.rollbackForRecovery('unreadable', keepEdits: true),
+      throwsA(isA<PathAccessException>()),
+    );
+    expect(adapter.applied, isEmpty);
 
+    adapter.exportError = const FileSystemException('half-written file');
     await source.rollbackForRecovery('unreadable', keepEdits: true);
 
     expect(adapter.applied.single.data, {'revision': 1});

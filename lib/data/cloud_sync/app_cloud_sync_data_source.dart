@@ -104,6 +104,9 @@ class AppCloudSyncDataSource
 
   Directory get _base => _operations.base;
 
+  /// Marks operations whose next base differs from their target.
+  static const _ownBase = 'own-base';
+
   /// Exists from the loss of the base until the next one is saved.
   File get _lostBase => File('${_root.path}/base-lost');
   Directory _stage(String id) => _operations.stage(id);
@@ -529,6 +532,9 @@ class AppCloudSyncDataSource
       } else if (previousBase.id == null) {
         throw const CloudFormatException('base snapshot id is missing');
       }
+      if (base != null) {
+        await _operations.writeArtifact(operationId, _ownBase, const [1]);
+      }
       await _operations.writeSnapshots([
         if (previousBase != null) (_baseRecovery(operationId), previousBase),
         if (base != null) (_nextBase(operationId), (id: null, data: base)),
@@ -567,7 +573,16 @@ class AppCloudSyncDataSource
   Future<CloudSyncSnapshotData> readStagedBase(String operationId) async =>
       _stagedBases[operationId] ??=
           await _operations.readSnapshot(_nextBase(operationId)) ??
-          await readStaged(operationId);
+          await _stagedAsBase(operationId);
+
+  /// Taking the target for a base that was lost would hide what the user chose
+  /// not to pull.
+  Future<CloudSyncSnapshotData> _stagedAsBase(String operationId) async {
+    if (await _operations.readArtifact(operationId, _ownBase) != null) {
+      throw const CloudDamagedLocalStateException('staged base is missing');
+    }
+    return readStaged(operationId);
+  }
 
   @override
   Future<String> stagedFingerprint(String operationId) async {
@@ -826,6 +841,8 @@ class AppCloudSyncDataSource
             {for (final change in changes) change.after.adapterId},
             filesMayBeLost: true,
           );
+        } on PathAccessException {
+          rethrow;
         } catch (error) {
           // Data that cannot even be read needs its recovery point.
           logCloudSyncMetrics(

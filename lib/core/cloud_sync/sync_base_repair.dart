@@ -40,7 +40,7 @@ class SyncBaseRepair {
     try {
       await dataSource.readBase();
       return true;
-    } on CloudDamagedLocalStateException {
+    } on CloudFormatException {
       return false;
     }
   }
@@ -56,12 +56,26 @@ class SyncBaseRepair {
       await transfer.downloadId(snapshotId, token, onProgress);
       return true;
     } on CloudFormatException {
+      await _requireWorkingCloud();
       return false;
     } on CloudBackendException catch (error) {
-      if (error.isOutage || error.kind == CloudBackendErrorKind.network) {
-        rethrow;
+      switch (error.kind) {
+        case CloudBackendErrorKind.notFound:
+        // Content that does not match its name.
+        case CloudBackendErrorKind.conflict:
+          await _requireWorkingCloud();
+          return false;
+        default:
+          rethrow;
       }
-      return false;
+    }
+  }
+
+  /// The sign-in page of a network looks like a damaged backup, and a
+  /// repository without access like a missing one, but HEAD does as well.
+  Future<void> _requireWorkingCloud() async {
+    if (await transfer.backend.readHead() case final head?) {
+      SnapshotHead.decode(head.bytes);
     }
   }
 }

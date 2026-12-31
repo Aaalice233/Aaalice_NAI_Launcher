@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/coordinator.dart';
 import 'package:nai_launcher/core/cloud_sync/journal.dart';
 import 'package:nai_launcher/core/cloud_sync/models.dart';
+import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
 
 import '../../core/cloud_sync/record_review.dart';
 import 'library_test_device.dart';
@@ -82,13 +85,38 @@ void main() {
       for (final blob in here.filesIn('blobs')) {
         blob.writeAsBytesSync(const []);
       }
-      cloud.manifestFailure = CloudBackendErrorKind.network;
+      for (final kind in CloudBackendErrorKind.values) {
+        cloud.manifestFailure = kind;
+        // A repository without access looks as if everything was missing.
+        cloud.offline = switch (kind) {
+          CloudBackendErrorKind.notFound ||
+          CloudBackendErrorKind.conflict => () => true,
+          _ => null,
+        };
+        await expectLater(
+          here.coordinator.uploadLocal(),
+          throwsA(isA<CloudBackendException>()),
+          reason: kind.name,
+        );
+      }
+      cloud
+        ..manifestFailure = null
+        ..offline = null;
+
+      expect((await here.coordinator.pull()).review.changes.kinds, compared);
+    });
+
+    test('only once the answers come from the cloud itself', () async {
+      for (final blob in here.filesIn('blobs')) {
+        blob.writeAsBytesSync(const []);
+      }
+      cloud.isBehindSignInPage = true;
 
       await expectLater(
-        here.coordinator.pull(),
-        throwsA(isA<CloudBackendException>()),
+        here.coordinator.uploadLocal(),
+        throwsA(isA<CloudFormatException>()),
       );
-      cloud.manifestFailure = null;
+      cloud.isBehindSignInPage = false;
 
       expect((await here.coordinator.pull()).review.changes.kinds, compared);
     });
@@ -105,6 +133,20 @@ void main() {
         for (final file in here.filesIn('base', named: '.ref')) {
           file.writeAsBytesSync(const []);
         }
+      },
+      'its reference has no fields': () {
+        for (final file in here.filesIn('base', named: '.ref')) {
+          file.writeAsStringSync('{}');
+        }
+      },
+      'its copy in the cloud is damaged as well': () {
+        for (final blob in here.filesIn('blobs')) {
+          blob.writeAsBytesSync(const []);
+        }
+        cloud.manifestFailure = CloudBackendErrorKind.conflict;
+        cloud.intactManifest = SnapshotHead.decode(
+          cloud.head!.bytes,
+        ).snapshotId;
       },
       'its reference is no text': () {
         for (final file in here.filesIn('base', named: '.ref')) {
@@ -181,6 +223,8 @@ void main() {
     final damages = <String, void Function()>{
       'its journal is empty': () =>
           here.journal.file.writeAsBytesSync(const []),
+      'its journal has no fields': () =>
+          here.journal.file.writeAsStringSync('{}'),
       'its journal is no text': () =>
           here.journal.file.writeAsBytesSync(const [0xFF, 0xFE]),
       'its recovery point is damaged': () {
@@ -229,6 +273,17 @@ void main() {
       }
     }
 
+    test('but not when only the sync record was damaged', () async {
+      for (final file in here.filesIn('base')) {
+        file.writeAsBytesSync(const []);
+      }
+
+      await here.coordinator.recoverPending();
+
+      expect(here.notes['same'], 'edited after the crash');
+      expect(await here.pendingPhase, isNull);
+    });
+
     for (final MapEntry(key: name, value: find) in <String, File Function()>{
       'journal': () => here.journal.file,
       'recovery point': () =>
@@ -252,6 +307,110 @@ void main() {
       }, skip: Platform.isWindows ? false : 'Locks do not keep readers out');
     }
   });
+
+  test('a journal of a newer release is left to that release', () async {
+    await here.killWhileWriting(here.coordinator.pullEverything);
+    final journal = here.journal.file;
+    final newer = {
+      ...jsonDecode(journal.readAsStringSync()) as Map<String, dynamic>,
+      'version': SyncJournal.currentVersion + 1,
+    };
+    journal.writeAsStringSync(jsonEncode(newer));
+
+    await expectLater(
+      here.coordinator.uploadLocal(),
+      throwsA(isA<CloudFormatException>()),
+    );
+
+    expect(jsonDecode(journal.readAsStringSync()), newer);
+    expect(here.filesIn('recovery'), isNotEmpty);
+  });
+
+  group('what the user chose not to pull stays untouched', () {
+    /// Pulls everything but `gone`, and is killed once that is written.
+    setUp(() async {
+      final PullResult(:review) = await here.coordinator.pull();
+      final coordinator = here.coordinator;
+      await coordinator.pull();
+      await here.killWhileWriting(
+        () => coordinator.confirmPull({review.changes.named('theirs').id}),
+      );
+      await here.journal.write(
+        (await here.journal.read())!.copyWith(phase: JournalPhase.savingBase),
+      );
+      here.notes['mine'] = 'v1';
+    });
+
+    for (final MapEntry(key: damage, value: harm) in <String, void Function()>{
+      'is damaged': () {
+        for (final file in here.filesIn('next-base', named: 'index.json')) {
+          file.writeAsBytesSync(const []);
+        }
+      },
+      'is gone': () =>
+          Directory('${here.root.path}/next-base').deleteSync(recursive: true),
+    }.entries) {
+      test('when the next sync record $damage', () async {
+        expect(here.filesIn('next-base'), isNotEmpty);
+        harm();
+        // Cleans up before the interrupted pull is settled.
+        await here.coordinator.previewRestore(
+          SnapshotHead.decode(cloud.head!.bytes).snapshotId,
+        );
+
+        final PullResult(:review) = await here.coordinator.pull();
+
+        expect(here.notes, isNot(contains('gone')));
+        expect(review.changes.kinds, {'gone': 'added local'});
+      });
+    }
+  });
+
+  group('a push whose answer got lost is completed later', () {
+    setUp(() async {
+      await here.coordinator.pullEverything();
+      here.notes['mine'] = 'edited again';
+      cloud.losesCommitAnswer = true;
+      await expectLater(
+        here.coordinator.uploadLocal(),
+        throwsA(isA<CloudBackendException>()),
+      );
+      expect(await here.pendingPhase, JournalPhase.committingHead);
+    });
+
+    Future<void> expectCompletedAfter(
+      Object? expected,
+      void Function() recover,
+    ) async {
+      await expectLater(here.coordinator.pull(), throwsA(expected));
+      expect(await here.pendingPhase, JournalPhase.committingHead);
+      recover();
+      here.notes['mine'] = 'edited since';
+
+      final PullResult(:review) = await here.coordinator.pull();
+      expect(review.changes.kinds, {'mine': 'modified local'});
+    }
+
+    test('once the user signed in again', () async {
+      cloud.offline = () => throw const CloudDriveOAuthException(
+        CloudDriveOAuthFailureCode.invalidGrant,
+        'revoked',
+      );
+      await expectCompletedAfter(
+        isA<CloudDriveOAuthException>(),
+        () => cloud.offline = null,
+      );
+    });
+
+    test('once no other program has its files open', () async {
+      final file = here
+          .filesIn('staging', named: 'index.json')
+          .single
+          .openSync(mode: FileMode.append);
+      file.lockSync();
+      await expectCompletedAfter(isA<FileSystemException>(), file.closeSync);
+    }, skip: Platform.isWindows ? false : 'Locks do not keep readers out');
+  });
 }
 
 extension on LibraryTestDevice {
@@ -266,16 +425,43 @@ extension on LibraryTestDevice {
   }
 }
 
-/// Can fail to hand out manifests.
+/// Can fail in ways that say nothing about the backup.
 class _Cloud extends LibraryTestCloud {
   _Cloud(super.root);
 
   CloudBackendErrorKind? manifestFailure;
+  String? intactManifest;
+  var isBehindSignInPage = false;
+  var losesCommitAnswer = false;
+
+  static final _signInPage = utf8.encode('<html>Sign in</html>');
+
+  @override
+  Future<CloudHeadRead?> readHead() async => isBehindSignInPage
+      ? CloudHeadRead(bytes: _signInPage, revision: 'page')
+      : await super.readHead();
+
+  @override
+  Future<CloudCommitResult> commitHead(
+    Uint8List bytes, {
+    required String? expectedRevision,
+  }) async {
+    final result = await super.commitHead(
+      bytes,
+      expectedRevision: expectedRevision,
+    );
+    if (!losesCommitAnswer) return result;
+    losesCommitAnswer = false;
+    throw const CloudBackendException(CloudBackendErrorKind.network, 'lost');
+  }
 
   @override
   Future<CloudObjectRead?> readSnapshotManifest(String snapshotId) async {
-    if (manifestFailure case final kind?) {
+    if (manifestFailure case final kind? when snapshotId != intactManifest) {
       throw CloudBackendException(kind, 'simulated ${kind.name}');
+    }
+    if (isBehindSignInPage) {
+      return CloudObjectRead(bytes: _signInPage, revision: 'page');
     }
     return super.readSnapshotManifest(snapshotId);
   }

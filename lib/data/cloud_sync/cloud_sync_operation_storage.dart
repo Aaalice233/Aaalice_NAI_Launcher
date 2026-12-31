@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/cloud_sync/data_source.dart';
 import '../../core/cloud_sync/models.dart';
@@ -173,7 +174,7 @@ class CloudSyncOperationStorage {
       final selected = await _selectedGeneration(directory);
       if (selected == null) return null;
       return (await _readIndex(directory, selected)).id;
-    } on CloudDamagedLocalStateException {
+    } on CloudFormatException {
       return null;
     }
   }
@@ -299,10 +300,15 @@ class CloudSyncOperationStorage {
           live.add(descriptor.sha256);
         }
         selected[owner.path] = ref;
-      } on CloudDamagedLocalStateException {
+      } on CloudFormatException {
         if (owner.path == base.path) rethrow;
-        await deleteSnapshot(owner);
-        owners.remove(owner);
+        // A preview is of no use without one of its snapshots.
+        final useless = _previewOf(owner) ?? owner;
+        if (await useless.exists()) await useless.delete(recursive: true);
+        owners.removeWhere(
+          (other) =>
+              other.path == owner.path || p.isWithin(useless.path, other.path),
+        );
       }
     }
     final deleted = await blobs.sweep(live, gracePeriod: gracePeriod);
@@ -389,6 +395,11 @@ class CloudSyncOperationStorage {
       Directory('${root.path}/$name'),
   ];
 
+  Directory get _previews => Directory('${root.path}/previews');
+
+  Directory? _previewOf(Directory owner) =>
+      p.isWithin(_previews.path, owner.path) ? owner.parent : null;
+
   Future<List<Directory>> _snapshotOwners() async {
     final owners = <Directory>[];
     if (await base.exists()) owners.add(base);
@@ -398,7 +409,7 @@ class CloudSyncOperationStorage {
         if (entity is Directory) owners.add(entity);
       }
     }
-    final previewRoot = Directory('${root.path}/previews');
+    final previewRoot = _previews;
     if (await previewRoot.exists()) {
       await for (final entity in previewRoot.list(recursive: true)) {
         if (entity is Directory &&
