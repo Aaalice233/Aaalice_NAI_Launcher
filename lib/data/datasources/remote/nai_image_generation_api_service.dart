@@ -16,6 +16,7 @@ import '../../../core/network/request_builders/nai_image_request_builder.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../models/image/image_params.dart';
 import '../../models/image/image_stream_chunk.dart';
+import 'nai_billing_error_classifier.dart';
 import 'nai_generation_response_processor.dart';
 import 'nai_generation_transport.dart';
 import 'nai_image_enhancement_api_service.dart';
@@ -191,6 +192,7 @@ class NAIImageGenerationApiService {
     final request = _transport.beginRequest(
       _effectiveCancellationLease(cancellationLease),
     );
+    var mayHaveBilled = false;
     try {
       final command = await _prepareCommand(
         params,
@@ -200,6 +202,7 @@ class NAIImageGenerationApiService {
         focusedSelectionRect: focusedSelectionRect,
         focusedContextCrop: focusedContextCrop,
       );
+      mayHaveBilled = true;
       final response = await _transport.sendZip(
         command.buildResult.requestData,
         request,
@@ -210,9 +213,14 @@ class NAIImageGenerationApiService {
         command.responseContext,
       );
       return (artifacts, command.buildResult.vibeEncodingMap);
+    } on DioException catch (error) {
+      if (isDefinitelyUnbilledDioError(error)) {
+        mayHaveBilled = false;
+      }
+      rethrow;
     } finally {
       _transport.completeRequest(request);
-      activity.release();
+      activity.release(mayHaveBilled: mayHaveBilled);
     }
   }
 
@@ -274,6 +282,7 @@ class NAIImageGenerationApiService {
       CriticalNetworkActivityType.imageGeneration,
     );
     final request = _transport.beginRequest(cancellationLease);
+    var mayHaveBilled = false;
     try {
       if (legacyCancellationEpoch != null &&
           legacyCancellationEpoch != _legacyCancellationEpoch) {
@@ -296,6 +305,7 @@ class NAIImageGenerationApiService {
         return;
       }
 
+      mayHaveBilled = true;
       final response = await _transport.sendStream(
         command.buildResult.requestData,
         request,
@@ -306,6 +316,9 @@ class NAIImageGenerationApiService {
         cancelToken: request.cancelToken,
       );
     } on DioException catch (error) {
+      if (isDefinitelyUnbilledDioError(error)) {
+        mayHaveBilled = false;
+      }
       yield ImageStreamChunk.error(
         await _responseProcessor.formatStreamDioError(error),
       );
@@ -314,7 +327,7 @@ class NAIImageGenerationApiService {
       yield ImageStreamChunk.error(error.toString());
     } finally {
       _transport.completeRequest(request);
-      activity.release();
+      activity.release(mayHaveBilled: mayHaveBilled);
     }
   }
 

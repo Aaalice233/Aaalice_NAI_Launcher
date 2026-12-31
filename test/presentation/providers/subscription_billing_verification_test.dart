@@ -298,4 +298,127 @@ void main() {
       expect(notifier.billingView.opusQuotaExhausted, isTrue);
     });
   });
+
+  test('unbilled request failure does not invalidate verified billing '
+      'freshness', () async {
+    final container = await harness.loadedContainer();
+    final notifier = container.read(subscriptionNotifierProvider.notifier);
+
+    CriticalNetworkActivityCoordinator.instance
+        .acquire(CriticalNetworkActivityType.imageGeneration)
+        .release(mayHaveBilled: false);
+
+    expect(
+      await notifier.freshBillingView(),
+      const SubscriptionBillingView(isOpus: true, opusQuotaExhausted: false),
+    );
+    expect(harness.requestCount(), 1);
+  });
+
+  test('recently verified Opus quota survives a temporary refresh timeout '
+      'after a billed request', () {
+    fakeAsync((async) {
+      harness.answerSubscription(
+        () => billingSubscriptionJson(quotaExhausted: false),
+      );
+      final container = harness.createContainer(
+        AuthenticatedBillingAuth.new,
+        freeV5Request: false,
+      );
+      async.flushMicrotasks();
+      expect(harness.requestCount(), 1);
+
+      final notifier = container.read(subscriptionNotifierProvider.notifier);
+      CriticalNetworkActivityCoordinator.instance
+          .acquire(CriticalNetworkActivityType.imageGeneration)
+          .release();
+      harness.failSubscription(DioExceptionType.receiveTimeout);
+
+      SubscriptionBillingView? result;
+      notifier.freshBillingView().then((value) => result = value);
+      async.elapse(SubscriptionNotifier.postBillingRefreshDelay);
+
+      expect(
+        result,
+        const SubscriptionBillingView(isOpus: true, opusQuotaExhausted: false),
+      );
+    });
+  });
+
+  test('recently verified Opus quota survives a 3s timeout during an active '
+      'request', () {
+    fakeAsync((async) {
+      harness.answerSubscription(
+        () => billingSubscriptionJson(quotaExhausted: false),
+      );
+      final container = harness.createContainer(
+        AuthenticatedBillingAuth.new,
+        freeV5Request: false,
+      );
+      async.flushMicrotasks();
+      final notifier = container.read(subscriptionNotifierProvider.notifier);
+      final lease = CriticalNetworkActivityCoordinator.instance.acquire(
+        CriticalNetworkActivityType.imageGeneration,
+      );
+
+      try {
+        SubscriptionBillingView? result;
+        notifier.freshBillingView().then((value) => result = value);
+        async.elapse(SubscriptionNotifier.billingRefreshTimeout);
+        expect(
+          result,
+          const SubscriptionBillingView(
+            isOpus: true,
+            opusQuotaExhausted: false,
+          ),
+        );
+      } finally {
+        lease.release();
+      }
+      async.elapse(SubscriptionNotifier.postBillingRefreshDelay);
+    });
+  });
+
+  test('recently verified Opus fails closed on low margin or expired fallback '
+      'window', () async {
+    harness.answerSubscription(
+      () => {
+        ...billingSubscriptionJson(quotaExhausted: false),
+        'usage': const OpusUsageInfo(percent: 6).toJson(),
+      },
+    );
+    final container = harness.createContainer(AuthenticatedBillingAuth.new);
+    final notifier = container.read(subscriptionNotifierProvider.notifier);
+    await notifier.fetchSubscription();
+    harness.failSubscription(DioExceptionType.receiveTimeout);
+
+    // 1 unverified billed request: 6% - 1% = 5% (still trusted).
+    CriticalNetworkActivityCoordinator.instance
+        .acquire(CriticalNetworkActivityType.imageGeneration)
+        .release();
+    harness.now = harness.now.add(const Duration(minutes: 2));
+    expect(
+      await notifier.freshBillingView(),
+      const SubscriptionBillingView(isOpus: true, opusQuotaExhausted: false),
+    );
+
+    // 2 unverified billed requests: 6% - 2% = 4% (< 5%, fail closed on V5
+    // while keeping Opus identity for non-quota models).
+    CriticalNetworkActivityCoordinator.instance
+        .acquire(CriticalNetworkActivityType.imageGeneration)
+        .release();
+    expect(
+      await notifier.freshBillingView(),
+      const SubscriptionBillingView(isOpus: true, opusQuotaExhausted: true),
+    );
+
+    // Beyond the 10-minute fallback trust window, fail closed completely.
+    harness.now = harness.now.add(
+      SubscriptionNotifier.billingFallbackTrustWindow,
+    );
+    expect(
+      await notifier.freshBillingView(),
+      SubscriptionBillingView.unverified,
+    );
+  });
 }

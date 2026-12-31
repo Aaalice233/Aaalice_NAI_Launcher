@@ -15,6 +15,7 @@ import '../../../core/utils/decoded_image_size.dart';
 import '../../../core/utils/exif_orientation.dart';
 import '../../../core/utils/zip_utils.dart';
 import '../../models/director/director_tool_output.dart';
+import 'nai_billing_error_classifier.dart';
 
 part 'nai_image_enhancement_api_service.g.dart';
 
@@ -66,6 +67,7 @@ class NAIImageEnhancementApiService {
     final activity = _networkActivity.acquire(
       CriticalNetworkActivityType.cloudUpscale,
     );
+    var mayHaveBilled = false;
     try {
       final body = _buildImageToolMultipart(upload, <String, dynamic>{
         'image': 'image',
@@ -73,6 +75,7 @@ class NAIImageEnhancementApiService {
         'declared_blur_sigma': _upscaleDeclaredBlurSigma,
       });
 
+      mayHaveBilled = true;
       final response = await _dio.post(
         _endpointService.imageUrl(ApiConstants.upscaleEndpoint),
         data: body.bytes,
@@ -88,6 +91,9 @@ class NAIImageEnhancementApiService {
       final status = e.response?.statusCode;
       const legacyFallbackStatuses = {400, 404, 405, 422};
       if (status == null || !legacyFallbackStatuses.contains(status)) {
+        if (isDefinitelyUnbilledDioError(e)) {
+          mayHaveBilled = false;
+        }
         AppLogger.w('Upscale image failed: ${e.message}', 'NAIEnhancement');
         throw Exception('图像放大失败: ${_mapDioError(e)}');
       }
@@ -96,13 +102,16 @@ class NAIImageEnhancementApiService {
         'NAIEnhancement',
       );
       // 不 await 时 finally 会在回退请求完成前释放租约
+      mayHaveBilled = false;
       return await _upscaleImageLegacy(
         upload,
         scale: scale,
         onProgress: onProgress,
+        onRequestAttempted: () => mayHaveBilled = true,
+        onUnbilledError: () => mayHaveBilled = false,
       );
     } finally {
-      activity.release();
+      activity.release(mayHaveBilled: mayHaveBilled);
     }
   }
 
@@ -110,10 +119,13 @@ class NAIImageEnhancementApiService {
     Uint8List image, {
     required int scale,
     void Function(int, int)? onProgress,
+    void Function()? onRequestAttempted,
+    void Function()? onUnbilledError,
   }) async {
     try {
       final (width, height) = await _readImageSize(image);
 
+      onRequestAttempted?.call();
       final response = await _dio.post(
         _endpointService.mainUrl(ApiConstants.upscaleEndpoint),
         data: {
@@ -131,6 +143,9 @@ class NAIImageEnhancementApiService {
 
       return await _extractUpscaleResult(response.data as Uint8List);
     } on DioException catch (e) {
+      if (isDefinitelyUnbilledDioError(e)) {
+        onUnbilledError?.call();
+      }
       AppLogger.w('Legacy upscale failed: ${e.message}', 'NAIEnhancement');
       throw Exception('图像放大失败: ${_mapDioError(e)}');
     }
@@ -183,6 +198,7 @@ class NAIImageEnhancementApiService {
     final activity = _networkActivity.acquire(
       CriticalNetworkActivityType.vibeEncoding,
     );
+    var mayHaveBilled = false;
     try {
       final body = _buildImageToolMultipart(upload, <String, dynamic>{
         'image': 'image',
@@ -190,6 +206,7 @@ class NAIImageEnhancementApiService {
         'model': model,
       });
 
+      mayHaveBilled = true;
       final response = await _dio.post(
         _endpointService.imageUrl(ApiConstants.encodeVibeEndpoint),
         data: body.bytes,
@@ -201,10 +218,13 @@ class NAIImageEnhancementApiService {
 
       return base64Encode(response.data as Uint8List);
     } on DioException catch (e) {
+      if (isDefinitelyUnbilledDioError(e)) {
+        mayHaveBilled = false;
+      }
       AppLogger.w('Encode vibe failed: ${e.message}', 'NAIEnhancement');
       throw Exception('Vibe编码失败: ${_mapDioError(e)}');
     } finally {
-      activity.release();
+      activity.release(mayHaveBilled: mayHaveBilled);
     }
   }
 
@@ -230,6 +250,7 @@ class NAIImageEnhancementApiService {
     final activity = _networkActivity.acquire(
       CriticalNetworkActivityType.directorTool,
     );
+    var mayHaveBilled = false;
     try {
       final (width, height) = await _readImageSize(upload);
 
@@ -246,6 +267,7 @@ class NAIImageEnhancementApiService {
         'image': 'image',
       });
 
+      mayHaveBilled = true;
       final response = await _dio.post(
         _endpointService.imageUrl(ApiConstants.augmentImageEndpoint),
         data: body.bytes,
@@ -274,10 +296,13 @@ class NAIImageEnhancementApiService {
       if (variants == null) return DirectorToolOutput.single(images.first);
       return DirectorToolOutput.labelled(images, variants: variants);
     } on DioException catch (e) {
+      if (isDefinitelyUnbilledDioError(e)) {
+        mayHaveBilled = false;
+      }
       AppLogger.w('Augment image failed: ${e.message}', 'NAIEnhancement');
       throw Exception('图像增强失败: ${_mapDioError(e)}');
     } finally {
-      activity.release();
+      activity.release(mayHaveBilled: mayHaveBilled);
     }
   }
 

@@ -804,9 +804,9 @@ void main() {
           clicked: clicked,
           generation: generation,
           overrides: [
-            focusedMaskExtentByImageProvider(mask).overrideWith(
-              (ref) => extent.future,
-            ),
+            focusedMaskExtentByImageProvider(
+              mask,
+            ).overrideWith((ref) => extent.future),
           ],
         );
         await tester.tap(find.text('Generate'));
@@ -815,8 +815,9 @@ void main() {
         expect(find.text('Continue Generation'), findsNothing);
 
         if (switchAccount) {
-          final auth = container.read(authNotifierProvider.notifier)
-              as _SwitchableBillingAuth;
+          final auth =
+              container.read(authNotifierProvider.notifier)
+                  as _SwitchableBillingAuth;
           auth.switchToSecondAccount();
         } else {
           final params =
@@ -892,6 +893,104 @@ void main() {
       expect(generation.submitted, hasLength(1));
     });
   }
+
+  testWidgets(
+    'repeated taps while awaiting mask extent submit generation only once',
+    (tester) async {
+      final mask = Uint8List.fromList([1]);
+      final extent = Completer<FocusedInpaintMaskExtent>();
+      final generation = _RecordingGeneration();
+      final clicked = ImageParams(
+        prompt: 'dedupe prompt',
+        model: 'nai-diffusion-4-5-full',
+        width: 1536,
+        height: 1536,
+        steps: 28,
+        action: ImageGenerationAction.infill,
+        inpaintStrength: 1,
+        sourceImage: Uint8List.fromList([2]),
+        maskImage: mask,
+      );
+      await _pumpBillingControls(
+        tester,
+        clicked: clicked,
+        generation: generation,
+        threshold: 500,
+        overrides: [
+          focusedMaskExtentByImageProvider(
+            mask,
+          ).overrideWith((ref) => extent.future),
+        ],
+      );
+
+      await tester.tap(find.text('Generate'));
+      await tester.pump();
+      await tester.tap(find.text('Generate'));
+      await tester.pump();
+
+      extent.complete(
+        const FocusedInpaintMaskExtent(
+          maskWidth: 1536,
+          maskHeight: 1536,
+          bounds: FocusedInpaintCrop(x: 576, y: 576, width: 384, height: 384),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(generation.submitted, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'another generation starting during mask await abandons stale submission',
+    (tester) async {
+      final mask = Uint8List.fromList([1]);
+      final extent = Completer<FocusedInpaintMaskExtent>();
+      final generation = _RecordingGeneration();
+      final clicked = ImageParams(
+        prompt: 'stale prompt',
+        model: 'nai-diffusion-4-5-full',
+        width: 1536,
+        height: 1536,
+        steps: 28,
+        action: ImageGenerationAction.infill,
+        inpaintStrength: 1,
+        sourceImage: Uint8List.fromList([2]),
+        maskImage: mask,
+      );
+      await _pumpBillingControls(
+        tester,
+        clicked: clicked,
+        generation: generation,
+        threshold: 500,
+        overrides: [
+          focusedMaskExtentByImageProvider(
+            mask,
+          ).overrideWith((ref) => extent.future),
+        ],
+      );
+
+      await tester.tap(find.text('Generate'));
+      await tester.pump();
+
+      // 模拟等待确认期间另一路生成（如 MCP）先进入忙碌并完成。
+      generation.markBusy(true);
+      await tester.pump();
+      generation.markBusy(false);
+      await tester.pump();
+
+      extent.complete(
+        const FocusedInpaintMaskExtent(
+          maskWidth: 1536,
+          maskHeight: 1536,
+          bounds: FocusedInpaintCrop(x: 576, y: 576, width: 384, height: 384),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(generation.submitted, isEmpty);
+    },
+  );
 }
 
 Future<ProviderContainer> _pumpBillingControls(
@@ -1054,6 +1153,10 @@ class _RecordingGeneration extends ImageGenerationNotifier {
 
   @override
   ImageGenerationState build() => const ImageGenerationState();
+
+  void markBusy(bool value) {
+    state = ImageGenerationState(isSubmitting: value);
+  }
 
   @override
   generate(

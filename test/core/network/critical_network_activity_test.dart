@@ -42,5 +42,38 @@ void main() {
 
     coordinator.acquire(CriticalNetworkActivityType.cloudUpscale).release();
     expect(coordinator.endedActivityCount, 2);
+    expect(coordinator.endedBilledActivityCount, 2);
+  });
+
+  test('unbilled leases do not advance endedBilledActivityCount', () {
+    final coordinator = CriticalNetworkActivityCoordinator();
+
+    coordinator
+        .acquire(CriticalNetworkActivityType.imageGeneration)
+        .release(mayHaveBilled: false);
+    expect(coordinator.endedActivityCount, 1);
+    expect(coordinator.endedBilledActivityCount, 0);
+
+    final unbilled = coordinator.acquire(
+      CriticalNetworkActivityType.imageGeneration,
+    );
+    final billed = coordinator.acquire(
+      CriticalNetworkActivityType.vibeEncoding,
+    );
+    unbilled.release(mayHaveBilled: false);
+    billed.release(mayHaveBilled: true);
+    expect(coordinator.endedActivityCount, 2);
+    expect(coordinator.endedBilledActivityCount, 1);
+
+    final first = coordinator.acquire(
+      CriticalNetworkActivityType.imageGeneration,
+    );
+    final second = coordinator.acquire(
+      CriticalNetworkActivityType.cloudUpscale,
+    );
+    first.release(mayHaveBilled: false);
+    second.release(mayHaveBilled: false);
+    expect(coordinator.endedActivityCount, 3);
+    expect(coordinator.endedBilledActivityCount, 1);
   });
 }

@@ -147,6 +147,7 @@ class GenerateButtonWithCost extends ConsumerWidget {
           : const Duration(milliseconds: 160),
       curve: Curves.easeOut,
       child: ThemedButton(
+        key: ValueKey(_showCancelAction ? 'cancel' : 'generate'),
         onPressed: _showCancelAction
             ? onCancel
             : requiresLogin

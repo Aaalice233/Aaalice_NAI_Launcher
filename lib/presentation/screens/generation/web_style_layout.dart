@@ -10,6 +10,7 @@ import '../../../core/shortcuts/default_shortcuts.dart';
 import '../../../core/windowing/workspace_side_panel_contract.dart';
 import '../../../data/models/queue/replication_task.dart';
 import '../../agent_chat/providers/agent_chat_dock_provider.dart';
+import '../../mcp/providers/mcp_server_notifier.dart';
 import '../../providers/character_prompt_provider.dart';
 import '../../providers/image_generation_provider.dart';
 import '../../providers/generation/preview_selection_provider.dart';
@@ -71,9 +72,15 @@ class _WebStyleGenerationLayoutState
         isKritaGenerating;
   }
 
+  bool get _hasPendingMcpApproval =>
+      PlatformCapabilities.current.supportsMcpServer &&
+      ref.read(mcpServerNotifierProvider).pendingApproval != null;
+
   Map<String, VoidCallback> _buildShortcuts() => <String, VoidCallback>{
     ShortcutIds.generateImage: () {
-      if (!_isBusy && !ref.read(generationCooldownProvider).isActive) {
+      if (!_isBusy &&
+          !_hasPendingMcpApproval &&
+          !ref.read(generationCooldownProvider).isActive) {
         unawaited(generateWithProtection(context, ref));
       }
     },

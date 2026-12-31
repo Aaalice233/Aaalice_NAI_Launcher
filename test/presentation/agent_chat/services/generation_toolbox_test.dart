@@ -694,7 +694,10 @@ void main() {
       );
       expect(event.error, 'StateError');
       expect(event.stackTrace.toString(), 'original enqueue stack');
-      expect('${event.message} ${event.error}', isNot(contains('must not leak')));
+      expect(
+        '${event.message} ${event.error}',
+        isNot(contains('must not leak')),
+      );
     },
   );
 
@@ -981,80 +984,77 @@ void main() {
   );
 
   for (final route in ['submit_generation', 'generate_image']) {
-    test(
-      '$route sends the prompt text resolved during preparation',
-      () async {
-        final fake = _FakeImageGenerationNotifier();
-        final container = ProviderContainer(
-          overrides: [
-            imageGenerationNotifierProvider.overrideWith(() => fake),
-            generationParamsNotifierProvider.overrideWith(
-              _TestGenerationParamsNotifier.new,
-            ),
-            characterPromptNotifierProvider.overrideWith(
-              _TestCharacterPromptNotifier.new,
-            ),
-            subscriptionNotifierProvider.overrideWith(
-              _TestSubscriptionNotifier.new,
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-        final positive = AgentChatResourceReference(
-          kind: AgentChatResourceKind.tagLibraryEntry,
-          source: 'tag_library',
-          resourceId: 'blue-hair',
-        );
-        final negative = AgentChatResourceReference(
-          kind: AgentChatResourceKind.tagLibraryEntry,
-          source: 'tag_library',
-          resourceId: 'bad-anatomy',
-        );
-        final tools = GenerationToolbox(
+    test('$route sends the prompt text resolved during preparation', () async {
+      final fake = _FakeImageGenerationNotifier();
+      final container = ProviderContainer(
+        overrides: [
+          imageGenerationNotifierProvider.overrideWith(() => fake),
+          generationParamsNotifierProvider.overrideWith(
+            _TestGenerationParamsNotifier.new,
+          ),
+          characterPromptNotifierProvider.overrideWith(
+            _TestCharacterPromptNotifier.new,
+          ),
+          subscriptionNotifierProvider.overrideWith(
+            _TestSubscriptionNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final positive = AgentChatResourceReference(
+        kind: AgentChatResourceKind.tagLibraryEntry,
+        source: 'tag_library',
+        resourceId: 'blue-hair',
+      );
+      final negative = AgentChatResourceReference(
+        kind: AgentChatResourceKind.tagLibraryEntry,
+        source: 'tag_library',
+        resourceId: 'bad-anatomy',
+      );
+      final tools = GenerationToolbox(
+        _makeRef(container),
+        resourceResolver: _TestResourceResolver(
           _makeRef(container),
-          resourceResolver: _TestResourceResolver(
-            _makeRef(container),
-            textByResourceId: const {
-              'blue-hair': 'blue hair',
-              'bad-anatomy': 'bad anatomy',
-            },
-          ),
-        ).tools();
-        final prepareTool = route == 'generate_image'
-            ? 'generate_image'
-            : 'prepare_generation';
-        final prepared = _json(
-          await tools.firstWhere((tool) => tool.name == prepareTool).execute(
-            'prepare-$route-refs',
-            {
-              if (route == 'submit_generation') 'operation': 'generate',
-              'prompt': '1girl',
-              'negative_prompt': 'lowres',
-              'prompt_refs': [
-                AgentChatResourceReferenceCodec.encodeJsonMap(positive),
-              ],
-              'negative_prompt_refs': [
-                AgentChatResourceReferenceCodec.encodeJsonMap(negative),
-              ],
-            },
-          ),
-        );
-        expect(prepared['parameters']['prompt'], '1girl, blue hair');
+          textByResourceId: const {
+            'blue-hair': 'blue hair',
+            'bad-anatomy': 'bad anatomy',
+          },
+        ),
+      ).tools();
+      final prepareTool = route == 'generate_image'
+          ? 'generate_image'
+          : 'prepare_generation';
+      final prepared = _json(
+        await tools.firstWhere((tool) => tool.name == prepareTool).execute(
+          'prepare-$route-refs',
+          {
+            if (route == 'submit_generation') 'operation': 'generate',
+            'prompt': '1girl',
+            'negative_prompt': 'lowres',
+            'prompt_refs': [
+              AgentChatResourceReferenceCodec.encodeJsonMap(positive),
+            ],
+            'negative_prompt_refs': [
+              AgentChatResourceReferenceCodec.encodeJsonMap(negative),
+            ],
+          },
+        ),
+      );
+      expect(prepared['parameters']['prompt'], '1girl, blue hair');
 
-        final submitted = await tools
-            .firstWhere((tool) => tool.name == route)
-            .execute('submit-$route-refs', {
-              'preparation_id': prepared['preparation_id'],
-              'confirmed': true,
-            });
+      final submitted = await tools
+          .firstWhere((tool) => tool.name == route)
+          .execute('submit-$route-refs', {
+            'preparation_id': prepared['preparation_id'],
+            'confirmed': true,
+          });
 
-        expect(submitted.isError, isFalse);
-        expect(fake.generateCalls, 1);
-        expect(fake.params?.prompt, '1girl, blue hair');
-        expect(fake.params?.negativePrompt, 'lowres, bad anatomy');
-        expect(fake.bypassRandomPrompt, isTrue);
-      },
-    );
+      expect(submitted.isError, isFalse);
+      expect(fake.generateCalls, 1);
+      expect(fake.params?.prompt, '1girl, blue hair');
+      expect(fake.params?.negativePrompt, 'lowres, bad anatomy');
+      expect(fake.bypassRandomPrompt, isTrue);
+    });
   }
 
   test(
@@ -1108,23 +1108,24 @@ void main() {
     },
   );
 
-  for (final scenario in <(String, ImageGenerationState, GenerationOutcome, String)>[
-    (
-      'busy after an earlier failure',
-      const ImageGenerationState(
-        status: GenerationStatus.error,
-        errorMessage: 'earlier failure',
-      ),
-      const GenerationBusy(),
-      'generation_page_busy',
-    ),
-    (
-      'login required after an earlier cancellation',
-      const ImageGenerationState(status: GenerationStatus.cancelled),
-      const GenerationAuthRequired(),
-      'generation_not_started',
-    ),
-  ]) {
+  for (final scenario
+      in <(String, ImageGenerationState, GenerationOutcome, String)>[
+        (
+          'busy after an earlier failure',
+          const ImageGenerationState(
+            status: GenerationStatus.error,
+            errorMessage: 'earlier failure',
+          ),
+          const GenerationBusy(),
+          'generation_page_busy',
+        ),
+        (
+          'login required after an earlier cancellation',
+          const ImageGenerationState(status: GenerationStatus.cancelled),
+          const GenerationAuthRequired(),
+          'generation_not_started',
+        ),
+      ]) {
     test('submission reports its own outcome, not the state left by an '
         'earlier generation: ${scenario.$1}', () async {
       final fake = _FakeImageGenerationNotifier()
@@ -2186,6 +2187,57 @@ void main() {
     expect(image.containsKey('saved_path'), isFalse);
     expect(await workspace.list().isEmpty, isTrue);
   });
+
+  test(
+    'aborting while waiting for a busy generation page does not cancel it',
+    () async {
+      final fake = _FakeImageGenerationNotifier()
+        ..initial = const ImageGenerationState(isSubmitting: true);
+      final container = ProviderContainer(
+        overrides: [
+          imageGenerationNotifierProvider.overrideWith(() => fake),
+          generationParamsNotifierProvider.overrideWith(
+            _TestGenerationParamsNotifier.new,
+          ),
+          characterPromptNotifierProvider.overrideWith(
+            _TestCharacterPromptNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final runtime = GenerationPreparationRuntime();
+      final prepared = runtime.add(
+        GenerationPreparation(
+          kind: GenerationPreparationKind.generate,
+          baseParams: const ImageParams(prompt: 'wait'),
+          params: const ImageParams(prompt: 'wait'),
+          batchSize: 1,
+          count: 1,
+          autoStart: false,
+          estimatedAnlas: 0,
+          billing: const SubscriptionBillingView(
+            isOpus: true,
+            opusQuotaExhausted: false,
+          ),
+          arguments: const {'prompt': 'wait'},
+        ),
+      );
+      final submit = GenerationToolbox(
+        _makeRef(container),
+        runtime: runtime,
+      ).tools().firstWhere((tool) => tool.name == 'submit_generation');
+      final controller = AbortController();
+      final pending = submit.execute('wait-abort', {
+        'preparation_id': prepared.id,
+      }, controller.signal);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      controller.abort();
+
+      await expectLater(pending, throwsStateError);
+      expect(fake.cancelCalls, 0);
+      expect(fake.generateCalls, 0);
+    },
+  );
 }
 
 /// 以引用图库原图的工具箱准备并提交一次生成，返回唯一一张图的模型侧报告。
@@ -2382,6 +2434,7 @@ class _FakeImageGenerationNotifier extends ImageGenerationNotifier {
   GenerationOutcome? unstartedOutcome;
   ImageGenerationState initial = const ImageGenerationState();
   int generateCalls = 0;
+  int cancelCalls = 0;
   int? batchSize;
   ImageParams? params;
   bool? preserveCharacterSnapshot;
@@ -2390,6 +2443,11 @@ class _FakeImageGenerationNotifier extends ImageGenerationNotifier {
 
   @override
   ImageGenerationState build() => initial;
+
+  @override
+  void cancel() {
+    cancelCalls++;
+  }
 
   @override
   Future<GenerationOutcome> generate(

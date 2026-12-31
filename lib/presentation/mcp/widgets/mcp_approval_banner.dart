@@ -78,9 +78,12 @@ class McpApprovalBanner extends ConsumerWidget {
                 child: _McpApprovalBannerBody(
                   pending: pending,
                   clientLabel: clientLabel,
-                  onResolve: (approved) => ref
-                      .read(mcpServerNotifierProvider.notifier)
-                      .resolveApproval(pending.toolCallId, approved),
+                  onResolve: (approved) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    ref
+                        .read(mcpServerNotifierProvider.notifier)
+                        .resolveApproval(pending.toolCallId, approved);
+                  },
                 ),
               ),
             ),

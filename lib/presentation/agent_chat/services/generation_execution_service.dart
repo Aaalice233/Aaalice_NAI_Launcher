@@ -47,11 +47,11 @@ class GenerationExecutionService {
     }
 
     // 生成页忙时按顺序排队等待（默认行为）；空闲则立即通过。
+    // 等待其他来源的生成期间，外部中止不应取消不属于本次调用的生成。
     onUpdate?.call(agentToolTextResult('Checking generation page...'));
     final pageReady = await _waitIfBusy(
       timeout: const Duration(seconds: 300),
       signal: signal,
-      onAborted: cancelRunningGeneration,
     );
     if (!pageReady) {
       return agentToolError(
@@ -116,13 +116,25 @@ class GenerationExecutionService {
         );
       }
       if (_unsuccessfulResult(outcome) case final error?) return error;
-      if (_ref.read(imageGenerationNotifierProvider).currentImages.isEmpty) {
+      final initialImages = List<GeneratedImage>.from(
+        _ref.read(imageGenerationNotifierProvider).currentImages,
+      );
+      if (initialImages.isEmpty) {
         return agentToolError(
           'generation_interrupted',
           'Another generation replaced the results before they were read. '
               'Check get_recent_images.',
         );
       }
+      final ownedIds = [for (final image in initialImages) image.id];
+      List<GeneratedImage> resolveOwnedImages() {
+        final state = _ref.read(imageGenerationNotifierProvider);
+        return [
+          for (var i = 0; i < ownedIds.length; i++)
+            state.findImageById(ownedIds[i]) ?? initialImages[i],
+        ];
+      }
+
       onUpdate?.call(agentToolTextResult('Saving images...'));
       // 等待自动保存回填 filePath（保存是异步的，随张数放宽时限）。
       final saveDeadline = DateTime.now().add(
@@ -130,17 +142,20 @@ class GenerationExecutionService {
       );
       while (DateTime.now().isBefore(saveDeadline)) {
         throwIfAborted(signal);
-        if (_ref
-            .read(imageGenerationNotifierProvider)
-            .currentImages
-            .every((image) => image.filePath != null)) {
+        if (resolveOwnedImages().every((image) => image.filePath != null)) {
           break;
         }
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
-      final exports = await _exportToSavePath(prepared, signal, onUpdate);
+      final ownedImages = resolveOwnedImages();
+      final exports = await _exportToSavePath(
+        prepared,
+        ownedImages,
+        signal,
+        onUpdate,
+      );
       return await _imageReadContract.buildResult(
-        _ref.read(imageGenerationNotifierProvider).currentImages,
+        ownedImages,
         exports: exports,
       );
     } on Object catch (error) {
@@ -190,6 +205,7 @@ class GenerationExecutionService {
   /// 按 preparation 选定的落盘来源逐张处理；失败只记在该图的结果里。
   Future<Map<String, GeneratedImageExportOutcome>> _exportToSavePath(
     GenerationPreparation prepared,
+    List<GeneratedImage> images,
     AbortSignal? signal,
     AgentToolUpdateCallback? onUpdate,
   ) async {
@@ -203,7 +219,6 @@ class GenerationExecutionService {
             : 'Exporting images...',
       ),
     );
-    final images = _ref.read(imageGenerationNotifierProvider).currentImages;
     final outcomes = <String, GeneratedImageExportOutcome>{};
     for (var index = 0; index < images.length; index++) {
       final image = images[index];
@@ -226,16 +241,11 @@ class GenerationExecutionService {
   Future<bool> _waitIfBusy({
     required Duration timeout,
     AbortSignal? signal,
-    void Function()? onAborted,
   }) async {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
-      if (signal?.aborted == true) {
-        onAborted?.call();
-        throwIfAborted(signal);
-      }
-      final status = _ref.read(imageGenerationNotifierProvider).status;
-      if (status != GenerationStatus.generating) {
+      throwIfAborted(signal);
+      if (!_ref.read(imageGenerationNotifierProvider).isBusy) {
         return true;
       }
       await Future<void>.delayed(const Duration(milliseconds: 500));
