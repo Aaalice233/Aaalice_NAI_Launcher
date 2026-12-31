@@ -41,11 +41,15 @@ class RecordResource {
     this.field, {
     this.mayBeOmitted = false,
     this.compared = true,
+    this.describedBy = const {},
   });
 
   final CloudSyncDetailField field;
   final bool mayBeOmitted;
   final bool compared;
+
+  /// Keys of the data that say how the file is encoded.
+  final Set<String> describedBy;
 }
 
 /// How one kind of model reads as an item. Fields and files nobody listed still
@@ -182,6 +186,21 @@ class RecordShape {
     if (changes.isEmpty) return data;
     final rewritten = {...original, ...changes};
     return body == null ? rewritten : {...data, body!: rewritten};
+  }
+
+  /// [data] for the file that belongs to [owner].
+  Map<String, Object?> describeResourceOf(
+    Map<String, Object?> owner,
+    Map<String, Object?> data,
+  ) {
+    final keys = resource?.describedBy ?? const <String>{};
+    if (keys.every((key) => owner[key] == data[key])) return data;
+    return {
+      for (final MapEntry(:key, :value) in data.entries)
+        if (!keys.contains(key)) key: value,
+      for (final key in keys)
+        if (owner.containsKey(key)) key: owner[key],
+    };
   }
 
   String? containerOf(Map<String, Object?> data) {

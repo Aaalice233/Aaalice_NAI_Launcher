@@ -11,6 +11,7 @@ import 'package:nai_launcher/data/cloud_sync/agent_cloud_sync_adapters.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync_data_adapter.dart';
 import 'package:nai_launcher/data/cloud_sync/portable_sync_record.dart';
 import 'package:nai_launcher/data/models/agent/agent_settings.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   group('Agent system prompt backup', () {
@@ -135,7 +136,7 @@ void main() {
       temp = await Directory.systemTemp.createTemp('agent-skill-sync-');
       sourceRoot = Directory('${temp.path}/source')
         ..createSync(recursive: true);
-      restoreRoot = Directory('${temp.path}/restore')
+      restoreRoot = Directory(p.join(temp.path, 'restore'))
         ..createSync(recursive: true);
     });
 
@@ -152,16 +153,11 @@ void main() {
           body: 'First body',
           resource: 'script content',
         );
-        final second = await _createSkill(
-          sourceRoot,
-          'second-skill',
-          body: 'Second body',
-        );
+        await _createSkill(sourceRoot, 'second-skill', body: 'Second body');
         final adapter = AgentSkillsCloudSyncAdapter(
           roots: [
             SkillRoot(source: SkillSource.workspace, path: sourceRoot.path),
           ],
-          localEntries: [first, second],
           selectedSkillIds: {first.backupId},
         );
 
@@ -178,7 +174,6 @@ void main() {
           roots: [
             SkillRoot(source: SkillSource.workspace, path: restoreRoot.path),
           ],
-          localEntries: const [],
           selectedSkillIds: const {},
         );
         await restoreAdapter.preflight(records);
@@ -211,7 +206,6 @@ void main() {
         roots: [
           SkillRoot(source: SkillSource.workspace, path: sourceRoot.path),
         ],
-        localEntries: [remoteEntry],
         selectedSkillIds: {remoteEntry.backupId},
       );
       final records = await remoteAdapter.exportRecords().toList();
@@ -222,7 +216,6 @@ void main() {
         roots: [
           SkillRoot(source: SkillSource.workspace, path: restoreRoot.path),
         ],
-        localEntries: const [],
         selectedSkillIds: const {},
       );
 
@@ -245,20 +238,14 @@ void main() {
           roots: [
             SkillRoot(source: SkillSource.workspace, path: sourceRoot.path),
           ],
-          localEntries: [remoteEntry],
           selectedSkillIds: {remoteEntry.backupId},
         );
         final records = await remoteAdapter.exportRecords().toList();
-        final localEntry = await _createSkill(
-          restoreRoot,
-          'shared-skill',
-          body: 'Local body',
-        );
+        await _createSkill(restoreRoot, 'shared-skill', body: 'Local body');
         final restoreAdapter = AgentSkillsCloudSyncAdapter(
           roots: [
             SkillRoot(source: SkillSource.workspace, path: restoreRoot.path),
           ],
-          localEntries: [localEntry],
           selectedSkillIds: const {},
         );
 
@@ -283,7 +270,6 @@ void main() {
           roots: [
             SkillRoot(source: SkillSource.workspace, path: sourceRoot.path),
           ],
-          localEntries: [remoteEntry],
           selectedSkillIds: {remoteEntry.backupId},
         ).exportRecords().toList();
         final marker = File(
@@ -295,7 +281,6 @@ void main() {
           roots: [
             SkillRoot(source: SkillSource.workspace, path: restoreRoot.path),
           ],
-          localEntries: const [],
           selectedSkillIds: const {},
         );
 
@@ -315,7 +300,6 @@ void main() {
         for (final MapEntry(key: source, value: root) in roots.entries)
           SkillRoot(source: source, path: root.path),
       ],
-      localEntries: entries,
       selectedSkillIds: {for (final entry in entries) entry.backupId},
     );
 
@@ -395,19 +379,19 @@ void main() {
 
     test('a rollback replaces nothing that a pull refuses to', () async {
       final backup = await backupOf([
-        for (final name in ['single-file', 'occupied', 'elsewhere'])
+        for (final name in ['restore', 'occupied', 'elsewhere'])
           await _createSkill(sourceRoot, name, body: 'Backup'),
       ]);
       final singleFile = File('${restoreRoot.path}/single-file.md');
       await singleFile.writeAsString(
-        '---\nname: single-file\ndescription: Local\n---\nLocal\n',
+        '---\nname: restore\ndescription: Local\n---\nLocal\n',
       );
       final occupied = File('${restoreRoot.path}/occupied');
       await occupied.writeAsString('Local');
 
       await adapterFor(
         {SkillSource.workspace: restoreRoot},
-        entries: [_skillEntry('single-file', singleFile)],
+        entries: [_skillEntry('restore', singleFile)],
       ).rollback(backup.where((it) => !it.id.contains('elsewhere')).toList());
       await adapterFor({SkillSource.piUser: restoreRoot}).rollback(backup);
 

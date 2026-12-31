@@ -162,16 +162,13 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         CloudSyncReencodingAdapter {
   AgentSkillsCloudSyncAdapter({
     required List<SkillRoot> roots,
-    required List<SkillCatalogEntry> localEntries,
     required Set<String> selectedSkillIds,
     SkillArchiveService archiveService = const SkillArchiveService(),
   }) : _roots = {for (final root in roots) root.source: Directory(root.path)},
-       _localEntries = List.unmodifiable(localEntries),
        _selectedSkillIds = Set.unmodifiable(selectedSkillIds),
        _archiveService = archiveService;
 
   final Map<SkillSource, Directory> _roots;
-  final List<SkillCatalogEntry> _localEntries;
   final Set<String> _selectedSkillIds;
   final SkillArchiveService _archiveService;
 
@@ -188,12 +185,34 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   List<ReviewSection> get reviewSections => [SkillReviewSection(id)];
 
   @override
-  Future<List<PortableSyncRecord>> readUnlisted(Set<String> ids) async => [
-    for (final entry in _localEntries)
-      if (ids.contains(entry.backupId) &&
-          !_selectedSkillIds.contains(entry.backupId))
-        await _exportSkill(entry.backupId, File(entry.skill.filePath)),
-  ];
+  bool isListed(PortableSyncRecord record) =>
+      record.kind != 'skill' || _selectedSkillIds.contains(record.id);
+
+  @override
+  Future<List<PortableSyncRecord>> readUnlisted(Set<String> ids) async {
+    final wanted = ids.difference(_selectedSkillIds);
+    if (wanted.isEmpty) return const [];
+    final manifests = <String, File>{};
+    for (final entry in await _installedSkills()) {
+      if (wanted.contains(entry.backupId)) {
+        manifests[entry.backupId] ??= File(entry.skill.filePath);
+      }
+    }
+    return [
+      for (final MapEntry(key: backupId, value: manifest) in manifests.entries)
+        await _exportSkill(backupId, manifest),
+    ];
+  }
+
+  /// Read from disk every time, because Skills also come and go outside of the
+  /// app while an adapter lives as long as its connection.
+  Future<List<SkillCatalogEntry>> _installedSkills() async =>
+      (await const SkillCatalogService().scan(
+        roots: [
+          for (final MapEntry(key: source, value: folder) in _roots.entries)
+            SkillRoot(path: folder.path, source: source),
+        ],
+      )).entries;
 
   @override
   Future<Set<String>> findSameContent(Map<String, BinaryCopies> copies) async =>
@@ -229,9 +248,12 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       );
     }
     await _recoverInterruptedInstalls();
+    final installed = _selectedSkillIds.isEmpty
+        ? const <SkillCatalogEntry>[]
+        : await _installedSkills();
     final manifests = {
       for (final backupId in _selectedSkillIds.toList()..sort())
-        backupId: await _selectedManifest(backupId),
+        backupId: _selectedManifest(backupId, installed),
     };
     yield PortableSyncRecord(
       adapterId: id,
@@ -271,20 +293,11 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     );
   }
 
-  Future<File> _selectedManifest(String backupId) async {
-    final matches = _localEntries
+  File _selectedManifest(String backupId, List<SkillCatalogEntry> installed) {
+    final matches = installed
         .where((entry) => entry.backupId == backupId)
         .toList(growable: false);
     if (matches.length == 1) return File(matches.single.skill.filePath);
-    if (matches.isEmpty) {
-      // The scan can predate the recovery that brought this Skill back.
-      final (:source, :name) = parseSkillBackupId(backupId);
-      final folder = _roots[source];
-      if (folder != null) {
-        final manifest = File(p.join(folder.path, name, 'SKILL.md'));
-        if (await manifest.exists()) return manifest;
-      }
-    }
     throw CloudSyncPreflightException(
       'Selected Skill $backupId is missing or ambiguous',
     );
@@ -425,18 +438,22 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   @override
   Future<void> rollback(List<PortableSyncRecord> records) async {
     await _recoverInterruptedInstalls();
+    final installed = await _installedSkills();
     for (final record in _liveSkills(records)) {
       await _requireNoInterruptedInstall(record);
-      final plan = await _planRollback(record);
+      final plan = await _planRollback(record, installed);
       if (plan != null) await _install(plan);
     }
   }
 
   /// Like [_planRestore], but also null for whatever a pull refuses to
   /// replace, because undoing one must not replace it either.
-  Future<_SkillRestorePlan?> _planRollback(PortableSyncRecord record) async {
+  Future<_SkillRestorePlan?> _planRollback(
+    PortableSyncRecord record,
+    List<SkillCatalogEntry> installed,
+  ) async {
     try {
-      return await _planRestore(record);
+      return await _planRestore(record, installed);
     } on Exception catch (error) {
       if (error is! CloudSyncPreflightException && error is! FormatException) {
         rethrow;
@@ -461,17 +478,23 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   Future<List<_SkillRestorePlan>> _prepareRestorePlans(
     List<PortableSyncRecord> records,
   ) async {
+    final skills = _liveSkills(records).toList();
+    if (skills.isEmpty) return const [];
+    final installed = await _installedSkills();
     final plans = <_SkillRestorePlan>[];
-    for (final record in _liveSkills(records)) {
+    for (final record in skills) {
       await _requireNoInterruptedInstall(record);
-      final plan = await _planRestore(record);
+      final plan = await _planRestore(record, installed);
       if (plan != null) plans.add(plan);
     }
     return plans;
   }
 
   /// Null if the installed Skill already consists of the same files.
-  Future<_SkillRestorePlan?> _planRestore(PortableSyncRecord record) async {
+  Future<_SkillRestorePlan?> _planRestore(
+    PortableSyncRecord record,
+    List<SkillCatalogEntry> installedSkills,
+  ) async {
     final (:source, :name) = parseSkillBackupId(record.id);
     final target = _roots[source];
     if (target == null) {
@@ -481,7 +504,7 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     }
     final bytes = await _readArchive(record.resource!);
     final item = await _previewArchive(bytes, name: name, target: target);
-    final localMatches = _localEntries
+    final localMatches = installedSkills
         .where((entry) => entry.backupId == record.id)
         .toList(growable: false);
     if (localMatches.length > 1) {
@@ -509,7 +532,11 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         );
       }
     }
-    if (item.conflicts && !item.canReplace) {
+    final folder = Directory(p.join(target.path, name));
+    if (item.conflicts &&
+        (!item.canReplace ||
+            // Not a readable Skill, so nobody was asked about replacing it.
+            localMatches.isEmpty && !await folder.list().isEmpty)) {
       throw CloudSyncPreflightException(
         'Skill ${record.id} conflicts with a non-replaceable target',
       );

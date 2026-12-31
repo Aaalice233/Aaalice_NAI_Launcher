@@ -335,7 +335,6 @@ class _UncheckedSkills extends AgentSkillsCloudSyncAdapter {
   _UncheckedSkills(this.device)
     : super(
         roots: device.skillRoots,
-        localEntries: device.skillEntries,
         selectedSkillIds: device.selectedSkillIds,
       );
 

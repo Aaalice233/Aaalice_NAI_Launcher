@@ -89,11 +89,16 @@ class FixedTagReviewSection extends ReviewSection {
               : _shape.orderOf(local),
         );
       } else if (!accepted && local != null) {
+        final category = _shape.containerOf(local);
         tags[id] = _shape.rewrite(
           local,
           order: remote != null && resolution.useRemoteOrder
               ? _shape.orderOf(remote)
               : null,
+          // A tag that is the same in the backup would read as edited here.
+          clearContainer:
+              resolution.deleted.contains(category) &&
+              (remote == null || _shape.containerOf(remote) != category),
         );
       }
     }

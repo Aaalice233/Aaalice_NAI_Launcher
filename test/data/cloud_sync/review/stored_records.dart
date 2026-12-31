@@ -25,6 +25,7 @@ class StoredRecords extends ValidatingCloudSyncDataAdapter
     String kind,
     Map<String, Object?> data, {
     String? content,
+    String? path,
   }) => records[recordId] = PortableSyncRecord(
     adapterId: id,
     id: recordId,
@@ -33,7 +34,7 @@ class StoredRecords extends ValidatingCloudSyncDataAdapter
     resource: content == null
         ? null
         : PortableSyncResource(
-            relativePath: 'content/$recordId'.replaceAll(':', '_'),
+            relativePath: path ?? 'content/$recordId'.replaceAll(':', '_'),
             length: utf8.encode(content).length,
             openRead: () => Stream.value(utf8.encode(content)),
           ),

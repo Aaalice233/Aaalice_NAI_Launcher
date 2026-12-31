@@ -211,7 +211,6 @@ class LibraryTestDevice {
     ),
     AgentSkillsCloudSyncAdapter(
       roots: skillRoots,
-      localEntries: skillEntries,
       selectedSkillIds: selectedSkillIds,
       archiveService: _ObservedInstaller(this),
     ),

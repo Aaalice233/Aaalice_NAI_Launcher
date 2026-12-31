@@ -173,6 +173,7 @@ class CloudSyncReviewLabels {
     CloudSyncDetailField.enabled => _l10n.cloudSync_fieldEnabled,
     CloudSyncDetailField.polarity ||
     CloudSyncDetailField.referenceType => _l10n.cloudSync_fieldType,
+    CloudSyncDetailField.sameOutfit => _l10n.preciseRef_preferSameOutfit,
     CloudSyncDetailField.strength => _l10n.cloudSync_fieldStrength,
     CloudSyncDetailField.fidelity => _l10n.cloudSync_fieldFidelity,
     CloudSyncDetailField.images => _l10n.cloudSync_fieldImageCount,

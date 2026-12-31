@@ -100,6 +100,7 @@ enum CloudSyncDetailField {
   enabled,
   polarity,
   referenceType,
+  sameOutfit,
   strength,
   fidelity,
   images,
@@ -190,10 +191,14 @@ class CloudSyncChangeReview {
 /// A data source whose pulls and restores are confirmed item by item.
 abstract interface class CloudSyncReviewableDataSource
     implements CloudSyncDataSource {
+  /// A [target] that leaves out a whole kind of content normally says nothing
+  /// about it. With [targetIsComplete] it does, because it was made from local
+  /// data.
   Future<CloudSyncChangeReview> reviewChanges({
     required CloudSyncSnapshotData local,
     required CloudSyncSnapshotData target,
     required CloudSyncSnapshotData? base,
+    bool targetIsComplete = false,
   });
 
   /// Makes only the [accepted] changes. [reread] looks at local data again,

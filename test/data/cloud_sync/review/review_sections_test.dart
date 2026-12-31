@@ -199,6 +199,107 @@ void main() {
     );
   });
 
+  test('Vibes stay when the category they were moved out of goes', () async {
+    final vibes = VibeLibraryCloudSyncAdapter(VibeLibraryStorageService());
+    void category(StoredRecords records, String id, String? parent) =>
+        records.put('category:$id', 'category', {
+          'categoryId': id,
+          'name': id,
+          'parentId': parent,
+          'sortOrder': 0,
+        });
+    void vibe(StoredRecords records, String? category) => records.put(
+      'entry:vibe',
+      'entry',
+      {'entryId': 'vibe', 'name': 'vibe', 'categoryId': category},
+      content: 'file',
+    );
+
+    final (changes, mine, records) = await pull(
+      vibes.id,
+      vibes.reviewSections,
+      before: (records) {
+        category(records, 'parent', null);
+        category(records, 'child', 'parent');
+        vibe(records, 'parent');
+      },
+      there: (records) {
+        records.remove('category:parent');
+        category(records, 'child', null);
+        vibe(records, null);
+      },
+    );
+    await mine.confirmPull({changes.named('parent').id});
+
+    expect(records.records, isNot(contains('category:parent')));
+    expect(records.records['category:child']!.data['parentId'], isNull);
+    expect(records.records['entry:vibe']!.data['categoryId'], isNull);
+    expect((await mine.pull()).review.changes, isEmpty);
+  });
+
+  group('the outfit preference of a precise reference', () {
+    final references = PreciseRefCloudSyncAdapter(
+      PreciseRefLibraryStorageService(),
+    );
+    void put(
+      StoredRecords records, {
+      String name = 'reference',
+      String type = 'characterAndStyle',
+      bool? sameOutfit,
+    }) => records.put('reference', 'entry', {
+      'name': name,
+      'type': type,
+      'preferSameOutfit': ?sameOutfit,
+    }, content: 'image');
+
+    test('is shown when it was turned off elsewhere', () async {
+      final (changes, mine, records) = await pull(
+        references.id,
+        references.reviewSections,
+        before: put,
+        there: (records) => put(records, sameOutfit: false),
+      );
+
+      expect(changes.kinds, {'reference': 'modified cloud ticked'});
+      final detail = changes.single.details.single;
+      expect(
+        (detail.field, detail.local, detail.remote),
+        (CloudSyncDetailField.sameOutfit, true, false),
+      );
+      await mine.confirmPull({changes.single.id});
+      expect(records.records['reference']!.data['preferSameOutfit'], false);
+    });
+
+    test('counts as an edit when it was turned off here', () async {
+      final (changes, _, _) = await pull(
+        references.id,
+        references.reviewSections,
+        before: put,
+        here: (records) => put(records, sameOutfit: false),
+        there: (records) => put(records, name: 'renamed'),
+      );
+
+      expect(changes.single.origin, CloudSyncChangeOrigin.both);
+      expect(changes.single.selectedByDefault, isFalse);
+    });
+
+    test('is the same whether it is stored or follows from the type', () async {
+      for (final (type, preference) in [
+        ('characterAndStyle', true),
+        ('character', false),
+        ('style', false),
+      ]) {
+        final (changes, _, _) = await pull(
+          references.id,
+          references.reviewSections,
+          before: (records) => put(records, type: type),
+          there: (records) => put(records, type: type, sameOutfit: preference),
+        );
+        expect(changes, isEmpty, reason: type);
+      }
+    });
+  });
+
   group('random presets', () {
     void preset(StoredRecords records, String id, Object? categories) =>
         records.put(id, 'item', {
@@ -476,7 +577,6 @@ void main() {
       contentSelection: const CloudSyncContentSelection(),
       agentSkills: AgentSkillsCloudSyncAdapter(
         roots: const [],
-        localEntries: const [],
         selectedSkillIds: const {},
       ),
     );

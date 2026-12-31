@@ -412,6 +412,7 @@ class SyncCoordinator {
       local: selection.local,
       target: selection.result,
       base: selection.local,
+      targetIsComplete: true,
     );
     return _applyPull(
       _PendingPull(

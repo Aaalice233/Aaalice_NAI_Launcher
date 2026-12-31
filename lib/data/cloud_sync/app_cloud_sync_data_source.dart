@@ -18,6 +18,7 @@ import 'verified_blob_store.dart';
 import 'portable_sync_record.dart';
 import 'review/review_section.dart';
 import 'review/snapshot_reviewer.dart';
+import 'unlisted_content.dart';
 
 typedef _LocalExport = ({
   List<CloudSyncRecord> records,
@@ -60,9 +61,11 @@ class AppCloudSyncDataSource
     _root,
     _operations,
   );
-  late final SnapshotReviewer _reviewer = SnapshotReviewer(
+  late final SnapshotReviewer _reviewer = SnapshotReviewer(_registry);
+  late final UnlistedContent _unlisted = UnlistedContent(
     _registry,
-    chunkSize: chunkSize,
+    decode: _decodeSnapshot,
+    encode: _encodePortable,
   );
   final Expando<bool> _preparedSnapshots = Expando<bool>();
   final Expando<Future<DecodedPortableSnapshot>> _decodedSnapshots =
@@ -111,8 +114,13 @@ class AppCloudSyncDataSource
   ) => _previews.saveRestorePreview(snapshotId, preview);
 
   @override
-  Future<CloudSyncPreparedRestore?> readRestorePreview(String snapshotId) =>
-      _previews.readRestorePreview(snapshotId);
+  Future<CloudSyncPreparedRestore?> readRestorePreview(
+    String snapshotId,
+  ) async {
+    final preview = await _previews.readRestorePreview(snapshotId);
+    if (preview != null) _unlisted.markComplete(preview.local);
+    return preview;
+  }
 
   @override
   Future<void> deleteRestorePreviews() => _previews.deleteRestorePreviews();
@@ -209,18 +217,23 @@ class AppCloudSyncDataSource
     required CloudSyncSnapshotData local,
     required CloudSyncSnapshotData target,
     required CloudSyncSnapshotData? base,
-  }) async => CloudSyncChangeReview(
-    local: local,
-    target: target,
-    base: base,
-    changes: await _reviewer.compare(
-      local: await _reviewSide(local),
-      remote: await _reviewSide(target, like: [local]),
-      base: base == null
-          ? null
-          : await _reviewSide(base, like: [local, target]),
-    ),
-  );
+    bool targetIsComplete = false,
+  }) async {
+    final here = await _withUnlisted(local, [target]);
+    return CloudSyncChangeReview(
+      local: here,
+      target: target,
+      base: base,
+      changes: await _reviewer.compare(
+        local: await _reviewSide(here),
+        remote: await _reviewSide(target, like: [here]),
+        base: base == null
+            ? null
+            : await _reviewSide(base, like: [here, target]),
+        remoteIsComplete: targetIsComplete,
+      ),
+    );
+  }
 
   @override
   Future<CloudSyncChangeSelection> selectChanges(
@@ -229,7 +242,9 @@ class AppCloudSyncDataSource
     required bool reread,
   }) async {
     final CloudSyncChangeReview(:local, :target, :base) = review;
-    final current = reread ? await _capture(earlier: local) : local;
+    final current = reread
+        ? await _withUnlisted(await _capture(earlier: local), [target])
+        : local;
     final reviewed = await _reviewSide(local);
     final resolution = await _reviewer.resolve(
       reviewed: reviewed,
@@ -247,6 +262,15 @@ class AppCloudSyncDataSource
       result: await _assemble(resolution.records, current, target),
       keptIds: resolution.keptIds,
     );
+  }
+
+  Future<CloudSyncSnapshotData> _withUnlisted(
+    CloudSyncSnapshotData local,
+    List<CloudSyncSnapshotData> others,
+  ) async {
+    final snapshot = await _unlisted.addTo(local, others);
+    _changeStamps[snapshot] = _changeStamps[local];
+    return snapshot;
   }
 
   Future<ReviewSide> _reviewSide(
@@ -457,10 +481,11 @@ class AppCloudSyncDataSource
   }) async {
     final documents = (await _decodeSnapshot(local)).documents;
     final decodedTarget = await _decodeSnapshot(target, known: [documents]);
-    final recovery = <CloudSyncRecord>[...local.records.values];
+    final here = await _withUnlisted(local, [target]);
+    final recovery = await _unlisted.coveredBy(target, here);
     for (final targetRecord in target.records.values) {
       if (targetRecord.kind != 'metadata' ||
-          local.records.containsKey(targetRecord.id)) {
+          here.records.containsKey(targetRecord.id)) {
         continue;
       }
       final portable = decodedTarget.records[targetRecord.id]!;
@@ -821,8 +846,13 @@ class AppCloudSyncDataSource
   }) async {
     if (adapterIds.isEmpty) return const {};
     final export = await _export(adapterIds: adapterIds);
-    final current = CloudSyncSnapshotData(export.records);
-    await _decodeSnapshot(current, known: [export.documents]);
+    final exported = CloudSyncSnapshotData(export.records);
+    await _decodeSnapshot(exported, known: [export.documents]);
+    final current = await _unlisted.addTo(
+      exported,
+      versions,
+      adapterIds: adapterIds,
+    );
     return _reviewer.editedApartFrom(
       [
         for (final version in versions)

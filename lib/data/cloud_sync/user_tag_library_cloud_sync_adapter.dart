@@ -52,7 +52,6 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       CloudSyncItemCategory.tagLibrary,
       id,
       (record) => record.kind == 'entry' ? _entryShape : _categoryShape,
-      refilesOrphans: true,
     ),
   ];
 
@@ -77,6 +76,7 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       CloudSyncDetailField.preview,
       mayBeOmitted: true,
       compared: includeThumbnails,
+      describedBy: const {'thumbnailExtension'},
     ),
   );
 

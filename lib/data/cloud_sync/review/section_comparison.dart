@@ -33,7 +33,11 @@ class SectionComparison {
 
   /// Names, containers and needs are resolved by [SnapshotReviewer], because
   /// they can lie in other sections.
-  Iterable<ItemDifference> get differences sync* {
+  ///
+  /// With [remoteIsComplete] a missing item is a deletion even if nothing of
+  /// its kind is left.
+  Iterable<ItemDifference> differences({required bool remoteIsComplete}) sync* {
+    final tracking = (remoteIsComplete ? local : remote).values;
     for (final id in {...localItems.keys, ...remoteItems.keys}) {
       final here = localItems[id];
       final there = remoteItems[id];
@@ -53,7 +57,7 @@ class SectionComparison {
           null,
           there,
         );
-      } else if (section.tracks(here!, remote.values)) {
+      } else if (section.tracks(here!, tracking)) {
         yield ItemDifference(
           CloudSyncItemChangeKind.deleted,
           _originOfMissing(here, missingHere: false),

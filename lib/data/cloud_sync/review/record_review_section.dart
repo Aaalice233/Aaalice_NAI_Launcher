@@ -10,7 +10,6 @@ class RecordReviewSection extends ReviewSection {
     this.adapterId,
     this.shapeOf, {
     this.tracksDeletions = true,
-    this.refilesOrphans = false,
   });
 
   /// Shows records of an adapter that does not describe them itself.
@@ -18,16 +17,11 @@ class RecordReviewSection extends ReviewSection {
     : shapeOf = ((record) =>
           RecordShape(CloudSyncItemType.other, title: (_) => record.id)),
       tracksDeletions = true,
-      refilesOrphans = false,
       super(CloudSyncItemCategory.settings);
 
   final String adapterId;
   final RecordShape Function(PortableSyncRecord record) shapeOf;
   final bool tracksDeletions;
-
-  /// Moves items that stay to the top level when the one they are filed under
-  /// is deleted. Off for storages that do this themselves.
-  final bool refilesOrphans;
 
   String itemId(PortableSyncRecord record) => '$adapterId/${record.id}';
 
@@ -83,7 +77,9 @@ class RecordReviewSection extends ReviewSection {
           keepsLocalResource: there.hasLocalResource,
           original: there.data,
           data: shape.rewrite(
-            there.data,
+            there.hasLocalResource
+                ? shape.describeResourceOf(here!.data, there.data)
+                : there.data,
             local: here?.data,
             order: here == null || resolution.useRemoteOrder
                 ? null
@@ -108,12 +104,9 @@ class RecordReviewSection extends ReviewSection {
     for (final MapEntry(key: id, value: choice) in chosen.entries) {
       final container = choice.container;
       if (container == null || choice.shape.container!.isRequired) continue;
-      final orphaned = !chosen.containsKey(container);
       if (choice.fromRemote
-          ? orphaned || _leadsBackTo(id, chosen)
-          : orphaned &&
-                refilesOrphans &&
-                resolution.accepted.contains(container)) {
+          ? !chosen.containsKey(container) || _leadsBackTo(id, chosen)
+          : resolution.deleted.contains(container)) {
         choice.data = choice.shape.rewrite(choice.data, clearContainer: true);
       }
     }

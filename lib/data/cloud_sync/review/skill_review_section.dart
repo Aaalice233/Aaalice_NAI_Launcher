@@ -42,6 +42,7 @@ class SkillReviewSection extends RecordReviewSection {
             remote: _skills(resolution.remote),
             base: resolution.base,
             accepted: resolution.accepted,
+            deleted: resolution.deleted,
             useRemoteOrder: false,
           ),
         )

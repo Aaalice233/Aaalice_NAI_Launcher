@@ -10,6 +10,7 @@ mixin RecordReview implements CloudSyncReviewableDataSource {
     required CloudSyncSnapshotData local,
     required CloudSyncSnapshotData target,
     required CloudSyncSnapshotData? base,
+    bool targetIsComplete = false,
   }) async => CloudSyncChangeReview(
     local: local,
     target: target,

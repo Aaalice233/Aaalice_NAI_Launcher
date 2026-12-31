@@ -27,6 +27,13 @@ class ReviewRecord {
   final bool unlisted;
 
   Map<String, Object?> get data => portable.data;
+
+  ReviewRecord asUnlisted() => ReviewRecord(
+    cloudId,
+    portable,
+    resourceDigest: resourceDigest,
+    unlisted: true,
+  );
 }
 
 /// One compared part of an item.
@@ -129,6 +136,7 @@ class ReviewResolution {
     required this.remote,
     required this.base,
     required this.accepted,
+    required this.deleted,
     required this.useRemoteOrder,
   });
 
@@ -136,6 +144,9 @@ class ReviewResolution {
   final Map<String, ReviewRecord> remote;
   final Map<String, ReviewRecord> base;
   final Set<String> accepted;
+
+  /// The accepted items of all sections that the backup does not have.
+  final Set<String> deleted;
   final bool useRemoteOrder;
 }
 
@@ -190,6 +201,9 @@ typedef BinaryCopies = ({
 /// Implemented by adapters that would overwrite local content they do not back
 /// up themselves.
 abstract interface class CloudSyncUnlistedContentAdapter {
+  /// Whether this device backs [record] up.
+  bool isListed(PortableSyncRecord record);
+
   /// Local counterparts of [ids] that [CloudSyncDataAdapter.exportRecords]
   /// leaves out.
   Future<List<PortableSyncRecord>> readUnlisted(Set<String> ids);

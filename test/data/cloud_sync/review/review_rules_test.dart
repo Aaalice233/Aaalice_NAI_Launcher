@@ -3,10 +3,15 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/change_review.dart';
+import 'package:nai_launcher/core/cloud_sync/coordinator.dart';
+import 'package:nai_launcher/core/cloud_sync/journal.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
+import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 
 import '../../../core/cloud_sync/coordinator_test_backend.dart';
+import '../../../core/cloud_sync/record_review.dart';
 import 'review_test_device.dart';
+import 'stored_records.dart';
 
 void main() {
   late Directory root;
@@ -159,6 +164,26 @@ void main() {
       expect(here.field(libraryEntries, 'entry', 'categoryId'), isNull);
     });
 
+    test('leave fixed tags changed elsewhere at the top level', () async {
+      await syncBoth(
+        (device) => device
+          ..put(fixedTags, 'moved', {'categoryId': 'styles'})
+          ..put(fixedTags, 'same', {'categoryId': 'styles'}),
+      );
+      there
+        ..remove(libraryCategories, 'styles')
+        ..put(libraryEntries, 'entry', {'categoryId': null})
+        ..put(fixedTags, 'moved', {'categoryId': null, 'content': 'there'});
+      await there.push();
+
+      final changes = await here.review();
+      await here.coordinator.confirmPull({changes.named('styles').id});
+
+      expect(here.field(fixedTags, 'moved', 'categoryId'), isNull);
+      expect(here.field(fixedTags, 'moved', 'content'), 'moved content');
+      expect((await here.review()).map((change) => change.title), {'moved'});
+    });
+
     test(
       'that exist on neither device leave their entries at the top',
       () async {
@@ -284,6 +309,50 @@ void main() {
       await here.coordinator.confirmPull({change.id});
 
       expect(here.previewFiles.values, ['small another photo']);
+    });
+
+    test('keep their own format when an older backup had another', () async {
+      final legacy = StoredRecords('user-tag-library', const []);
+      final folder = Directory('${root.path}/legacy');
+      legacy.put(
+        'entry:old',
+        'entry',
+        {
+          'entry': {'id': 'old', 'name': 'old', 'content': 'older'},
+          'thumbnailExtension': '.png',
+        },
+        content: 'photo',
+        path: 'tag-library/old/thumbnail.png',
+      );
+      final backup = await SyncCoordinator(
+        backend: backend,
+        dataSource: AppCloudSyncDataSource(
+          registry: CloudSyncDataAdapterRegistry([legacy]),
+          root: folder,
+        ),
+        journalStore: JournalStore(File('${folder.path}/journal.json')),
+      ).uploadLocal();
+      here
+        ..previewFiles['old.png'] = 'photo'
+        ..put(libraryEntries, 'old', {
+          'content': 'newer',
+          'thumbnail': 'old.png',
+        });
+      await here.push();
+
+      final review = await here.coordinator.previewRestore(backup.snapshotId);
+      final change = review.changes.named('old');
+      expect(change.details.map((detail) => detail.field), [
+        CloudSyncDetailField.content,
+      ]);
+      await here.coordinator.restore(backup.snapshotId, accepted: {change.id});
+      await there.coordinator.pullEverything();
+
+      for (final device in [here, there]) {
+        expect(device.field(libraryEntries, 'old', 'content'), 'older');
+      }
+      expect(here.previewFiles['old.png'], 'photo');
+      expect(there.previewFiles['synced/old.jpg'], 'small photo');
     });
 
     test('are compressed once for a pull and its confirmation', () async {

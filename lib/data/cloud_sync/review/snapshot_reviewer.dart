@@ -1,13 +1,10 @@
 import 'dart:async';
 
-import 'package:crypto/crypto.dart';
-
 import '../../../core/cloud_sync/change_review.dart';
 import '../../../core/cloud_sync/data_source.dart';
 import '../cloud_sync_data_adapter.dart';
 import '../cloud_sync_data_adapter_registry.dart';
 import '../portable_record_codec.dart';
-import '../portable_sync_record.dart';
 import 'record_review_section.dart';
 import 'review_section.dart';
 import 'section_comparison.dart';
@@ -47,10 +44,9 @@ class SnapshotResolution {
 
 /// Compares snapshots item by item and carries out what the user selected.
 class SnapshotReviewer {
-  SnapshotReviewer(this._registry, {required this.chunkSize});
+  SnapshotReviewer(this._registry);
 
   final CloudSyncDataAdapterRegistry _registry;
-  final int chunkSize;
 
   /// Whether content with the second digest stems from that with the first.
   /// Finding out takes another compression.
@@ -60,12 +56,15 @@ class SnapshotReviewer {
     required ReviewSide local,
     required ReviewSide remote,
     required ReviewSide? base,
+    required bool remoteIsComplete,
   }) async {
     final comparisons = await _comparisons(local, remote, base);
     final titles = _Titles(comparisons);
     final differences = {
       for (final comparison in comparisons)
-        comparison: comparison.differences.toList(),
+        comparison: comparison
+            .differences(remoteIsComplete: remoteIsComplete)
+            .toList(),
     };
     final added = {
       for (final difference in differences.values.expand((list) => list))
@@ -106,6 +105,12 @@ class SnapshotReviewer {
             comparisons,
           ).intersection(accepted);
     final chosen = accepted.difference(kept);
+    final deleted = {
+      for (final comparison in comparisons)
+        for (final id in comparison.localItems.keys)
+          if (chosen.contains(id) && !comparison.remoteItems.containsKey(id))
+            id,
+    };
     final records = <ReviewedRecord>[];
     for (final comparison in comparisons) {
       records.addAll(
@@ -116,6 +121,7 @@ class SnapshotReviewer {
                 remote: comparison.remote,
                 base: comparison.base,
                 accepted: chosen,
+                deleted: deleted,
                 useRemoteOrder: comparison.usesRemoteOrder(chosen),
               ),
             )
@@ -239,15 +245,7 @@ class SnapshotReviewer {
   ) async {
     final comparisons = <SectionComparison>[];
     for (final adapter in _registry.adapters) {
-      final here = {
-        ...local.of(adapter.id),
-        if (adapter is CloudSyncUnlistedContentAdapter)
-          ...await _unlisted(
-            adapter as CloudSyncUnlistedContentAdapter,
-            local.of(adapter.id),
-            remote.of(adapter.id),
-          ),
-      };
+      final here = _markUnlisted(adapter, local.of(adapter.id));
       final there = await _recognizeContent(
         adapter,
         here,
@@ -287,6 +285,20 @@ class SnapshotReviewer {
       }
     }
     return comparisons;
+  }
+
+  Map<String, ReviewRecord> _markUnlisted(
+    CloudSyncDataAdapter adapter,
+    Map<String, ReviewRecord> local,
+  ) {
+    if (adapter is! CloudSyncUnlistedContentAdapter) return local;
+    final listing = adapter as CloudSyncUnlistedContentAdapter;
+    return local.map(
+      (id, record) => MapEntry(
+        id,
+        listing.isListed(record.portable) ? record : record.asUnlisted(),
+      ),
+    );
   }
 
   /// Marks the records of [backup] whose binary content is the local one.
@@ -336,44 +348,6 @@ class SnapshotReviewer {
             : record,
       ),
     );
-  }
-
-  Future<Map<String, ReviewRecord>> _unlisted(
-    CloudSyncUnlistedContentAdapter adapter,
-    Map<String, ReviewRecord> local,
-    Map<String, ReviewRecord> remote,
-  ) async {
-    final missing = {
-      for (final record in remote.values)
-        if (!local.containsKey(record.cloudId))
-          record.portable.id: record.cloudId,
-    };
-    if (missing.isEmpty) return const {};
-    return {
-      for (final portable in await adapter.readUnlisted(missing.keys.toSet()))
-        missing[portable.id]!: ReviewRecord(
-          missing[portable.id]!,
-          portable,
-          resourceDigest: await _digest(portable.resource),
-          unlisted: true,
-        ),
-    };
-  }
-
-  /// Matches the digest of a snapshot, which stores content in chunks.
-  Future<String?> _digest(PortableSyncResource? resource) async {
-    if (resource == null) return null;
-    final digests = StringBuffer();
-    var pending = <int>[];
-    await for (final bytes in resource.openRead()) {
-      pending = pending.isEmpty ? bytes : [...pending, ...bytes];
-      while (pending.length >= chunkSize) {
-        digests.write(sha256.convert(pending.sublist(0, chunkSize)));
-        pending = pending.sublist(chunkSize);
-      }
-    }
-    if (pending.isNotEmpty) digests.write(sha256.convert(pending));
-    return digests.toString();
   }
 
   CloudSyncItemChange _describe(

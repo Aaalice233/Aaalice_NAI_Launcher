@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -115,6 +116,51 @@ void main() {
       'child': 'edited in root',
     });
     await expectPublished(here);
+  });
+
+  test('deleting an album keeps the one moved out of it', () async {
+    final (here, _) = await devices(
+      (device) => nestedAlbums(device..putAlbum('other')),
+      there: (device) => device
+        ..deleteAlbum('parent')
+        ..putAlbum('child', name: 'renamed'),
+    );
+
+    await take(here, {'parent'});
+
+    expect(here.content['albums'], {
+      'other': 'other in root',
+      'child': 'child in root',
+    });
+    await expectPublished(here);
+  });
+
+  test('restoring publishes no album below a deleted one', () async {
+    final here = cloud.device('here')..putAlbum('other');
+    final older = await here.coordinator.uploadLocal();
+    nestedAlbums(here);
+    await here.coordinator.uploadLocal();
+    final coordinator = here.coordinator;
+    final review = await coordinator.previewRestore(older.snapshotId);
+
+    final outcome = await coordinator.restore(
+      older.snapshotId,
+      accepted: {review.changes.named('parent').id},
+    );
+
+    expect(here.content['albums'], {
+      'other': 'other in root',
+      'child': 'child in root',
+    });
+    // Reading it back would repair the parent, so look at what was stored.
+    final published = [
+      for (final record in outcome.snapshot.records.values)
+        if (await record.readBytes() case final bytes?) utf8.decode(bytes),
+    ];
+    expect(
+      published.singleWhere((album) => album.contains('"albumId":"child"')),
+      contains('"parentId":null'),
+    );
   });
 
   test('albums stay when the backup has none left', () async {
@@ -298,5 +344,31 @@ void main() {
     });
     expect(here.readSkill('one'), 'v2 is newer');
     expect((await cloud.download())['albums'], here.content['albums']);
+  });
+
+  test('a restore edited during its upload still empties a list', () async {
+    final here = cloud.device('here')
+      ..putAlbum('older')
+      ..notes['note'] = 'older';
+    final older = await here.coordinator.uploadLocal();
+    here
+      ..deleteAlbum('older')
+      ..putAlbum('newer')
+      ..notes['note'] = 'newer';
+    await here.coordinator.uploadLocal();
+    final coordinator = here.coordinator;
+    final changes = (await coordinator.previewRestore(
+      older.snapshotId,
+    )).changes;
+    cloud.duringUpload = () async => here.notes['note'] = 'edited meanwhile';
+
+    final outcome = await coordinator.restore(
+      older.snapshotId,
+      accepted: {changes.named('newer').id, changes.named('note').id},
+    );
+
+    expect(outcome.keptIds, {changes.named('note').id});
+    expect(here.notes['note'], 'edited meanwhile');
+    expect(here.content['albums'], isEmpty);
   });
 }
