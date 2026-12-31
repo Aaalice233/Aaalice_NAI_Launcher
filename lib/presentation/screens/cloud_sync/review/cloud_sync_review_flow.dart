@@ -10,70 +10,63 @@ import '../cloud_sync_widgets.dart';
 import 'cloud_sync_review_dialog.dart';
 
 /// Pulls the latest backup, asking first if it would change anything here.
-Future<void> pullCloudBackup(BuildContext context, WidgetRef ref) => _compare(
-  context,
-  ref,
-  CloudSyncPreviewPurpose.pull,
-  ref.read(cloudSyncUiPortProvider).pullNow,
-);
+Future<void> pullCloudBackup(BuildContext context) =>
+    _compare(context, CloudSyncPreviewPurpose.pull, (port) => port.pullNow());
 
 /// Shows what restoring an earlier backup would change.
-Future<void> restoreCloudBackup(
-  BuildContext context,
-  WidgetRef ref,
-  String snapshotId,
-) => _compare(
-  context,
-  ref,
-  CloudSyncPreviewPurpose.restore,
-  () => ref.read(cloudSyncUiPortProvider).previewRestoreSnapshot(snapshotId),
-);
+Future<void> restoreCloudBackup(BuildContext context, String snapshotId) =>
+    _compare(
+      context,
+      CloudSyncPreviewPurpose.restore,
+      (port) => port.previewRestoreSnapshot(snapshotId),
+    );
 
 Future<void> _compare(
   BuildContext context,
-  WidgetRef ref,
   CloudSyncPreviewPurpose purpose,
-  Future<CloudSyncPullReport?> Function() start,
-) => runCloudSyncAction(context, () async {
-  final report = await start();
-  if (!context.mounted) return;
-  if (report != null) {
-    _announce(context, purpose, report);
-  } else if (AppBranchVisibility.of(context) &&
-      (ModalRoute.of(context)?.isCurrent ?? true)) {
-    await decideOnCloudSyncReview(context, ref);
-  }
-});
-
-/// Lets the user choose from the pending pull or restore and carries it out.
-Future<void> decideOnCloudSyncReview(
-  BuildContext context,
-  WidgetRef ref,
-) async {
-  final preview = ref.read(cloudSyncUiStateProvider).pendingPreview;
-  if (preview == null) return;
-  final goesAhead = await showCloudSyncReviewDialog(
-    context: context,
-    preview: preview,
-  );
-  if (goesAhead == null || !context.mounted) return;
-  if (!goesAhead) return discardCloudSyncReview(context, ref);
-  await runCloudSyncAction(context, () async {
-    final selection = ref.read(cloudSyncReviewSelectionProvider);
-    final report = await ref
-        .read(cloudSyncUiPortProvider)
-        .confirmPreview(selection);
-    if (context.mounted) {
-      _announce(context, preview.purpose, report, keptAll: selection.isEmpty);
+  Future<CloudSyncPullReport?> Function(CloudSyncUiPort port) start,
+) {
+  final page = cloudSyncPageOf(context);
+  return runCloudSyncAction(page, () async {
+    final report = await start(_portOf(page));
+    if (!page.mounted) return;
+    if (report != null) {
+      _announce(page, purpose, report);
+    } else if (AppBranchVisibility.of(page) &&
+        (ModalRoute.of(page)?.isCurrent ?? true)) {
+      await decideOnCloudSyncReview(page);
     }
   });
 }
 
-Future<void> discardCloudSyncReview(BuildContext context, WidgetRef ref) =>
-    runCloudSyncAction(
-      context,
-      ref.read(cloudSyncUiPortProvider).discardPreview,
-    );
+/// Lets the user choose from the pending pull or restore and carries it out.
+Future<void> decideOnCloudSyncReview(BuildContext context) async {
+  final page = cloudSyncPageOf(context);
+  final container = ProviderScope.containerOf(page, listen: false);
+  final preview = container.read(cloudSyncUiStateProvider).pendingPreview;
+  if (preview == null) return;
+  final goesAhead = await showCloudSyncReviewDialog(
+    context: page,
+    preview: preview,
+  );
+  if (goesAhead == null || !page.mounted) return;
+  if (!goesAhead) return discardCloudSyncReview(page);
+  await runCloudSyncAction(page, () async {
+    final selection = container.read(cloudSyncReviewSelectionProvider);
+    final report = await _portOf(page).confirmPreview(selection);
+    if (page.mounted) {
+      _announce(page, preview.purpose, report, keptAll: selection.isEmpty);
+    }
+  });
+}
+
+Future<void> discardCloudSyncReview(BuildContext context) =>
+    runCloudSyncAction(context, _portOf(context).discardPreview);
+
+CloudSyncUiPort _portOf(BuildContext context) => ProviderScope.containerOf(
+  context,
+  listen: false,
+).read(cloudSyncUiPortProvider);
 
 void _announce(
   BuildContext context,

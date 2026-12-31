@@ -97,17 +97,19 @@ class CloudSyncDashboard extends ConsumerWidget {
                 : () => _editContentSelection(context, ref, port),
           ),
         ),
-        _syncActions(context, ref, port),
+        _syncActions(context, port),
         if (state.progress != null) _progress(context, state.progress!),
         if (state.metrics != null) _metrics(context, state.metrics!),
         if (state.pendingFfdkjInstall) const CloudSyncFfdkjPrompt(),
         if (state.pendingPreview case final preview?)
-          preview.purpose == CloudSyncPreviewPurpose.merge
-              ? CloudSyncPreviewPanel(state: state)
-              : CloudSyncReviewPanel(state: state),
+          if (preview.purpose == CloudSyncPreviewPurpose.merge)
+            CloudSyncPreviewPanel(state: state)
+          // The choice stays pending until it has been carried out.
+          else if (!state.isBusy)
+            CloudSyncReviewPanel(preview: preview),
         if (state.conflicts.isNotEmpty)
           CloudSyncConflictCenter(conflicts: state.conflicts),
-        if (state.supportsHistory) _history(context, ref, port),
+        if (state.supportsHistory) _history(context, port),
         CloudSyncSecuritySection(state: state),
       ],
     );
@@ -127,7 +129,8 @@ class CloudSyncDashboard extends ConsumerWidget {
 
   Widget _status(BuildContext context) {
     final needsAction =
-        state.needsConflictResolution || state.needsPreviewConfirmation;
+        state.needsConflictResolution ||
+        state.needsPreviewConfirmation && !state.isBusy;
     final title = needsAction
         ? context.l10n.cloudSync_needsConflictResolution
         : switch (state.activityStatus) {
@@ -149,84 +152,82 @@ class CloudSyncDashboard extends ConsumerWidget {
     );
   }
 
-  Widget _syncActions(
-    BuildContext context,
-    WidgetRef ref,
-    CloudSyncUiPort port,
-  ) => CloudSyncSection(
-    title: context.l10n.cloudSync_syncControls,
-    subtitle: context.l10n.cloudSync_syncControlsDescription,
-    child: Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        FilledButton.icon(
-          style: _buttonStyle,
-          onPressed:
-              state.activityStatus == CloudSyncActivityStatus.idle &&
-                  !state.needsPreviewConfirmation
-              ? () => _confirmPush(context, port)
-              : null,
-          icon: const Icon(Icons.cloud_upload_outlined),
-          label: Text(context.l10n.cloudSync_pushLocal),
+  Widget _syncActions(BuildContext context, CloudSyncUiPort port) =>
+      CloudSyncSection(
+        title: context.l10n.cloudSync_syncControls,
+        subtitle: context.l10n.cloudSync_syncControlsDescription,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              style: _buttonStyle,
+              onPressed:
+                  state.activityStatus == CloudSyncActivityStatus.idle &&
+                      !state.needsPreviewConfirmation
+                  ? () => _confirmPush(context, port)
+                  : null,
+              icon: const Icon(Icons.cloud_upload_outlined),
+              label: Text(context.l10n.cloudSync_pushLocal),
+            ),
+            FilledButton.tonalIcon(
+              style: _buttonStyle,
+              onPressed:
+                  state.activityStatus == CloudSyncActivityStatus.idle &&
+                      !state.needsPreviewConfirmation &&
+                      state.remoteExists == true
+                  ? () => pullCloudBackup(context)
+                  : null,
+              icon: const Icon(Icons.cloud_download_outlined),
+              label: Text(context.l10n.cloudSync_pullRemote),
+            ),
+            if (state.activityStatus == CloudSyncActivityStatus.syncing)
+              FilledButton.tonalIcon(
+                style: _buttonStyle,
+                onPressed: () => runCloudSyncAction(context, port.pause),
+                icon: const Icon(Icons.pause),
+                label: Text(context.l10n.cloudSync_pause),
+              ),
+            if (state.activityStatus == CloudSyncActivityStatus.paused)
+              FilledButton.tonalIcon(
+                style: _buttonStyle,
+                onPressed: () => runCloudSyncAction(context, port.resume),
+                icon: const Icon(Icons.play_arrow),
+                label: Text(context.l10n.cloudSync_resume),
+              ),
+            if (state.activityStatus != CloudSyncActivityStatus.idle)
+              TextButton.icon(
+                style: _buttonStyle,
+                onPressed: () => runCloudSyncAction(context, port.cancel),
+                icon: const Icon(Icons.close),
+                label: Text(context.l10n.cloudSync_cancel),
+              ),
+          ],
         ),
-        FilledButton.tonalIcon(
-          style: _buttonStyle,
-          onPressed:
-              state.activityStatus == CloudSyncActivityStatus.idle &&
-                  !state.needsPreviewConfirmation &&
-                  state.remoteExists == true
-              ? () => pullCloudBackup(context, ref)
-              : null,
-          icon: const Icon(Icons.cloud_download_outlined),
-          label: Text(context.l10n.cloudSync_pullRemote),
-        ),
-        if (state.activityStatus == CloudSyncActivityStatus.syncing)
-          FilledButton.tonalIcon(
-            style: _buttonStyle,
-            onPressed: () => runCloudSyncAction(context, port.pause),
-            icon: const Icon(Icons.pause),
-            label: Text(context.l10n.cloudSync_pause),
-          ),
-        if (state.activityStatus == CloudSyncActivityStatus.paused)
-          FilledButton.tonalIcon(
-            style: _buttonStyle,
-            onPressed: () => runCloudSyncAction(context, port.resume),
-            icon: const Icon(Icons.play_arrow),
-            label: Text(context.l10n.cloudSync_resume),
-          ),
-        if (state.activityStatus != CloudSyncActivityStatus.idle)
-          TextButton.icon(
-            style: _buttonStyle,
-            onPressed: () => runCloudSyncAction(context, port.cancel),
-            icon: const Icon(Icons.close),
-            label: Text(context.l10n.cloudSync_cancel),
-          ),
-      ],
-    ),
-  );
+      );
 
   Future<void> _confirmPush(BuildContext context, CloudSyncUiPort port) async {
+    final page = cloudSyncPageOf(context);
     final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
+      context: page,
+      builder: (context) => AlertDialog(
         scrollable: true,
         title: Text(context.l10n.cloudSync_pushConfirmTitle),
         content: Text(context.l10n.cloudSync_pushConfirmDescription),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(context, false),
             child: Text(context.l10n.cloudSync_cancel),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: () => Navigator.pop(context, true),
             child: Text(context.l10n.cloudSync_confirm),
           ),
         ],
       ),
     );
-    if (confirmed == true && context.mounted) {
-      await runCloudSyncAction(context, port.pushNow);
+    if (confirmed == true && page.mounted) {
+      await runCloudSyncAction(page, port.pushNow);
     }
   }
 
@@ -235,17 +236,19 @@ class CloudSyncDashboard extends ConsumerWidget {
     WidgetRef ref,
     CloudSyncUiPort port,
   ) async {
+    final page = cloudSyncPageOf(context);
+    final store = CloudSyncContentSelectionStore(
+      ref.read(localStorageServiceProvider),
+    );
     final selection = await showCloudSyncContentSelectionDialog(
-      context: context,
+      context: page,
       initialSelection: state.contentSelection,
       skills: ref.read(agentSettingsProvider).skills,
     );
-    if (selection == null || !context.mounted) return;
-    await runCloudSyncAction(context, () async {
+    if (selection == null || !page.mounted) return;
+    await runCloudSyncAction(page, () async {
       await port.updateContentSelection(selection);
-      await CloudSyncContentSelectionStore(
-        ref.read(localStorageServiceProvider),
-      ).save(selection);
+      await store.save(selection);
     });
   }
 
@@ -341,7 +344,6 @@ class CloudSyncDashboard extends ConsumerWidget {
 
   Widget _history(
     BuildContext context,
-    WidgetRef ref,
     CloudSyncUiPort port,
   ) => CloudSyncSection(
     title: context.l10n.cloudSync_snapshotHistory,
@@ -369,11 +371,8 @@ class CloudSyncDashboard extends ConsumerWidget {
                             onPressed:
                                 state.isBusy || state.needsPreviewConfirmation
                                 ? null
-                                : () => restoreCloudBackup(
-                                    context,
-                                    ref,
-                                    snapshot.id,
-                                  ),
+                                : () =>
+                                      restoreCloudBackup(context, snapshot.id),
                             child: Text(context.l10n.cloudSync_previewRestore),
                           );
                     final details = ListTile(

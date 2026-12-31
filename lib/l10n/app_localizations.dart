@@ -25292,6 +25292,12 @@ abstract class AppLocalizations {
   /// **'Cloud sync operation failed'**
   String get cloudSync_operationFailed;
 
+  /// No description provided for @cloudSync_operationCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get cloudSync_operationCancelled;
+
   /// No description provided for @cloudSync_manualBackupOnly.
   ///
   /// In en, this message translates to:

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/utils/localization_extension.dart';
 import '../../../providers/cloud_sync/cloud_sync_ui_provider.dart';
@@ -10,15 +9,14 @@ import 'cloud_sync_review_footer.dart';
 import 'cloud_sync_review_labels.dart';
 
 /// Stands for a pull or restore that waits for the user to choose.
-class CloudSyncReviewPanel extends ConsumerWidget {
-  const CloudSyncReviewPanel({super.key, required this.state});
+class CloudSyncReviewPanel extends StatelessWidget {
+  const CloudSyncReviewPanel({super.key, required this.preview});
 
-  final CloudSyncUiState state;
+  final CloudSyncPreviewView preview;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final preview = state.pendingPreview!;
     final restores = preview.purpose == CloudSyncPreviewPurpose.restore;
     return CloudSyncSection(
       title: restores
@@ -44,9 +42,7 @@ class CloudSyncReviewPanel extends ConsumerWidget {
             children: [
               TextButton(
                 key: const ValueKey('cloud-sync-review-discard'),
-                onPressed: state.isBusy
-                    ? null
-                    : () => discardCloudSyncReview(context, ref),
+                onPressed: () => discardCloudSyncReview(context),
                 child: Text(
                   restores
                       ? l10n.cloudSync_cancelRestore
@@ -55,9 +51,7 @@ class CloudSyncReviewPanel extends ConsumerWidget {
               ),
               FilledButton(
                 key: const ValueKey('cloud-sync-review-open'),
-                onPressed: state.isBusy
-                    ? null
-                    : () => decideOnCloudSyncReview(context, ref),
+                onPressed: () => decideOnCloudSyncReview(context),
                 child: Text(l10n.cloudSync_reviewOpen),
               ),
             ],

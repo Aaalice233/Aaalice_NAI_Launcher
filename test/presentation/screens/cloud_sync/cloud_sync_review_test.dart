@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,8 @@ import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_review_selection_provider.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_ui_provider.dart';
 import 'package:nai_launcher/presentation/screens/cloud_sync/cloud_sync_dashboard.dart';
+import 'package:nai_launcher/presentation/screens/settings/settings_screen.dart';
+import 'package:nai_launcher/presentation/screens/settings/settings_section.dart';
 import 'package:nai_launcher/presentation/widgets/app_branch_visibility.dart';
 
 import 'cloud_sync_review_samples.dart';
@@ -262,8 +266,7 @@ void main() {
     await tester.tap(_checkboxOf('light'));
     await tester.pumpAndSettle();
     page.port.report = const CloudSyncPullReport(applied: 4, kept: 1);
-    await tester.tap(_key('confirm'));
-    await tester.pumpAndSettle();
+    await page.confirm();
 
     expect(page.port.confirmed.single, {
       'link',
@@ -287,8 +290,7 @@ void main() {
     expect(page.selection, isEmpty);
     expect(find.text('全部保留本机版本'), findsOneWidget);
     page.port.report = const CloudSyncPullReport(applied: 0);
-    await tester.tap(_key('confirm'));
-    await tester.pumpAndSettle();
+    await page.confirm();
 
     expect(page.port.confirmed.single, isEmpty);
     expect(find.text('已保留本机内容，没有改动'), findsOneWidget);
@@ -326,8 +328,7 @@ void main() {
     await tester.tap(_checkboxOf('light'));
     await tester.pumpAndSettle();
     page.port.report = const CloudSyncPullReport(applied: 1);
-    await tester.tap(_key('confirm'));
-    await tester.pumpAndSettle();
+    await page.confirm();
     expect(page.port.confirmed.single, {'light'});
     expect(find.text('已恢复 1 项'), findsOneWidget);
     await page.settle();
@@ -352,6 +353,104 @@ void main() {
     expect(find.text('从云端拉取'), findsOneWidget);
     expect(page.port.confirmed, isEmpty);
     expect(page.port.discards, 0);
+  });
+
+  group('转屏或改变窗口宽度会重建设置页', () {
+    const portrait = Size(412, 915);
+    const landscape = Size(915, 412);
+
+    testWidgets('清单开着时重建，确认仍然写入并说明结果', (tester) async {
+      final page = await _Page.open(tester, size: portrait);
+      page.port.report = const CloudSyncPullReport(applied: 5);
+      await page.pull(reviewSamples);
+      await page.reveal(_checkboxOf('light'));
+      await tester.tap(_checkboxOf('light'));
+      await page.resize(landscape);
+      await page.confirm();
+
+      expect(page.port.confirmed.single, isNot(contains('light')));
+      expect(page.port.confirmed.single, contains('link'));
+      expect(find.text('已从云端更新 5 项'), findsOneWidget);
+      await page.settle();
+    });
+
+    testWidgets('清单开着时重建，取消仍然作废', (tester) async {
+      final page = await _Page.open(tester, size: landscape);
+      await page.pull(reviewSamples);
+      await page.resize(portrait);
+      await page.resize(landscape);
+      await page.reveal(_key('cancel'));
+      await tester.tap(_key('cancel'));
+      await tester.pumpAndSettle();
+
+      expect(page.port.discards, 1);
+      expect(find.text('拉取前确认'), findsNothing);
+    });
+
+    testWidgets('比对期间重建，清单照常弹出', (tester) async {
+      final page = await _Page.open(tester, size: portrait);
+      final compared = page.port.gate = Completer<void>();
+      await page.pull(reviewSamples);
+      expect(_key('list'), findsNothing);
+      await page.resize(landscape);
+      compared.complete();
+      await tester.pumpAndSettle();
+
+      expect(_key('list'), findsOneWidget);
+    });
+
+    testWidgets('写入期间重建，成功和失败都有提示', (tester) async {
+      final page = await _Page.open(tester, size: portrait);
+      page.port.report = const CloudSyncPullReport(applied: 6);
+      for (final error in [null, StateError('Writing failed.')]) {
+        await page.resize(portrait);
+        page.port.error = null;
+        await page.pull(reviewSamples);
+        page.port.error = error;
+        final written = page.port.gate = Completer<void>();
+        await page.confirm();
+        await page.resize(landscape);
+        written.complete();
+        await tester.pump(_FakePort.historyDelay);
+        await tester.pumpAndSettle();
+
+        expect(
+          error == null ? find.text('已从云端更新 6 项') : find.byType(SnackBar),
+          findsOneWidget,
+        );
+        await page.settle();
+      }
+    });
+  });
+
+  testWidgets('从页面上的卡片继续时，卡片消失后仍说明结果', (tester) async {
+    final page = await _Page.open(tester);
+    page.port.report = const CloudSyncPullReport(applied: 6);
+    await page.pull(reviewSamples);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    await page.tapOnPage(_key('open'));
+    await page.confirm();
+
+    expect(_key('open'), findsNothing);
+    expect(find.text('已从云端更新 6 项'), findsOneWidget);
+    await page.settle();
+  });
+
+  testWidgets('写入期间收起卡片，失败后可以重新选择', (tester) async {
+    final page = await _Page.open(tester);
+    await page.pull(reviewSamples);
+    page.port.error = StateError('Writing failed.');
+    final written = page.port.gate = Completer<void>();
+    await page.confirm();
+    expect(find.text('拉取前确认'), findsNothing);
+    expect(find.text('请先确认下方变化。'), findsNothing);
+
+    written.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('拉取前确认'), findsOneWidget);
+    expect(find.text('请先确认下方变化。'), findsOneWidget);
+    await page.settle();
   });
 
   testWidgets('内容少时弹窗按内容高度，内容多时按需生成', (tester) async {
@@ -424,21 +523,9 @@ class _Page {
             data: MediaQuery.of(
               context,
             ).copyWith(textScaler: TextScaler.linear(textScale)),
-            child: child!,
+            child: AppBranchVisibility(isVisible: visible, child: child!),
           ),
-          home: Scaffold(
-            body: AppBranchVisibility(
-              isVisible: visible,
-              child: SingleChildScrollView(
-                key: const ValueKey('page'),
-                child: Consumer(
-                  builder: (context, ref, _) => CloudSyncDashboard(
-                    state: ref.watch(cloudSyncUiStateProvider),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          home: const SettingsScreen(initialSection: SettingsSection.cloudSync),
         ),
       ),
     );
@@ -469,7 +556,7 @@ class _Page {
       160,
       scrollable: find
           .descendant(
-            of: find.byKey(const ValueKey('page')),
+            of: find.byKey(const ValueKey('settings-section-scroll-view')),
             matching: find.byType(Scrollable),
           )
           .first,
@@ -497,6 +584,19 @@ class _Page {
       maxScrolls: 200,
       scrollable: list,
     );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> resize(Size size) async {
+    tester.view.physicalSize = size;
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> confirm() async {
+    await reveal(_key('confirm'));
+    await tester.tap(_key('confirm'));
+    await tester.pumpAndSettle();
+    await tester.pump(_FakePort.historyDelay);
     await tester.pumpAndSettle();
   }
 
@@ -543,11 +643,34 @@ class _FakePort extends CloudSyncUiPortAdapter {
 
   final _State _state;
   List<CloudSyncItemChange>? review;
+
+  /// Holds the next comparison or update back until it completes.
+  Completer<void>? gate;
+  Object? error;
   CloudSyncPullReport report = const CloudSyncPullReport(applied: 0);
   final confirmed = <Set<String>>[];
   var discards = 0;
 
-  CloudSyncPullReport? _compare({String? snapshotId}) {
+  /// The real one loads the history last, while the page is shown again.
+  static const historyDelay = Duration(milliseconds: 500);
+
+  Future<void> _work() async {
+    _state.show(
+      _state.value.copyWith(activityStatus: CloudSyncActivityStatus.syncing),
+    );
+    try {
+      await gate?.future;
+      gate = null;
+      if (error case final error?) throw error;
+    } finally {
+      _state.show(
+        _state.value.copyWith(activityStatus: CloudSyncActivityStatus.idle),
+      );
+    }
+  }
+
+  Future<CloudSyncPullReport?> _compare({String? snapshotId}) async {
+    await _work();
     if (review == null) return report;
     _state.show(
       _state.value.copyWith(
@@ -561,17 +684,18 @@ class _FakePort extends CloudSyncUiPortAdapter {
   }
 
   @override
-  Future<CloudSyncPullReport?> pullNow() async => _compare();
+  Future<CloudSyncPullReport?> pullNow() => _compare();
 
   @override
-  Future<CloudSyncPullReport?> previewRestoreSnapshot(
-    String snapshotId,
-  ) async => _compare(snapshotId: snapshotId);
+  Future<CloudSyncPullReport?> previewRestoreSnapshot(String snapshotId) =>
+      _compare(snapshotId: snapshotId);
 
   @override
   Future<CloudSyncPullReport> confirmPreview(Set<String> accepted) async {
     confirmed.add(accepted);
+    await _work();
     _state.show(_state.value.copyWith(clearPendingPreview: true));
+    await Future<void>.delayed(historyDelay);
     return report;
   }
 

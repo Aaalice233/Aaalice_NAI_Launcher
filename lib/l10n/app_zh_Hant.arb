@@ -7371,6 +7371,7 @@
   "cloudSync_repository": "儲存庫",
   "cloudSync_branch": "分支（通常為 main）",
   "cloudSync_operationFailed": "雲端同步操作失敗",
+  "cloudSync_operationCancelled": "已取消",
   "cloudSync_manualBackupOnly": "只支援手動推送與拉取",
   "cloudSync_manualBackupOnlyDescription": "此服務無法可靠處理多台裝置同時修改。這裡不會自動合併或覆蓋，只按你的選擇推送或拉取。",
   "cloudSync_chooseBackupContents": "選擇備份內容",

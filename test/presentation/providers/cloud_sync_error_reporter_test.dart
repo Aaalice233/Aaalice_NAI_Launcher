@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_error_reporter.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_ui_provider.dart';
 
@@ -28,4 +29,27 @@ void main() {
       expect(logs.single, isNot(contains('&tags=')));
     },
   );
+
+  test('用户取消只结束当前操作，不算失败', () {
+    var state = const CloudSyncUiState(
+      activityStatus: CloudSyncActivityStatus.syncing,
+      progress: CloudSyncProgressView(
+        stage: 'uploading',
+        objectName: 'settings.json',
+        completedBytes: 1,
+        totalBytes: 2,
+        completedObjects: 1,
+        totalObjects: 2,
+      ),
+    );
+    CloudSyncErrorReporter(
+      readState: () => state,
+      writeState: (next) => state = next,
+    ).record(const OperationCancelledException(), resetActivity: true);
+
+    expect(state.activityStatus, CloudSyncActivityStatus.idle);
+    expect(state.progress, isNull);
+    expect(state.error, isNull);
+    expect(state.logs, isEmpty);
+  });
 }

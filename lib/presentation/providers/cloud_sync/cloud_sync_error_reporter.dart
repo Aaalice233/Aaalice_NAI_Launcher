@@ -2,6 +2,7 @@ import '../../../core/cloud_sync/backend/cloud_sync_backend.dart';
 import '../../../core/cloud_sync/data_source.dart';
 import '../../../core/cloud_sync/models.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
+import '../../../core/cloud_sync/operation.dart';
 import '../../../core/cloud_sync/sync_types.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/log_redaction.dart';
@@ -18,6 +19,18 @@ class CloudSyncErrorReporter {
   final CloudSyncStateWriter writeState;
 
   void record(Object error, {bool resetActivity = false}) {
+    if (error is OperationCancelledException) {
+      AppLogger.i('Cloud sync operation cancelled', 'CloudSync');
+      if (resetActivity) {
+        writeState(
+          readState().copyWith(
+            activityStatus: CloudSyncActivityStatus.idle,
+            clearProgress: true,
+          ),
+        );
+      }
+      return;
+    }
     final detail = redactLogText(
       error.toString(),
     ).replaceAll(RegExp(r'[\r\n]+'), ' ').trim();

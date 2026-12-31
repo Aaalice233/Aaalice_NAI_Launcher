@@ -32,32 +32,30 @@ class CloudSyncFfdkjPrompt extends ConsumerWidget {
   );
 
   Future<void> _confirmInstall(BuildContext context, WidgetRef ref) async {
+    final page = cloudSyncPageOf(context);
+    final port = ref.read(cloudSyncUiPortProvider);
     final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
+      context: page,
+      builder: (context) => AlertDialog(
         scrollable: true,
         title: Text(context.l10n.autocomplete_zhDictionary),
         content: Text(context.l10n.cloudSync_ffdkjInstallWarning),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(context, false),
             child: Text(context.l10n.cloudSync_cancel),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: () => Navigator.pop(context, true),
             child: Text(context.l10n.autocomplete_install),
           ),
         ],
       ),
     );
-    if (confirmed != true) return;
-    try {
-      await ref
-          .read(cloudSyncUiPortProvider)
-          .respondToFfdkjInstallIntent(install: true);
-    } catch (error) {
-      if (!context.mounted) return;
-      showCloudSyncActionError(context, error);
-    }
+    if (confirmed != true || !page.mounted) return;
+    await runCloudSyncAction(
+      page,
+      () => port.respondToFfdkjInstallIntent(install: true),
+    );
   }
 }
