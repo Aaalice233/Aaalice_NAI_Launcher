@@ -18,6 +18,54 @@ namespace {
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 
+#ifndef DWMWA_CLOAKED
+#define DWMWA_CLOAKED 14
+#endif
+
+bool IsActivatableTopLevelWindow(HWND hwnd) {
+  if (hwnd == nullptr || !IsWindowVisible(hwnd) || !IsWindowEnabled(hwnd) ||
+      IsIconic(hwnd)) {
+    return false;
+  }
+  if (GetWindow(hwnd, GW_OWNER) != nullptr) {
+    return false;
+  }
+  const LONG_PTR ex_style = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+  if ((ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0) {
+    return false;
+  }
+  BOOL cloaked = FALSE;
+  if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked,
+                                      sizeof(cloaked))) &&
+      cloaked) {
+    return false;
+  }
+  return true;
+}
+
+void ReleaseFocusAndTransferForegroundOnHide(HWND hwnd, HWND child_content) {
+  HWND focused = GetFocus();
+  if (focused != nullptr &&
+      (focused == hwnd || focused == child_content || IsChild(hwnd, focused))) {
+    SetFocus(nullptr);
+  }
+  if (GetForegroundWindow() != hwnd) {
+    return;
+  }
+  HWND next = GetWindow(hwnd, GW_HWNDNEXT);
+  while (next != nullptr) {
+    if (IsActivatableTopLevelWindow(next)) {
+      SetForegroundWindow(next);
+      return;
+    }
+    next = GetWindow(next, GW_HWNDNEXT);
+  }
+  HWND shell = GetShellWindow();
+  if (shell != nullptr) {
+    SetForegroundWindow(shell);
+  }
+}
+
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
 /// Registry key for app theme preference.
@@ -247,12 +295,18 @@ Win32Window::MessageHandler(HWND hwnd,
 
     case WM_ACTIVATE:
       if (LOWORD(wparam) == WA_INACTIVE) {
-        return 0;
+        break;
       }
       if (child_content_ != nullptr) {
         SetFocus(child_content_);
       }
       return 0;
+
+    case WM_SHOWWINDOW:
+      if (wparam == FALSE && lparam == 0) {
+        ReleaseFocusAndTransferForegroundOnHide(hwnd, child_content_);
+      }
+      break;
 
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);
