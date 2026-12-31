@@ -9,6 +9,8 @@ import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
 
 import 'coordinator_test_backend.dart';
+import 'coordinator_test_source.dart';
+import 'packed_snapshot_contract.dart';
 
 void main() {
   test(
@@ -76,7 +78,7 @@ void main() {
     final bytes = Uint8List.fromList([4, 5, 6]);
     final objectId = sha256.convert(bytes).toString();
     final backend = _ConcurrentReadBackend();
-    final source = _ResolvingSource(bytes, objectId);
+    final source = _ResolvingSource({objectId: bytes});
 
     final snapshot =
         await CloudSnapshotTransfer(
@@ -103,6 +105,93 @@ void main() {
 
     expect(backend.readCalls, 0);
     expect(await snapshot.records['local']!.readBytes(), bytes);
+  });
+
+  for (final (local, reads) in const [(1, 1), (2, 0)]) {
+    test('a pack with $local of 2 members here takes $reads reads', () async {
+      final members = [
+        Uint8List.fromList([1, 1]),
+        Uint8List.fromList([2, 2, 2]),
+      ];
+      final ids = [for (final bytes in members) '${sha256.convert(bytes)}'];
+      final pack = Uint8List.fromList([...members.first, ...members.last]);
+      final packId = '${sha256.convert(pack)}';
+      final backend = _ConcurrentReadBackend();
+      backend.objects[packId] = CloudObjectRead(bytes: pack, revision: 'r1');
+      final source = _ResolvingSource({
+        for (var index = 0; index < local; index++) ids[index]: members[index],
+      });
+
+      final snapshot =
+          await CloudSnapshotTransfer(
+            backend: backend,
+            dataSource: source,
+          ).downloadManifest(
+            SnapshotManifest(
+              snapshotId: 'snapshot',
+              createdAt: DateTime.utc(2025),
+              records: [
+                for (var index = 0; index < ids.length; index++)
+                  SnapshotRecordRef(
+                    recordId: 'image-$index',
+                    kind: 'resource',
+                    binary: true,
+                    deleted: false,
+                    objectId: ids[index],
+                    size: members[index].length,
+                  ),
+              ],
+              packs: {packId: ids},
+            ),
+            OperationToken(),
+            null,
+          );
+
+      expect(backend.readCalls, reads);
+      for (var index = 0; index < ids.length; index++) {
+        final record = snapshot.records['image-$index']!;
+        expect(await record.readBytes(), members[index]);
+      }
+    });
+  }
+
+  test('a pull that breaks off remembers what it verified', () async {
+    final backend = _ConcurrentReadBackend();
+    final records = [
+      for (var index = 0; index < 6; index++)
+        largeResource('image-$index', index),
+    ];
+    for (final record in records.take(5)) {
+      backend.objects[record.payload!.sha256] = CloudObjectRead(
+        bytes: record.bytes!,
+        revision: 'r1',
+      );
+    }
+    final source = MemorySyncSource(CloudSyncSnapshotData(const []));
+
+    await expectLater(
+      CloudSnapshotTransfer(
+        backend: backend,
+        dataSource: source,
+      ).downloadManifest(
+        SnapshotManifest(
+          snapshotId: 'snapshot',
+          createdAt: DateTime.utc(2025),
+          records: records.map(recordRef).toList(),
+        ),
+        OperationToken(),
+        null,
+      ),
+      throwsA(isA<CloudFormatException>()),
+    );
+
+    expect(source.verifiedObjects, isNotEmpty);
+    expect(
+      source.verifiedObjects.keys.toSet().difference(
+        backend.objects.keys.toSet(),
+      ),
+      isEmpty,
+    );
   });
 
   test('one failed object prevents publishing a partial snapshot', () async {
@@ -193,22 +282,22 @@ class _CountingSource extends _NoopSource
 
 class _ResolvingSource extends _NoopSource
     implements CloudSyncLocalPayloadResolver {
-  _ResolvingSource(this.bytes, this.objectId);
+  _ResolvingSource(this.objects);
 
-  final Uint8List bytes;
-  final String objectId;
+  final Map<String, Uint8List> objects;
 
   @override
   Future<CloudSyncPayload?> resolveLocalPayload({
     required int expectedLength,
     required String expectedSha256,
-  }) async => expectedLength == bytes.length && expectedSha256 == objectId
-      ? CloudSyncPayload(
-          length: bytes.length,
-          sha256: objectId,
-          openRead: () => Stream.value(bytes),
-        )
-      : null;
+  }) async => switch (objects[expectedSha256]) {
+    final bytes? when bytes.length == expectedLength => CloudSyncPayload(
+      length: bytes.length,
+      sha256: expectedSha256,
+      openRead: () => Stream.value(bytes),
+    ),
+    _ => null,
+  };
 }
 
 class _NoopSource implements CloudSyncDataSource {

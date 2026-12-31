@@ -82,11 +82,11 @@ class SyncOperationRunner {
           await dataSource.preflight(current.operationId);
         }
         current =
-            await ResumableSnapshotUploader(
+            await SnapshotUploader(
               backend: backend,
               dataSource: dataSource,
               now: now,
-            ).resume(
+            ).upload(
               journal: current,
               snapshot: target,
               token: token,

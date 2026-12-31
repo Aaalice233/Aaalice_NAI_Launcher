@@ -1,10 +1,14 @@
-import 'dart:typed_data';
-
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
+import 'package:nai_launcher/core/cloud_sync/snapshot_layout.dart';
 
 import 'record_review.dart';
 
-class MemorySyncSource with RecordReview implements CloudSyncPreviewStore {
+class MemorySyncSource
+    with RecordReview
+    implements
+        CloudSyncPreviewStore,
+        CloudObjectVerificationDataSource,
+        CloudSyncLayoutStore {
   MemorySyncSource(this.local);
   CloudSyncSnapshotData local;
   CloudSyncSnapshotData? base;
@@ -16,13 +20,36 @@ class MemorySyncSource with RecordReview implements CloudSyncPreviewStore {
   int captureCount = 0;
   Future<void> Function()? beforeApply;
   final List<CloudSyncSnapshotData?> stagedRecoveryPoints = [];
-  final Map<String, Uint8List> artifacts = {};
   final Map<String, CloudSyncSnapshotData> stages = {};
   final Map<String, CloudSyncSnapshotData> stagedBases = {};
   final Map<String, CloudSyncSnapshotData?> recoveryPoints = {};
   final Map<String, CloudSyncSnapshotData?> baseRecoveryPoints = {};
   CloudSyncPreparedPreview? syncPreview;
   final Map<String, CloudSyncPreparedRestore> restorePreviews = {};
+  Map<String, String> verifiedObjects = {};
+  SnapshotLayout? layout;
+
+  @override
+  Future<Map<String, String>> readVerifiedCloudObjects() async =>
+      Map.of(verifiedObjects);
+
+  @override
+  Future<void> appendVerifiedCloudObjects(Map<String, String> revisions) async {
+    verifiedObjects.addAll(revisions);
+  }
+
+  @override
+  Future<void> writeVerifiedCloudObjects(Map<String, String> revisions) async {
+    verifiedObjects = Map.of(revisions);
+  }
+
+  @override
+  Future<SnapshotLayout?> readLayout() async => layout;
+
+  @override
+  Future<void> writeLayout(SnapshotLayout layout) async {
+    this.layout = layout;
+  }
 
   @override
   Future<void> saveSyncPreview(CloudSyncPreparedPreview preview) async {
@@ -105,7 +132,6 @@ class MemorySyncSource with RecordReview implements CloudSyncPreviewStore {
     stages.remove(operationId);
     recoveryPoints.remove(operationId);
     baseRecoveryPoints.remove(operationId);
-    artifacts.removeWhere((key, _) => key.startsWith('$operationId/'));
   }
 
   @override
@@ -140,23 +166,6 @@ class MemorySyncSource with RecordReview implements CloudSyncPreviewStore {
   }
 
   @override
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  ) async => artifacts['$operationId/$name'] = Uint8List.fromList(bytes);
-
-  @override
-  Future<List<int>?> readUploadArtifact(
-    String operationId,
-    String name,
-  ) async => artifacts['$operationId/$name'];
-
-  @override
-  Future<void> deleteUploadArtifact(String operationId, String name) async =>
-      artifacts.remove('$operationId/$name');
-
-  @override
   Future<void> completeOperation(String operationId) async {
     if (failCompleteOnce) {
       failCompleteOnce = false;
@@ -165,6 +174,5 @@ class MemorySyncSource with RecordReview implements CloudSyncPreviewStore {
     stages.remove(operationId);
     recoveryPoints.remove(operationId);
     baseRecoveryPoints.remove(operationId);
-    artifacts.removeWhere((key, _) => key.startsWith('$operationId/'));
   }
 }

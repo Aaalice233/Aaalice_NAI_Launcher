@@ -37,6 +37,12 @@ class GitHubBackendSupport {
         message.contains('abuse detection');
   }
 
+  /// GitHub also answers 404 for a commit that this server does not know yet,
+  /// which must not pass for a missing file.
+  static bool isUnknownCommit(Response<Uint8List> response) =>
+      response.statusCode == 404 &&
+      BackendHttp.rawTextOf(response).contains('No commit found for the ref');
+
   static Never throwResponse(Response<Uint8List> response, String action) {
     final status = response.statusCode ?? 0;
     if (isRateLimited(response)) {
@@ -59,6 +65,13 @@ class GitHubBackendSupport {
                   seconds: retryAfterSeconds < 0 ? 0 : retryAfterSeconds,
                 ),
               ),
+      );
+    }
+    if (isUnknownCommit(response)) {
+      throw CloudBackendException(
+        CloudBackendErrorKind.network,
+        '$action失败（HTTP $status）：GitHub 暂时查不到最新的提交，请稍后重试。',
+        statusCode: status,
       );
     }
     final kind = switch (status) {
@@ -117,9 +130,23 @@ class GitHubBackendSupport {
     }
   }
 
-  static bool matchesGitBlobSha(Uint8List bytes, String expected) {
-    if (!RegExp(r'^[0-9a-f]{40}$').hasMatch(expected)) return false;
-    final header = utf8.encode('blob ${bytes.length}\u0000');
-    return sha1.convert([...header, ...bytes]).toString() == expected;
+  static bool matchesGitBlobSha(Uint8List bytes, String expected) =>
+      isGitSha(expected) && gitBlobSha(bytes) == expected;
+
+  static bool isGitSha(String value) =>
+      RegExp(r'^[0-9a-f]{40}$').hasMatch(value);
+
+  /// The id under which Git stores [bytes] as a file.
+  static String gitBlobSha(Uint8List bytes) {
+    late final Digest digest;
+    sha1.startChunkedConversion(
+        ChunkedConversionSink.withCallback(
+          (digests) => digest = digests.single,
+        ),
+      )
+      ..add(utf8.encode('blob ${bytes.length}\u0000'))
+      ..add(bytes)
+      ..close();
+    return digest.toString();
   }
 }

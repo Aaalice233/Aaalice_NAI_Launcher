@@ -8,6 +8,7 @@ import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 import 'package:nai_launcher/core/cloud_sync/journal.dart';
 import 'package:nai_launcher/core/cloud_sync/models.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
+import 'package:nai_launcher/core/cloud_sync/snapshot_object_packer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_uploader.dart';
 
@@ -17,7 +18,7 @@ Future<void> verifyPackedSnapshotRoundTrip(
   CloudSyncBackend reader,
 ) async {
   await writer.testCapability();
-  final source = PackedSnapshotArtifacts();
+  final source = StatelessSyncSource();
   final oldRecord = configRecord('old-setting', 1);
   final legacy = SnapshotManifest(
     version: 2,
@@ -77,11 +78,11 @@ Future<void> verifyPackedSnapshotRoundTrip(
       tombstoneIdentity: 'legacy-deletion-identity',
     ),
   ]);
-  await ResumableSnapshotUploader(
+  await SnapshotUploader(
     backend: writer,
     dataSource: source,
     now: () => DateTime.utc(2026),
-  ).resume(
+  ).upload(
     journal: uploadJournal(
       expectedRevision: (await writer.readHead())!.revision,
     ),
@@ -126,17 +127,17 @@ Future<void> verifyPagedSnapshotRoundTrip(
   CloudSyncBackend reader,
 ) async {
   await writer.testCapability();
-  final source = PackedSnapshotArtifacts();
+  final source = StatelessSyncSource();
   final snapshot = CloudSyncSnapshotData([
     configRecord('config-a', 1),
     configRecord('config-b', 2),
     for (var index = 0; index < 20; index++) largeDeletion(index),
   ]);
-  await ResumableSnapshotUploader(
+  await SnapshotUploader(
     backend: writer,
     dataSource: source,
     now: () => DateTime.utc(2026),
-  ).resume(
+  ).upload(
     journal: uploadJournal(),
     snapshot: snapshot,
     token: OperationToken(),
@@ -163,6 +164,16 @@ CloudSyncRecord configRecord(String id, int index) => CloudSyncRecord(
   ),
 );
 
+/// A resource above the packing limit, which therefore travels on its own.
+CloudSyncRecord largeResource(String id, int fill) => CloudSyncRecord(
+  id: id,
+  kind: 'resource',
+  binary: true,
+  deleted: false,
+  bytes: Uint8List(SnapshotObjectPacker.smallResourceBytes + 1)
+    ..fillRange(0, 8, fill),
+);
+
 /// Deletion marker of which twenty exceed the size of one manifest document.
 CloudSyncRecord largeDeletion(int index) => CloudSyncRecord(
   id: 'removed-$index',
@@ -182,8 +193,11 @@ SnapshotRecordRef recordRef(CloudSyncRecord record) => SnapshotRecordRef(
   tombstoneIdentity: record.tombstoneIdentity,
 );
 
-SyncJournal uploadJournal({String? expectedRevision}) => SyncJournal(
-  operationId: 'packed-upload',
+SyncJournal uploadJournal({
+  String operationId = 'packed-upload',
+  String? expectedRevision,
+}) => SyncJournal(
+  operationId: operationId,
   operation: JournalOperation.uploadLocal,
   phase: JournalPhase.prepared,
   updatedAt: DateTime.utc(2026),
@@ -193,19 +207,5 @@ SyncJournal uploadJournal({String? expectedRevision}) => SyncJournal(
   uploadRequired: true,
 );
 
-class PackedSnapshotArtifacts extends Fake implements CloudSyncDataSource {
-  final Map<String, List<int>> artifacts = {};
-  @override
-  Future<List<int>?> readUploadArtifact(
-    String operationId,
-    String name,
-  ) async => artifacts['$operationId/$name'];
-  @override
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  ) async {
-    artifacts['$operationId/$name'] = List.of(bytes);
-  }
-}
+/// Fails on every call, for transfers that need no local state.
+class StatelessSyncSource extends Fake implements CloudSyncDataSource {}

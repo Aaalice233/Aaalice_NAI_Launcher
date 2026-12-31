@@ -25,7 +25,8 @@ void main() {
           .where(
             (request) =>
                 request.method == 'GET' &&
-                request.uri.path.contains('/git/blobs/'),
+                (request.uri.path.contains('/git/blobs/') ||
+                    request.uri.path.contains('/objects/')),
           )
           .length,
     );
@@ -38,8 +39,13 @@ void main() {
       await verifyPackedSnapshotRoundTrip(_backend(api), _backend(api));
       expect(api.snapshotCommitCount, 2);
       expect(
-        api.requests.any((request) => request.uri.path.contains('/contents/')),
+        api.requests.any(
+          (request) =>
+              request.method != 'GET' &&
+              request.uri.path.contains('/contents/'),
+        ),
         isFalse,
+        reason: 'the Contents API would publish every file on its own',
       );
     },
   );
@@ -69,7 +75,7 @@ void main() {
           );
 
           for (var index = 0; index < 2; index++) {
-            final source = _Artifacts();
+            final source = StatelessSyncSource();
             final expectedRevision = (await backend.readHead())?.revision;
             final snapshot = CloudSyncSnapshotData([
               CloudSyncRecord(
@@ -98,11 +104,11 @@ void main() {
               uploadRequired: true,
             );
             final result =
-                await ResumableSnapshotUploader(
+                await SnapshotUploader(
                   backend: backend,
                   dataSource: source,
                   now: () => DateTime.utc(2026, 9, 5),
-                ).resume(
+                ).upload(
                   journal: journal,
                   snapshot: snapshot,
                   token: OperationToken(),
@@ -116,7 +122,7 @@ void main() {
             final head = SnapshotHead.decode((await reader.readHead())!.bytes);
             final downloaded = await CloudSnapshotTransfer(
               backend: reader,
-              dataSource: _Artifacts(),
+              dataSource: StatelessSyncSource(),
             ).downloadHead(head, OperationToken(), null);
             expect(
               downloaded.records.keys,
@@ -177,7 +183,7 @@ void main() {
       await expectLater(
         CloudSnapshotTransfer(
           backend: _backend(api),
-          dataSource: _Artifacts(),
+          dataSource: StatelessSyncSource(),
         ).downloadHead(brokenHead, OperationToken(), null),
         throwsA(
           isA<CloudFormatException>().having(
@@ -197,11 +203,11 @@ void main() {
         ),
       ]);
       final revision = (await backend.readHead())!.revision;
-      await ResumableSnapshotUploader(
+      await SnapshotUploader(
         backend: backend,
-        dataSource: _Artifacts(),
+        dataSource: StatelessSyncSource(),
         now: () => DateTime.utc(2026, 9, 5),
-      ).resume(
+      ).upload(
         journal: SyncJournal(
           operationId: 'repair',
           operation: JournalOperation.uploadLocal,
@@ -220,7 +226,7 @@ void main() {
       final head = SnapshotHead.decode((await reader.readHead())!.bytes);
       final restored = await CloudSnapshotTransfer(
         backend: reader,
-        dataSource: _Artifacts(),
+        dataSource: StatelessSyncSource(),
       ).downloadHead(head, OperationToken(), null);
       expect(
         await restored.records['settings']!.payload!.readBytes(),
@@ -239,22 +245,3 @@ GitHubCloudSyncBackend _backend(FakeGitHubApi api) => GitHubCloudSyncBackend(
   apiBaseUri: Uri.parse('https://api.github.test/'),
   dio: Dio()..httpClientAdapter = api,
 );
-
-class _Artifacts extends Fake implements CloudSyncDataSource {
-  final Map<String, List<int>> artifacts = {};
-
-  @override
-  Future<List<int>?> readUploadArtifact(
-    String operationId,
-    String name,
-  ) async => artifacts['$operationId/$name'];
-
-  @override
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  ) async {
-    artifacts['$operationId/$name'] = List.of(bytes);
-  }
-}

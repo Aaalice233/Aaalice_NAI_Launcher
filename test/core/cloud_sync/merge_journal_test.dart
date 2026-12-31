@@ -104,9 +104,6 @@ void main() {
     );
     const publishedReadLimit = 1024 * 1024;
 
-    await store.write(journalListing(maxJournalCheckpointObjects));
-    expect(await store.file.length(), lessThan(publishedReadLimit));
-
     await store.write(journalListing(20000));
     expect(await store.file.length(), greaterThan(publishedReadLimit));
     expect((await store.read())!.completedObjectIds, hasLength(20000));

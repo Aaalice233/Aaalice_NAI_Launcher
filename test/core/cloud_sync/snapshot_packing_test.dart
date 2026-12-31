@@ -1,17 +1,18 @@
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as hashes;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 import 'package:nai_launcher/core/cloud_sync/models.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
+import 'package:nai_launcher/core/cloud_sync/snapshot_layout.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_object_packer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_upload_plan.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_uploader.dart';
 
 import 'coordinator_test_backend.dart';
+import 'coordinator_test_source.dart';
 import 'packed_snapshot_contract.dart';
 
 void main() {
@@ -23,117 +24,30 @@ void main() {
     },
   );
 
-  test(
-    'pending legacy upload resumes its original manifest and completed objects',
-    () async {
-      final backend = CoordinatorTestBackend();
-      final source = PackedSnapshotArtifacts();
-      final records = [configRecord('a', 1), configRecord('b', 2)];
-      final snapshot = CloudSyncSnapshotData(records);
-      final manifest = SnapshotManifest(
-        version: 2,
-        snapshotId: 'packed-snapshot',
-        createdAt: DateTime.utc(2025),
-        records: records.map(recordRef).toList(),
-      );
-      source.artifacts['packed-upload/manifest.json'] = manifest.encode();
-      final first = records.first.payload!;
-      await backend.putObject(
-        first.sha256,
-        await first.readBytes(),
-        sha256: first.sha256,
-      );
-      final journal = uploadJournal().copyWith(
-        completedObjectIds: [first.sha256],
-      );
-      await ResumableSnapshotUploader(
-        backend: backend,
-        dataSource: source,
-        now: () => DateTime.utc(2026),
-      ).resume(
-        journal: journal,
-        snapshot: snapshot,
-        token: OperationToken(),
-        checkpoint: (_) async {},
-      );
-      expect(
-        (await backend.readSnapshotManifest(manifest.snapshotId))!.bytes,
-        manifest.encode(),
-      );
-      final head = SnapshotHead.decode(backend.head!.bytes);
-      expect(head.version, 2);
-      expect(backend.putAttempts[first.sha256], hasLength(1));
-      expect(
-        await CloudSnapshotTransfer(backend: backend, dataSource: source)
-            .downloadHead(head, OperationToken(), null)
-            .then((value) => value.records),
-        snapshot.records,
-      );
-    },
-  );
-
-  test(
-    'pending packed upload restores saved grouping rather than repacking',
-    () async {
-      final source = PackedSnapshotArtifacts();
-      final records = [
-        for (var index = 0; index < 4; index++) configRecord('r$index', index),
-      ];
-      final packs = <String, List<String>>{};
-      for (var index = 0; index < 4; index += 2) {
-        final members = records.sublist(index, index + 2);
-        final bytes = <int>[
-          for (final record in members) ...(await record.readBytes())!,
-        ];
-        packs[hashes.sha256.convert(bytes).toString()] = [
-          for (final record in members) record.payload!.sha256,
-        ];
-      }
-      final manifest = SnapshotManifest(
-        snapshotId: 'packed-snapshot',
-        createdAt: DateTime.utc(2025),
-        records: records.map(recordRef).toList(),
-        packs: packs,
-      );
-      source.artifacts['packed-upload/manifest.json'] = manifest.encode();
-      final plan = await _plan(source, CloudSyncSnapshotData(records));
-      expect(plan.manifestBytes, manifest.encode());
-      expect(plan.payloads.keys, unorderedEquals(packs.keys));
-      for (final payload in plan.payloads.values) {
-        expect(
-          hashes.sha256.convert(await payload.readBytes()).toString(),
-          payload.sha256,
-        );
-      }
-    },
-  );
-
-  test('lost pack response resumes without duplicating objects', () async {
+  test('a pack whose response was lost is not uploaded again', () async {
     final backend = CoordinatorTestBackend()..loseFirstObjectResponse = true;
-    final source = PackedSnapshotArtifacts();
+    final source = StatelessSyncSource();
     final snapshot = CloudSyncSnapshotData([
       configRecord('a', 1),
       configRecord('b', 2),
     ]);
-    var journal = uploadJournal();
-    final uploader = ResumableSnapshotUploader(
-      backend: backend,
-      dataSource: source,
-      now: () => DateTime.utc(2026),
-    );
-    Future<void> resume() async {
-      await uploader.resume(
-        journal: journal,
-        snapshot: snapshot,
-        token: OperationToken(),
-        checkpoint: (value) async => journal = value,
-      );
-    }
+    Future<void> upload(String operationId) =>
+        SnapshotUploader(
+          backend: backend,
+          dataSource: source,
+          now: () => DateTime.utc(2026),
+        ).upload(
+          journal: uploadJournal(operationId: operationId),
+          snapshot: snapshot,
+          token: OperationToken(),
+          checkpoint: (_) async {},
+        );
 
-    await expectLater(resume(), throwsA(isA<CloudBackendException>()));
-    final before = List.of(source.artifacts['packed-upload/manifest.json']!);
-    await resume();
-    expect(source.artifacts['packed-upload/manifest.json'], before);
+    await expectLater(
+      upload('interrupted'),
+      throwsA(isA<CloudBackendException>()),
+    );
+    await upload('repeated');
     expect(
       backend.putAttempts.values.every((attempts) => attempts.length == 1),
       isTrue,
@@ -171,7 +85,7 @@ void main() {
         ),
       ];
       final plan = await _plan(
-        PackedSnapshotArtifacts(),
+        StatelessSyncSource(),
         CloudSyncSnapshotData(records),
       );
       expect(plan.manifest.packs, hasLength(3));
@@ -187,7 +101,7 @@ void main() {
   test('a pack lists no more members than one manifest page holds', () async {
     const maxMembers = SnapshotObjectPacker.maxMembers;
     final plan = await _plan(
-      PackedSnapshotArtifacts(),
+      StatelessSyncSource(),
       CloudSyncSnapshotData([
         for (var index = 0; index < maxMembers + 2; index++)
           CloudSyncRecord(
@@ -213,7 +127,7 @@ void main() {
   test(
     'corrupt pack and corrupt member identities fail before returning a snapshot',
     () async {
-      final source = PackedSnapshotArtifacts();
+      final source = StatelessSyncSource();
       final snapshot = CloudSyncSnapshotData([
         configRecord('a', 1),
         configRecord('b', 2),
@@ -251,8 +165,8 @@ void main() {
     },
   );
 
-  test('cancelled preparation never writes an upload artifact', () async {
-    final source = PackedSnapshotArtifacts();
+  test('a cancelled preparation leaves the stored layout alone', () async {
+    final source = MemorySyncSource(const CloudSyncSnapshotData.empty());
     final token = OperationToken()..cancel();
     await expectLater(
       _plan(
@@ -262,19 +176,19 @@ void main() {
       ),
       throwsA(isA<OperationCancelledException>()),
     );
-    expect(source.artifacts, isEmpty);
+    expect(source.layout, isNull);
   });
 }
 
 Future<SnapshotUploadPlan> _plan(
-  PackedSnapshotArtifacts source,
+  CloudSyncDataSource source,
   CloudSyncSnapshotData snapshot, {
   OperationToken? token,
 }) => SnapshotUploadPlan.prepare(
   dataSource: source,
   snapshot: snapshot,
-  operationId: 'packed-upload',
   snapshotId: 'packed-snapshot',
+  previousLayout: const SnapshotLayout(),
   now: () => DateTime.utc(2026),
   token: token ?? OperationToken(),
 );

@@ -26,6 +26,12 @@ class CloudFormatException implements Exception {
   String toString() => 'CloudFormatException: $message';
 }
 
+/// A document that is no JSON at all, as an interrupted upload leaves it on
+/// servers that write in place. One from a newer release is never damaged.
+class CloudDamagedDocumentException extends CloudFormatException {
+  const CloudDamagedDocumentException(super.message);
+}
+
 class SnapshotRecordRef {
   SnapshotRecordRef({
     required this.recordId,
@@ -165,6 +171,7 @@ class SnapshotManifest implements SnapshotManifestDocument {
     required this.createdAt,
     required List<SnapshotRecordRef> records,
     Map<String, List<String>> packs = const {},
+    this.pageStarts = const {},
     this.version = cloudSyncSchemaVersion,
   }) : records = UnmodifiableListView(List.of(records)),
        packs = Map.unmodifiable(
@@ -226,6 +233,9 @@ class SnapshotManifest implements SnapshotManifestDocument {
   final DateTime createdAt;
   final List<SnapshotRecordRef> records;
   final Map<String, List<String>> packs;
+
+  /// The first record or pack of every page this manifest was read from.
+  final Set<String> pageStarts;
 
   @override
   late final int liveRecordCount = records
@@ -325,8 +335,10 @@ class PagedSnapshotManifest implements SnapshotManifestDocument {
     final documents = await loadPages(pages);
     final records = <SnapshotRecordRef>[];
     final packs = <String, List<String>>{};
+    final pageStarts = <String>{};
     for (final (index, ref) in pages.indexed) {
       final page = ref.open(documents[index]);
+      if (page.start case final start?) pageStarts.add(start);
       records.addAll(page.records);
       for (final pack in page.packs.entries) {
         if (packs.containsKey(pack.key)) {
@@ -342,6 +354,7 @@ class PagedSnapshotManifest implements SnapshotManifestDocument {
       createdAt: createdAt,
       records: records,
       packs: packs,
+      pageStarts: pageStarts,
     );
     if (manifest.liveRecordCount != liveRecordCount) {
       throw const CloudFormatException('manifest pages do not match the index');
@@ -415,6 +428,9 @@ class SnapshotManifestPage {
   final List<SnapshotRecordRef> records;
   final Map<String, List<String>> packs;
 
+  /// Id of the first record or pack, or null on an empty page.
+  String? get start => records.firstOrNull?.recordId ?? packs.keys.firstOrNull;
+
   Map<String, Object> toJson() => {
     'version': cloudSyncPagedSchemaVersion,
     if (packs.isEmpty) ...{
@@ -453,6 +469,15 @@ class SnapshotHead {
       throw const CloudFormatException('head is too large');
     }
     return _decodeJson(bytes, 'head', SnapshotHead.fromJson);
+  }
+
+  /// Null for a damaged document, which the next upload replaces.
+  static SnapshotHead? tryDecode(List<int> bytes) {
+    try {
+      return SnapshotHead.decode(bytes);
+    } on CloudDamagedDocumentException {
+      return null;
+    }
   }
 
   factory SnapshotHead.fromJson(Object? value) {
@@ -497,8 +522,14 @@ T _decodeJson<T>(
   String document,
   T Function(Object? value) parse,
 ) {
+  final Object? value;
   try {
-    return parse(jsonDecode(utf8.decode(bytes)));
+    value = jsonDecode(utf8.decode(bytes));
+  } on FormatException catch (error) {
+    throw CloudDamagedDocumentException('invalid $document JSON: $error');
+  }
+  try {
+    return parse(value);
   } on CloudFormatException {
     rethrow;
   } catch (error) {
