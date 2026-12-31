@@ -43,6 +43,8 @@ class AgentReasoningRequest {
     this.allowEmptySignature = false,
     this.alwaysIncludeEncryptedReasoning = false,
     this.requestReasoningReplay = true,
+    this.thinkingTokenBudgetField,
+    this.requiresToolCallId,
   }) : sendWhenDisabled = enabled != null && sendWhenDisabled;
 
   final AgentReasoningApi api;
@@ -59,6 +61,13 @@ class AgentReasoningRequest {
   final bool allowEmptySignature;
   final bool alwaysIncludeEncryptedReasoning;
   final bool requestReasoningReplay;
+
+  /// 有值时 Chat Completions 在启用思考时发送该字段，值为 [budgetTokens]
+  /// 夹到回答空间内（Pi `thinkingTokenBudgetField`）。
+  final String? thinkingTokenBudgetField;
+
+  /// Gemini 的函数调用与响应是否必须带调用 id；为空时按模型名判断。
+  final bool? requiresToolCallId;
 }
 
 /// Agent 请求：完整消息历史 + 工具集 + 系统提示词。

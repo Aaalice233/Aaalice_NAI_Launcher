@@ -7,13 +7,17 @@ import 'package:nai_launcher/core/agent/agent_types.dart';
 import 'package:nai_launcher/core/agent/context_usage.dart';
 import 'package:nai_launcher/core/agent/harness/compaction/compaction.dart';
 import 'package:nai_launcher/core/agent/harness/compaction/compaction_utils.dart';
+import 'package:nai_launcher/core/agent/harness/env/dart_io_execution_env.dart';
 import 'package:nai_launcher/core/agent/harness/harness_messages.dart';
 import 'package:nai_launcher/core/agent/harness/harness_types.dart';
 import 'package:nai_launcher/core/agent/harness/session/session.dart';
 import 'package:nai_launcher/core/agent/harness/session/session_context.dart';
 import 'package:nai_launcher/core/agent/harness/session/session_jsonl.dart';
+import 'package:nai_launcher/core/agent/harness/tools/bash.dart';
 import 'package:nai_launcher/core/agent/harness/tools/edit_diff.dart';
+import 'package:nai_launcher/core/agent/harness/tools/file_mutation_queue.dart';
 import 'package:nai_launcher/core/agent/harness/tools/image.dart';
+import 'package:nai_launcher/core/agent/harness/tools/path_utils.dart';
 import 'package:nai_launcher/core/agent/harness/utils/truncate.dart';
 
 const _model = Model(
@@ -897,4 +901,222 @@ void main() {
       expect(decodedTool.durationMs, 42);
     });
   });
+
+  group('Pi 1.10 harness alignment', () {
+    BashExecutionMessage bash({
+      bool excludeFromContext = false,
+      bool truncated = false,
+      String? fullOutputPath,
+      String? fullOutputError,
+    }) => BashExecutionMessage(
+      command: 'git diff',
+      output: 'x' * 800,
+      exitCode: 0,
+      cancelled: false,
+      truncated: truncated,
+      fullOutputPath: fullOutputPath,
+      fullOutputError: fullOutputError,
+      excludeFromContext: excludeFromContext,
+      timestamp: 1,
+    );
+
+    test('estimateTokens ignores !! bash output excluded from context', () {
+      // #12513: the model never sees it, so it must not trigger compaction.
+      expect(estimateTokens(bash(excludeFromContext: true)), 0);
+      expect(estimateTokens(bash()), 202);
+    });
+
+    test('bash execution text says why the full output is missing', () {
+      expect(
+        bashExecutionToText(bash(truncated: true, fullOutputPath: '/t/a.log')),
+        endsWith('[Output truncated. Full output: /t/a.log]'),
+      );
+      expect(
+        bashExecutionToText(bash(truncated: true, fullOutputError: 'ENOSPC')),
+        endsWith('[Output truncated. Could not save the full output: ENOSPC]'),
+      );
+      expect(
+        bashExecutionToText(bash(truncated: true)),
+        endsWith('[Output truncated]'),
+      );
+      expect(bashExecutionToText(bash()), isNot(contains('[Output')));
+    });
+
+    test('truncateTail keeps the end of an over-long line before blank lines', () {
+      // #12350: the output used to be only the blank line.
+      final result = truncateTail('first line\n${'y' * 60000}END\n\n');
+      expect(result.lastLinePartial, isTrue);
+      expect(result.content, matches(RegExp(r'^y+END\n$')));
+      expect(result.outputLines, 2);
+      expect(result.outputBytes, defaultMaxBytes);
+    });
+
+    for (final length in [60000, 219000]) {
+      test('bash shows the end of an over-long line followed by a blank line '
+          '($length bytes)', () async {
+        final env = _ScriptedShellEnv(
+          'first line\n${'y' * length}END\n\n',
+          workingDirectory: tmp.path,
+          tempFileDirectory: tmp.path,
+        );
+        final result = await createBashTool().executeWithContext(
+          'call-long-line',
+          {'command': 'long-line'},
+          null,
+          null,
+          ExecutionToolContext(env: env),
+        );
+        final text = (result.content.single as ToolResultTextContent).text;
+        final details = result.details as BashToolDetails;
+
+        expect(details.truncation?.lastLinePartial, isTrue);
+        expect(text, matches(RegExp(r'^y+END\n')));
+        expect(text, contains('[Showing last 50.0KB of line 2 '));
+        expect(details.fullOutputPath, isNotNull);
+        expect(details.fullOutputError, isNull);
+      });
+    }
+
+    test('bash keeps truncated output when the temp file cannot be created', () async {
+      // #10585: a full disk used to fail the whole command.
+      final env = _ScriptedShellEnv(
+        List.generate(3000, (i) => 'line $i').join('\n'),
+        workingDirectory: tmp.path,
+        tempFileError: 'ENOSPC: no space left on device',
+      );
+      final result = await createBashTool().executeWithContext(
+        'call-no-temp',
+        {'command': 'many-lines'},
+        null,
+        null,
+        ExecutionToolContext(env: env),
+      );
+      final text = (result.content.single as ToolResultTextContent).text;
+      final details = result.details as BashToolDetails;
+
+      expect(text, startsWith('line 1000\n'));
+      expect(
+        text,
+        endsWith(
+          '[Showing lines 1001-3000 of 3000. Could not save the full output: '
+          'ENOSPC: no space left on device]',
+        ),
+      );
+      expect(details.fullOutputPath, isNull);
+      expect(details.fullOutputError, 'ENOSPC: no space left on device');
+    });
+
+    test('bash drops a partly written temp file when a write fails', () async {
+      final env = _ScriptedShellEnv(
+        List.generate(3000, (i) => 'line $i').join('\n'),
+        workingDirectory: tmp.path,
+        tempFileDirectory: tmp.path,
+        failAppendAfter: 1,
+      );
+      final result = await createBashTool().executeWithContext(
+        'call-write-fails',
+        {'command': 'many-lines'},
+        null,
+        null,
+        ExecutionToolContext(env: env),
+      );
+      final text = (result.content.single as ToolResultTextContent).text;
+      final details = result.details as BashToolDetails;
+
+      expect(env.createdTempFile, isNotNull);
+      expect(File(env.createdTempFile!).existsSync(), isFalse);
+      expect(details.fullOutputPath, isNull);
+      expect(details.fullOutputError, 'disk quota exceeded');
+      expect(text, endsWith('Could not save the full output: disk quota exceeded]'));
+    });
+
+    test(
+      'file mutations share one queue for a missing file named in different '
+      'casing on Windows',
+      () async {
+        final env = DartIoExecutionEnv(workingDirectory: tmp.path);
+        final order = <String>[];
+        await Future.wait([
+          withFileMutationQueue(env, '${tmp.path}/new.txt', () async {
+            order.add('lower:start');
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+            order.add('lower:end');
+          }),
+          withFileMutationQueue(env, '${tmp.path}/NEW.txt', () async {
+            order.add('upper:start');
+            order.add('upper:end');
+          }),
+        ]);
+
+        expect(order, ['lower:start', 'lower:end', 'upper:start', 'upper:end']);
+      },
+      skip: Platform.isWindows
+          ? false
+          : 'Path casing is only folded on Windows (Pi getPathComparisonKey).',
+    );
+  });
+}
+
+/// Feeds a fixed output through `onStdout` in 8 KiB chunks, like a real shell.
+final class _ScriptedShellEnv extends DartIoExecutionEnv {
+  _ScriptedShellEnv(
+    this.output, {
+    required super.workingDirectory,
+    this.tempFileError,
+    this.tempFileDirectory,
+    this.failAppendAfter,
+  });
+
+  final String output;
+  final String? tempFileError;
+  final String? tempFileDirectory;
+  final int? failAppendAfter;
+  String? createdTempFile;
+  var _appends = 0;
+
+  @override
+  Future<HarnessResult<ShellExecResult, ExecutionError>> exec(
+    String command, [
+    ShellExecOptions? options,
+  ]) async {
+    for (var i = 0; i < output.length; i += 8192) {
+      final end = i + 8192 < output.length ? i + 8192 : output.length;
+      options?.onStdout?.call(output.substring(i, end));
+    }
+    return ok(const ShellExecResult(stdout: '', stderr: '', exitCode: 0));
+  }
+
+  @override
+  Future<HarnessResult<String, FileError>> createTempFile({
+    String? prefix,
+    String? suffix,
+    AbortSignal? abortSignal,
+  }) async {
+    if (tempFileError case final message?) {
+      return err(FileError(FileErrorCode.unknown, message));
+    }
+    if (tempFileDirectory case final directory?) {
+      final path = '$directory/${prefix ?? ''}output${suffix ?? ''}';
+      File(path).writeAsStringSync('');
+      return ok(createdTempFile = path);
+    }
+    return super.createTempFile(
+      prefix: prefix,
+      suffix: suffix,
+      abortSignal: abortSignal,
+    );
+  }
+
+  @override
+  Future<HarnessResult<void, FileError>> appendFile(
+    String path,
+    Object content, [
+    AbortSignal? abortSignal,
+  ]) async {
+    final limit = failAppendAfter;
+    if (limit != null && ++_appends > limit) {
+      return err(FileError(FileErrorCode.unknown, 'disk quota exceeded', path));
+    }
+    return super.appendFile(path, content, abortSignal);
+  }
 }

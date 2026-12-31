@@ -34,6 +34,8 @@ import '../../data/services/auth_provider.dart';
 import 'dlss_provider.dart';
 import 'character_prompt_provider.dart';
 import 'fixed_tags_provider.dart';
+import 'generation/generation_auto_continue_setting_provider.dart';
+import 'generation/generation_cancel_setting_provider.dart';
 import 'generation/generation_command.dart';
 import 'generation/generation_cooldown_provider.dart';
 import 'generation/generation_error_classifier.dart';
@@ -61,6 +63,8 @@ import 'uc_preset_provider.dart';
 
 export 'generation/generation_models.dart';
 export 'generation/generation_outcome.dart';
+export 'generation/generation_auto_continue_setting_provider.dart';
+export 'generation/generation_cancel_setting_provider.dart';
 export 'generation/generation_cooldown_provider.dart';
 export 'generation/generation_params_notifier.dart';
 export 'generation/generation_auxiliary_notifiers.dart';
@@ -344,7 +348,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
       if (_interruption(invocation) case final interrupted?) return interrupted;
       final request = result!;
       if (request.error case final error?) return _rejectLocally(error);
-      if (!ref.read(generationCooldownProvider.notifier).tryStartGeneration()) {
+      if (!ref.read(generationCooldownProvider.notifier).canStartGeneration()) {
         return const GenerationCooldownActive();
       }
 
@@ -511,8 +515,11 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
     _streamPreviews.clear();
     _failedSnapshotKeys.clear();
     final dlss = ref.read(dlssProvider);
+    // 每发一个后续请求前都重新读，中途关掉设置时手上这张收尾后就停
+    bool mayContinue() => ref.read(generationAutoContinueAllowedProvider);
     final coordinator = ImageGenerationCoordinator(
       apiService: ref.read(naiImageGenerationApiServiceProvider),
+      mayContinue: mayContinue,
       postprocess: dlss.automaticSnapshot(),
       onPostprocessError: dlss.reportEnhancementError,
     );
@@ -520,7 +527,10 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
     final command = GenerationCommand(
       runId: runId,
       params: prepared.params,
-      batchCount: prepared.params.nSamples,
+      batchCount: allowedRequestCount(
+        prepared.params.nSamples,
+        autoContinueAllowed: mayContinue(),
+      ),
       batchSize: batchSizeOverride ?? ref.read(imagesPerRequestProvider),
       prepareBatch: (batch, current) async {
         if (batch == 0) return current;
@@ -1106,6 +1116,13 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
     state = state.copyWith(clearStreamPreview: true);
   }
 
+  /// 用户、智能体与外部插件的取消入口；设置关闭时请求照常跑完。
+  bool cancelIfAllowed() {
+    if (!ref.read(generationCancellableProvider)) return false;
+    cancel();
+    return true;
+  }
+
   void cancel() {
     if (_isDisposed) return;
     _previewPublication.clear();
@@ -1191,8 +1208,9 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
   /// Same as [registerExternalImage], but returns the registered history entry
   /// so callers can address the result by its stable id.
   ///
-  /// Returns null when the generation lifecycle ended or the entry was deleted
-  /// before registration finished.
+  /// Pass [filePath] when the bytes are already saved there, so the entry is
+  /// persisted once with its path. Returns null when the generation lifecycle
+  /// ended or the entry was deleted before registration finished.
   Future<GeneratedImage?> registerExternalImageEntry(
     Uint8List imageBytes, {
     required ImageParams params,
@@ -1207,8 +1225,10 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
     bool embedNaiMetadata = true,
     String fileNameSuffix = '',
     DateTime? createdAt,
+    String? filePath,
   }) async {
     assert(!addToDisplay || !replaceCurrentDisplay);
+    assert(filePath == null || !saveToLocal);
     if (_isDisposed) return null;
     final epoch = _lifecycleEpoch;
     final lifecycle = _lifecycle();
@@ -1230,7 +1250,9 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
       createdAt: createdAt,
     );
     if (!_isCurrentLifecycle(epoch)) return null;
-    var image = prepared.image;
+    var image = filePath == null
+        ? prepared.image
+        : prepared.image.copyWithFilePath(filePath);
     final shouldDisplay = addToDisplay || replaceCurrentDisplay;
     state = state.copyWith(
       currentImages: replaceCurrentDisplay
@@ -1249,6 +1271,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
           : state.displayImages,
       displayWidth: shouldDisplay ? image.width : state.displayWidth,
       displayHeight: shouldDisplay ? image.height : state.displayHeight,
+      errorMessage: state.errorMessage,
     );
     _retainHistoryCaches();
     if (saveToLocal) {

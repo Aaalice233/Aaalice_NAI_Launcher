@@ -23,6 +23,7 @@ class BashExecutionMessage extends CustomMessage {
     required this.cancelled,
     required this.truncated,
     this.fullOutputPath,
+    this.fullOutputError,
     this.excludeFromContext,
     required super.timestamp,
   });
@@ -33,6 +34,9 @@ class BashExecutionMessage extends CustomMessage {
   final bool cancelled;
   final bool truncated;
   final String? fullOutputPath;
+
+  /// 截断后全文没能保存的原因（对齐 Pi 1.10.0 #10585）。
+  final String? fullOutputError;
   final bool? excludeFromContext;
 
   @override
@@ -160,10 +164,23 @@ String bashExecutionToText(BashExecutionMessage msg) {
   } else if (msg.exitCode != null && msg.exitCode != 0) {
     text += '\n\nCommand exited with code ${msg.exitCode}';
   }
-  if (msg.truncated && msg.fullOutputPath != null) {
-    text += '\n\n[Output truncated. Full output: ${msg.fullOutputPath}]';
+  if (msg.truncated) {
+    text += '\n\n[${bashTruncationNote(msg)}]';
   }
   return text;
+}
+
+/// 截断的 bash 执行关于全文的说明：在哪里，或为什么没能保存。
+String bashTruncationNote(BashExecutionMessage msg) {
+  final path = msg.fullOutputPath;
+  if (path != null && path.isNotEmpty) {
+    return 'Output truncated. Full output: $path';
+  }
+  final error = msg.fullOutputError;
+  if (error != null && error.isNotEmpty) {
+    return 'Output truncated. Could not save the full output: $error';
+  }
+  return 'Output truncated';
 }
 
 /// 是否包含可以安全重放给模型的助手内容。

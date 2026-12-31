@@ -826,7 +826,10 @@ Future<_ToolCallPreparation> _prepareToolCall(
       .firstOrNull;
   if (tool == null) {
     return _ImmediateToolCallOutcome(
-      result: _createErrorToolResult('Tool ${toolCall.name} not found'),
+      result: _createErrorToolResult(
+        config.missingToolError?.call(toolCall) ??
+            'Tool ${toolCall.name} not found',
+      ),
       isError: true,
     );
   }

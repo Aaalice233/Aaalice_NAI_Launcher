@@ -186,6 +186,60 @@ void main() {
     },
   );
 
+  test('preflight checks a partial batch against the local albums', () async {
+    final adapter = build(
+      albums: [
+        _album(id: 'parent'),
+        _album(id: 'child', parentId: 'parent'),
+        _album(id: 'grandchild', parentId: 'child'),
+      ],
+    );
+
+    await adapter.preflight([
+      _record(albumId: 'child', parentId: 'parent'),
+      _record(albumId: 'new', parentId: 'grandchild'),
+    ]);
+
+    // 父相簿在同一批里被删除
+    await expectLater(
+      adapter.preflight([
+        _record(albumId: 'parent', deleted: true),
+        _record(albumId: 'child', parentId: 'parent'),
+      ]),
+      throwsA(isA<CloudSyncPreflightException>()),
+    );
+    // 环的另一半在本机
+    await expectLater(
+      adapter.preflight([_record(albumId: 'parent', parentId: 'grandchild')]),
+      throwsA(isA<CloudSyncPreflightException>()),
+    );
+  });
+
+  test('rollback moves only misplaced albums to the root', () async {
+    late List<GalleryAlbumCloudImport> restored;
+    final adapter = GalleryAlbumCloudSyncAdapter(
+      readAlbums: () async => [
+        _album(id: 'kept'),
+        _album(id: 'below', parentId: 'cycle'),
+      ],
+      readMemberPaths: () async => const {},
+      applyAlbums: (imports, _) async => restored = imports,
+      getRootPath: () async => null,
+    );
+
+    await adapter.rollback([
+      _record(albumId: 'placed', parentId: 'kept'),
+      _record(albumId: 'orphan', parentId: 'missing'),
+      _record(albumId: 'nested', parentId: 'cycle'),
+      _record(albumId: 'cycle', parentId: 'below'),
+    ]);
+
+    expect(
+      {for (final entry in restored) entry.album.id: entry.album.parentId},
+      {'placed': 'kept', 'orphan': null, 'nested': 'cycle', 'cycle': null},
+    );
+  });
+
   test(
     'apply sends reverse-ordered albums and deletions as one batch',
     () async {

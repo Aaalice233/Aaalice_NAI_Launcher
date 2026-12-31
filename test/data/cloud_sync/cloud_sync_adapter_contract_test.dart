@@ -13,11 +13,12 @@ import 'package:nai_launcher/data/models/watermark/watermark_settings.dart';
 import 'package:nai_launcher/data/repositories/online_gallery_blacklist_repository.dart';
 
 class _TrackingAdapter extends ValidatingCloudSyncDataAdapter {
-  _TrackingAdapter(this.id, {this.reject = false});
+  _TrackingAdapter(this.id, {this.reject = false, this.events});
 
   @override
   final String id;
   final bool reject;
+  final List<String>? events;
   var mutations = 0;
   var preflights = 0;
 
@@ -30,6 +31,7 @@ class _TrackingAdapter extends ValidatingCloudSyncDataAdapter {
   @override
   Future<void> preflight(List<PortableSyncRecord> records) async {
     preflights += records.length;
+    events?.add('check $id');
     await super.preflight(records);
     if (reject) throw const CloudSyncPreflightException('rejected');
   }
@@ -37,7 +39,21 @@ class _TrackingAdapter extends ValidatingCloudSyncDataAdapter {
   @override
   Future<void> apply(List<PortableSyncRecord> records) async {
     mutations += records.length;
+    events?.add('write $id');
   }
+}
+
+class _MatchingAdapter extends _TrackingAdapter
+    implements CloudSyncSnapshotValidatingAdapter {
+  _MatchingAdapter(super.id, {super.events});
+
+  @override
+  Stream<PortableSyncRecord> exportRecords() =>
+      Stream.value(PortableSyncRecord(adapterId: id, id: 'a', kind: 'item'));
+
+  @override
+  Future<void> validateSnapshot(List<PortableSyncRecord> records) async =>
+      events?.add('validate $id');
 }
 
 void main() {
@@ -100,6 +116,67 @@ void main() {
       throwsA(isA<CloudSyncPreflightException>()),
     );
     expect(first.mutations, 0);
+  });
+
+  test('registry announces the first mutation after the last check', () async {
+    final events = <String>[];
+    final registry = CloudSyncDataAdapterRegistry([
+      _TrackingAdapter('first', events: events),
+      _TrackingAdapter('second', events: events),
+      _TrackingAdapter('rejecting', events: events, reject: true),
+    ]);
+    PortableSyncRecord record(String adapterId) =>
+        PortableSyncRecord(adapterId: adapterId, id: 'a', kind: 'item');
+    Future<void> apply(List<String> adapterIds) => registry.apply(
+      adapterIds.map(record),
+      beforeWriting: () async => events.add('announced'),
+    );
+
+    await apply(['first', 'second']);
+    expect(events, [
+      'check first',
+      'check second',
+      'announced',
+      'write first',
+      'write second',
+    ]);
+
+    events.clear();
+    await expectLater(
+      apply(['first', 'rejecting']),
+      throwsA(isA<CloudSyncPreflightException>()),
+    );
+    expect(events, ['check first', 'check rejecting']);
+  });
+
+  test('registry matches records only where all of them are known', () async {
+    final events = <String>[];
+    final registry = CloudSyncDataAdapterRegistry([
+      _TrackingAdapter('plain', events: events),
+      _MatchingAdapter('matching', events: events),
+    ]);
+
+    final exported = await registry.exportRecords().toList();
+    expect(events, ['check plain', 'validate matching', 'check matching']);
+
+    events.clear();
+    await registry.validateSnapshot(exported);
+    expect(events, ['validate matching']);
+
+    events.clear();
+    await registry.apply(exported);
+    expect(events, ['check matching', 'write matching']);
+  });
+
+  test('registry never refuses a rollback', () async {
+    final adapter = _TrackingAdapter('rejecting', reject: true);
+    final registry = CloudSyncDataAdapterRegistry([adapter]);
+
+    await registry.rollback([
+      PortableSyncRecord(adapterId: 'rejecting', id: 'a', kind: 'item'),
+    ]);
+
+    expect(adapter.mutations, 1);
   });
 
   test(

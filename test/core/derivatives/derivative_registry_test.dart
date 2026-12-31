@@ -5,38 +5,30 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
+import 'package:nai_launcher/core/derivatives/derivative_kind.dart';
 import 'package:nai_launcher/core/derivatives/derivative_registry.dart';
-import 'package:nai_launcher/core/mosaic/mosaic_derivative_registry.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
-import 'package:nai_launcher/core/watermark/watermark_derivative_registry.dart';
 import 'package:path/path.dart' as p;
 
 typedef _Variant = ({
-  String name,
+  DerivativeKind kind,
   String storageKey,
   String suffix,
   String otherSuffix,
-  DerivativeRegistry Function(LocalStorageService storage) create,
-  bool Function(String path) looksLikeDerivativePath,
 });
 
 const _variants = <_Variant>[
   (
-    name: 'mosaic',
+    kind: DerivativeKind.mosaic,
     storageKey: StorageKeys.mosaicDerivativeRegistryV1,
     suffix: '_redacted',
     otherSuffix: '_watermarked',
-    create: MosaicDerivativeRegistry.new,
-    looksLikeDerivativePath: MosaicDerivativeRegistry.looksLikeDerivativePath,
   ),
   (
-    name: 'watermark',
+    kind: DerivativeKind.watermark,
     storageKey: StorageKeys.watermarkDerivativeRegistryV1,
     suffix: '_watermarked',
     otherSuffix: '_redacted',
-    create: WatermarkDerivativeRegistry.new,
-    looksLikeDerivativePath:
-        WatermarkDerivativeRegistry.looksLikeDerivativePath,
   ),
 ];
 
@@ -59,10 +51,10 @@ void main() {
   });
 
   for (final variant in _variants) {
-    group(variant.name, () {
+    group(variant.kind.name, () {
       late DerivativeRegistry registry;
 
-      setUp(() => registry = variant.create(storage));
+      setUp(() => registry = DerivativeRegistry(storage, variant.kind));
 
       test(
         'register, relocate, and remove preserve the original relationship',
@@ -152,7 +144,7 @@ void main() {
           'name${variant.suffix}-2.png',
         ]) {
           final path = p.join(directory.path, name);
-          expect(variant.looksLikeDerivativePath(path), isTrue, reason: name);
+          expect(variant.kind.matchesFileName(path), isTrue, reason: name);
           expect(registry.isDerivative(path), isTrue, reason: name);
         }
         for (final name in [
@@ -160,7 +152,7 @@ void main() {
           'name${variant.otherSuffix}.png',
         ]) {
           final path = p.join(directory.path, name);
-          expect(variant.looksLikeDerivativePath(path), isFalse, reason: name);
+          expect(variant.kind.matchesFileName(path), isFalse, reason: name);
           expect(registry.isDerivative(path), isFalse, reason: name);
         }
       });
@@ -211,12 +203,21 @@ void main() {
           outputPath: output,
           sourcePath: p.join(directory.path, 'source.png'),
         );
-        expect(variant.create(storage).isDerivative(plain), isFalse);
+        expect(
+          DerivativeRegistry(storage, variant.kind).isDerivative(plain),
+          isFalse,
+        );
 
         final decodes = DerivativeRegistry.debugDecodeCount;
         for (var lookup = 0; lookup < 10; lookup++) {
-          expect(variant.create(storage).isDerivative(output), isTrue);
-          expect(variant.create(storage).isDerivative(plain), isFalse);
+          expect(
+            DerivativeRegistry(storage, variant.kind).isDerivative(output),
+            isTrue,
+          );
+          expect(
+            DerivativeRegistry(storage, variant.kind).isDerivative(plain),
+            isFalse,
+          );
         }
         expect(DerivativeRegistry.debugDecodeCount, decodes);
 
@@ -224,11 +225,17 @@ void main() {
           outputPath: plain,
           sourcePath: p.join(directory.path, 'source.png'),
         );
-        expect(variant.create(storage).isDerivative(plain), isTrue);
+        expect(
+          DerivativeRegistry(storage, variant.kind).isDerivative(plain),
+          isTrue,
+        );
         expect(DerivativeRegistry.debugDecodeCount, decodes + 1);
 
         await registry.remove(plain);
-        expect(variant.create(storage).isDerivative(plain), isFalse);
+        expect(
+          DerivativeRegistry(storage, variant.kind).isDerivative(plain),
+          isFalse,
+        );
         expect(registry.find(output), isNotNull);
       });
 
@@ -244,7 +251,7 @@ void main() {
             outputPath: other,
             sourcePath: p.join(directory.path, 'other_source.png'),
           );
-          final reader = variant.create(storage);
+          final reader = DerivativeRegistry(storage, variant.kind);
           final otherBefore = reader.find(other)!;
           final linkedBefore = reader.find(linked)!;
           final decodes = DerivativeRegistry.debugDecodeCount;
@@ -279,8 +286,8 @@ void main() {
   }
 
   test('each kind reads and writes its own storage key', () async {
-    final mosaic = MosaicDerivativeRegistry(storage);
-    final watermark = WatermarkDerivativeRegistry(storage);
+    final mosaic = DerivativeRegistry(storage, DerivativeKind.mosaic);
+    final watermark = DerivativeRegistry(storage, DerivativeKind.watermark);
     final source = p.join(directory.path, 'source.png');
     final mosaicOutput = p.join(directory.path, 'shared_redacted.png');
     final watermarkOutput = p.join(directory.path, 'shared_watermarked.png');
@@ -309,6 +316,91 @@ void main() {
             as Map;
     expect(mosaicEntries, hasLength(1));
     expect(watermarkEntries, hasLength(1));
+  });
+
+  group('links over every kind', () {
+    late DerivativeLinks links;
+
+    setUp(() => links = DerivativeLinks(storage));
+
+    String at(String name) => p.join(directory.path, name);
+
+    test('one copy registers under each applied kind', () async {
+      final output = at('plain.png');
+      await links.register(
+        outputPath: output,
+        sourcePath: at('source.png'),
+        kinds: DerivativeKind.values.toSet(),
+      );
+
+      for (final variant in _variants) {
+        expect(
+          DerivativeRegistry(storage, variant.kind).find(output)?.sourcePath,
+          p.normalize(at('source.png')),
+        );
+      }
+      expect(links.kindsOf(output), DerivativeKind.values.toSet());
+      expect(links.find(output)?.sourcePath, p.normalize(at('source.png')));
+    });
+
+    test('kinds come from either the registration or the file name', () async {
+      final output = at('poster_watermarked.png');
+      await links.register(
+        outputPath: output,
+        sourcePath: at('source.png'),
+        kinds: {DerivativeKind.mosaic},
+      );
+
+      expect(links.kindsOf(output), DerivativeKind.values.toSet());
+      expect(links.isDerivative(output), isTrue);
+      expect(links.kindsOf(at('source.png')), isEmpty);
+      expect(links.isDerivative(at('source.png')), isFalse);
+    });
+
+    test('the newest link wins when the kinds disagree', () async {
+      final output = at('copy.png');
+      for (final (kind, source, createdAt) in [
+        (DerivativeKind.mosaic, 'older.png', '2026-01-01T00:00:00.000Z'),
+        (DerivativeKind.watermark, 'newer.png', '2026-02-01T00:00:00.000Z'),
+      ]) {
+        await storage.setSetting(
+          kind.storageKey,
+          jsonEncode({
+            output: {'source': at(source), 'createdAt': createdAt},
+          }),
+        );
+      }
+
+      expect(links.find(output)?.sourcePath, at('newer.png'));
+    });
+
+    test('moving and deleting a file updates every kind', () async {
+      final output = at('copy.png');
+      final moved = at('album/copy.png');
+      await links.register(
+        outputPath: output,
+        sourcePath: at('source.png'),
+        kinds: DerivativeKind.values.toSet(),
+      );
+
+      await links.relocatePath(oldPath: output, newPath: moved);
+      await links.relocatePath(
+        oldPath: at('source.png'),
+        newPath: at('album/source.png'),
+      );
+
+      expect(links.isDerivative(output), isFalse);
+      for (final variant in _variants) {
+        expect(
+          DerivativeRegistry(storage, variant.kind).find(moved)?.sourcePath,
+          p.normalize(at('album/source.png')),
+        );
+      }
+
+      await links.remove(moved);
+      expect(links.isDerivative(moved), isFalse);
+      expect(links.find(moved), isNull);
+    });
   });
 }
 

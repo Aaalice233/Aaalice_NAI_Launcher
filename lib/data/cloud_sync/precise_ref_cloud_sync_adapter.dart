@@ -1,13 +1,18 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
+import '../../core/cloud_sync/change_review.dart';
+import '../../core/enums/precise_ref_type.dart';
 import '../models/precise_ref/precise_ref_type_codec.dart';
 import '../services/precise_ref_library_storage_service.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/record_review_section.dart';
+import 'review/record_shape.dart';
+import 'review/review_section.dart';
 
 class PreciseRefCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
-    implements CloudSyncConflictCopyAdapter {
+    implements CloudSyncConflictCopyAdapter, CloudSyncReviewableAdapter {
   PreciseRefCloudSyncAdapter(this._storage);
 
   final PreciseRefLibraryStorageService _storage;
@@ -17,6 +22,44 @@ class PreciseRefCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 
   @override
   Set<String> get allowedKinds => const {'entry'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    RecordReviewSection(
+      CloudSyncItemCategory.preciseReferences,
+      id,
+      (_) => RecordShape(
+        CloudSyncItemType.preciseReference,
+        title: (entry) => shortTitle(entry['name']),
+        unify: _unifyType,
+        fields: const {
+          'name': RecordField(CloudSyncDetailField.name),
+          'type': RecordField(CloudSyncDetailField.referenceType),
+          'preferSameOutfit': RecordField(CloudSyncDetailField.sameOutfit),
+          'strength': RecordField(CloudSyncDetailField.strength),
+          'fidelity': RecordField(CloudSyncDetailField.fidelity),
+          'isFavorite': RecordField(CloudSyncDetailField.favorite),
+        },
+        usageKeys: const {'usedCount', 'lastUsedAt'},
+        ignoredKeys: const {'createdAt'},
+        resource: const RecordResource(CloudSyncDetailField.file),
+      ),
+    ),
+  ];
+
+  static Map<String, Object?> _unifyType(Map<String, Object?> entry) {
+    final name = entry['typeV2'] ?? entry['type'];
+    final preference = entry['preferSameOutfit'];
+    final type = PreciseRefType.values.asNameMap()[name];
+    return {
+      ...entry,
+      'type': name,
+      // Without a stored preference it depends on the type.
+      'preferSameOutfit': type == null || preference is! bool?
+          ? preference
+          : type.effectiveSameOutfitPreference(preference),
+    }..remove('typeV2');
+  }
 
   @override
   PortableSyncRecord copyForConflict(

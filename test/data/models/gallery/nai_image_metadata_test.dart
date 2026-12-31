@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/core/enums/image_model_mode.dart';
 import 'package:nai_launcher/core/enums/precise_ref_type.dart';
 import 'package:nai_launcher/data/models/gallery/local_image_record.dart';
 import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
+import 'package:nai_launcher/data/models/gallery/nai_image_metadata_raw_decoder.dart';
 import 'package:nai_launcher/data/models/metadata/metadata_import_options.dart';
 import 'package:nai_launcher/data/models/online_gallery/danbooru_post.dart';
 import 'package:nai_launcher/data/services/metadata/unified_metadata_parser.dart';
@@ -560,7 +563,7 @@ void main() {
           updateSeed: (_) {},
           updateSteps: (_) {},
           updateScale: (_) {},
-          updateSize: (_, __) {},
+          updateSize: (_, _) {},
           updateSampler: (_) {},
           updateModel: (_) {},
           updateSmea: (_) {},
@@ -1366,7 +1369,7 @@ void main() {
         updateSeed: (_) {},
         updateSteps: (_) {},
         updateScale: (_) {},
-        updateSize: (_, __) {},
+        updateSize: (_, _) {},
         updateSampler: (_) {},
         updateModel: (model) {
           appliedModel = model;
@@ -1446,7 +1449,7 @@ void main() {
         updateSeed: (_) {},
         updateSteps: (_) {},
         updateScale: (_) {},
-        updateSize: (_, __) {},
+        updateSize: (_, _) {},
         updateSampler: (_) {},
         updateModel: (_) {},
         updateSmea: (_) {},
@@ -1566,16 +1569,217 @@ void main() {
     });
   });
 
+  group('NaiImageMetadata prompts recorded only in the V4 captions', () {
+    const source = 'NovelAI Diffusion V5 0ADF9AB7';
+
+    Map<String, dynamic> comment({
+      String prompt = '',
+      String uc = '',
+      String baseCaption = '1girl, silver hair, night sky',
+      String negativeBaseCaption = 'lowres, bad hands',
+    }) => {
+      'prompt': prompt,
+      'uc': uc,
+      'seed': 1234567890,
+      'steps': 28,
+      'scale': 5.0,
+      'sampler': 'k_euler_ancestral',
+      'width': 832,
+      'height': 1216,
+      'v4_prompt': {
+        'caption': {
+          'base_caption': baseCaption,
+          'char_captions': [
+            {
+              'char_caption': 'girl, red dress',
+              'centers': [
+                {'x': 0.3, 'y': 0.5},
+              ],
+            },
+          ],
+        },
+        'use_coords': true,
+      },
+      'v4_negative_prompt': {
+        'caption': {
+          'base_caption': negativeBaseCaption,
+          'char_captions': [
+            {'char_caption': 'hat'},
+          ],
+        },
+      },
+    };
+
+    NaiImageMetadata parse(Map<String, dynamic> comment) =>
+        NaiImageMetadata.fromNaiComment({
+          'Comment': jsonEncode(comment),
+          'Software': 'NovelAI',
+          'Source': source,
+        });
+
+    // 数据库行不存 originalPrompt，还原时为 null
+    NaiImageMetadata upgradeRow(
+      Map<String, dynamic> comment, {
+      String prompt = '',
+      String negativePrompt = '',
+      String? originalPrompt,
+    }) => NaiImageMetadata(
+      prompt: prompt,
+      negativePrompt: negativePrompt,
+      originalPrompt: originalPrompt,
+      source: source,
+      rawJson: jsonEncode(comment),
+    ).upgradeFromRawJsonIfNeeded();
+
+    test('empty prompt and uc fall back to the base captions', () {
+      final metadata = parse(comment());
+
+      expect(metadata.prompt, '1girl, silver hair, night sky');
+      expect(metadata.originalPrompt, '1girl, silver hair, night sky');
+      expect(metadata.negativePrompt, 'lowres, bad hands');
+      expect(metadata.characterPrompts, ['girl, red dress']);
+      expect(metadata.characterNegativePrompts, ['hat']);
+      expect(metadata.seed, 1234567890);
+      expect(metadata.steps, 28);
+      expect(metadata.model, ImageModels.animeDiffusionV5Full);
+      expect(metadata.modelMode, ImageModelMode.anime);
+    });
+
+    test('prompt and uc fall back independently of each other', () {
+      final negativeOnly = parse(comment(prompt: 'recorded prompt'));
+      expect(negativeOnly.prompt, 'recorded prompt');
+      expect(negativeOnly.negativePrompt, 'lowres, bad hands');
+
+      final positiveOnly = parse(comment(uc: 'recorded uc'));
+      expect(positiveOnly.prompt, '1girl, silver hair, night sky');
+      expect(positiveOnly.negativePrompt, 'recorded uc');
+    });
+
+    test('recorded prompt and uc win over the base captions', () {
+      for (final caption in ['different caption', '']) {
+        final metadata = parse(
+          comment(
+            prompt: 'recorded prompt',
+            uc: 'recorded uc',
+            baseCaption: caption,
+            negativeBaseCaption: caption,
+          ),
+        );
+
+        expect(metadata.prompt, 'recorded prompt');
+        expect(metadata.originalPrompt, 'recorded prompt');
+        expect(metadata.negativePrompt, 'recorded uc');
+      }
+    });
+
+    test('the fallback keeps random syntax instead of the drawn result', () {
+      final metadata = parse({
+        ...comment(
+          baseCaption: '1girl, ||red hair|blue hair||',
+          negativeBaseCaption: 'lowres, ||hat|scarf||',
+        ),
+        'actual_prompts': {
+          'prompt': {
+            'base_caption': '1girl, blue hair',
+            'char_captions': <Object>[],
+          },
+          'negative_prompt': {
+            'base_caption': 'lowres, hat',
+            'char_captions': <Object>[],
+          },
+        },
+      });
+
+      expect(metadata.prompt, '1girl, ||red hair|blue hair||');
+      expect(metadata.negativePrompt, 'lowres, ||hat|scarf||');
+    });
+
+    test('the fallback strips the fur dataset prefix and reports furry', () {
+      final metadata = parse(comment(baseCaption: 'fur dataset, wolf'));
+
+      expect(metadata.prompt, 'wolf');
+      expect(metadata.originalPrompt, 'fur dataset, wolf');
+      expect(metadata.modelMode, ImageModelMode.furry);
+    });
+
+    test('images without any prompt text stay empty', () {
+      final empty = comment(baseCaption: '', negativeBaseCaption: '');
+
+      final parsed = parse(empty);
+      expect(parsed.prompt, isEmpty);
+      expect(parsed.negativePrompt, isEmpty);
+      expect(parsed.characterPrompts, ['girl, red dress']);
+
+      final row = upgradeRow(empty);
+      expect(row.prompt, isEmpty);
+      expect(row.negativePrompt, isEmpty);
+      expect(row.modelMode, isNull);
+    });
+
+    test('rows indexed without prompts are filled from rawJson', () {
+      final upgraded = upgradeRow(comment());
+
+      expect(upgraded.prompt, '1girl, silver hair, night sky');
+      expect(upgraded.negativePrompt, 'lowres, bad hands');
+      expect(upgraded.modelMode, ImageModelMode.anime);
+    });
+
+    test('filling a missing prompt restores the furry mode with it', () {
+      final furry = comment(baseCaption: 'fur dataset, wolf');
+
+      for (final originalPrompt in [null, '']) {
+        final upgraded = upgradeRow(furry, originalPrompt: originalPrompt);
+
+        expect(upgraded.prompt, 'wolf');
+        expect(upgraded.modelMode, ImageModelMode.furry);
+      }
+    });
+
+    test('rows that already have prompts are not overwritten', () {
+      final upgraded = upgradeRow(
+        comment(),
+        prompt: 'indexed prompt',
+        negativePrompt: 'indexed uc',
+      );
+
+      expect(upgraded.prompt, 'indexed prompt');
+      expect(upgraded.negativePrompt, 'indexed uc');
+      expect(upgraded.originalPrompt, isNull);
+    });
+
+    test('a dragged PNG shows the prompts from its base captions', () {
+      var png = Uint8List.fromList(
+        img.encodePng(img.Image(width: 4, height: 4)),
+      );
+      final fields = {
+        'Software': 'NovelAI',
+        'Source': source,
+        'Comment': jsonEncode(comment()),
+      };
+      for (final MapEntry(:key, :value) in fields.entries) {
+        png = UnifiedMetadataParser.embedTextChunkOnly(png, key, value);
+      }
+
+      final metadata = UnifiedMetadataParser.parseFromImage(png).metadata;
+
+      expect(metadata?.prompt, '1girl, silver hair, night sky');
+      expect(metadata?.negativePrompt, 'lowres, bad hands');
+      expect(metadata?.characterPrompts, ['girl, red dress']);
+      expect(metadata?.seed, 1234567890);
+      expect(metadata?.model, ImageModels.animeDiffusionV5Full);
+    });
+  });
+
   group('NaiImageMetadata model resolution order', () {
     NaiImageMetadata parse({String? source, String? model}) =>
         NaiImageMetadata.fromNaiComment({
           'Comment': jsonEncode({
             'prompt': '1girl',
             'uc': '',
-            if (model != null) 'model': model,
+            'model': ?model,
           }),
           'Software': 'NovelAI',
-          if (source != null) 'Source': source,
+          'Source': ?source,
         });
 
     test('a known fingerprint wins over the Comment model', () {
@@ -1665,6 +1869,73 @@ void main() {
       }
     });
 
+    test('every text Source the launcher ever wrote keeps its reading', () {
+      // 启动器历代写入过的文字名（6fd6b9815、e85de5aa1、d9ce83534、2f2535237、
+      // 876d18ca1）与测试站写法；没写版本档位的只靠家族默认，文字分支给 null
+      const expected = <String, String?>{
+        'NovelAI Diffusion V4.5 Full': ImageModels.animeDiffusionV45Full,
+        'NovelAI Diffusion V4.5 Curated': ImageModels.animeDiffusionV45Curated,
+        'NovelAI Diffusion V4 Full': ImageModels.animeDiffusionV4Full,
+        'NovelAI Diffusion V4 Curated': ImageModels.animeDiffusionV4Curated,
+        'NovelAI Furry Diffusion V3': ImageModels.furryDiffusionV3,
+        'NovelAI Diffusion V3': ImageModels.animeDiffusionV3,
+        'NovelAI Diffusion V2': ImageModels.animeV2,
+        'NovelAI Furry Diffusion': ImageModels.furryDiffusion,
+        'DiffusionModelMetaName.NAIv5 DE206BDA':
+            ImageModels.animeDiffusionV5Curated,
+        'NovelAI Diffusion V5': null,
+        'NovelAI Diffusion V4.5': null,
+        'NovelAI Diffusion V4': null,
+        'NovelAI Diffusion': null,
+        'NovelAI': null,
+      };
+
+      for (final entry in expected.entries) {
+        expect(
+          NaiImageMetadataRawDecoder.modelIdFromSource(entry.key),
+          entry.value,
+          reason: entry.key,
+        );
+      }
+    });
+
+    test('camera and software names in Source are not read as NAI models', () {
+      // 收紧前除 Canon、Photoshop 两项外都会被文字分支误认成 V3 / Furry / V4 Full 等
+      const thirdParty = [
+        'RealVisXL v3',
+        'Indigo Furry Mix',
+        'Canon EOS R5',
+        'Adobe Photoshop 25.0 (Windows)',
+        'ActionCam Firmware v4 Full HD',
+        'Stable Diffusion v3 Medium',
+        'Juggernaut XL v4 Full (Stable Diffusion)',
+        'Furry Diffusion Mix v3',
+      ];
+
+      for (final source in thirdParty) {
+        expect(
+          NaiImageMetadataRawDecoder.modelIdFromSource(source),
+          isNull,
+          reason: source,
+        );
+
+        final upgraded = NaiImageMetadata(
+          prompt: '1girl',
+          source: source,
+        ).upgradeFromRawJsonIfNeeded();
+        expect(upgraded.model, isNull, reason: source);
+        expect(upgraded.effectiveModel, isNull, reason: source);
+        expect(upgraded.importableModel, isNull, reason: source);
+
+        final ingested = NaiImageMetadata.fromNaiComment({
+          'Comment': jsonEncode({'prompt': '1girl'}),
+          'Source': source,
+        });
+        expect(ingested.model, isNull, reason: source);
+        expect(ingested.effectiveModel, isNull, reason: source);
+      }
+    });
+
     test('cached records pick up the Comment model on read', () {
       final comment = jsonEncode({
         'prompt': '1girl',
@@ -1703,6 +1974,33 @@ void main() {
         parse(source: source, model: ImageModels.animeDiffusionV5Full).model,
       );
     });
+
+    test('V5 Full images made with precise references read back as Full', () {
+      const source = 'NovelAI Diffusion V5 81E2A1BD';
+
+      expect(
+        parse(source: source).effectiveModel,
+        ImageModels.animeDiffusionV5Full,
+      );
+
+      // 修正前入库的记录缓存的是家族默认 Curated，读取时要按 Source 纠正
+      const cached = NaiImageMetadata(
+        prompt: '1girl',
+        model: ImageModels.animeDiffusionV5Curated,
+        source: source,
+      );
+      final upgraded = cached.upgradeFromRawJsonIfNeeded();
+      expect(upgraded.model, ImageModels.animeDiffusionV5Full);
+      expect(upgraded.effectiveModel, ImageModels.animeDiffusionV5Full);
+    });
+
+    test('the V5 Curated precise-reference fingerprint is recognized', () {
+      // 结果与家族默认相同，只有 sourceModel 能区分是认出了指纹还是回落
+      final metadata = parse(source: 'NovelAI Diffusion V5 AD5A716B');
+
+      expect(metadata.sourceModel, ImageModels.animeDiffusionV5Curated);
+      expect(metadata.effectiveModel, ImageModels.animeDiffusionV5Curated);
+    });
   });
 }
 
@@ -1716,7 +2014,7 @@ MetadataImportTarget _recordingTarget({
     updateSeed: (_) {},
     updateSteps: (_) {},
     updateScale: (_) {},
-    updateSize: (_, __) {},
+    updateSize: (_, _) {},
     updateSampler: (_) {},
     updateModel: (_) {},
     updateSmea: (_) {},

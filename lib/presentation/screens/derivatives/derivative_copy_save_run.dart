@@ -62,7 +62,7 @@ class DerivativeCopySaveRun {
     )
     render,
     required Uint8List sourceBytes,
-    String? sourcePath,
+    String? originalPath,
   }) async {
     try {
       final copy = await _cancellation.race(render(_cancellation));
@@ -70,18 +70,13 @@ class DerivativeCopySaveRun {
       if (rootPath == null) throw StateError(_notices.saveDirectoryNotSet);
       _cancellation.throwIfCancelled();
       _writeStarted = true;
-      final outputPath = await _saver.write(
-        rootPath: rootPath,
-        bytes: copy.bytes,
-        fileName: copy.fileName,
-      );
+      final outputPath = await _saver.write(rootPath: rootPath, copy: copy);
       _notices.watch(
         _saver.followUp(
           outputPath: outputPath,
-          outputBytes: copy.bytes,
-          fileName: copy.fileName,
+          copy: copy,
           sourceBytes: sourceBytes,
-          sourcePath: sourcePath,
+          originalPath: originalPath,
         ),
       );
       if (_closed) _notices.announceSaved(outputPath);
@@ -110,20 +105,15 @@ class DerivativeCopySaveNotices {
        _systemGalleryFailed = systemGalleryFailed,
        _galleryIndexFailed = galleryIndexFailed;
 
-  DerivativeCopySaveNotices.capture(
-    BuildContext context, {
-    required String saved,
-    required String failed,
-    required String systemGalleryFailed,
-    required String galleryIndexFailed,
-  }) : this(
-         overlay: Overlay.maybeOf(context, rootOverlay: true),
-         saveDirectoryNotSet: context.l10n.localGallery_saveDirectoryNotSet,
-         saved: saved,
-         failed: failed,
-         systemGalleryFailed: systemGalleryFailed,
-         galleryIndexFailed: galleryIndexFailed,
-       );
+  DerivativeCopySaveNotices.capture(BuildContext context)
+    : this(
+        overlay: Overlay.maybeOf(context, rootOverlay: true),
+        saveDirectoryNotSet: context.l10n.localGallery_saveDirectoryNotSet,
+        saved: context.l10n.derivative_saved,
+        failed: context.l10n.derivative_failed,
+        systemGalleryFailed: context.l10n.derivative_systemGalleryFailed,
+        galleryIndexFailed: context.l10n.derivative_galleryIndexFailed,
+      );
 
   final OverlayState? _overlay;
   final String saveDirectoryNotSet;

@@ -33,8 +33,10 @@ class FocusedSelectionState {
     return true;
   }
 
-  Rect? resolveActiveRect({Path? previewPath}) {
-    return rectFromPath(previewPath, _canvasSize) ?? _committedRect;
+  /// 只有框选工具的预览是正在画的聚焦范围，其他工具的预览不参与
+  Rect? resolveActiveRect({required String? currentToolId, Path? previewPath}) {
+    final preview = currentToolId == 'rect_selection' ? previewPath : null;
+    return rectFromPath(preview, _canvasSize) ?? _committedRect;
   }
 
   bool shouldSuppressSelectionOverlay({

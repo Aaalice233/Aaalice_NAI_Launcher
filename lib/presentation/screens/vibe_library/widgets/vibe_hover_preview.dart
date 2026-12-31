@@ -145,7 +145,7 @@ class _VibeHoverPreviewFrameState extends State<_VibeHoverPreviewFrame> {
               maxLogicalHeight: layout.size.height,
               filterQuality: FilterQuality.high,
               evictOnDispose: true,
-              errorBuilder: (_, __, ___) => _imageFallback(context),
+              errorBuilder: (_, _, _) => _imageFallback(context),
             ),
     );
   }

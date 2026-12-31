@@ -5,9 +5,9 @@ import '../../../../core/utils/localization_extension.dart';
 import '../../../../data/models/image/image_params.dart';
 import '../../../providers/image_generation_provider.dart';
 import '../../../widgets/character/inline_character_section.dart';
-import '../../../widgets/common/draggable_number_input.dart';
 import '../../../widgets/generation/auto_save_toggle_chip.dart';
 import 'generation_controls/batch_settings_button.dart';
+import 'generation_controls/request_count_input.dart';
 import 'generation_param_sections.dart';
 import 'img2img_panel.dart';
 import 'precise_reference_panel.dart';
@@ -133,9 +133,7 @@ class _GenerationOutputSettingsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final nSamples = ref.watch(
-      generationParamsNotifierProvider.select((params) => params.nSamples),
-    );
+    final requestCount = ref.watch(generationRequestCountProvider);
     final batchSize = ref.watch(imagesPerRequestProvider);
 
     return Column(
@@ -150,18 +148,11 @@ class _GenerationOutputSettingsSection extends ConsumerWidget {
           children: [
             Semantics(
               label: context.l10n.batchSize_formula(
-                nSamples,
+                requestCount,
                 batchSize,
-                nSamples * batchSize,
+                requestCount * batchSize,
               ),
-              child: DraggableNumberInput(
-                value: nSamples,
-                min: 1,
-                prefix: '×',
-                onChanged: (value) => ref
-                    .read(generationParamsNotifierProvider.notifier)
-                    .updateNSamples(value),
-              ),
+              child: const RequestCountInput(),
             ),
             const BatchSettingsButton(showLabel: true),
             const AutoSaveToggleChip(),

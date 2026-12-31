@@ -26,6 +26,7 @@ export 'image_workflow_models.dart'
         UpscaleWorkflowSettings;
 export 'image_workflow_upscale_helpers.dart'
     show
+        ComfyUpscaleTarget,
         calculateComfySeedvr2TargetResolution,
         calculateComfySeedvr2TiledTargetResolution,
         comfyModelUpscaleTemplateId,
@@ -37,6 +38,7 @@ export 'image_workflow_upscale_helpers.dart'
         filterComfyUpscaleModelsForModule,
         isComfySeedvr2UpscaleModel,
         resolveComfyUpscaleModelForModule,
+        resolveComfyUpscaleTarget,
         resolveSeedvr2SwapIoComponents,
         seedvr2SwapIoComponentsThreshold,
         selectPreferredUpscaleModel,

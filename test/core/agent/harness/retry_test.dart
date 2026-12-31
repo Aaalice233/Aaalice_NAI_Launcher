@@ -91,9 +91,63 @@ void main() {
       'connection reset by peer',
       'websocket connection limit reached',
       'The stream was cut short after the reply had begun.',
+      // Pi 1.10.0 additions (#12205, #12206, #12227, #12240, #12573, #12605,
+      // #12622).
+      'upstream_error: upstream SSE stream failed',
+      'The provider is temporarily unavailable. Retry shortly.',
+      'The upstream provider is temporarily unavailable. Try again shortly.',
+      'The provider ended the response before it was complete.',
+      'The connection to the provider was reset. Retry shortly.',
+      'The provider reported a failure while generating the response.',
+      'Your request rate increased too quickly',
+      'Request rate increased too quickly. To ensure system stability, please '
+          'adjust your client logic to scale requests more smoothly over time.',
+      '525 <!DOCTYPE html><title>SSL handshake failed</title>',
+      'Unable to process request. Repeat the request later.',
+      "waited 73.4s in queue, reaching this model's admission ceiling of 60s; "
+          'retry after the hinted delay',
+      '{"type":"error","error":{"details":null,"type":"api_error","message":'
+          '"Unable to complete this request right now. Please try again."},'
+          '"request_id":"req_011CgfE1bTgPTDsor4TsApFv"}',
+      'Provider finish_reason: error',
+      'Provider stopped with: MALFORMED_RESPONSE',
+      'Provider returned an empty response',
+      'Upstream error from Relace: The model stopped before completing the '
+          'response.',
+      'Throttling error: Too many tokens, please wait before trying again.',
+      'Throttling error: Too many requests, please wait before trying again.',
+      // Pi 1.11.0: Claude 5.6 output that never matched a strict schema.
+      "Claude's output did not match a strict schema "
+          '(schema_enforcement_failed); the request can be sent again',
     ]) {
       test('retries transient failure: $errorMessage', () {
         expect(_retryable(errorMessage), isTrue);
+      });
+    }
+
+    for (final errorMessage in [
+      // Lasting routing errors, not temporary unavailability (#12227).
+      'Provider unavailable for this model',
+      'The provider is unavailable in your region',
+      // The Bedrock throttle prefix must start the message (#12573).
+      'Validation error: unexpected Throttling error: prefix',
+      'The operation was aborted',
+      // Only Anthropic's internal error is retried, not other error types.
+      '{"type":"error","error":{"type":"invalid_request_error","message":'
+          '"messages: at least one message is required"}}',
+      'Provider finish_reason: content_filter',
+      'Provider stopped with: MALFORMED_FUNCTION_CALL',
+      'Provider stopped with: SAFETY',
+      // Quota exclusions are checked before the retryable patterns.
+      '{"type":"error","error":{"type":"api_error","message":'
+          '"Monthly quota exceeded"}}',
+      // Google AI Ultra plan limits.
+      "429 You have reached your monthly Google AI Ultra allowance limit",
+      'Monthly Google AI Ultra allowance reached. Rate limit exceeded.',
+      'gemini-4-carbon is not available on the Google AI Ultra plan (429)',
+    ]) {
+      test('does not retry: $errorMessage', () {
+        expect(_retryable(errorMessage), isFalse);
       });
     }
 

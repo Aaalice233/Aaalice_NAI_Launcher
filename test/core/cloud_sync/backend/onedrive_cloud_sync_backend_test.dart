@@ -9,7 +9,11 @@ import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/onedrive_cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 
+import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
+import 'fake_cloud_providers.dart';
+import 'large_folder_sync_contract.dart';
+import 'onedrive_fake_api.dart';
 import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
 
@@ -17,7 +21,7 @@ void main() {
   test(
     'two clients reuse concurrently created folders and identical objects',
     () async {
-      final api = _FakeOneDriveApi();
+      final api = FakeOneDriveApi();
       final bytes = Uint8List.fromList([4, 2]);
       final id = sha256.convert(bytes).toString();
       final results = await Future.wait([
@@ -37,7 +41,7 @@ void main() {
   test(
     'transient approot provisioning failure completes without a second login',
     () async {
-      final api = _FakeOneDriveApi()
+      final api = FakeOneDriveApi()
         ..appRootFailureStatus = 503
         ..appRootFailuresRemaining = 1;
       final capability = await _backend(api).testCapability();
@@ -50,13 +54,18 @@ void main() {
   test(
     'packed configuration roundtrip preserves legacy OneDrive backups',
     () async {
-      final api = _FakeOneDriveApi();
+      final api = FakeOneDriveApi();
       await verifyPackedSnapshotRoundTrip(_backend(api), _backend(api));
     },
   );
 
+  test('paged manifests roundtrip through OneDrive', () async {
+    final api = FakeOneDriveApi();
+    await verifyPagedSnapshotRoundTrip(_backend(api), _backend(api));
+  });
+
   test('uploaded objects stay trusted in the next session', () async {
-    final api = _FakeOneDriveApi();
+    final api = FakeOneDriveApi();
     await verifyUploadedObjectProofsSurviveRestart(
       createBackend: () => _backend(api),
       objectDownloads: () => _signedDownloads(api).length,
@@ -65,15 +74,32 @@ void main() {
 
   runCloudSyncBackendContract(
     provider: 'OneDrive',
-    createBackend: () => _backend(_FakeOneDriveApi()),
+    createBackend: () => _backend(FakeOneDriveApi()),
     expectations: const CloudSyncBackendContractExpectations(
       mode: CloudBackendMode.bidirectional,
     ),
   );
 
+  runCloudUploadRejectionContract(
+    provider: 'OneDrive',
+    createBackend: (rejection) => _backend(
+      UploadRejectingAdapter(
+        FakeOneDriveApi(),
+        rejection,
+        isUpload: (request) => request.method == 'PUT',
+      ),
+    ),
+    rejections: const {
+      TestHttpResponse(413): CloudBackendErrorKind.payloadTooLarge,
+      TestHttpResponse(507): CloudBackendErrorKind.quota,
+    },
+  );
+
+  runLargeFolderSyncContract(fakeOneDrive);
+
   test('cancellation interrupts the private access-token wait', () async {
     final tokenResult = Completer<String>();
-    final api = _FakeOneDriveApi();
+    final api = FakeOneDriveApi();
     final backend = OneDriveCloudSyncBackend(
       accessTokenProvider: () => tokenResult.future,
       namespace: 'cloud',
@@ -111,7 +137,7 @@ void main() {
   });
 
   test('uploads and downloads through approot without leaking token', () async {
-    final api = _FakeOneDriveApi();
+    final api = FakeOneDriveApi();
     final dio = Dio()..httpClientAdapter = api;
     dio.interceptors.add(
       InterceptorsWrapper(
@@ -195,7 +221,7 @@ void main() {
       final missingBytesB = Uint8List.fromList([10, 11, 12]);
       final missingA = sha256.convert(missingBytesA).toString();
       final missingB = sha256.convert(missingBytesB).toString();
-      final api = _FakeOneDriveApi()
+      final api = FakeOneDriveApi()
         ..putFile('cloud/objects/$existingA', existingBytesA)
         ..putFile('cloud/objects/$existingB', existingBytesB)
         ..putFile('cloud/objects/$unrelated', unrelatedBytes);
@@ -233,7 +259,7 @@ void main() {
           api.requests.where(
             (request) =>
                 request.method == 'GET' &&
-                _FakeOneDriveApi.graphItemPath(request.uri.path) ==
+                FakeOneDriveApi.graphItemPath(request.uri.path) ==
                     'cloud/objects/$missing',
           ),
           isEmpty,
@@ -247,7 +273,7 @@ void main() {
     final secondBytes = Uint8List.fromList([4, 5]);
     final firstId = sha256.convert(firstBytes).toString();
     final secondId = sha256.convert(secondBytes).toString();
-    final api = _FakeOneDriveApi()
+    final api = FakeOneDriveApi()
       ..putFile('cloud/objects/$firstId', firstBytes)
       ..putFile('cloud/objects/$secondId', secondBytes);
     final progress = <CloudObjectInventoryProgress>[];
@@ -284,7 +310,7 @@ void main() {
     'object inventory fails closed on size and duplicate conflicts',
     () async {
       final objectId = List.filled(64, 'd').join();
-      final sizeConflictApi = _FakeOneDriveApi()
+      final sizeConflictApi = FakeOneDriveApi()
         ..putFile('cloud/objects/$objectId', [1, 2]);
 
       await expectLater(
@@ -298,7 +324,7 @@ void main() {
         ),
       );
 
-      final duplicateApi = _FakeOneDriveApi()
+      final duplicateApi = FakeOneDriveApi()
         ..putFile('cloud/objects/$objectId', [1, 2])
         ..additionalChildren.add({
           'id': 'duplicate-id',
@@ -318,7 +344,7 @@ void main() {
         ),
       );
 
-      final invalidNameApi = _FakeOneDriveApi()
+      final invalidNameApi = FakeOneDriveApi()
         ..putFile('cloud/objects/not-a-sha256', [1]);
       await expectLater(
         _backend(invalidNameApi).findExistingObjects({objectId: 2}),
@@ -333,8 +359,49 @@ void main() {
     },
   );
 
+  for (final (problem, status, body) in const [
+    ('fails', 504, ''),
+    ('is cut off', 200, '{"value":[{"id":"1'),
+  ]) {
+    test('objects are looked up when a listing page $problem', () async {
+      final api = _BrokenListingOneDriveApi(status, body);
+      final contents = [
+        for (var index = 0; index < 5; index++) Uint8List.fromList([index]),
+      ];
+      final ids = [for (final bytes in contents) '${sha256.convert(bytes)}'];
+      for (final (index, id) in ids.indexed) {
+        api.putFile('cloud/objects/$id', contents[index]);
+      }
+
+      final existing = await _backend(
+        api,
+      ).findExistingObjects({for (final id in ids) id: 1, 'f' * 64: 1});
+
+      expect(existing.existingObjectIds, ids.toSet());
+    });
+  }
+
+  test('a listing without an end is given up', () async {
+    var page = 0;
+    final adapter = RecordingAdapter(
+      (_) => TestHttpResponse(
+        200,
+        jsonBody({
+          'value': const <Object>[],
+          '@odata.nextLink': 'https://graph.microsoft.test/v1.0/?${page++}',
+        }),
+      ),
+    );
+
+    await expectLater(
+      _backend(adapter).listSnapshotIds(),
+      throwsA(isA<CloudUnreadableResponseException>()),
+    );
+    expect(page, maxCloudListingPages);
+  });
+
   test('follows every children page before sorting and limiting', () async {
-    final api = _FakeOneDriveApi()
+    final api = FakeOneDriveApi()
       ..putFile('cloud/snapshots/2024.json', [1])
       ..putFile('cloud/snapshots/2026.json', [2])
       ..putFile('cloud/snapshots/2025.json', [3])
@@ -349,8 +416,12 @@ void main() {
     );
   });
 
+  test('an account without a backup has no history', () async {
+    expect(await _backend(FakeOneDriveApi()).listSnapshotIds(), isEmpty);
+  });
+
   test('HEAD uses upload-session If-Match CAS', () async {
-    final api = _FakeOneDriveApi();
+    final api = FakeOneDriveApi();
     final backend = _backend(api);
     final head1 = await backend.commitHead(
       Uint8List.fromList([1]),
@@ -383,7 +454,7 @@ void main() {
   });
 
   test('HEAD revision ignores metadata-only eTag rewrites', () async {
-    final api = _FakeOneDriveApi();
+    final api = FakeOneDriveApi();
     final backend = _backend(api);
     await backend.commitHead(Uint8List.fromList([1]), expectedRevision: null);
     final before = await backend.readHead();
@@ -408,7 +479,7 @@ void main() {
   test(
     'HEAD commit re-verifies content after a precondition race and retries',
     () async {
-      final api = _FakeOneDriveApi()..putFile(_headPath, [1]);
+      final api = FakeOneDriveApi()..putFile(_headPath, [1]);
       final backend = _backend(api);
       final expected = (await backend.readHead())!.revision;
       api.metadataRewritesBeforeUploadSession[_headPath] = 2;
@@ -425,7 +496,7 @@ void main() {
   );
 
   test('HEAD commit stops after bounded precondition races', () async {
-    final api = _FakeOneDriveApi()..putFile(_headPath, [1]);
+    final api = FakeOneDriveApi()..putFile(_headPath, [1]);
     final backend = _backend(api);
     final expected = (await backend.readHead())!.revision;
     api.metadataRewritesBeforeUploadSession[_headPath] = 3;
@@ -439,7 +510,7 @@ void main() {
   });
 
   test('HEAD commit reports a conditional target deleted meanwhile', () async {
-    final api = _FakeOneDriveApi()..putFile(_headPath, [1]);
+    final api = FakeOneDriveApi()..putFile(_headPath, [1]);
     final backend = _backend(api);
     final expected = (await backend.readHead())!.revision;
     api.files.remove(_headPath);
@@ -452,7 +523,7 @@ void main() {
   });
 
   test('reads retry metadata rewrites racing the content download', () async {
-    final api = _FakeOneDriveApi()..putFile(_headPath, [1]);
+    final api = FakeOneDriveApi()..putFile(_headPath, [1]);
     final backend = _backend(api);
     final expected = (await backend.readHead())!.revision;
 
@@ -466,7 +537,7 @@ void main() {
   });
 
   test('files without cTag keep the stricter eTag revision', () async {
-    final api = _FakeOneDriveApi()
+    final api = FakeOneDriveApi()
       ..omitContentTags = true
       ..putFile(_headPath, [1]);
 
@@ -481,7 +552,7 @@ void main() {
       final bytes = Uint8List.fromList([5, 6, 7]);
       final objectId = sha256.convert(bytes).toString();
       final path = 'cloud/objects/$objectId';
-      final api = _FakeOneDriveApi()..putFile(path, bytes);
+      final api = FakeOneDriveApi()..putFile(path, bytes);
       api.metadataRewritesBeforeDownload[path] = 1;
 
       final first = await _backend(
@@ -507,7 +578,7 @@ void main() {
       final bytes = Uint8List.fromList([5, 6, 7]);
       final objectId = sha256.convert(bytes).toString();
       final path = 'cloud/objects/$objectId';
-      final api = _FakeOneDriveApi()..putFile(path, bytes);
+      final api = FakeOneDriveApi()..putFile(path, bytes);
       api.contentRewritesBeforeDownload[path] = bytes;
 
       await expectLater(
@@ -529,10 +600,10 @@ void main() {
       final bytes = Uint8List.fromList([8, 9]);
       final objectId = sha256.convert(bytes).toString();
       final path = 'cloud/objects/$objectId';
-      final api = _FakeOneDriveApi()..putFile(path, bytes);
+      final api = FakeOneDriveApi()..putFile(path, bytes);
       final stored = api.files[path]!;
       final legacyProof =
-          'onedrive:${_FakeOneDriveApi.fileId(path)}:${stored.eTag}';
+          'onedrive:${FakeOneDriveApi.fileId(path)}:${stored.eTag}';
 
       final migrated = await _backend(api).findExistingObjects(
         {objectId: bytes.length},
@@ -541,7 +612,7 @@ void main() {
       expect(_signedDownloads(api), isEmpty);
       expect(
         migrated.verifiedRevisions[objectId],
-        'onedrive:${_FakeOneDriveApi.fileId(path)}:${stored.cTag}',
+        'onedrive:${FakeOneDriveApi.fileId(path)}:${stored.cTag}',
       );
 
       api.rewriteMetadata(path);
@@ -556,7 +627,7 @@ void main() {
   test(
     'expected null never falls back to overwrite and immutable is idempotent',
     () async {
-      final api = _FakeOneDriveApi();
+      final api = FakeOneDriveApi();
       final backend = _backend(api);
       final first = Uint8List.fromList([1, 2]);
       final other = Uint8List.fromList([2, 1]);
@@ -625,7 +696,7 @@ void main() {
       final second = Uint8List.fromList([4, 5, 6]);
       final firstId = sha256.convert(first).toString();
       final secondId = sha256.convert(second).toString();
-      final api = _FakeOneDriveApi();
+      final api = FakeOneDriveApi();
       final backend = _backend(api);
 
       await backend.putObject(firstId, first, sha256: firstId);
@@ -651,7 +722,7 @@ void main() {
       final second = Uint8List.fromList([7, 8, 9]);
       final firstId = sha256.convert(first).toString();
       final secondId = sha256.convert(second).toString();
-      final api = _FakeOneDriveApi();
+      final api = FakeOneDriveApi();
       final backend = _backend(api);
 
       await backend.putObject(firstId, first, sha256: firstId);
@@ -679,7 +750,7 @@ void main() {
   );
 
   test('retries 429 using Retry-After then succeeds', () async {
-    final api = _FakeOneDriveApi()
+    final api = FakeOneDriveApi()
       ..putFile('cloud/objects/item', [5])
       ..metadataRateLimitsRemaining = 2;
 
@@ -692,7 +763,7 @@ void main() {
   test(
     'reports persistent approot provisioning errors after bounded retries',
     () async {
-      final api = _FakeOneDriveApi()
+      final api = FakeOneDriveApi()
         ..appRootFailureStatus = 503
         ..appRootFailureCode = 'serviceNotAvailable'
         ..appRootInnerFailureCode = 'itemDisabledDueToPendingProvisioning';
@@ -719,7 +790,7 @@ void main() {
   );
 
   test('includes a bounded Microsoft error message in diagnostics', () async {
-    final api = _FakeOneDriveApi()
+    final api = FakeOneDriveApi()
       ..appRootFailureStatus = 400
       ..appRootFailureCode = 'invalidRequest'
       ..appRootFailureMessage = 'The provided name is invalid.\nRetry later.';
@@ -741,7 +812,7 @@ void main() {
   });
 
   test('redacts credentials echoed by Microsoft error messages', () async {
-    final api = _FakeOneDriveApi()
+    final api = FakeOneDriveApi()
       ..appRootFailureStatus = 400
       ..appRootFailureCode = 'invalidRequest'
       ..appRootFailureMessage =
@@ -771,7 +842,7 @@ void main() {
   });
 
   test('capability validates app root without backup writes', () async {
-    final api = _FakeOneDriveApi();
+    final api = FakeOneDriveApi();
 
     final capability = await _backend(api).testCapability();
 
@@ -793,10 +864,10 @@ OneDriveCloudSyncBackend _backend(HttpClientAdapter adapter) =>
 
 const _headPath = 'cloud/HEAD.json';
 
-Iterable<RequestOptions> _uploadSessions(_FakeOneDriveApi api) => api.requests
+Iterable<RequestOptions> _uploadSessions(FakeOneDriveApi api) => api.requests
     .where((request) => request.uri.path.endsWith(':/createUploadSession'));
 
-Iterable<RequestOptions> _signedDownloads(_FakeOneDriveApi api) =>
+Iterable<RequestOptions> _signedDownloads(FakeOneDriveApi api) =>
     api.requests.where(
       (request) =>
           request.uri.host == 'signed.onedrive.test' && request.method == 'GET',
@@ -808,39 +879,23 @@ Matcher _conflictWithStatus(int statusCode) => throwsA(
       .having((error) => error.statusCode, 'statusCode', statusCode),
 );
 
-class _StoredFile {
-  _StoredFile(this.bytes, this.eTag, this.cTag);
+class _BrokenListingOneDriveApi extends FakeOneDriveApi {
+  _BrokenListingOneDriveApi(this._status, this._body);
 
-  Uint8List bytes;
-  String eTag;
-  final String cTag;
+  final int _status;
+  final String _body;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions request,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => request.uri.queryParameters['page'] == '2'
+      ? ResponseBody.fromString(_body, _status)
+      : super.fetch(request, requestStream, cancelFuture);
 }
 
-class _UploadSession {
-  const _UploadSession(this.path);
-
-  final String path;
-}
-
-class _FakeResponse {
-  const _FakeResponse(
-    this.status, [
-    this.body = const [],
-    this.headers = const {},
-  ]);
-
-  factory _FakeResponse.json(
-    int status,
-    Object body, [
-    Map<String, List<String>> headers = const {},
-  ]) => _FakeResponse(status, utf8.encode(jsonEncode(body)), headers);
-
-  final int status;
-  final List<int> body;
-  final Map<String, List<String>> headers;
-}
-
-class _RateLimitedDownloadOneDriveApi extends _FakeOneDriveApi {
+class _RateLimitedDownloadOneDriveApi extends FakeOneDriveApi {
   final downloadStarted = Completer<void>();
 
   @override
@@ -861,349 +916,4 @@ class _RateLimitedDownloadOneDriveApi extends _FakeOneDriveApi {
     }
     return super.fetch(request, requestStream, cancelFuture);
   }
-}
-
-class _FakeOneDriveApi implements HttpClientAdapter {
-  int? appRootFailuresRemaining;
-  final Map<String, _StoredFile> files = {};
-  final Set<String> folders = {};
-  final Map<String, _UploadSession> sessions = {};
-  final List<RequestOptions> requests = [];
-  final List<Map<String, Object>> additionalChildren = [];
-  int metadataRateLimitsRemaining = 0;
-  int metadataRateLimitResponses = 0;
-  bool observedStalePrecondition = false;
-  bool observedCreateConflict = false;
-  bool appRootRequested = false;
-  int appRootRequests = 0;
-  int? appRootFailureStatus;
-  String appRootFailureCode = 'serviceNotAvailable';
-  String? appRootInnerFailureCode;
-  String? appRootFailureMessage;
-  bool omitContentTags = false;
-  final Map<String, int> metadataRewritesBeforeUploadSession = {};
-  final Map<String, int> metadataRewritesBeforeDownload = {};
-  final Map<String, List<int>> contentRewritesBeforeDownload = {};
-  int _revision = 0;
-  int _session = 0;
-
-  void putFile(String path, List<int> bytes) {
-    _ensureFolders(path);
-    files[path] = _newStoredFile(Uint8List.fromList(bytes));
-  }
-
-  List<int>? fileBytes(String path) => files[path]?.bytes;
-
-  // Mirrors OneDrive's post-upload processing: eTag moves, bytes and cTag stay.
-  void rewriteMetadata(String path) {
-    files[path]!.eTag = _nextETag();
-  }
-
-  void _consumeMetadataRewrite(Map<String, int> pending, String path) {
-    final remaining = pending[path] ?? 0;
-    if (remaining <= 0 || !files.containsKey(path)) return;
-    pending[path] = remaining - 1;
-    rewriteMetadata(path);
-  }
-
-  void removeNamespace(String path) {
-    files.removeWhere(
-      (filePath, _) => filePath == path || filePath.startsWith('$path/'),
-    );
-    folders.removeWhere(
-      (folderPath) => folderPath == path || folderPath.startsWith('$path/'),
-    );
-  }
-
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions request,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async {
-    requests.add(request);
-    final response = await _handle(request, requestStream);
-    return ResponseBody.fromBytes(
-      response.body,
-      response.status,
-      headers: response.headers,
-    );
-  }
-
-  Future<_FakeResponse> _handle(
-    RequestOptions request,
-    Stream<Uint8List>? requestStream,
-  ) async {
-    if (request.uri.host == 'signed.onedrive.test') {
-      if (request.headers.keys.any(
-        (key) => key.toLowerCase() == 'authorization',
-      )) {
-        return _FakeResponse.json(400, {'error': 'token leaked'});
-      }
-      if (request.method == 'PUT') {
-        final session = sessions.remove(request.uri.path.split('/').last);
-        if (session == null) return _FakeResponse.json(404, {});
-        final bytes = await _requestBytes(request, requestStream);
-        final stored = _newStoredFile(bytes);
-        files[session.path] = stored;
-        return _FakeResponse.json(201, _item(session.path, stored));
-      }
-      if (request.method == 'GET' && request.uri.path == '/download') {
-        final stored = files[request.uri.queryParameters['path']];
-        return stored == null
-            ? _FakeResponse.json(404, {})
-            : _FakeResponse(200, stored.bytes);
-      }
-    }
-
-    if (request.uri.path == '/v1.0/me/drive/special/approot') {
-      if (request.method == 'GET') {
-        appRootRequests++;
-        final failureStatus = appRootFailureStatus;
-        if (failureStatus != null &&
-            (appRootFailuresRemaining == null ||
-                appRootFailuresRemaining! > 0)) {
-          if (appRootFailuresRemaining != null) {
-            appRootFailuresRemaining = appRootFailuresRemaining! - 1;
-          }
-          return _FakeResponse.json(failureStatus, {
-            'error': {
-              'code': appRootFailureCode,
-              if (appRootFailureMessage case final message?) 'message': message,
-              if (appRootInnerFailureCode case final innerCode?)
-                'innerError': {'code': innerCode},
-            },
-          });
-        }
-        appRootRequested = true;
-        return _FakeResponse.json(200, {
-          'id': 'approot-id',
-          'name': 'Aaalice NAI Launcher',
-          'eTag': '"approot"',
-          'size': 0,
-          'folder': <String, Object?>{},
-          'specialFolder': {'name': 'approot'},
-        });
-      }
-    }
-
-    final graphPath = _graphItemPath(request.uri.path);
-    if (request.method == 'POST' && request.uri.path.endsWith('/children')) {
-      if (!appRootRequested) {
-        return _FakeResponse.json(404, {
-          'error': {'code': 'itemNotFound'},
-        });
-      }
-      final body = jsonDecode(request.data as String) as Map<String, dynamic>;
-      final name = body['name'] as String;
-      final parent = graphPath ?? _folderPathForChildrenRequest(request.uri);
-      if (parent == null) {
-        return _FakeResponse.json(400, {
-          'error': {'code': 'invalidRequest'},
-        });
-      }
-      final path = parent.isEmpty ? name : '$parent/$name';
-      if (folders.contains(path) || files.containsKey(path)) {
-        return _FakeResponse.json(409, {
-          'error': {'code': 'nameAlreadyExists'},
-        });
-      }
-      folders.add(path);
-      return _FakeResponse.json(201, {
-        'id': _folderId(path),
-        'name': name,
-        'eTag': '"folder-$path"',
-        'size': 0,
-        'folder': <String, Object?>{},
-      });
-    }
-    if (request.method == 'POST' &&
-        request.uri.path.endsWith(':/createUploadSession')) {
-      final path = graphPath!;
-      final separator = path.lastIndexOf('/');
-      final parent = separator <= 0 ? '' : path.substring(0, separator);
-      if (parent.isNotEmpty && !folders.contains(parent)) {
-        return _FakeResponse.json(404, {
-          'error': {'code': 'itemNotFound'},
-        });
-      }
-      _consumeMetadataRewrite(metadataRewritesBeforeUploadSession, path);
-      final current = files[path];
-      final expected = request.headers['If-Match']?.toString();
-      if (expected != null && current?.eTag != expected) {
-        observedStalePrecondition = true;
-        return _FakeResponse.json(412, {
-          'error': {'code': 'preconditionFailed'},
-        });
-      }
-      final body = jsonDecode(request.data as String) as Map<String, dynamic>;
-      final behavior =
-          (body['item'] as Map)['@microsoft.graph.conflictBehavior'];
-      if (expected == null && behavior == 'fail' && current != null) {
-        observedCreateConflict = true;
-        return _FakeResponse.json(409, {
-          'error': {'code': 'nameAlreadyExists'},
-        });
-      }
-      final id = '${++_session}';
-      sessions[id] = _UploadSession(path);
-      return _FakeResponse.json(200, {
-        'uploadUrl': 'https://signed.onedrive.test/upload/$id',
-      });
-    }
-    if (request.method == 'GET' && request.uri.path.endsWith(':/content')) {
-      final path = graphPath!;
-      _consumeMetadataRewrite(metadataRewritesBeforeDownload, path);
-      final replacement = contentRewritesBeforeDownload.remove(path);
-      if (replacement != null) {
-        files[path] = _newStoredFile(Uint8List.fromList(replacement));
-      }
-      final stored = files[path];
-      if (stored == null) return _FakeResponse.json(404, {});
-      if (request.headers['If-Match'] != stored.eTag) {
-        return _FakeResponse.json(412, {});
-      }
-      return _FakeResponse(302, const [], {
-        'location': [
-          'https://signed.onedrive.test/download?path=${Uri.encodeQueryComponent(path)}',
-        ],
-      });
-    }
-    if (request.method == 'GET' && request.uri.path.endsWith(':/children')) {
-      return _children(request, graphPath!);
-    }
-    if (request.method == 'GET' && graphPath != null) {
-      if (metadataRateLimitsRemaining > 0) {
-        metadataRateLimitsRemaining--;
-        metadataRateLimitResponses++;
-        return _FakeResponse.json(429, {}, const {
-          'retry-after': ['0'],
-        });
-      }
-      final stored = files[graphPath];
-      if (stored != null) {
-        return _FakeResponse.json(200, _item(graphPath, stored));
-      }
-      if (folders.contains(graphPath)) {
-        return _FakeResponse.json(200, {
-          'id': _folderId(graphPath),
-          'name': graphPath.split('/').last,
-          'eTag': '"folder-$graphPath"',
-          'size': 0,
-          'folder': <String, Object?>{},
-        });
-      }
-      return _FakeResponse.json(404, {});
-    }
-    if (request.method == 'DELETE' && graphPath != null) {
-      final existed =
-          files.remove(graphPath) != null || folders.remove(graphPath);
-      files.removeWhere((path, _) => path.startsWith('$graphPath/'));
-      folders.removeWhere((path) => path.startsWith('$graphPath/'));
-      return _FakeResponse(existed ? 204 : 404);
-    }
-    return _FakeResponse.json(500, {
-      'unexpected': '${request.method} ${request.uri}',
-    });
-  }
-
-  String? _folderPathForChildrenRequest(Uri uri) {
-    final segments = uri.pathSegments;
-    if (segments.length != 6 ||
-        segments[0] != 'v1.0' ||
-        segments[1] != 'me' ||
-        segments[2] != 'drive' ||
-        segments[3] != 'items' ||
-        segments[5] != 'children') {
-      return null;
-    }
-    final id = segments[4];
-    if (id == 'approot-id') return '';
-    if (!id.startsWith('folder-')) return null;
-    return Uri.decodeComponent(id.substring('folder-'.length));
-  }
-
-  String _folderId(String path) => 'folder-${Uri.encodeComponent(path)}';
-
-  _FakeResponse _children(RequestOptions request, String directory) {
-    final names = files.entries.where((entry) {
-      final parent = entry.key.contains('/')
-          ? entry.key.substring(0, entry.key.lastIndexOf('/'))
-          : '';
-      return parent == directory;
-    }).toList()..sort((first, second) => first.key.compareTo(second.key));
-    final page = int.tryParse(request.uri.queryParameters['page'] ?? '') ?? 1;
-    final start = (page - 1) * 2;
-    final values = names
-        .skip(start)
-        .take(2)
-        .map((entry) => _item(entry.key, entry.value))
-        .toList();
-    if (page == 1) values.addAll(additionalChildren);
-    final hasNext = start + 2 < names.length;
-    return _FakeResponse.json(200, {
-      'value': values,
-      if (hasNext)
-        '@odata.nextLink':
-            'https://graph.microsoft.test/v1.0/me/drive/special/approot:/${Uri.encodeComponent(directory)}:/children?page=${page + 1}',
-    });
-  }
-
-  Map<String, Object> _item(String path, _StoredFile stored) => {
-    'id': fileId(path),
-    'name': path.split('/').last,
-    'eTag': stored.eTag,
-    if (!omitContentTags) 'cTag': stored.cTag,
-    'size': stored.bytes.length,
-    'file': <String, Object?>{},
-  };
-
-  static String fileId(String path) => 'file-${Uri.encodeComponent(path)}';
-
-  static String? graphItemPath(String uriPath) {
-    const marker = '/v1.0/me/drive/special/approot:/';
-    if (!uriPath.startsWith(marker)) return null;
-    var value = uriPath.substring(marker.length);
-    for (final suffix in [':/createUploadSession', ':/content', ':/children']) {
-      if (value.endsWith(suffix)) {
-        value = value.substring(0, value.length - suffix.length);
-        break;
-      }
-    }
-    return Uri.decodeComponent(value);
-  }
-
-  String? _graphItemPath(String uriPath) => graphItemPath(uriPath);
-
-  void _ensureFolders(String path) {
-    final segments = path.split('/');
-    for (var index = 1; index < segments.length; index++) {
-      folders.add(segments.take(index).join('/'));
-    }
-  }
-
-  String _nextETag() => '"e${++_revision}"';
-
-  _StoredFile _newStoredFile(Uint8List bytes) =>
-      _StoredFile(bytes, _nextETag(), '"c${++_revision}"');
-
-  static Future<Uint8List> _requestBytes(
-    RequestOptions request,
-    Stream<Uint8List>? stream,
-  ) async {
-    if (request.data is Uint8List) return request.data as Uint8List;
-    if (request.data is List<int>) {
-      return Uint8List.fromList(request.data as List<int>);
-    }
-    final builder = BytesBuilder(copy: false);
-    if (stream != null) {
-      await for (final chunk in stream) {
-        builder.add(chunk);
-      }
-    }
-    return builder.takeBytes();
-  }
-
-  @override
-  void close({bool force = false}) {}
 }

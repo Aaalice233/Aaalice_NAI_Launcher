@@ -11,10 +11,17 @@ const int _maxTimeoutSeconds = 2147483647 ~/ 1000;
 const int _bashUpdateThrottleMs = 100;
 
 class BashToolDetails {
-  const BashToolDetails({this.truncation, this.fullOutputPath});
+  const BashToolDetails({
+    this.truncation,
+    this.fullOutputPath,
+    this.fullOutputError,
+  });
 
   final TruncationResult? truncation;
   final String? fullOutputPath;
+
+  /// 全文临时文件没能保存时的原因（对齐 Pi 1.10.0 #10585）。
+  final String? fullOutputError;
 }
 
 class BashExecution {
@@ -133,6 +140,7 @@ class BashHarnessTool extends AgentHarnessTool {
                 ? progress.truncation
                 : null,
             fullOutputPath: progress.fullOutputPath,
+            fullOutputError: progress.fullOutputError,
           ),
         ),
       );
@@ -188,6 +196,7 @@ class BashHarnessTool extends AgentHarnessTool {
         truncation: capture.truncation,
         fullOutputPath: capture.fullOutputPath,
         lastLineBytes: capture.lastLineBytes,
+        fullOutputError: capture.fullOutputError,
       );
       updateDirty = true;
       emitOutputUpdate();
@@ -198,7 +207,11 @@ class BashHarnessTool extends AgentHarnessTool {
         details = BashToolDetails(
           truncation: capture.truncation,
           fullOutputPath: capture.fullOutputPath,
+          fullOutputError: capture.fullOutputError,
         );
+        final fullOutput = capture.fullOutputError != null
+            ? 'Could not save the full output: ${capture.fullOutputError}'
+            : 'Full output: ${capture.fullOutputPath}';
         final startLine =
             capture.truncation.totalLines - capture.truncation.outputLines + 1;
         final endLine = capture.truncation.totalLines;
@@ -206,19 +219,16 @@ class BashHarnessTool extends AgentHarnessTool {
           final lastLineSize = formatSize(capture.lastLineBytes);
           outputText +=
               '\n\n[Showing last ${formatSize(capture.truncation.outputBytes)} '
-              'of line $endLine (line is $lastLineSize). Full output: '
-              '${capture.fullOutputPath}]';
+              'of line $startLine (line is $lastLineSize). $fullOutput]';
         } else if (capture.truncation.truncatedBy == TruncatedBy.lines) {
           outputText +=
               '\n\n[Showing lines $startLine-$endLine of '
-              '${capture.truncation.totalLines}. Full output: '
-              '${capture.fullOutputPath}]';
+              '${capture.truncation.totalLines}. $fullOutput]';
         } else {
           outputText +=
               '\n\n[Showing lines $startLine-$endLine of '
               '${capture.truncation.totalLines} '
-              '(${formatSize(defaultMaxBytes)} limit). Full output: '
-              '${capture.fullOutputPath}]';
+              '(${formatSize(defaultMaxBytes)} limit). $fullOutput]';
         }
       }
 

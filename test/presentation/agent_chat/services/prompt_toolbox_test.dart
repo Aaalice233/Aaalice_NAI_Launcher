@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/agent/agent_types.dart';
 import 'package:nai_launcher/core/agent/harness/harness_types.dart';
 import 'package:nai_launcher/core/agent/harness/skills.dart';
+import 'package:nai_launcher/core/agent/validate_tool_arguments.dart';
 import 'package:nai_launcher/data/models/character/character_prompt.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart'
     show ImageParams;
@@ -416,6 +417,57 @@ void main() {
     expect(config.characters.last.positionMode, CharacterPositionMode.custom);
     expect(config.characters.last.customPosition, isNotNull);
   });
+
+  test(
+    'update_character accepts null optional coordinates after validation',
+    () async {
+      final container = ProviderContainer(
+        overrides: [
+          generationParamsNotifierProvider.overrideWith(
+            _TestGenerationParamsNotifier.new,
+          ),
+          characterPromptNotifierProvider.overrideWith(
+            _OrchestrationCharacterNotifier.new,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final tools = PromptToolbox(container.read(_refProvider)).tools();
+      AgentTool tool(String name) =>
+          tools.firstWhere((candidate) => candidate.name == name);
+      CharacterPromptConfig config() =>
+          container.read(characterPromptNotifierProvider);
+
+      await tool(
+        'set_character_layout_mode',
+      ).execute('custom', const {'mode': 'custom'});
+      expect(config().globalAiChoice, isFalse);
+
+      // Agent 循环与 MCP 管道都先经过 validateToolArguments 再执行工具。
+      final update = tool('update_character');
+      final args = validateToolArguments(
+        update,
+        const ToolCallContent(
+          id: 'ai-choice-null-coordinates',
+          name: 'update_character',
+          arguments: {
+            'id': 'first',
+            'position_mode': 'ai_choice',
+            'position_x': null,
+            'position_y': null,
+          },
+        ),
+      );
+      final result = await update.execute('ai-choice-null-coordinates', args);
+
+      expect(result.isError, isFalse, reason: _resultText(result));
+      expect(config().globalAiChoice, isTrue);
+      expect(
+        config().characters.first.positionMode,
+        CharacterPositionMode.aiChoice,
+      );
+    },
+  );
 }
 
 class _TestGenerationParamsNotifier extends GenerationParamsNotifier {

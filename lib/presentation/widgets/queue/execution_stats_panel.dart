@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:nai_launcher/core/utils/localization_extension.dart';
 
+import '../../providers/generation/generation_auto_continue_setting_provider.dart';
+import '../../providers/generation/generation_cooldown_provider.dart';
 import '../../providers/queue_execution_provider.dart';
 import '../../providers/replication_queue_provider.dart';
 import '../common/app_toast.dart';
@@ -79,6 +81,10 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
     final queueState = _watchState(
       replicationQueueNotifierProvider,
       const ReplicationQueueState(),
+    );
+    final autoContinues = _watchState(
+      generationAutoContinueAllowedProvider,
+      false,
     );
 
     final total = executionState.totalTasksInSession;
@@ -215,7 +221,8 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
                           color: theme.colorScheme.primary,
                         ),
                       ),
-                      if (executionState.sessionStartTime != null &&
+                      if (autoContinues &&
+                          executionState.sessionStartTime != null &&
                           completed > 0)
                         Text(
                           _estimateRemainingTime(
@@ -243,12 +250,22 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
                 ],
               ),
 
+              if (!autoContinues) ...[
+                const SizedBox(height: 10),
+                _buildManualModeHint(context),
+              ],
+
               const SizedBox(height: 12),
               if (needsStackedLayout)
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _buildExecutionButton(context, executionState, queueState),
+                    _buildExecutionButton(
+                      context,
+                      executionState,
+                      queueState,
+                      autoContinues: autoContinues,
+                    ),
                     const SizedBox(height: 8),
                     FilledButton.tonalIcon(
                       key: const Key('queue-add-current-task'),
@@ -266,6 +283,7 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
                         context,
                         executionState,
                         queueState,
+                        autoContinues: autoContinues,
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -330,13 +348,32 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
     );
   }
 
+  Widget _buildManualModeHint(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    return Row(
+      key: const Key('queue-manual-mode-hint'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.touch_app_outlined, size: 16, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            context.l10n.queue_manualModeHint,
+            style: theme.textTheme.bodySmall?.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// 状态只负责展示；队列控制使用下方含义明确的主按钮。
   Widget _buildStatusChip(
     BuildContext context,
     AppLocalizations l10n,
     QueueExecutionState executionState,
   ) {
-    final (label, color, icon) = _getStatusInfo(l10n, executionState.status);
+    final (label, color, icon) = _getStatusInfo(l10n, executionState);
     _updateAnimationState(executionState);
 
     return Container(
@@ -350,12 +387,14 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
         children: [
           _buildAnimatedIcon(icon, color, executionState.isRunning),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: color,
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -393,8 +432,9 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
   Widget _buildExecutionButton(
     BuildContext context,
     QueueExecutionState executionState,
-    ReplicationQueueState queueState,
-  ) {
+    ReplicationQueueState queueState, {
+    required bool autoContinues,
+  }) {
     final l10n = context.l10n;
     final notifier = ref.read(queueExecutionNotifierProvider.notifier);
 
@@ -415,7 +455,11 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
         child: FilledButton.icon(
           onPressed: notifier.resume,
           icon: const Icon(Icons.play_arrow_rounded),
-          label: Text(l10n.queue_resumeExecution),
+          label: Text(
+            autoContinues
+                ? l10n.queue_resumeExecution
+                : l10n.queue_generateNext,
+          ),
         ),
       );
     }
@@ -438,12 +482,15 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
                   case QueueStartResult.busy:
                     AppToast.warning(context, l10n.queue_generationBusy);
                     return;
+                  case QueueStartResult.paused:
                   case QueueStartResult.authRequired:
                     return;
                 }
               },
         icon: const Icon(Icons.play_arrow_rounded),
-        label: Text(l10n.queue_startExecution),
+        label: Text(
+          autoContinues ? l10n.queue_startExecution : l10n.queue_generateNext,
+        ),
       ),
     );
   }
@@ -451,9 +498,9 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
   /// 获取状态信息
   (String, Color, IconData) _getStatusInfo(
     AppLocalizations l10n,
-    QueueExecutionStatus status,
+    QueueExecutionState executionState,
   ) {
-    switch (status) {
+    switch (executionState.status) {
       case QueueExecutionStatus.idle:
         return (
           l10n.queue_idle,
@@ -461,15 +508,27 @@ class _ExecutionStatsPanelState extends ConsumerState<ExecutionStatsPanel>
           Icons.pause_circle_outline_rounded,
         );
       case QueueExecutionStatus.ready:
+        final cooldown = _watchState(
+          generationCooldownProvider,
+          const GenerationCooldownState(),
+        );
         return (
-          l10n.queue_ready,
+          cooldown.isActive
+              ? l10n.generation_cooldownRemaining(cooldown.remainingSeconds)
+              : l10n.queue_ready,
           Colors.blue,
           Icons.play_circle_outline_rounded,
         );
       case QueueExecutionStatus.running:
         return (l10n.queue_running, Colors.blue, Icons.sync_rounded);
       case QueueExecutionStatus.paused:
-        return (l10n.queue_paused, Colors.orange, Icons.pause_circle_rounded);
+        return (
+          executionState.awaitingContinue
+              ? l10n.queue_awaitingContinue
+              : l10n.queue_paused,
+          Colors.orange,
+          Icons.pause_circle_rounded,
+        );
       case QueueExecutionStatus.completed:
         return (l10n.queue_completed, Colors.green, Icons.check_circle_rounded);
     }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/cost_estimate_provider.dart';
+import 'package:nai_launcher/presentation/providers/generation/generation_cooldown_provider.dart';
 import 'package:nai_launcher/presentation/providers/generation/image_generation_selectors.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/generation_controls/generate_button.dart';
 import 'package:nai_launcher/presentation/widgets/common/anlas_cost_badge.dart';
@@ -32,7 +33,8 @@ void main() {
     WidgetTester tester, {
     required bool isGenerating,
     required bool showCancel,
-    int cooldownRemainingSeconds = 0,
+    bool cancelAllowed = true,
+    GenerationCooldownState cooldown = const GenerationCooldownState(),
     GenerationButtonViewData batchStatus = _idleBatchStatus,
     VoidCallback? onGenerate,
     VoidCallback? onCancel,
@@ -54,8 +56,9 @@ void main() {
               child: GenerateButtonWithCost(
                 isGenerating: isGenerating,
                 showCancel: showCancel,
+                cancelAllowed: cancelAllowed,
                 batchStatus: batchStatus,
-                cooldownRemainingSeconds: cooldownRemainingSeconds,
+                cooldown: cooldown,
                 onGenerate: onGenerate ?? () {},
                 onCancel: onCancel ?? () {},
                 onSkipCurrent: onSkipCurrent ?? () {},
@@ -134,7 +137,7 @@ void main() {
       tester,
       isGenerating: false,
       showCancel: false,
-      cooldownRemainingSeconds: 8,
+      cooldown: const GenerationCooldownState(remainingSeconds: 8),
       onGenerate: () => generateCalled = true,
     );
 
@@ -145,6 +148,27 @@ void main() {
     expect(button.onPressed, isNull);
     await tester.tap(find.byType(FilledButton));
     expect(generateCalled, isFalse);
+  });
+
+  testWidgets('held by the interval: cancel says how long the wait is', (
+    tester,
+  ) async {
+    var cancelCalled = false;
+    await pumpButton(
+      tester,
+      isGenerating: true,
+      showCancel: true,
+      cooldown: const GenerationCooldownState(
+        remainingSeconds: 8,
+        isHoldingRequest: true,
+      ),
+      onCancel: () => cancelCalled = true,
+    );
+
+    expect(find.text(l10n.generation_cancelWaiting(8)), findsOneWidget);
+
+    await tester.tap(find.byType(FilledButton));
+    expect(cancelCalled, isTrue);
   });
 
   testWidgets(
@@ -220,6 +244,73 @@ void main() {
 
     expect(generateCalled, isFalse);
     expect(cancelCalled, isFalse);
+  });
+
+  group('cancelling turned off', () {
+    testWidgets('generating shows a disabled spinner with no cancel entry', (
+      tester,
+    ) async {
+      var cancelCalled = false;
+      await pumpButton(
+        tester,
+        isGenerating: true,
+        showCancel: true,
+        cancelAllowed: false,
+        onCancel: () => cancelCalled = true,
+      );
+
+      expect(find.text(l10n.common_cancel).hitTestable(), findsNothing);
+      expect(find.text(l10n.generation_generating), findsOneWidget);
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+
+      await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+      expect(cancelCalled, isFalse);
+    });
+
+    testWidgets('preparing offers no cancel entry either', (tester) async {
+      var cancelCalled = false;
+      var generateCalled = false;
+      await pumpButton(
+        tester,
+        isGenerating: false,
+        showCancel: false,
+        cancelAllowed: false,
+        batchStatus: (
+          isGenerating: false,
+          isPreparing: true,
+          currentImage: 0,
+          totalImages: 0,
+        ),
+        onCancel: () => cancelCalled = true,
+        onGenerate: () => generateCalled = true,
+      );
+
+      expect(
+        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        isNull,
+      );
+      await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+      expect(cancelCalled, isFalse);
+      expect(generateCalled, isFalse);
+    });
+
+    testWidgets('a batch can still skip the current image', (tester) async {
+      var skipCalled = false;
+      await pumpButton(
+        tester,
+        isGenerating: true,
+        showCancel: true,
+        cancelAllowed: false,
+        batchStatus: _generatingBatchStatus,
+        onSkipCurrent: () => skipCalled = true,
+      );
+
+      await tester.tap(find.byType(OutlinedButton));
+      expect(skipCalled, isTrue);
+    });
   });
 
   testWidgets('upscale mode owner can hide the regular generate cost badge', (

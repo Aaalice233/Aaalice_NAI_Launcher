@@ -39,6 +39,20 @@ void main() {
       expect(McpClientKind.fromCliName('claude'), isNull);
       expect(McpClientKind.fromCliName(''), isNull);
     });
+
+    test('identifies clients routed through the bundled stdio proxy', () {
+      expect(McpClientKind.antigravity.usesStdioProxy, isTrue);
+      expect(McpClientKind.claudeDesktop.usesStdioProxy, isTrue);
+      for (final kind in const [
+        McpClientKind.claudeCode,
+        McpClientKind.codex,
+        McpClientKind.cursor,
+        McpClientKind.cherryStudio,
+        McpClientKind.pi,
+      ]) {
+        expect(kind.usesStdioProxy, isFalse, reason: kind.cliName);
+      }
+    });
   });
 
   group('renderMcpAgentSetupPrompt', () {
@@ -118,33 +132,50 @@ void main() {
 }''');
     });
 
-    test('pi prints a bearer entry for the mcp adapter', () {
+    test('pi prints a built-in mcpServers entry with Authorization header', () {
       expect(render(McpClientKind.pi), '''
 {
   "mcpServers": {
     "nai-launcher": {
       "url": "http://127.0.0.1:20624/mcp",
-      "auth": "bearer",
-      "bearerToken": "tok_abcdef0123456789",
-      "requestTimeoutMs": 600000
+      "headers": {
+        "Authorization": "Bearer tok_abcdef0123456789"
+      },
+      "timeout": 600
     }
   }
 }''');
     });
 
-    test('antigravity prints a Streamable HTTP mcp_config.json entry', () {
+    test('antigravity prints the bundled stdio proxy entry with timeout', () {
       expect(render(McpClientKind.antigravity), '''
 {
   "mcpServers": {
     "nai-launcher": {
-      "serverUrl": "http://127.0.0.1:20624/mcp",
-      "headers": {
-        "Authorization": "Bearer tok_abcdef0123456789"
-      },
+      "command": "C:\\\\Users\\\\alice\\\\AppData\\\\Local\\\\Programs\\\\Aaalice NAI Launcher\\\\nai_launcher_mcp.exe",
       "timeoutSeconds": 600
     }
   }
 }''');
+    });
+
+    test('antigravity keeps POSIX paths unescaped and does not leak token', () {
+      final rendered = render(
+        McpClientKind.antigravity,
+        cliPath:
+            '/Applications/Aaalice NAI Launcher.app/Contents/MacOS/'
+            'nai_launcher_mcp',
+      );
+      expect(rendered, '''
+{
+  "mcpServers": {
+    "nai-launcher": {
+      "command": "/Applications/Aaalice NAI Launcher.app/Contents/MacOS/nai_launcher_mcp",
+      "timeoutSeconds": 600
+    }
+  }
+}''');
+      expect(rendered, isNot(contains(token)));
     });
 
     Map<String, dynamic> serverEntry(McpClientKind kind) {
@@ -162,8 +193,8 @@ void main() {
         greaterThan(approval.inSeconds),
       );
       expect(
-        serverEntry(McpClientKind.pi)['requestTimeoutMs'] as int,
-        greaterThan(approval.inMilliseconds),
+        serverEntry(McpClientKind.pi)['timeout'] as int,
+        greaterThan(approval.inSeconds),
       );
       expect(
         serverEntry(McpClientKind.antigravity)['timeoutSeconds'] as int,
@@ -171,11 +202,12 @@ void main() {
       );
     });
 
-    test('pi leaves protocol negotiation on the legacy default', () {
+    test('pi omits legacy pi-mcp-adapter fields', () {
       final entry = serverEntry(McpClientKind.pi);
 
-      expect(entry.containsKey('protocolVersion'), isFalse);
-      expect(entry.containsKey('httpTransport'), isFalse);
+      expect(entry.containsKey('auth'), isFalse);
+      expect(entry.containsKey('bearerToken'), isFalse);
+      expect(entry.containsKey('requestTimeoutMs'), isFalse);
     });
 
     test('claude-desktop prints the stdio command with escaped separators', () {

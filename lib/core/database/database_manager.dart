@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../cache/gallery_cache_manager.dart';
 import '../platform/platform_capabilities.dart';
 import '../utils/app_logger.dart';
 import 'asset_database_manager.dart';
@@ -353,7 +354,9 @@ class DatabaseManager {
     _danbooruTagDataSource = DanbooruTagDataSource();
     await _danbooruTagDataSource!.initialize();
 
-    _galleryDataSource = GalleryDataSource();
+    _galleryDataSource = GalleryDataSource()
+      ..onIndexedModelsCorrected =
+          GalleryCacheManager().invalidateRewrittenMetadata;
     await _galleryDataSource!.initialize();
 
     await _warmupConnectionPool();

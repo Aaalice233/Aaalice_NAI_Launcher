@@ -111,6 +111,10 @@ void main() {
     },
   );
 
+  test('is stored apart from what can be edited', () {
+    expect(adapter, isA<CloudSyncAppendOnlyAdapter>());
+  });
+
   test('rejects malformed identities and mismatched payloads', () async {
     await expectLater(
       adapter.preflight([_usageRecord(contentHash: 'nope', id: 'usage:nope')]),

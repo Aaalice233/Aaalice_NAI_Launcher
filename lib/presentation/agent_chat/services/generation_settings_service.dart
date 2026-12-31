@@ -57,7 +57,7 @@ class GenerationSettingsService {
       'width': params.width,
       'height': params.height,
       'seed': params.seed,
-      'n_samples': params.nSamples,
+      'n_samples': _ref.read(generationRequestCountProvider),
       'action': params.action.name,
       'strength': params.strength,
       'noise': params.noise,

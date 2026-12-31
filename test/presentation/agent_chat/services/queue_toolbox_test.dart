@@ -23,6 +23,7 @@ import 'package:nai_launcher/presentation/providers/replication_queue_provider.d
 import 'package:nai_launcher/presentation/providers/subscription_provider.dart';
 
 import '../../../helpers/memory_queue_blob_store.dart';
+import '../../../helpers/queue_execution_harness.dart';
 
 final _refProvider = Provider<Ref>((ref) => ref);
 final _blobFiles = MemoryStorageFileSystem();
@@ -81,6 +82,7 @@ void main() {
         imageWorkflowControllerProvider.overrideWith(
           () => _FixedWorkflow(pageWorkflow),
         ),
+        autoContinueOverride(true),
       ],
     );
     addTearDown(container.dispose);

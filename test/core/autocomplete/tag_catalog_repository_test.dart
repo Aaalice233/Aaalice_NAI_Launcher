@@ -54,7 +54,7 @@ void main() {
       INSERT INTO tag_search(term, search_key, tag_id, kind)
       SELECT name, replace(name, '_', ' '), id, 0 FROM tags WHERE id >= 1000;
     ''');
-    db.dispose();
+    db.close();
     database = await databaseFactoryFfi.openDatabase(
       path,
       options: OpenDatabaseOptions(readOnly: true, singleInstance: false),

@@ -22,7 +22,7 @@ void main() {
         ProviderPreset.mistral: (
           'https://api.mistral.ai',
           ProviderProtocol.openaiChatCompletions,
-          'devstral-medium-latest',
+          'mistral-medium-latest',
         ),
         ProviderPreset.groq: (
           'https://api.groq.com/openai/v1',

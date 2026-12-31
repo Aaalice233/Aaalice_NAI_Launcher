@@ -490,6 +490,7 @@ final class _Registrar extends ImageGenerationNotifier {
     bool embedNaiMetadata = true,
     String fileNameSuffix = '',
     DateTime? createdAt,
+    String? filePath,
   }) async {
     registrations.add(
       _Registration(

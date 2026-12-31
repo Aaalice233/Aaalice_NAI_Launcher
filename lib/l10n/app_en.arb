@@ -18,6 +18,17 @@
     }
   },
   "cardDrop_unsupported": "This target does not support this resource set or item count. Use the matching resource import target.",
+  "fileImport_skippedUnsupported": "Skipped unsupported files: {count}. Supported formats: {formats}",
+  "@fileImport_skippedUnsupported": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "formats": {
+        "type": "String"
+      }
+    }
+  },
   "cardAction_batchFailed": "{failed} of {total} items failed",
   "@cardAction_batchFailed": {
     "placeholders": {
@@ -283,10 +294,33 @@
   "settings_integrationConnectionSection": "Connection and availability",
   "settings_generationInputSection": "Input",
   "settings_generationOutputSection": "Image Output",
-  "settings_generationRetrySection": "Retry on Failure",
+  "settings_generationContinuousSection": "Continuous Generation",
   "settings_generationFeedbackSection": "Completion Alert",
   "settings_generationStreamPreview": "Streaming preview",
   "settings_generationStreamPreviewSubtitle": "Show intermediate images while generating. Turn this off to wait for the final image instead.",
+  "settings_generationAllowCancel": "Allow cancelling generation",
+  "settings_generationAllowCancelSubtitle": "When on, a running generation can be cancelled, and the next one within 10 seconds waits first. When off, a generation always runs to its end.",
+  "settings_generationAutoContinue": "Allow automatic continuous generation",
+  "settings_generationAutoContinueSubtitle": "When on, the queue runs to its end, ×N counts generate one after another, NovelAI batch upscaling keeps going, and failed generations are retried. When off, each click sends one request, the queue and batch upscaling stop after every item until you continue, and failures are not retried.",
+  "settings_autoContinueConfirmTitle": "Turn on automatic continuous generation?",
+  "settings_autoContinueConfirmUnlimited": "NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, batch upscaling, and retries keep sending requests without you, which can get your account restricted or banned.\n\nIf you still want it, limit the generation frequency as well so that requests are spaced out. This only reduces bursts of requests; it does not remove the risk.",
+  "settings_autoContinueConfirmLimited": "NovelAI requires a person to start every generation and does not allow looped or batched automatic generation. When this is on, the queue, ×N counts, batch upscaling, and retries keep sending requests without you, which can get your account restricted or banned.\n\nGeneration frequency is limited: at least {seconds} seconds between requests. This only reduces bursts of requests; it does not remove the risk.",
+  "@settings_autoContinueConfirmLimited": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_autoContinueConfirmLimitOption": "Also limit generation frequency (at least {seconds} seconds apart)",
+  "@settings_autoContinueConfirmLimitOption": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "settings_autoContinueConfirmAction": "Turn on anyway",
   "settings_alphaModeTitle": "Alpha mode for transparent images",
   "settings_alphaModeStraight": "Straight",
   "settings_alphaModePremultiplied": "Premultiplied",
@@ -456,6 +490,15 @@
       "seconds": {}
     }
   },
+  "generation_cancelWaiting": "Cancel (waiting {seconds}s)",
+  "@generation_cancelWaiting": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "generation_autoContinueOffHint": "Automatic continuous generation is off, so each click sends one request. You can turn it on in Settings > Generation.",
   "generation_generating": "Generating...",
   "generation_cancelGeneration": "Cancel Generation",
   "generation_skipCurrentBatch": "Skip Current Batch",
@@ -1322,6 +1365,7 @@
   "editor_shortcutRectSelection": "Rectangle Selection",
   "editor_shortcutEllipseSelection": "Ellipse Selection",
   "editor_shortcutLassoSelection": "Lasso Selection",
+  "editor_shortcutMagneticLasso": "Press L again to switch between Lasso and Magnetic Lasso",
   "editor_shortcut100Zoom": "100% Zoom",
   "editor_shortcutFitHeight": "Fit Height",
   "editor_shortcutFitWidth": "Fit Width",
@@ -1634,6 +1678,22 @@
   "editor_sourceCurrentLayer": "Current Layer",
   "editor_sourceAllLayers": "All Layers",
   "editor_lassoSelectionHelp": "Hold and drag to draw a freeform selection. Release to close it automatically.",
+  "editor_toolMagneticLasso": "Magnetic Lasso",
+  "editor_magneticLassoHelp": "Click to set the starting point. Move the pointer along the object and the line will snap to its edge and add anchors. Click to add an anchor manually. Press Backspace to remove the last anchor. Double-click, press Enter, or click the starting point to close. Press Esc to cancel. On a touchscreen, drag along the edge and lift your finger to place an anchor, then use Close Path at the bottom of the canvas. Once closed, the path becomes a selection.",
+  "editor_magneticLassoWidth": "Width",
+  "editor_magneticLassoContrast": "Contrast",
+  "editor_magneticLassoFrequency": "Frequency",
+  "editor_magneticLassoClose": "Close Path",
+  "editor_magneticLassoRemoveAnchor": "Remove Last Anchor",
+  "editor_magneticLassoPreparing": "Analyzing edges",
+  "selection_fillIntoMask": "Fill Into Mask",
+  "editor_selectionMaskFilled": "Selection added to mask",
+  "editor_selectionMaskFillFailed": "Failed to fill selection into mask: {error}",
+  "@editor_selectionMaskFillFailed": {
+    "placeholders": {
+      "error": {}
+    }
+  },
   "layer_empty": "No layers",
   "layer_add": "Add Layer",
   "layer_mergeDown": "Merge Down",
@@ -4030,6 +4090,9 @@
   "queue_startExecution": "Start Queue",
   "queue_pauseExecution": "Pause Queue",
   "queue_resumeExecution": "Resume Queue",
+  "queue_generateNext": "Generate Next",
+  "queue_awaitingContinue": "Waiting for You",
+  "queue_manualModeHint": "Automatic continuous generation is off. The queue stops after each task until you continue. You can turn it on in Settings > Generation.",
   "queue_generationBusy": "Another generation task is running. Start the queue after it finishes",
   "queue_clearQueue": "Clear Queue",
   "queue_clearQueueConfirm": "Are you sure you want to clear all queue tasks? This action cannot be undone.",
@@ -4128,7 +4191,7 @@
   },
 
 
-  "settings_queueRetryCount": "Retry Count",
+  "settings_queueRetryCount": "Retries on Failure",
   "settings_queueRetryInterval": "Retry Interval",
   "settings_showRandomPromptTools": "Show random prompt tools",
   "settings_showRandomPromptToolsSubtitle": "Show the Random Prompt button and Random Mode toggle on the generation page",
@@ -4140,10 +4203,11 @@
       "count": {}
     }
   },
-  "settings_queueRetryIntervalValue": "{seconds} seconds",
+  "settings_queueRetryIntervalValue": "Random {min}–{max} seconds",
   "@settings_queueRetryIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_decreaseValue": "Decrease {field}",
@@ -5238,8 +5302,8 @@
   "settings_mcpServerCodexHint": "Run the command to register the server, then set the token in the environment variable below.",
   "settings_mcpServerCursorHint": "Merge this into the Cursor mcp.json configuration file.",
   "settings_mcpServerCherryStudioHint": "Paste this into Cherry Studio's MCP server settings with “Import from JSON”; timeout is in seconds and already covers the in-app approval wait.",
-  "settings_mcpServerPiHint": "Pi has no built-in MCP: install the pi-mcp-adapter package first, then merge this into ~/.pi/agent/mcp.json.",
-  "settings_mcpServerAntigravityHint": "Merge this into Antigravity's global ~/.gemini/config/mcp_config.json; timeoutSeconds already covers the in-app approval wait.",
+  "settings_mcpServerPiHint": "Merge this into Pi's ~/.pi/agent/mcp.json; timeout is in seconds and already covers the in-app approval wait.",
+  "settings_mcpServerAntigravityHint": "Merge this into Antigravity's global ~/.gemini/config/mcp_config.json; it connects over stdio through the bundled CLI (no token needed), and timeoutSeconds already covers the in-app approval wait.",
   "settings_mcpServerClaudeDesktopHint": "Merge this into the Claude Desktop configuration; it connects over stdio through the bundled CLI.",
 
   "settings_fontScale": "Font Size",
@@ -5318,7 +5382,7 @@
   },
   "settings_defaultHivePath": "Default (%APPDATA%/NAI_Launcher/hive/)",
   "settings_protectionMode": "Protection Mode",
-  "settings_protectionModeSubtitle": "Protect local assets, shared copies, and high-cost or high-frequency generation operations through the options below. Turning this off keeps the option values but disables them.",
+  "settings_protectionModeSubtitle": "Protect local assets, shared copies, and high-cost generation operations through the options below. Turning this off keeps the option values but disables them.",
   "settings_protectionFeatures": "Protection Features",
   "settings_copyDragWatermarkTitle": "Add watermark when copying or dragging",
   "settings_copyDragWatermarkSubtitle": "Use the saved default watermark. Adding a watermark does not remove metadata. To remove it, enable \"Remove all metadata when copying or dragging\" above.",
@@ -5341,17 +5405,19 @@
   "settings_setHighAnlasCostThresholdTitle": "Set Anlas Warning Threshold",
   "settings_threshold": "Threshold",
   "settings_highAnlasCostThresholdHelper": "Show a confirmation when the estimated single generation cost reaches or exceeds this value.",
+  "settings_generationFrequencySection": "Generation Frequency",
   "settings_limitGenerationIntervalTitle": "Limit generation frequency",
-  "settings_limitGenerationIntervalSubtitle": "Require the configured minimum time between generation starts. The Generate button is disabled during the cooldown.",
+  "settings_limitGenerationIntervalSubtitle": "Keep at least the configured time between the end of one generation and the start of the next. Applies to manual clicks, batches, retries, the queue, agents, Krita, and NovelAI batch upscaling, whether or not protection mode is on. Single-image upscaling, director tools, and Vibe encoding are not limited.",
   "settings_generationIntervalTitle": "Generation interval",
-  "settings_generationIntervalValue": "{seconds} seconds",
+  "settings_generationIntervalValue": "Random {min}–{max} seconds",
   "@settings_generationIntervalValue": {
     "placeholders": {
-      "seconds": {}
+      "min": {},
+      "max": {}
     }
   },
   "settings_setGenerationIntervalTitle": "Set Generation Interval",
-  "settings_generationIntervalHelper": "Enter 1–3600 seconds. The cooldown starts when generation begins.",
+  "settings_generationIntervalHelper": "Enter 1–3600 seconds, counted from the end of the previous generation. Each wait is randomly lengthened by up to 20%.",
   "settings_selectLocalOnnxTaggerFolder": "Select ONNX tagger model folder",
   "settings_localOnnxTaggerFolderSaved": "ONNX tagger model folder saved",
   "settings_localOnnxTaggerFolder": "Local ONNX tagger model",
@@ -6203,6 +6269,7 @@
 
   "comfyTask_errorConnectionFailed": "Unable to connect to the ComfyUI server",
   "comfyTask_errorConnectionUnavailable": "The ComfyUI connection is unavailable",
+  "comfyTask_errorConnectionLost": "The connection to ComfyUI was lost",
   "comfyTask_errorExecutionFailedGeneric": "ComfyUI execution failed",
   "comfyTask_errorExecutionFailed": "ComfyUI execution failed: {error}",
   "@comfyTask_errorExecutionFailed": {
@@ -7017,6 +7084,7 @@
   "cloudSync_repository": "Repository",
   "cloudSync_branch": "Branch (usually main)",
   "cloudSync_operationFailed": "Cloud sync operation failed",
+  "cloudSync_operationCancelled": "Cancelled",
   "cloudSync_manualBackupOnly": "Manual push and pull only",
   "cloudSync_manualBackupOnlyDescription": "This service cannot reliably handle changes from multiple devices at once. Nothing is merged or overwritten automatically; data moves only when you choose push or pull.",
   "cloudSync_chooseBackupContents": "Choose backup content",
@@ -7071,7 +7139,8 @@
   "cloudSync_errorNotFound": "The cloud backup folder or file could not be found.",
   "cloudSync_errorConflict": "Cloud data changed on another device. Pull the latest data and try again.",
   "cloudSync_errorQuota": "The cloud storage does not have enough free space.",
-  "cloudSync_errorRateLimited": "The storage service is receiving too many requests. Try again later.",
+  "cloudSync_errorPayloadTooLarge": "One of the backup files exceeds the allowed size and could not be uploaded.",
+  "cloudSync_errorRateLimited": "The storage service is busy or receiving too many requests. Try again later.",
   "cloudSync_errorRedirect": "The storage service redirected the request to an untrusted address, so the operation was stopped.",
   "cloudSync_errorInvalidResponse": "The storage service returned data that could not be verified.",
   "cloudSync_errorNetwork": "Could not reach cloud storage. Check your network and try again.",
@@ -7100,8 +7169,6 @@
   "cloudSync_pullRemote": "Pull from cloud",
   "cloudSync_pushConfirmTitle": "Push local data?",
   "cloudSync_pushConfirmDescription": "This creates a new cloud backup from the current local data and switches the current cloud version to it.",
-  "cloudSync_pullConfirmTitle": "Pull cloud data?",
-  "cloudSync_pullConfirmDescription": "This updates the selected local data from the latest cloud backup. Local changes that have not been pushed may be replaced.",
   "cloudSync_pause": "Pause",
   "cloudSync_resume": "Resume",
   "cloudSync_cancel": "Cancel",
@@ -7153,7 +7220,101 @@
   "@cloudSync_previewCounts": {"placeholders":{"added":{},"modified":{},"deleted":{}}},
   "cloudSync_previewNoChanges": "There are no changes to apply.",
   "cloudSync_confirmMerge": "Apply changes",
-  "cloudSync_confirmRestore": "Confirm restore",
+  "cloudSync_syncControlsDescription": "Pulling compares the cloud with this device first. If anything here would be overwritten or deleted, you choose what to take.",
+  "cloudSync_pullReviewTitle": "Review before pulling",
+  "cloudSync_pullReviewDescription": "Some content differs between the cloud and this device. Nothing here changes until you choose what to update.",
+  "cloudSync_reviewOpen": "Review and choose",
+  "cloudSync_cancelPull": "Cancel pull",
+  "cloudSync_cancelRestore": "Cancel restore",
+  "cloudSync_reviewPullTitle": "Choose what to update",
+  "cloudSync_reviewRestoreTitle": "Choose what to restore",
+  "cloudSync_reviewPullHint": "Checked items take the cloud version. Unchecked items keep this device's version. Anything edited here and every deletion starts unchecked.",
+  "cloudSync_reviewRestoreHint": "Checked items go back to the version in this backup. Unchecked items keep this device's version. Changes not pushed yet and every deletion start unchecked.",
+  "cloudSync_reviewSearch": "Search names or content",
+  "cloudSync_reviewAllKinds": "All",
+  "cloudSync_reviewSelectedCount": "{selected} of {total} selected",
+  "@cloudSync_reviewSelectedCount": {"placeholders":{"selected":{"type":"int"},"total":{"type":"int"}}},
+  "cloudSync_reviewRestoreDefaults": "Reset selection",
+  "cloudSync_reviewNoMatches": "No matching items",
+  "cloudSync_reviewCompare": "Compare both versions",
+  "cloudSync_reviewKeepAll": "Keep this device as it is",
+  "cloudSync_reviewPullCount": "Update selected ({count})",
+  "@cloudSync_reviewPullCount": {"placeholders":{"count":{"type":"int"}}},
+  "cloudSync_reviewRestoreCount": "Restore selected ({count})",
+  "@cloudSync_reviewRestoreCount": {"placeholders":{"count":{"type":"int"}}},
+  "cloudSync_reviewLocal": "This device",
+  "cloudSync_reviewBackup": "Backup",
+  "cloudSync_pullUpToDate": "This device already matches the cloud",
+  "cloudSync_pullApplied": "Updated from the cloud: {count}",
+  "@cloudSync_pullApplied": {"placeholders":{"count":{"type":"int"}}},
+  "cloudSync_restoreUpToDate": "This device already matches this backup",
+  "cloudSync_restoreApplied": "Restored: {count}",
+  "@cloudSync_restoreApplied": {"placeholders":{"count":{"type":"int"}}},
+  "cloudSync_reviewKeptAll": "Kept everything on this device as it was",
+  "cloudSync_reviewKeptEdited": "Changed on this device while you were choosing, so kept: {count}",
+  "@cloudSync_reviewKeptEdited": {"placeholders":{"count":{"type":"int"}}},
+  "cloudSync_changeOverwrite": "Overwrite",
+  "cloudSync_changeDelete": "Delete",
+  "cloudSync_changeAdd": "Add",
+  "cloudSync_originCloudEdited": "Updated in the cloud",
+  "cloudSync_originLocalEdited": "Changed only on this device",
+  "cloudSync_originBothEdited": "Changed on both sides",
+  "cloudSync_originNeverSynced": "No earlier sync to compare with",
+  "cloudSync_originCloudDeleted": "Deleted in the cloud",
+  "cloudSync_originOnlyLocal": "Only on this device",
+  "cloudSync_originCloudDeletedLocalEdited": "Deleted in the cloud, changed on this device",
+  "cloudSync_originNotInCloud": "Not in the cloud",
+  "cloudSync_originLocalDeleted": "Deleted on this device",
+  "cloudSync_originLocalDeletedCloudEdited": "Deleted on this device, updated in the cloud",
+  "cloudSync_originNotInBackup": "Not in this backup",
+  "cloudSync_originUnpushed": "Has changes not pushed yet",
+  "cloudSync_valueDiffers": "Different, but cannot be shown here",
+  "cloudSync_valueNone": "None",
+  "cloudSync_valuePresent": "Present",
+  "cloudSync_valueYes": "Yes",
+  "cloudSync_valueNo": "No",
+  "cloudSync_valueOn": "On",
+  "cloudSync_valueOff": "Off",
+  "cloudSync_categoryTagLibrary": "Tag library",
+  "cloudSync_categoryTagFavorites": "Favorite tags",
+  "cloudSync_categoryTagTemplates": "Tag templates",
+  "cloudSync_categoryAssistants": "Assistant and agent",
+  "cloudSync_itemUntitled": "Untitled",
+  "cloudSync_itemCategory": "Category: {name}",
+  "@cloudSync_itemCategory": {"placeholders":{"name":{"type":"String"}}},
+  "cloudSync_itemFixedTagLink": "Link: {names}",
+  "@cloudSync_itemFixedTagLink": {"placeholders":{"names":{"type":"String"}}},
+  "cloudSync_itemSelectedPreset": "Preset in use",
+  "cloudSync_itemAssistantRules": "Prompt Assistant rules",
+  "cloudSync_itemCodexAccess": "Codex rating settings",
+  "cloudSync_itemCodexFilters": "Codex browsing filters",
+  "cloudSync_itemOrder": "Order",
+  "cloudSync_itemTheme": "Theme",
+  "cloudSync_itemGenerationDefaults": "Generation parameters",
+  "cloudSync_itemPromptEditing": "Prompt editing",
+  "cloudSync_itemTagLibraryView": "Tag library view",
+  "cloudSync_itemWatermark": "Watermark",
+  "cloudSync_itemTagData": "Tag data updates",
+  "cloudSync_itemOther": "Other content",
+  "cloudSync_fieldName": "Name",
+  "cloudSync_fieldContent": "Content",
+  "cloudSync_fieldDescription": "Description",
+  "cloudSync_fieldNotes": "Notes",
+  "cloudSync_fieldTags": "Tags",
+  "cloudSync_fieldCategory": "Category",
+  "cloudSync_fieldFavorite": "Favorite",
+  "cloudSync_fieldPreview": "Thumbnail",
+  "cloudSync_fieldWeight": "Weight",
+  "cloudSync_fieldPosition": "Position",
+  "cloudSync_fieldEnabled": "Enabled",
+  "cloudSync_fieldType": "Type",
+  "cloudSync_fieldStrength": "Strength",
+  "cloudSync_fieldFidelity": "Fidelity",
+  "cloudSync_fieldImageCount": "Images",
+  "cloudSync_fieldCover": "Cover",
+  "cloudSync_fieldFile": "File",
+  "cloudSync_fieldRules": "Rules",
+  "cloudSync_fieldOther": "Other details",
   "cloudSync_ffdkjIntentTitle": "Dictionary setting found",
   "cloudSync_ffdkjIntentDescription": "Another device has the ffdkj Chinese dictionary installed. The dictionary file is not transferred through cloud backup.",
   "cloudSync_ffdkjInstallWarning": "Download and install the Chinese dictionary from the official ffdkj source?",
@@ -7303,21 +7464,41 @@
   "agentSettings_missingSkill": "Skill not currently available: {skill}",
   "@agentSettings_missingSkill": {"placeholders":{"skill":{"type":"String"}}},
   "agentSettings_profileImported": "Agent profile imported",
-  "settings_watermarkTitle": "Watermark",
-  "settings_watermarkSubtitle": "Create local watermarked copies without changing the original",
-  "settings_watermarkEnable": "Enable watermark tool",
-  "settings_watermarkPreserveMetadata": "Keep metadata in watermark copies",
-  "settings_watermarkPreserveMetadataHint": "Off removes PNG text, EXIF, NovelAI stealth data, prompts, and seeds. On safely writes supported source metadata into the new PNG.",
-  "settings_watermarkEditDefault": "Edit default watermark",
-  "settings_watermarkCreateFromImage": "Choose an image and create a watermarked copy…",
+  "settings_derivativeSubtitle": "Create redacted or watermarked copies locally without changing the original. Both can be used on the same copy.",
+  "settings_derivativeEnable": "Enable watermark & redaction tools",
+  "settings_derivativeEnableHint": "Shows the entry in image menus, the detail view, and multi-select actions.",
+  "settings_derivativeAddWatermark": "Add the watermark by default",
+  "settings_derivativeAddWatermarkHint": "Opens the editor with the saved watermark already on. You can still turn it off for a copy.",
+  "settings_derivativePickImages": "Choose images to process…",
+  "settings_derivativeEditDefaults": "Edit default style",
+  "settings_derivativeConfigMigrated": "Older watermark or redaction settings were upgraded. Save to confirm the current default style.",
+  "settings_derivativeConfigCorrupted": "The watermark or redaction settings could not be read. Safe defaults are shown; save to replace the damaged data.",
+  "derivative_preserveMetadata": "Keep metadata in copies",
+  "derivative_preserveMetadataHint": "Off removes PNG text, EXIF, NovelAI stealth data, prompts, and seeds. On safely writes supported source metadata into the new PNG.",
   "settings_watermarkLayoutByOrientation": "Remember layouts by image orientation",
   "settings_watermarkLayoutByOrientationHint": "Share text and style, but keep separate portrait, square, and landscape placement.",
-  "settings_watermarkConfigMigrated": "Older watermark settings were migrated for review. Save to confirm the current default.",
-  "settings_watermarkConfigCorrupted": "The watermark settings could not be read. Safe defaults are shown; save to replace the damaged data.",
-  "watermark_actionCreate": "Create watermarked copy…",
-  "watermark_actionRegenerate": "Recreate watermarked copy…",
-  "watermark_actionDownloadCreate": "Download and add watermark…",
-  "watermark_editorTitle": "Watermark editor",
+  "derivative_action": "Watermark & redact…",
+  "derivative_actionDownload": "Download, then watermark or redact…",
+  "derivative_editorTitle": "Watermark & redaction",
+  "derivative_toolMosaic": "Redaction",
+  "derivative_toolWatermark": "Watermark",
+  "derivative_addWatermark": "Add watermark",
+  "derivative_addWatermarkHint": "When off, copies carry no watermark. The watermark style you set up is kept.",
+  "derivative_skipWatermark": "No watermark on this image",
+  "derivative_applyRegionsToAll": "Use these regions on every image",
+  "derivative_sharedStyleHint": "All images share this style. Regions and “No watermark” are set per image.",
+  "derivative_imagePosition": "Image {current} of {total}",
+  "@derivative_imagePosition": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_output": "Output",
   "watermark_textLayer": "Text",
   "watermark_logoLayer": "Logo",
   "watermark_enableLayer": "Show layer",
@@ -7330,6 +7511,7 @@
   "watermark_alignCenter": "Align center",
   "watermark_alignRight": "Align right",
   "watermark_font": "Font",
+  "watermark_color": "Text color",
   "watermark_chooseLogo": "Choose logo",
   "watermark_replaceLogo": "Replace logo",
   "watermark_logoMissing": "The saved logo is missing. Choose it again before saving.",
@@ -7360,34 +7542,76 @@
   "watermark_ratioSquare": "Square",
   "watermark_ratioLandscape": "Landscape",
   "watermark_layoutUniversal": "Universal layout",
+  "watermark_content": "Watermark content",
+  "watermark_placement": "Size & position",
   "watermark_layoutPortrait": "Portrait layout",
   "watermark_layoutSquare": "Square layout",
   "watermark_layoutLandscape": "Landscape layout",
-  "watermark_metadataRemoved": "Metadata will be removed according to Safety & Sharing settings.",
-  "watermark_metadataPreserved": "Supported source metadata will be written into the new copy.",
-  "watermark_setDefault": "Set as default",
-  "watermark_defaultSaved": "Default watermark updated",
-  "watermark_saveCopy": "Save copy",
-  "watermark_saving": "Rendering full-resolution image…",
-  "watermark_saved": "Watermarked copy saved",
-  "watermark_share": "Share",
-  "watermark_open": "Open",
-  "watermark_undo": "Undo",
-  "watermark_reset": "Reset",
+  "derivative_saveDefaults": "Set as default",
+  "derivative_defaultsSaved": "Default style updated",
+  "derivative_saveCopy": "Save copy",
+  "derivative_saveCopies": "Save {count} copies",
+  "@derivative_saveCopies": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_nothingToSave": "Nothing to save yet. Draw a redaction region or turn on the watermark first.",
+  "derivative_previewFailed": "The redaction preview could not be created.",
+  "derivative_copyTitle": "This image is already a processed copy",
+  "derivative_copyContent": "It already has: {applied}. Continuing adds to this copy. Starting over from the original means redacting and watermarking again.",
+  "@derivative_copyContent": {
+    "placeholders": {
+      "applied": {
+        "type": "String"
+      }
+    }
+  },
+  "derivative_originalMissing": "The linked original is no longer in its original location, so you need to choose it again to start over.",
+  "derivative_redoFromOriginal": "Start over from original",
+  "derivative_continueOnCopy": "Continue on this copy",
+  "derivative_unredactedTitle": "{count} images have no redaction",
+  "@derivative_unredactedTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_unredactedWatermarked": "{count} of them will only get the watermark.",
+  "@derivative_unredactedWatermarked": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_unredactedSkipped": "{count} of them have nothing applied and will be skipped.",
+  "@derivative_unredactedSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "derivative_saveAnyway": "Save anyway",
+  "derivative_watermarkUnavailable": "The watermark isn't ready",
+  "derivative_saveRedactionOnly": "Save redaction only",
+  "derivative_saved": "Copy saved",
+  "derivative_openCopy": "Open",
   "watermark_noLayer": "Enable text or logo before saving.",
-  "watermark_failed": "Could not create watermark copy: {error}",
-  "@watermark_failed": {"placeholders":{"error":{}}},
-  "watermark_failedGeneric": "Could not create the watermarked copy. Check the image and try again.",
-  "watermark_systemGalleryExportFailed": "The copy was saved in Aaalice, but could not be added to the system gallery.",
-  "watermark_galleryRefreshFailed": "The copy was saved, but the gallery could not refresh. Reopen the gallery to retry.",
-  "watermark_sourceMissing": "The original image is missing. Choose it again to recreate the watermark.",
-  "watermark_chooseOriginal": "Choose original image",
+  "derivative_failed": "Could not create the copy. Check the image and try again.",
+  "derivative_systemGalleryFailed": "The copy was saved in Aaalice, but could not be added to the system gallery.",
+  "derivative_galleryIndexFailed": "The copy was saved, but the gallery could not refresh. Reopen the gallery to retry.",
+  "derivative_chooseOriginal": "Choose original image",
   "watermark_dragHint": "Drag the selected layer. Arrow keys move precisely; hold Shift for larger steps.",
-  "watermark_moveLeft": "Move layer left",
-  "watermark_moveRight": "Move layer right",
-  "watermark_moveUp": "Move layer up",
-  "watermark_moveDown": "Move layer down",
-  "watermark_sourceLoadFailed": "This image could not be opened. Check that it is a valid, static PNG, JPEG, WebP, or BMP image, then try again.",
+  "derivative_moveLeft": "Move left",
+  "derivative_moveRight": "Move right",
+  "derivative_moveUp": "Move up",
+  "derivative_moveDown": "Move down",
+  "derivative_sourceLoadFailed": "This image could not be opened. Check that it is a valid, static PNG, JPEG, WebP, or BMP image, then try again.",
   "watermark_autoPlacement": "Auto placement",
   "watermark_autoPlacementHint": "The anchor you set is preferred; when another corner is clearly cleaner, the whole watermark is mirrored there.",
   "watermark_autoPlacementKept": "Auto placement: kept at the preferred position",
@@ -7426,25 +7650,11 @@
   "tagMode_dictionaryAction": "Open dictionary settings",
   "tagMode_group": "Prompt group",
   "tagMode_drag": "Long press and drag to reorder",
-  "settings_mosaicTitle": "Redaction & mosaic",
-  "settings_mosaicSubtitle": "Create privacy-safe image copies with pixelation, blur, solid covers, shapes, and a freehand brush.",
-  "settings_mosaicEnable": "Enable redaction tools",
-  "settings_mosaicPreserveMetadata": "Preserve supported generation metadata",
-  "settings_mosaicPreserveMetadataHint": "For privacy-sensitive sharing, keeping this off is recommended.",
   "settings_mosaicRememberStyle": "Remember the last redaction style",
   "settings_mosaicRememberStyleHint": "Automatically reuse the most recently saved effect settings.",
-  "settings_mosaicCreateFromImage": "Create a redacted copy from an image",
-  "settings_mosaicEditDefault": "Edit default redaction style",
-  "settings_mosaicConfigCorrupted": "The saved redaction configuration is invalid. Save the safe defaults before enabling it.",
-  "settings_mosaicConfigMigrated": "The redaction configuration was upgraded. Save it once to finish migration.",
-  "mosaic_actionCreate": "Create redacted copy",
-  "mosaic_actionRegenerate": "Recreate redacted copy",
-  "mosaic_editorTitle": "Redaction editor",
-  "mosaic_defaultsTitle": "Default redaction style",
-  "mosaic_sourceMissing": "Original image not found",
-  "mosaic_sourceMissingHint": "This appears to be a redacted derivative, but its original image is unavailable. Choose the original manually to avoid stacking effects.",
-  "mosaic_chooseOriginal": "Choose original image",
-  "mosaic_sourceLoadFailed": "The source image could not be loaded. Choose another static image or try again.",
+  "derivative_defaultsTitle": "Default watermark & redaction style",
+  "derivative_sourceMissing": "Image file not found",
+  "derivative_sourceMissingHint": "The file is no longer in its original location. You can choose the image again to continue.",
   "mosaic_drawTool": "Mask drawing tool",
   "mosaic_shapeRectangle": "Rectangle",
   "mosaic_shapeEllipse": "Ellipse",
@@ -7467,6 +7677,7 @@
   "mosaic_invertMaskHint": "Inverts the mask: selected regions remain visible and everything outside is redacted.",
   "mosaic_showLabels": "Show region numbers",
   "mosaic_regions": "Regions",
+  "mosaic_selectedRegion": "Selected region",
   "mosaic_noRegions": "No regions yet. Drag on the preview or add one with the buttons above.",
   "mosaic_regionEnabled": "Region enabled",
   "mosaic_regionLocked": "Lock region",
@@ -7478,20 +7689,153 @@
   "mosaic_delete": "Delete region",
   "mosaic_keyboardHint": "Keyboard: arrows move, Shift+arrows move faster, Delete removes, Ctrl+D duplicates, Ctrl+Z/Y undo/redo.",
   "mosaic_canvasHint": "Draw on empty space. Select, move, resize, lock, duplicate, or disable any region.",
-  "mosaic_noRegionError": "Add at least one enabled redaction region before saving.",
-  "mosaic_defaultSaved": "Default redaction style saved.",
-  "mosaic_saveDefaults": "Save as default",
-  "mosaic_saveCopy": "Save redacted copy",
-  "mosaic_saving": "Saving…",
-  "mosaic_saved": "Redacted copy saved",
-  "mosaic_open": "Open",
-  "mosaic_share": "Share",
-  "mosaic_failedGeneric": "The redacted copy could not be created.",
-  "mosaic_galleryRefreshFailed": "The file was saved, but the local gallery could not be refreshed.",
-  "mosaic_systemGalleryExportFailed": "The app copy was saved, but system gallery export failed.",
-  "mosaic_undo": "Undo",
-  "mosaic_redo": "Redo",
-  "mosaic_reset": "Reset",
+  "derivative_saving": "Saving…",
+  "imageBatch_title": "Batch processing",
+  "imageBatch_upscaleTitle": "Batch upscale",
+  "imageBatch_enhanceTitle": "Batch DLSSNR image enhancement",
+  "imageBatch_watermarkTitle": "Batch watermark & redaction",
+  "imageBatch_toolsMenu": "Process images",
+  "imageBatch_output": "Results are saved to your Local Library as new files. The originals stay untouched.",
+  "imageBatch_outputWithHistory": "Results are saved to your Local Library as new files and added to the history. The originals stay untouched.",
+  "imageBatch_leftOutOfHistory": "Not added to the history: {count}. They are only in your Local Library. If the history is full, save its oldest image first.",
+  "@imageBatch_leftOutOfHistory": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_cost": "Estimated cost: {cost} Anlas",
+  "@imageBatch_cost": {
+    "placeholders": {
+      "cost": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_costFree": "Free with Opus, no Anlas needed",
+  "imageBatch_costCalculating": "Calculating the cost…",
+  "imageBatch_skippedSources": "{count} images can’t be read or exceed NovelAI’s size limit for upscaling, so they will be skipped.",
+  "@imageBatch_skippedSources": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_oneByOneNotice": "NovelAI requires a person to start every request, so each click upscales one image.",
+  "imageBatch_allowContinuous": "Allow continuous requests…",
+  "imageBatch_continuousNotice": "Continuous requests are allowed, so images are sent one after another. Any error stops the batch, and nothing is resent automatically.",
+  "imageBatch_start": "Process {count} images",
+  "@imageBatch_start": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_startFirst": "Upscale the first image",
+  "imageBatch_next": "Upscale the next image",
+  "imageBatch_stop": "Stop",
+  "imageBatch_stopping": "Stopping…",
+  "imageBatch_stoppingAfterCurrent": "The request is already sent. Stopping after this image…",
+  "imageBatch_progress": "{done} of {total} done",
+  "@imageBatch_progress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_failedCount": "{count} failed",
+  "@imageBatch_failedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_remainingCount": "{count} not processed yet",
+  "@imageBatch_remainingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_closeHint": "You can close this panel and it keeps running. Come back any time from “Batch processing” in the navigation.",
+  "imageBatch_continueRemaining": "Continue with {count} remaining",
+  "@imageBatch_continueRemaining": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_retryFailed": "Retry {count} failed",
+  "@imageBatch_retryFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_discardRest": "Discard the rest",
+  "imageBatch_statusPending": "Waiting",
+  "imageBatch_statusRunning": "Processing…",
+  "imageBatch_statusSaved": "Saved · {width} × {height}",
+  "@imageBatch_statusSaved": {
+    "placeholders": {
+      "width": {
+        "type": "int"
+      },
+      "height": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_waitingForInterval": "Waiting {seconds}s for the generation interval",
+  "@imageBatch_waitingForInterval": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_finishedToast": "{title}: {count} images saved to your Local Library",
+  "@imageBatch_finishedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_pausedToast": "{title}: {done} of {total} done. Open “Batch processing” to check or continue.",
+  "@imageBatch_pausedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "imageBatch_alreadyRunning": "A batch is already in progress. Finish or stop it before starting another.",
+  "imageBatch_unsavedResults": "The previous batch still has results that were not saved. Retry saving them, or choose “Discard the rest”.",
+  "imageBatch_saveFailed": "The result could not be written to the library. Retrying only saves it again, without reprocessing.",
+  "imageBatch_sourceUnreadable": "This image file could not be read",
+  "imageBatch_sourceTooLarge": "Exceeds NovelAI’s size limit for upscaling",
+  "imageBatch_noResult": "No upscaled image was returned",
   "promptAssistant_concurrencyMode": "Concurrency mode",
   "promptAssistant_concurrencyAuto": "Automatic",
   "promptAssistant_concurrencyManual": "Manual",

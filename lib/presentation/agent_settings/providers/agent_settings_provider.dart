@@ -49,13 +49,6 @@ class AgentSettingsState {
   );
 }
 
-class AgentSkillBackupContext {
-  const AgentSkillBackupContext({required this.roots, required this.entries});
-
-  final List<SkillRoot> roots;
-  final List<SkillCatalogEntry> entries;
-}
-
 final agentSettingsProvider =
     NotifierProvider<AgentSettingsNotifier, AgentSettingsState>(
       AgentSettingsNotifier.new,
@@ -518,15 +511,12 @@ class AgentSettingsNotifier extends Notifier<AgentSettingsState> {
     );
   }
 
-  Future<AgentSkillBackupContext> skillBackupContext() async {
+  Future<List<SkillRoot>> skillBackupRoots() async {
     await _initialization;
     if (!state.initialized || state.error.isNotEmpty) {
       throw StateError('Agent Skills are not available for backup.');
     }
-    return AgentSkillBackupContext(
-      roots: await _skillRoots(),
-      entries: List.unmodifiable(state.skills.entries),
-    );
+    return _skillRoots();
   }
 
   Future<List<SkillRoot>> _skillRoots() async {

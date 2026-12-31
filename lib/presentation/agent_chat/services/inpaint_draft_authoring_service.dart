@@ -294,7 +294,7 @@ class InpaintDraftAuthoringService {
       }
       snapshot['_agentFocusedInpaint'] = {
         'enabled': focusedEnabled,
-        if (contextPadding != null) 'contextPadding': contextPadding,
+        'contextPadding': ?contextPadding,
       };
       snapshot['_agentSourceIsOutpaint'] = sourceIsOutpaint;
       final batchSize = _host.requestBatchSize;
@@ -410,8 +410,8 @@ class InpaintDraftAuthoringService {
     if (ledger == null || sessionId == null) return null;
     final observed = ledger.hasObserved(
       sessionId,
-      paths: [if (filePath != null) filePath],
-      references: [if (reference != null) reference],
+      paths: [?filePath],
+      references: [?reference],
       sourceLongSide: sourceLongSide,
     );
     if (observed) return null;

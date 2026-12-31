@@ -13,10 +13,14 @@ class NovelAiUpscaleTaskState {
   const NovelAiUpscaleTaskState({
     this.status = NovelAiUpscaleTaskStatus.idle,
     this.errorMessage,
+    this.announces = true,
   });
 
   final NovelAiUpscaleTaskStatus status;
   final String? errorMessage;
+
+  /// 生成页是否提示这次的结果；批量任务有自己的进度面板。
+  final bool announces;
 
   bool get isRunning => status == NovelAiUpscaleTaskStatus.running;
 }
@@ -60,6 +64,7 @@ class NovelAiUpscaleTaskNotifier extends Notifier<NovelAiUpscaleTaskState> {
   Future<NovelAiUpscaleOutcome> execute({
     required Uint8List sourceImage,
     required Future<void> Function(Uint8List result) adopt,
+    bool announces = true,
   }) async {
     if (state.isRunning) {
       return const NovelAiUpscaleSkipped(NovelAiUpscaleSkipReason.busy);
@@ -70,8 +75,9 @@ class NovelAiUpscaleTaskNotifier extends Notifier<NovelAiUpscaleTaskState> {
       );
     }
 
-    state = const NovelAiUpscaleTaskState(
+    state = NovelAiUpscaleTaskState(
       status: NovelAiUpscaleTaskStatus.running,
+      announces: announces,
     );
     final subscriptionNotifier = ref.read(
       subscriptionNotifierProvider.notifier,
@@ -86,8 +92,9 @@ class NovelAiUpscaleTaskNotifier extends Notifier<NovelAiUpscaleTaskState> {
 
       await adopt(result);
 
-      state = const NovelAiUpscaleTaskState(
+      state = NovelAiUpscaleTaskState(
         status: NovelAiUpscaleTaskStatus.completed,
+        announces: announces,
       );
       AppLogger.i('Upscale result registered', _tag);
       return const NovelAiUpscaleCompleted();
@@ -96,6 +103,7 @@ class NovelAiUpscaleTaskNotifier extends Notifier<NovelAiUpscaleTaskState> {
       state = NovelAiUpscaleTaskState(
         status: NovelAiUpscaleTaskStatus.failed,
         errorMessage: message,
+        announces: announces,
       );
       AppLogger.e('Upscale failed', error, stackTrace, _tag);
       return NovelAiUpscaleFailed(message);

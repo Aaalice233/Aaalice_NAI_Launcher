@@ -1,14 +1,18 @@
 import 'package:path/path.dart' as p;
 
+import '../../core/cloud_sync/change_review.dart';
 import '../models/vibe/vibe_library_category.dart';
 import '../models/vibe/vibe_library_entry.dart';
 import '../models/vibe/vibe_reference.dart';
 import '../services/vibe_library_storage_service.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/record_review_section.dart';
+import 'review/record_shape.dart';
+import 'review/review_section.dart';
 
 class VibeLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
-    implements CloudSyncConflictCopyAdapter {
+    implements CloudSyncConflictCopyAdapter, CloudSyncReviewableAdapter {
   VibeLibraryCloudSyncAdapter(this._storage);
 
   final VibeLibraryStorageService _storage;
@@ -18,6 +22,41 @@ class VibeLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 
   @override
   Set<String> get allowedKinds => const {'category', 'entry'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    RecordReviewSection(
+      CloudSyncItemCategory.vibes,
+      id,
+      (record) => record.kind == 'entry' ? _entryShape : _categoryShape,
+    ),
+  ];
+
+  static String _categoryItemId(String categoryId) =>
+      'vibe-library/category:$categoryId';
+
+  static final _entryShape = RecordShape(
+    CloudSyncItemType.vibe,
+    title: (entry) => shortTitle(entry['name']),
+    fields: const {
+      'name': RecordField(CloudSyncDetailField.name),
+      'tags': RecordField(CloudSyncDetailField.tags, show: joinWords),
+      'isFavorite': RecordField(CloudSyncDetailField.favorite),
+    },
+    container: const RecordContainer('categoryId', _categoryItemId),
+    usageKeys: const {'usedCount', 'lastUsedAt'},
+    ignoredKeys: const {'entryId', 'fileName', 'createdAt'},
+    resource: const RecordResource(CloudSyncDetailField.file),
+  );
+
+  static final _categoryShape = RecordShape(
+    CloudSyncItemType.vibeCategory,
+    title: (category) => shortTitle(category['name']),
+    fields: const {'name': RecordField(CloudSyncDetailField.name)},
+    container: const RecordContainer('parentId', _categoryItemId),
+    orderKey: 'sortOrder',
+    ignoredKeys: const {'categoryId', 'createdAt'},
+  );
 
   @override
   PortableSyncRecord copyForConflict(

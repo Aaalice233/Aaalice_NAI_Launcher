@@ -1059,7 +1059,7 @@ class _HoverPreviewCardInnerState
                 memCacheWidth: GalleryImageSizing.hoverTargetWidth(
                   MediaQuery.devicePixelRatioOf(context),
                 ),
-                errorWidget: (_, __, ___) => CachedNetworkImage(
+                errorWidget: (_, _, _) => CachedNetworkImage(
                   imageUrl: post.previewUrl,
                   httpHeaders: onlineGalleryImageHeadersForUrl(post.previewUrl),
                   cacheKey: onlineGalleryImageCacheKeyForUrl(post.previewUrl),

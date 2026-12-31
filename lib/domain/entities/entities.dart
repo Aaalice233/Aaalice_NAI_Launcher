@@ -1,4 +1,4 @@
-library domain_entities;
+library;
 
 /// 领域实体导出
 ///

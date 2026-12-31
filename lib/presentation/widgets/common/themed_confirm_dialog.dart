@@ -23,7 +23,8 @@ typedef ThemedConfirmOutcome = ({bool confirmed, bool optionChecked});
 
 /// 确认对话框里的单个勾选项，由 [ThemedConfirmDialog.showWithOption] 创建并释放。
 class ThemedConfirmOption extends ValueNotifier<bool> {
-  ThemedConfirmOption({required this.label}) : super(false);
+  ThemedConfirmOption({required this.label, bool checked = false})
+    : super(checked);
 
   final String label;
 }
@@ -104,12 +105,16 @@ class ThemedConfirmDialog extends StatelessWidget {
     required String title,
     required String content,
     required String optionLabel,
+    bool optionInitiallyChecked = false,
     String? confirmText,
     String? cancelText,
     ThemedConfirmDialogType type = ThemedConfirmDialogType.normal,
     IconData? icon,
   }) async {
-    final option = ThemedConfirmOption(label: optionLabel);
+    final option = ThemedConfirmOption(
+      label: optionLabel,
+      checked: optionInitiallyChecked,
+    );
     try {
       final confirmed = await _present(
         context: context,

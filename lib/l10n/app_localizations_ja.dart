@@ -47,6 +47,11 @@ class AppLocalizationsJa extends AppLocalizations {
       'この場所では、このリソースの種類または件数を扱えません。対応するインポート先を使用してください。';
 
   @override
+  String fileImport_skippedUnsupported(int count, String formats) {
+    return 'サポートされていないファイルを $count 件スキップしました。対応形式: $formats';
+  }
+
+  @override
   String cardAction_batchFailed(int failed, int total) {
     return '$total 件中 $failed 件が失敗しました';
   }
@@ -710,7 +715,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settings_generationOutputSection => '画像出力';
 
   @override
-  String get settings_generationRetrySection => '失敗時リトライ';
+  String get settings_generationContinuousSection => '連続生成';
 
   @override
   String get settings_generationFeedbackSection => '完了通知';
@@ -721,6 +726,40 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get settings_generationStreamPreviewSubtitle =>
       '生成中に途中画像を表示します。オフにすると最終画像が完成するまで待機します。';
+
+  @override
+  String get settings_generationAllowCancel => '生成のキャンセルを許可';
+
+  @override
+  String get settings_generationAllowCancelSubtitle =>
+      'オンにすると生成中にキャンセルでき、その後 10 秒以内の次の生成は待ってから始まります。オフのときは生成の完了を待つしかありません。';
+
+  @override
+  String get settings_generationAutoContinue => '自動連続生成を許可';
+
+  @override
+  String get settings_generationAutoContinueSubtitle =>
+      'オンにするとキューが最後まで自動で進み、×N 枚を続けて生成し、NovelAI の一括拡大も続けて処理して、生成の失敗時は自動で再試行します。オフのときは 1 回のクリックで送るリクエストは 1 件だけで、キューと一括拡大は 1 件ごとに止まって操作を待ち、失敗しても自動で再試行しません。';
+
+  @override
+  String get settings_autoContinueConfirmTitle => '自動連続生成をオンにしますか？';
+
+  @override
+  String get settings_autoContinueConfirmUnlimited =>
+      'NovelAI は、すべての生成を人の操作で開始することを求めており、ループや一括での自動生成を認めていません。オンにすると、キュー、×N 枚、一括拡大、失敗時の再試行が操作なしでリクエストを送り続けるため、アカウントが制限または停止される可能性があります。\n\nそれでもオンにする場合は、画像生成の頻度も制限してリクエストの間隔をあけることをおすすめします。短時間の集中を減らせるだけで、リスクはなくなりません。';
+
+  @override
+  String settings_autoContinueConfirmLimited(int seconds) {
+    return 'NovelAI は、すべての生成を人の操作で開始することを求めており、ループや一括での自動生成を認めていません。オンにすると、キュー、×N 枚、一括拡大、失敗時の再試行が操作なしでリクエストを送り続けるため、アカウントが制限または停止される可能性があります。\n\n画像生成の頻度は制限中です（リクエストの間隔は $seconds 秒以上）。短時間の集中を減らせるだけで、リスクはなくなりません。';
+  }
+
+  @override
+  String settings_autoContinueConfirmLimitOption(int seconds) {
+    return '画像生成の頻度も制限する（$seconds 秒以上あける）';
+  }
+
+  @override
+  String get settings_autoContinueConfirmAction => 'それでもオンにする';
 
   @override
   String get settings_alphaModeTitle => '透過画像のアルファモード';
@@ -1164,6 +1203,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String generation_cooldownRemaining(Object seconds) {
     return 'あと$seconds秒';
   }
+
+  @override
+  String generation_cancelWaiting(int seconds) {
+    return 'キャンセル（あと $seconds 秒）';
+  }
+
+  @override
+  String get generation_autoContinueOffHint =>
+      '自動連続生成がオフのため、1 回のクリックで送るリクエストは 1 件だけです。「設定 > 生成」でオンにできます。';
 
   @override
   String get generation_generating => '生成中...';
@@ -3042,6 +3090,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get editor_shortcutLassoSelection => 'なげなわ選択';
 
   @override
+  String get editor_shortcutMagneticLasso => 'L をもう一度押すとなげなわ選択とマグネット選択を切り替えます';
+
+  @override
   String get editor_shortcut100Zoom => '100% ズーム';
 
   @override
@@ -3577,6 +3628,42 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get editor_lassoSelectionHelp =>
       '押したままドラッグして、自由形式の選択範囲を描画します。放すと自動的に閉まります。';
+
+  @override
+  String get editor_toolMagneticLasso => 'マグネット選択';
+
+  @override
+  String get editor_magneticLassoHelp =>
+      'クリックで始点を指定し、対象の輪郭に沿ってポインターを動かすと、線が輪郭に吸着してアンカーが追加されます。クリックでアンカーを追加し、Backspace で直前のアンカーを削除できます。ダブルクリック、Enter、または始点のクリックで閉じ、Esc でキャンセルします。タッチ操作では輪郭をドラッグし、指を離した位置をアンカーにして、キャンバス下部のボタンで閉じます。閉じると選択範囲になります。';
+
+  @override
+  String get editor_magneticLassoWidth => '幅';
+
+  @override
+  String get editor_magneticLassoContrast => 'コントラスト';
+
+  @override
+  String get editor_magneticLassoFrequency => '頻度';
+
+  @override
+  String get editor_magneticLassoClose => 'パスを閉じる';
+
+  @override
+  String get editor_magneticLassoRemoveAnchor => '直前のアンカーを削除';
+
+  @override
+  String get editor_magneticLassoPreparing => '輪郭を解析中';
+
+  @override
+  String get selection_fillIntoMask => 'マスクに追加';
+
+  @override
+  String get editor_selectionMaskFilled => '選択範囲をマスクに追加しました';
+
+  @override
+  String editor_selectionMaskFillFailed(Object error) {
+    return '選択範囲をマスクに追加できませんでした: $error';
+  }
 
   @override
   String get layer_empty => 'レイヤーがありません';
@@ -8384,6 +8471,16 @@ class AppLocalizationsJa extends AppLocalizations {
   String get queue_resumeExecution => 'キューを再開';
 
   @override
+  String get queue_generateNext => '次を生成';
+
+  @override
+  String get queue_awaitingContinue => '続行待ち';
+
+  @override
+  String get queue_manualModeHint =>
+      '自動連続生成がオフのため、キューは 1 件ごとに止まって操作を待ちます。「設定 > 生成」でオンにできます。';
+
+  @override
   String get queue_generationBusy => '別の生成タスクが実行中です。完了後にキューを開始してください';
 
   @override
@@ -8544,10 +8641,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get settings_queueRetryCount => '再試行回数';
+  String get settings_queueRetryCount => '失敗時の再試行回数';
 
   @override
-  String get settings_queueRetryInterval => '再試行間隔';
+  String get settings_queueRetryInterval => '失敗時の再試行間隔';
 
   @override
   String get settings_showRandomPromptTools => 'ランダムプロンプトツールを表示';
@@ -8569,8 +8666,8 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String settings_queueRetryIntervalValue(Object seconds) {
-    return '$seconds 秒';
+  String settings_queueRetryIntervalValue(Object min, Object max) {
+    return 'ランダム $min～$max 秒';
   }
 
   @override
@@ -10593,11 +10690,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settings_mcpServerPiHint =>
-      'Pi 本体に MCP はありません。先に pi-mcp-adapter パッケージをインストールし、次の内容を ~/.pi/agent/mcp.json に統合してください。';
+      '次の内容を Pi の ~/.pi/agent/mcp.json に統合してください。timeout は秒単位で、アプリ内の承認待ちに十分な余裕があります。';
 
   @override
   String get settings_mcpServerAntigravityHint =>
-      '次の内容を Antigravity のグローバル設定 ~/.gemini/config/mcp_config.json に統合してください。timeoutSeconds にはアプリ内の承認待ちに十分な余裕があります。';
+      '次の内容を Antigravity のグローバル設定 ~/.gemini/config/mcp_config.json に統合してください。同梱 CLI を介して stdio で接続するためトークンは不要で、timeoutSeconds にはアプリ内の承認待ちに十分な余裕があります。';
 
   @override
   String get settings_mcpServerClaudeDesktopHint =>
@@ -10829,7 +10926,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settings_protectionModeSubtitle =>
-      '以下のオプションを通じて、ローカル資産、共有コピー、高コストおよび高頻度の画像生成操作を保護します。オフにしても各設定値は保持されますが、機能は無効になります。';
+      '以下のオプションを通じて、ローカル資産、共有コピー、高コストの画像生成操作を保護します。オフにしても各設定値は保持されますが、機能は無効になります。';
 
   @override
   String get settings_protectionFeatures => '保護機能';
@@ -10891,18 +10988,21 @@ class AppLocalizationsJa extends AppLocalizations {
       '1 回の生成にかかる推定コストがこの値以上になった場合に確認を表示します。';
 
   @override
+  String get settings_generationFrequencySection => '画像生成の頻度';
+
+  @override
   String get settings_limitGenerationIntervalTitle => '画像生成の頻度を制限';
 
   @override
   String get settings_limitGenerationIntervalSubtitle =>
-      '画像生成の開始間隔を設定値以上に制限します。クールダウン中は生成ボタンを使用できません。';
+      '前の生成が終わってから次の生成を始めるまで、設定した秒数以上あけます。手動のクリック、バッチ、自動再試行、キュー、エージェント、Krita、NovelAI の一括拡大に適用され、保護モードのオン・オフには影響されません。1 枚だけのアップスケール、ディレクターツール、Vibe エンコードは対象外です。';
 
   @override
   String get settings_generationIntervalTitle => '画像生成の間隔';
 
   @override
-  String settings_generationIntervalValue(Object seconds) {
-    return '$seconds 秒';
+  String settings_generationIntervalValue(Object min, Object max) {
+    return 'ランダム $min～$max 秒';
   }
 
   @override
@@ -10910,7 +11010,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settings_generationIntervalHelper =>
-      '1～3600 秒で設定できます。画像生成の開始時から計測します。';
+      '1～3600 秒で設定できます。前の生成が終わった時点から計測します。待ち時間は毎回ランダムに最大 2 割長くなります。';
 
   @override
   String get settings_selectLocalOnnxTaggerFolder =>
@@ -12520,6 +12620,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get comfyTask_errorConnectionUnavailable => 'ComfyUI 接続を利用できません';
+
+  @override
+  String get comfyTask_errorConnectionLost => 'ComfyUI との接続が切れました';
 
   @override
   String get comfyTask_errorExecutionFailedGeneric => 'ComfyUI の実行に失敗しました';
@@ -14217,6 +14320,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudSync_operationFailed => 'クラウド同期操作に失敗しました';
 
   @override
+  String get cloudSync_operationCancelled => 'キャンセルしました';
+
+  @override
   String get cloudSync_manualBackupOnly => '手動プッシュとプルのみ';
 
   @override
@@ -14389,8 +14495,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudSync_errorQuota => 'クラウドストレージの空き容量が不足しています。';
 
   @override
+  String get cloudSync_errorPayloadTooLarge =>
+      'バックアップファイルの 1 つが許容サイズを超えているため、アップロードできませんでした。';
+
+  @override
   String get cloudSync_errorRateLimited =>
-      'ストレージサービスへのリクエストが多すぎます。しばらくしてから再試行してください。';
+      'ストレージサービスが混み合っているか、リクエストが多すぎます。しばらくしてから再試行してください。';
 
   @override
   String get cloudSync_errorRedirect => '信頼されていないアドレスへリダイレクトされたため、操作を停止しました。';
@@ -14484,13 +14594,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get cloudSync_pushConfirmDescription =>
       '現在のローカルデータから新しいクラウドバックアップを作成し、クラウドの現在バージョンをこのバックアップに切り替えます。';
-
-  @override
-  String get cloudSync_pullConfirmTitle => 'クラウドデータをプルしますか？';
-
-  @override
-  String get cloudSync_pullConfirmDescription =>
-      'クラウドの最新バックアップで選択済みのローカルデータを更新します。未プッシュのローカル変更は置き換えられる場合があります。';
 
   @override
   String get cloudSync_pause => '一時停止';
@@ -14650,7 +14753,285 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudSync_confirmMerge => '変更を適用';
 
   @override
-  String get cloudSync_confirmRestore => '復元を確定';
+  String get cloudSync_syncControlsDescription =>
+      'プルの前にこのデバイスと比較します。上書きや削除が必要な場合は一覧から選択できます。';
+
+  @override
+  String get cloudSync_pullReviewTitle => 'プル前の確認';
+
+  @override
+  String get cloudSync_pullReviewDescription =>
+      'クラウドとこのデバイスで異なる内容があります。更新する項目を選ぶまで、このデバイスは変更されません。';
+
+  @override
+  String get cloudSync_reviewOpen => '確認して選択';
+
+  @override
+  String get cloudSync_cancelPull => 'プルを中止';
+
+  @override
+  String get cloudSync_cancelRestore => '復元を中止';
+
+  @override
+  String get cloudSync_reviewPullTitle => '更新する内容を選択';
+
+  @override
+  String get cloudSync_reviewRestoreTitle => '復元する内容を選択';
+
+  @override
+  String get cloudSync_reviewPullHint =>
+      'チェックした項目はクラウドの版になり、チェックしない項目はこのデバイスの版を残します。このデバイスで変更した内容とすべての削除は、最初はチェックされていません。';
+
+  @override
+  String get cloudSync_reviewRestoreHint =>
+      'チェックした項目はバックアップの版に戻り、チェックしない項目はこのデバイスの版を残します。未プッシュの変更とすべての削除は、最初はチェックされていません。';
+
+  @override
+  String get cloudSync_reviewSearch => '名前や内容を検索';
+
+  @override
+  String get cloudSync_reviewAllKinds => 'すべて';
+
+  @override
+  String cloudSync_reviewSelectedCount(int selected, int total) {
+    return '$selected / $total 件を選択中';
+  }
+
+  @override
+  String get cloudSync_reviewRestoreDefaults => '選択を初期状態に戻す';
+
+  @override
+  String get cloudSync_reviewNoMatches => '一致する項目はありません';
+
+  @override
+  String get cloudSync_reviewCompare => '両方の内容を比較';
+
+  @override
+  String get cloudSync_reviewKeepAll => 'このデバイスの版をすべて残す';
+
+  @override
+  String cloudSync_reviewPullCount(int count) {
+    return '$count 件を更新';
+  }
+
+  @override
+  String cloudSync_reviewRestoreCount(int count) {
+    return '$count 件を復元';
+  }
+
+  @override
+  String get cloudSync_reviewLocal => 'このデバイス';
+
+  @override
+  String get cloudSync_reviewBackup => 'バックアップ';
+
+  @override
+  String get cloudSync_pullUpToDate => 'このデバイスはすでにクラウドと一致しています';
+
+  @override
+  String cloudSync_pullApplied(int count) {
+    return 'クラウドから $count 件を更新しました';
+  }
+
+  @override
+  String get cloudSync_restoreUpToDate => 'このデバイスはすでにこのバックアップと一致しています';
+
+  @override
+  String cloudSync_restoreApplied(int count) {
+    return '$count 件を復元しました';
+  }
+
+  @override
+  String get cloudSync_reviewKeptAll => 'このデバイスの内容をそのまま残しました';
+
+  @override
+  String cloudSync_reviewKeptEdited(int count) {
+    return '選択中に変更された $count 件は、このデバイスの版を残しました';
+  }
+
+  @override
+  String get cloudSync_changeOverwrite => '上書き';
+
+  @override
+  String get cloudSync_changeDelete => '削除';
+
+  @override
+  String get cloudSync_changeAdd => '追加';
+
+  @override
+  String get cloudSync_originCloudEdited => 'クラウドで更新';
+
+  @override
+  String get cloudSync_originLocalEdited => 'このデバイスだけで変更';
+
+  @override
+  String get cloudSync_originBothEdited => '両方で変更';
+
+  @override
+  String get cloudSync_originNeverSynced => '比較できる同期記録なし';
+
+  @override
+  String get cloudSync_originCloudDeleted => 'クラウドで削除済み';
+
+  @override
+  String get cloudSync_originOnlyLocal => 'このデバイスにのみ存在';
+
+  @override
+  String get cloudSync_originCloudDeletedLocalEdited => 'クラウドで削除、このデバイスで変更';
+
+  @override
+  String get cloudSync_originNotInCloud => 'クラウドにない';
+
+  @override
+  String get cloudSync_originLocalDeleted => 'このデバイスで削除済み';
+
+  @override
+  String get cloudSync_originLocalDeletedCloudEdited => 'このデバイスで削除、クラウドで更新';
+
+  @override
+  String get cloudSync_originNotInBackup => 'このバックアップにない';
+
+  @override
+  String get cloudSync_originUnpushed => '未プッシュの変更あり';
+
+  @override
+  String get cloudSync_valueDiffers => '内容が異なります（表示できません）';
+
+  @override
+  String get cloudSync_valueNone => 'なし';
+
+  @override
+  String get cloudSync_valuePresent => 'あり';
+
+  @override
+  String get cloudSync_valueYes => 'はい';
+
+  @override
+  String get cloudSync_valueNo => 'いいえ';
+
+  @override
+  String get cloudSync_valueOn => 'オン';
+
+  @override
+  String get cloudSync_valueOff => 'オフ';
+
+  @override
+  String get cloudSync_categoryTagLibrary => 'タグライブラリ';
+
+  @override
+  String get cloudSync_categoryTagFavorites => 'お気に入りのタグ';
+
+  @override
+  String get cloudSync_categoryTagTemplates => 'タグテンプレート';
+
+  @override
+  String get cloudSync_categoryAssistants => 'アシスタントとエージェント';
+
+  @override
+  String get cloudSync_itemUntitled => '名称なし';
+
+  @override
+  String cloudSync_itemCategory(String name) {
+    return 'カテゴリ: $name';
+  }
+
+  @override
+  String cloudSync_itemFixedTagLink(String names) {
+    return 'リンク: $names';
+  }
+
+  @override
+  String get cloudSync_itemSelectedPreset => '使用中のプリセット';
+
+  @override
+  String get cloudSync_itemAssistantRules => 'プロンプトアシスタントのルール';
+
+  @override
+  String get cloudSync_itemCodexAccess => '法典のレーティング設定';
+
+  @override
+  String get cloudSync_itemCodexFilters => '法典の閲覧フィルター';
+
+  @override
+  String get cloudSync_itemOrder => '並び順';
+
+  @override
+  String get cloudSync_itemTheme => 'テーマ';
+
+  @override
+  String get cloudSync_itemGenerationDefaults => '生成パラメータ';
+
+  @override
+  String get cloudSync_itemPromptEditing => 'プロンプト入力';
+
+  @override
+  String get cloudSync_itemTagLibraryView => 'タグライブラリの表示';
+
+  @override
+  String get cloudSync_itemWatermark => '透かし';
+
+  @override
+  String get cloudSync_itemTagData => 'タグデータの更新';
+
+  @override
+  String get cloudSync_itemOther => 'その他の内容';
+
+  @override
+  String get cloudSync_fieldName => '名前';
+
+  @override
+  String get cloudSync_fieldContent => '内容';
+
+  @override
+  String get cloudSync_fieldDescription => '説明';
+
+  @override
+  String get cloudSync_fieldNotes => 'メモ';
+
+  @override
+  String get cloudSync_fieldTags => 'タグ';
+
+  @override
+  String get cloudSync_fieldCategory => 'カテゴリ';
+
+  @override
+  String get cloudSync_fieldFavorite => 'お気に入り';
+
+  @override
+  String get cloudSync_fieldPreview => 'サムネイル';
+
+  @override
+  String get cloudSync_fieldWeight => '重み';
+
+  @override
+  String get cloudSync_fieldPosition => '位置';
+
+  @override
+  String get cloudSync_fieldEnabled => '有効';
+
+  @override
+  String get cloudSync_fieldType => '種類';
+
+  @override
+  String get cloudSync_fieldStrength => '強度';
+
+  @override
+  String get cloudSync_fieldFidelity => '忠実度';
+
+  @override
+  String get cloudSync_fieldImageCount => '画像数';
+
+  @override
+  String get cloudSync_fieldCover => 'カバー';
+
+  @override
+  String get cloudSync_fieldFile => 'ファイル';
+
+  @override
+  String get cloudSync_fieldRules => 'ルール';
+
+  @override
+  String get cloudSync_fieldOther => 'その他の情報';
 
   @override
   String get cloudSync_ffdkjIntentTitle => '辞書設定が見つかりました';
@@ -15112,26 +15493,42 @@ class AppLocalizationsJa extends AppLocalizations {
   String get agentSettings_profileImported => 'エージェント設定をインポートしました';
 
   @override
-  String get settings_watermarkTitle => 'ウォーターマーク';
+  String get settings_derivativeSubtitle =>
+      '元画像を変更せず、モザイクや透かしを入れたコピーをローカルで作成します。両方を同時に使えます。';
 
   @override
-  String get settings_watermarkSubtitle => '元画像を変更せず、ローカルで透かし入りコピーを作成します';
+  String get settings_derivativeEnable => '透かし・モザイクツールを有効にする';
 
   @override
-  String get settings_watermarkEnable => 'ウォーターマークツールを有効にする';
+  String get settings_derivativeEnableHint => '画像メニュー、詳細画面、複数選択の操作に項目を表示します。';
 
   @override
-  String get settings_watermarkPreserveMetadata => '透かし入りコピーにメタデータを保持';
+  String get settings_derivativeAddWatermark => '既定で透かしを追加';
 
   @override
-  String get settings_watermarkPreserveMetadataHint =>
+  String get settings_derivativeAddWatermarkHint =>
+      '編集画面を開いたとき、保存済みの透かしを最初から入れます。コピーごとにオフにもできます。';
+
+  @override
+  String get settings_derivativePickImages => '処理する画像を選択…';
+
+  @override
+  String get settings_derivativeEditDefaults => '既定のスタイルを編集';
+
+  @override
+  String get settings_derivativeConfigMigrated =>
+      '古い透かし・モザイク設定を更新しました。現在の既定スタイルを保存して確定してください。';
+
+  @override
+  String get settings_derivativeConfigCorrupted =>
+      '透かし・モザイク設定を読み込めませんでした。安全な既定値を表示しています。保存すると破損データを置き換えます。';
+
+  @override
+  String get derivative_preserveMetadata => 'コピーにメタデータを保持';
+
+  @override
+  String get derivative_preserveMetadataHint =>
       'オフでは PNG テキスト、EXIF、NovelAI ステルス情報、プロンプト、シードを削除します。オンでは対応する元メタデータを新しい PNG に安全に書き戻します。';
-
-  @override
-  String get settings_watermarkEditDefault => '既定のウォーターマークを編集';
-
-  @override
-  String get settings_watermarkCreateFromImage => '画像を選択して透かし入りコピーを作成…';
 
   @override
   String get settings_watermarkLayoutByOrientation => '画像の向き別にレイアウトを記憶';
@@ -15141,24 +15538,44 @@ class AppLocalizationsJa extends AppLocalizations {
       '文字とスタイルを共有し、縦・正方形・横の配置を個別に保存します。';
 
   @override
-  String get settings_watermarkConfigMigrated =>
-      '古いウォーターマーク設定を確認用に移行しました。現在の既定値を保存して確定してください。';
+  String get derivative_action => '透かし・モザイク…';
 
   @override
-  String get settings_watermarkConfigCorrupted =>
-      'ウォーターマーク設定を読み込めませんでした。安全な既定値を表示しています。保存すると破損データを置き換えます。';
+  String get derivative_actionDownload => 'ダウンロードして透かし・モザイク…';
 
   @override
-  String get watermark_actionCreate => '透かし入りコピーを作成…';
+  String get derivative_editorTitle => '透かし・モザイク';
 
   @override
-  String get watermark_actionRegenerate => '透かし入りコピーを再作成…';
+  String get derivative_toolMosaic => 'モザイク';
 
   @override
-  String get watermark_actionDownloadCreate => 'ダウンロードして透かしを追加…';
+  String get derivative_toolWatermark => '透かし';
 
   @override
-  String get watermark_editorTitle => 'ウォーターマークエディター';
+  String get derivative_addWatermark => '透かしを追加';
+
+  @override
+  String get derivative_addWatermarkHint =>
+      'オフにするとコピーに透かしは入りません。調整した透かしのスタイルは残ります。';
+
+  @override
+  String get derivative_skipWatermark => 'この画像には透かしを入れない';
+
+  @override
+  String get derivative_applyRegionsToAll => 'この領域をすべての画像に適用';
+
+  @override
+  String get derivative_sharedStyleHint =>
+      'スタイルは全画像で共通です。領域と「透かしを入れない」は画像ごとに設定します。';
+
+  @override
+  String derivative_imagePosition(int current, int total) {
+    return '$total 枚中 $current 枚目';
+  }
+
+  @override
+  String get derivative_output => '出力';
 
   @override
   String get watermark_textLayer => 'テキスト';
@@ -15195,6 +15612,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get watermark_font => 'フォント';
+
+  @override
+  String get watermark_color => '文字色';
 
   @override
   String get watermark_chooseLogo => 'ロゴを選択';
@@ -15288,6 +15708,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get watermark_layoutUniversal => '共通レイアウト';
 
   @override
+  String get watermark_content => '透かしの内容';
+
+  @override
+  String get watermark_placement => 'サイズと位置';
+
+  @override
   String get watermark_layoutPortrait => '縦画像レイアウト';
 
   @override
@@ -15297,81 +15723,109 @@ class AppLocalizationsJa extends AppLocalizations {
   String get watermark_layoutLandscape => '横画像レイアウト';
 
   @override
-  String get watermark_metadataRemoved => '「安全性と共有」の設定に従ってメタデータを削除します。';
+  String get derivative_saveDefaults => '既定に設定';
 
   @override
-  String get watermark_metadataPreserved => '対応する元メタデータを新しいコピーに書き込みます。';
+  String get derivative_defaultsSaved => '既定のスタイルを更新しました';
 
   @override
-  String get watermark_setDefault => '既定に設定';
+  String get derivative_saveCopy => 'コピーを保存';
 
   @override
-  String get watermark_defaultSaved => '既定のウォーターマークを更新しました';
+  String derivative_saveCopies(int count) {
+    return '$count 枚のコピーを保存';
+  }
 
   @override
-  String get watermark_saveCopy => 'コピーを保存';
+  String get derivative_nothingToSave =>
+      '保存する内容がありません。モザイク領域を描くか、透かしをオンにしてください。';
 
   @override
-  String get watermark_saving => '元の解像度でレンダリング中…';
+  String get derivative_previewFailed => 'モザイクのプレビューを作成できませんでした。';
 
   @override
-  String get watermark_saved => '透かし入りコピーを保存しました';
+  String get derivative_copyTitle => 'この画像は処理済みのコピーです';
 
   @override
-  String get watermark_share => '共有';
+  String derivative_copyContent(String applied) {
+    return '適用済み：$applied。このコピーで続けると処理が重なります。元画像からやり直す場合は、モザイクと透かしをもう一度設定します。';
+  }
 
   @override
-  String get watermark_open => '開く';
+  String get derivative_originalMissing =>
+      '関連付けられた元画像が元の場所にありません。やり直すには選び直してください。';
 
   @override
-  String get watermark_undo => '元に戻す';
+  String get derivative_redoFromOriginal => '元画像からやり直す';
 
   @override
-  String get watermark_reset => 'リセット';
+  String get derivative_continueOnCopy => 'このコピーで続ける';
+
+  @override
+  String derivative_unredactedTitle(int count) {
+    return 'モザイクのない画像が $count 枚あります';
+  }
+
+  @override
+  String derivative_unredactedWatermarked(int count) {
+    return 'うち $count 枚には透かしだけが入ります。';
+  }
+
+  @override
+  String derivative_unredactedSkipped(int count) {
+    return 'うち $count 枚は処理がないため、コピーを作成しません。';
+  }
+
+  @override
+  String get derivative_saveAnyway => 'このまま保存';
+
+  @override
+  String get derivative_watermarkUnavailable => '透かしをまだ追加できません';
+
+  @override
+  String get derivative_saveRedactionOnly => 'モザイクだけ保存';
+
+  @override
+  String get derivative_saved => 'コピーを保存しました';
+
+  @override
+  String get derivative_openCopy => '開く';
 
   @override
   String get watermark_noLayer => '保存前にテキストまたはロゴを有効にしてください。';
 
   @override
-  String watermark_failed(Object error) {
-    return '透かし入りコピーを作成できませんでした：$error';
-  }
+  String get derivative_failed => 'コピーを作成できませんでした。画像を確認して再試行してください。';
 
   @override
-  String get watermark_failedGeneric => '透かし入りコピーを作成できませんでした。画像を確認して再試行してください。';
-
-  @override
-  String get watermark_systemGalleryExportFailed =>
+  String get derivative_systemGalleryFailed =>
       'コピーは Aaalice に保存されましたが、システムギャラリーに追加できませんでした。';
 
   @override
-  String get watermark_galleryRefreshFailed =>
+  String get derivative_galleryIndexFailed =>
       'コピーは保存されましたが、ギャラリーを更新できませんでした。ギャラリーを開き直して再試行してください。';
 
   @override
-  String get watermark_sourceMissing => '元画像が見つかりません。再作成するには元画像を選び直してください。';
-
-  @override
-  String get watermark_chooseOriginal => '元画像を選択';
+  String get derivative_chooseOriginal => '元画像を選択';
 
   @override
   String get watermark_dragHint =>
       '選択したレイヤーをドラッグします。矢印キーで微調整し、Shift キーで大きく移動します。';
 
   @override
-  String get watermark_moveLeft => 'レイヤーを左へ移動';
+  String get derivative_moveLeft => '左へ移動';
 
   @override
-  String get watermark_moveRight => 'レイヤーを右へ移動';
+  String get derivative_moveRight => '右へ移動';
 
   @override
-  String get watermark_moveUp => 'レイヤーを上へ移動';
+  String get derivative_moveUp => '上へ移動';
 
   @override
-  String get watermark_moveDown => 'レイヤーを下へ移動';
+  String get derivative_moveDown => '下へ移動';
 
   @override
-  String get watermark_sourceLoadFailed =>
+  String get derivative_sourceLoadFailed =>
       'この画像を開けませんでした。有効な静止 PNG、JPEG、WebP、または BMP 画像であることを確認して、もう一度お試しください。';
 
   @override
@@ -15494,65 +15948,19 @@ class AppLocalizationsJa extends AppLocalizations {
   String get tagMode_drag => 'タグを長押ししてドラッグで並べ替え';
 
   @override
-  String get settings_mosaicTitle => 'モザイク・プライバシー保護';
-
-  @override
-  String get settings_mosaicSubtitle =>
-      'モザイク、ぼかし、単色塗り、矩形・楕円、フリーハンドで安全な複製を作成します。';
-
-  @override
-  String get settings_mosaicEnable => 'モザイク機能を有効にする';
-
-  @override
-  String get settings_mosaicPreserveMetadata => '対応する生成メタデータを保持';
-
-  @override
-  String get settings_mosaicPreserveMetadataHint =>
-      'プライバシー重視の共有では、プロンプトやシードを残さないためオフを推奨します。';
-
-  @override
   String get settings_mosaicRememberStyle => '最後のスタイルを記憶';
 
   @override
   String get settings_mosaicRememberStyleHint => '最後に保存した効果設定を次回も使用します。';
 
   @override
-  String get settings_mosaicCreateFromImage => '画像からモザイク済みコピーを作成';
+  String get derivative_defaultsTitle => '透かし・モザイクの既定スタイル';
 
   @override
-  String get settings_mosaicEditDefault => '既定のモザイク設定を編集';
+  String get derivative_sourceMissing => '画像ファイルが見つかりません';
 
   @override
-  String get settings_mosaicConfigCorrupted =>
-      '保存された設定が無効です。安全な既定値を保存してから有効にしてください。';
-
-  @override
-  String get settings_mosaicConfigMigrated => '設定が更新されました。移行を完了するため一度保存してください。';
-
-  @override
-  String get mosaic_actionCreate => 'モザイク済みコピーを作成';
-
-  @override
-  String get mosaic_actionRegenerate => 'モザイク済みコピーを再作成';
-
-  @override
-  String get mosaic_editorTitle => 'モザイク編集';
-
-  @override
-  String get mosaic_defaultsTitle => '既定のモザイク設定';
-
-  @override
-  String get mosaic_sourceMissing => '元画像が見つかりません';
-
-  @override
-  String get mosaic_sourceMissingHint =>
-      'モザイク済み派生画像ですが元画像を利用できません。効果の重ね掛けを避けるため元画像を選択してください。';
-
-  @override
-  String get mosaic_chooseOriginal => '元画像を選択';
-
-  @override
-  String get mosaic_sourceLoadFailed => '画像を読み込めません。別の静止画像を選択するか再試行してください。';
+  String get derivative_sourceMissingHint => 'ファイルが元の場所にありません。画像を選び直して続けられます。';
 
   @override
   String get mosaic_drawTool => 'マスク描画ツール';
@@ -15622,6 +16030,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get mosaic_regions => '領域';
 
   @override
+  String get mosaic_selectedRegion => '選択中の領域';
+
+  @override
   String get mosaic_noRegions => '領域がありません。プレビュー上でドラッグするか、上のボタンで追加してください。';
 
   @override
@@ -15656,48 +16067,159 @@ class AppLocalizationsJa extends AppLocalizations {
   String get mosaic_canvasHint => '空白部分で描画できます。領域は選択、移動、サイズ変更、ロック、複製、無効化が可能です。';
 
   @override
-  String get mosaic_noRegionError => '保存する前に、有効な領域を1つ以上追加してください。';
+  String get derivative_saving => '保存中…';
 
   @override
-  String get mosaic_defaultSaved => '既定のモザイク設定を保存しました。';
+  String get imageBatch_title => '一括処理';
 
   @override
-  String get mosaic_saveDefaults => '既定として保存';
+  String get imageBatch_upscaleTitle => '一括拡大';
 
   @override
-  String get mosaic_saveCopy => 'モザイク済みコピーを保存';
+  String get imageBatch_enhanceTitle => '一括 DLSSNR 画像強化';
 
   @override
-  String get mosaic_saving => '保存中…';
+  String get imageBatch_watermarkTitle => '一括 透かし・モザイク';
 
   @override
-  String get mosaic_saved => 'モザイク済みコピーを保存しました';
+  String get imageBatch_toolsMenu => '画像処理';
 
   @override
-  String get mosaic_open => '開く';
+  String get imageBatch_output => '結果は別ファイルとしてローカルライブラリに保存され、元の画像は変わりません。';
 
   @override
-  String get mosaic_share => '共有';
+  String get imageBatch_outputWithHistory =>
+      '結果は別ファイルとしてローカルライブラリに保存され、履歴にも追加されます。元の画像は変わりません。';
 
   @override
-  String get mosaic_failedGeneric => 'モザイク済みコピーを作成できませんでした。';
+  String imageBatch_leftOutOfHistory(int count) {
+    return '$count 枚の結果は履歴に追加されず、ローカルライブラリにのみ保存されました。履歴がいっぱいの場合は、最も古い画像を先に保存してください。';
+  }
 
   @override
-  String get mosaic_galleryRefreshFailed =>
-      'ファイルは保存されましたが、ローカルギャラリーを更新できませんでした。';
+  String imageBatch_cost(int cost) {
+    return '推定消費: $cost Anlas';
+  }
 
   @override
-  String get mosaic_systemGalleryExportFailed =>
-      'アプリ内には保存されましたが、システムギャラリーへの書き出しに失敗しました。';
+  String get imageBatch_costFree => 'Opus の無料範囲内のため、Anlas は消費しません';
 
   @override
-  String get mosaic_undo => '元に戻す';
+  String get imageBatch_costCalculating => '費用を計算中…';
 
   @override
-  String get mosaic_redo => 'やり直す';
+  String imageBatch_skippedSources(int count) {
+    return '$count 枚は読み込めないか、NovelAI の拡大サイズ上限を超えているため処理されません。';
+  }
 
   @override
-  String get mosaic_reset => 'リセット';
+  String get imageBatch_oneByOneNotice =>
+      'NovelAI はリクエストごとに人の操作を求めているため、1 回のクリックで拡大するのは 1 枚だけです。';
+
+  @override
+  String get imageBatch_allowContinuous => '自動連続を許可…';
+
+  @override
+  String get imageBatch_continuousNotice =>
+      '自動連続が許可されているため、1 枚ずつ続けて送信します。エラーが起きるとその時点で止まり、自動で再送することはありません。';
+
+  @override
+  String imageBatch_start(int count) {
+    return '$count 枚を処理';
+  }
+
+  @override
+  String get imageBatch_startFirst => '最初の 1 枚を拡大';
+
+  @override
+  String get imageBatch_next => '次の 1 枚を拡大';
+
+  @override
+  String get imageBatch_stop => '停止';
+
+  @override
+  String get imageBatch_stopping => '停止しています…';
+
+  @override
+  String get imageBatch_stoppingAfterCurrent => 'リクエストは送信済みです。この画像の完了後に停止します…';
+
+  @override
+  String imageBatch_progress(int done, int total) {
+    return '$done / $total 枚完了';
+  }
+
+  @override
+  String imageBatch_failedCount(int count) {
+    return '$count 枚失敗';
+  }
+
+  @override
+  String imageBatch_remainingCount(int count) {
+    return '未処理 $count 枚';
+  }
+
+  @override
+  String get imageBatch_closeHint =>
+      'このパネルを閉じても処理は続きます。ナビゲーションの「一括処理」からいつでも確認できます。';
+
+  @override
+  String imageBatch_continueRemaining(int count) {
+    return '残り $count 枚を続行';
+  }
+
+  @override
+  String imageBatch_retryFailed(int count) {
+    return '失敗した $count 枚を再試行';
+  }
+
+  @override
+  String get imageBatch_discardRest => '残りは処理しない';
+
+  @override
+  String get imageBatch_statusPending => '待機中';
+
+  @override
+  String get imageBatch_statusRunning => '処理中…';
+
+  @override
+  String imageBatch_statusSaved(int width, int height) {
+    return '保存済み · $width × $height';
+  }
+
+  @override
+  String imageBatch_waitingForInterval(int seconds) {
+    return '生成間隔のため、あと $seconds 秒待機します';
+  }
+
+  @override
+  String imageBatch_finishedToast(String title, int count) {
+    return '$title：$count 枚をローカルライブラリに保存しました';
+  }
+
+  @override
+  String imageBatch_pausedToast(String title, int done, int total) {
+    return '$title：$done / $total 枚完了。「一括処理」を開いて確認または続行できます。';
+  }
+
+  @override
+  String get imageBatch_alreadyRunning => '一括処理が進行中です。完了または停止してから新しく開始してください。';
+
+  @override
+  String get imageBatch_unsavedResults =>
+      '前回の一括処理に保存できていない結果があります。保存を再試行するか、「残りは処理しない」を選んでください。';
+
+  @override
+  String get imageBatch_saveFailed =>
+      '結果をライブラリに書き込めませんでした。再試行すると再処理せずに保存だけやり直します。';
+
+  @override
+  String get imageBatch_sourceUnreadable => 'この画像ファイルを読み込めませんでした';
+
+  @override
+  String get imageBatch_sourceTooLarge => 'NovelAI の拡大サイズ上限を超えています';
+
+  @override
+  String get imageBatch_noResult => '拡大結果を取得できませんでした';
 
   @override
   String get promptAssistant_concurrencyMode => '同時リクエストモード';

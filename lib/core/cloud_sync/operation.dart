@@ -27,6 +27,11 @@ class OperationToken {
     return runZoned(action, zoneValues: {_zoneKey: this});
   }
 
+  /// Hides the current operation from [action], which then runs to its end even
+  /// if the user cancels or pauses.
+  static T runUninterrupted<T>(T Function() action) =>
+      runZoned(action, zoneValues: {_zoneKey: null});
+
   /// Registers synchronous cancellation work and returns an idempotent remover.
   void Function() addCancellationListener(void Function() listener) {
     if (_cancelled) {
@@ -140,13 +145,18 @@ class SyncProgress {
     this.bytesCompleted = 0,
     this.bytesTotal = 0,
     this.objectsReused = 0,
-  }) : assert(objectsCompleted >= 0 && objectsCompleted <= objectsTotal),
+  }) : assert(
+         objectsCompleted >= 0 &&
+             (objectsTotal == 0 || objectsCompleted <= objectsTotal),
+       ),
        assert(bytesCompleted >= 0 && bytesCompleted <= bytesTotal),
        assert(objectsReused >= 0);
 
   final SyncPhase phase;
   final String? objectId;
   final int objectsCompleted;
+
+  /// Zero as long as it is not known.
   final int objectsTotal;
   final int bytesCompleted;
   final int bytesTotal;

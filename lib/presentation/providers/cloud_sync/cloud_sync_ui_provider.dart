@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/cloud_sync/backend/cloud_sync_backend.dart';
+import '../../../core/cloud_sync/change_review.dart';
 import '../../../core/cloud_sync/content_selection.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_models.dart';
 import 'cloud_sync_provider_wiring.dart';
@@ -56,19 +57,40 @@ class CloudSyncChangeSummary {
   int get total => added + modified + deleted;
 }
 
+enum CloudSyncPreviewPurpose { merge, pull, restore }
+
 @immutable
 class CloudSyncPreviewView {
-  const CloudSyncPreviewView({
-    required this.changes,
-    this.snapshotId,
-    this.isRestore = false,
-  });
+  /// A merge, which is confirmed as a whole.
+  const CloudSyncPreviewView({required this.changes})
+    : purpose = CloudSyncPreviewPurpose.merge,
+      snapshotId = null,
+      items = const [];
 
+  /// A pull, or a restore of [snapshotId], confirmed item by item.
+  const CloudSyncPreviewView.items(this.items, {this.snapshotId})
+    : purpose = snapshotId == null
+          ? CloudSyncPreviewPurpose.pull
+          : CloudSyncPreviewPurpose.restore,
+      changes = const [];
+
+  final CloudSyncPreviewPurpose purpose;
   final String? snapshotId;
-  final bool isRestore;
   final List<CloudSyncChangeSummary> changes;
+  final List<CloudSyncItemChange> items;
   int get conflictSafeDeletionCount =>
       changes.fold(0, (sum, row) => sum + row.deleted);
+}
+
+/// What a finished pull or restore did to local data.
+@immutable
+class CloudSyncPullReport {
+  const CloudSyncPullReport({required this.applied, this.kept = 0});
+
+  final int applied;
+
+  /// Accepted items left alone, because they were edited in the meantime.
+  final int kept;
 }
 
 @immutable
@@ -140,7 +162,7 @@ class CloudSyncConnectRequest {
   final CloudSyncContentSelection contentSelection;
 }
 
-enum CloudSyncInitialAction { upload, download, mergePreview }
+enum CloudSyncInitialAction { upload, mergePreview }
 
 @immutable
 class CloudSyncProgressView {
@@ -161,6 +183,13 @@ class CloudSyncProgressView {
   final int completedObjects;
   final int totalObjects;
   final int reusedObjects;
+
+  /// 没有总数时只有已处理的条数。
+  String? get objectCount => switch ((completedObjects, totalObjects)) {
+    (0, 0) => null,
+    (final completed, 0) => '$completed',
+    (final completed, final total) => '$completed / $total',
+  };
 
   double? get fraction {
     if (stage == 'preparing') return null;
@@ -394,7 +423,8 @@ abstract interface class CloudSyncUiPort {
 
   Future<void> pushNow();
 
-  Future<void> pullNow();
+  /// Completes with null when the pull waits for [confirmPreview].
+  Future<CloudSyncPullReport?> pullNow();
 
   Future<void> applyPendingPreview();
 
@@ -404,9 +434,13 @@ abstract interface class CloudSyncUiPort {
 
   Future<void> cancel();
 
-  Future<void> previewRestoreSnapshot(String snapshotId);
+  /// Completes with null when the restore waits for [confirmPreview].
+  Future<CloudSyncPullReport?> previewRestoreSnapshot(String snapshotId);
 
-  Future<void> confirmRestoreSnapshot();
+  /// Makes the [accepted] changes of the pending pull or restore.
+  Future<CloudSyncPullReport> confirmPreview(Set<String> accepted);
+
+  Future<void> discardPreview();
 
   Future<void> refreshHistory();
 
@@ -494,10 +528,15 @@ class CloudSyncUiPortAdapter implements CloudSyncUiPort {
   ) => _unavailable();
 
   @override
-  Future<void> previewRestoreSnapshot(String snapshotId) => _unavailable();
+  Future<CloudSyncPullReport?> previewRestoreSnapshot(String snapshotId) =>
+      _unavailable();
 
   @override
-  Future<void> confirmRestoreSnapshot() => _unavailable();
+  Future<CloudSyncPullReport> confirmPreview(Set<String> accepted) =>
+      _unavailable();
+
+  @override
+  Future<void> discardPreview() => _unavailable();
 
   @override
   Future<void> respondToFfdkjInstallIntent({required bool install}) =>
@@ -510,7 +549,7 @@ class CloudSyncUiPortAdapter implements CloudSyncUiPort {
   Future<void> pushNow() => _unavailable();
 
   @override
-  Future<void> pullNow() => _unavailable();
+  Future<CloudSyncPullReport?> pullNow() => _unavailable();
 
   Future<T> _unavailable<T>() async {
     throw StateError('Cloud sync service is not connected.');

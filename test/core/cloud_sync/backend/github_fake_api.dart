@@ -16,10 +16,10 @@ class FakeGitHubApi implements HttpClientAdapter {
   }) {
     if (emptyRepository) return;
     final files = Map<String, Uint8List>.from(initialFiles ?? {});
+    files.values.forEach(_store);
     _commits['c0'] = files;
     _trees['t0'] = files;
     _commitTrees['c0'] = 't0';
-    _trees['4b825dc642cb6eb9a060e54bf8d69288fbee4904'] = {};
   }
 
   final bool repositoryPrivate;
@@ -32,10 +32,28 @@ class FakeGitHubApi implements HttpClientAdapter {
   final Map<String, Map<String, Uint8List>> _trees = {};
   final Map<String, String> _commitTrees = {};
   final Map<String, String> _parents = {};
+  final Map<String, String> _messages = {};
   String branch = 'c0';
   int _sequence = 1;
   bool conflictNextRefUpdate = false;
-  bool truncateNextRecursiveTree = false;
+
+  /// Directory listings beyond this many entries are cut short, which
+  /// [reportsShortenedListings] admits.
+  int? maxListedEntries;
+  bool reportsShortenedListings = true;
+
+  /// The status that answers every listing of the objects directory.
+  int? objectListingStatus;
+
+  /// The size of the pieces in which answers arrive.
+  int pieceBytes = 64 * 1024;
+
+  /// How many of the next file reads meet a server without the newest commit.
+  int readsBeforeReplication = 0;
+
+  /// How many of the next staging trees are refused as if GitHub had not yet
+  /// replicated their blobs.
+  int treesBeforeReplication = 0;
   bool advanceBranchAfterNextBranchRead = false;
   bool advanceBranchAfterNextTreeBaseRead = false;
   Map<String, Uint8List>? filesForNextBranchAdvance;
@@ -44,6 +62,12 @@ class FakeGitHubApi implements HttpClientAdapter {
   int get snapshotCommitCount =>
       requests.where((r) => r.method == 'PATCH').length;
 
+  /// Drops every blob that no published commit refers to.
+  void collectUnreachableBlobs() {
+    final published = files.values.map(_blobSha).toSet();
+    blobs.removeWhere((sha, _) => !published.contains(sha));
+  }
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions request,
@@ -51,18 +75,7 @@ class FakeGitHubApi implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(request);
-    final result = _handle(request);
-    return result.body is List<int>
-        ? ResponseBody.fromBytes(
-            result.body as List<int>,
-            result.status,
-            headers: result.headers,
-          )
-        : ResponseBody.fromString(
-            result.body as String,
-            result.status,
-            headers: result.headers,
-          );
+    return _handle(request).toResponseBody(pieceBytes: pieceBytes);
   }
 
   TestHttpResponse _handle(RequestOptions request) {
@@ -79,15 +92,23 @@ class FakeGitHubApi implements HttpClientAdapter {
       );
     }
     if (request.method == 'GET' && path.endsWith('/branches')) {
+      final names = {
+        if (!emptyRepository) ...{
+          defaultBranch,
+          if (!requestedBranchMissing) 'sync',
+        },
+      };
       return TestHttpResponse(
         200,
-        jsonBody(
-          emptyRepository
-              ? []
-              : [
-                  {'name': defaultBranch},
-                ],
-        ),
+        jsonBody([
+          for (final name in names.take(
+            int.parse(request.uri.queryParameters['per_page']!),
+          ))
+            {
+              'name': name,
+              'commit': {'sha': branch},
+            },
+        ]),
       );
     }
     if (path.endsWith('/branches/sync')) {
@@ -114,6 +135,7 @@ class FakeGitHubApi implements HttpClientAdapter {
       final body = _body(request);
       final filePath = path.split('/contents/').last;
       _advance({filePath: base64Decode(body['content'] as String)});
+      _messages[branch] = body['message'] as String;
       emptyRepository = false;
       requestedBranchMissing = defaultBranch != 'sync';
       return TestHttpResponse(
@@ -151,6 +173,7 @@ class FakeGitHubApi implements HttpClientAdapter {
         200,
         jsonBody({
           'sha': commit,
+          'message': _messages[commit] ?? 'change',
           'tree': {'sha': tree},
         }),
       );
@@ -171,26 +194,11 @@ class FakeGitHubApi implements HttpClientAdapter {
           : TestHttpResponse(200, bytes);
     }
     if (request.method == 'GET' && path.contains('/git/trees/')) {
-      final treeSha = path.split('/').last;
-      final files = _trees[treeSha];
-      if (files == null) return const TestHttpResponse(404, '{}');
-      final recursive = request.uri.queryParameters['recursive'] == '1';
-      final truncated = recursive && truncateNextRecursiveTree;
-      truncateNextRecursiveTree = false;
-      return TestHttpResponse(
-        200,
-        jsonBody({
-          'sha': treeSha,
-          'truncated': truncated,
-          'tree': recursive ? _recursiveTree(files) : _topLevelTree(files),
-        }),
-      );
+      return _readTree(Uri.decodeComponent(path.split('/').last));
     }
     if (request.method == 'POST' && path.endsWith('/git/blobs')) {
       final body = _body(request);
-      final bytes = base64Decode(body['content'] as String);
-      final sha = _blobSha(bytes);
-      blobs[sha] = bytes;
+      final sha = _store(base64Decode(body['content'] as String));
       return TestHttpResponse(201, jsonBody({'sha': sha}));
     }
     if (request.method == 'POST' && path.endsWith('/git/trees')) {
@@ -204,6 +212,7 @@ class FakeGitHubApi implements HttpClientAdapter {
       _commits[commit] = Map.from(_trees[tree]!);
       _commitTrees[commit] = tree;
       _parents[commit] = parent;
+      _messages[commit] = body['message'] as String;
       return TestHttpResponse(201, jsonBody({'sha': commit}));
     }
     if (request.method == 'PATCH' && path.contains('/git/refs/heads/')) {
@@ -241,12 +250,19 @@ class FakeGitHubApi implements HttpClientAdapter {
     final ref = requestedRef == null || requestedRef == 'sync'
         ? branch
         : requestedRef;
-    final files = _commits[ref];
-    if (files == null) return const TestHttpResponse(404, '{}');
+    final files = readsBeforeReplication > 0 ? null : _commits[ref];
+    if (files == null) {
+      readsBeforeReplication--;
+      return TestHttpResponse(
+        404,
+        jsonBody({'message': 'No commit found for the ref $ref'}),
+      );
+    }
     final bytes = files[path];
     if (bytes != null) {
-      final sha = _blobSha(bytes);
-      blobs[sha] = bytes;
+      final accept = request.headers['Accept']?.toString() ?? '';
+      if (accept.contains('raw')) return TestHttpResponse(200, bytes);
+      final sha = _store(bytes);
       return TestHttpResponse(
         200,
         jsonBody({
@@ -278,20 +294,25 @@ class FakeGitHubApi implements HttpClientAdapter {
   }
 
   TestHttpResponse _createTree(RequestOptions request) {
+    if (treesBeforeReplication > 0) {
+      treesBeforeReplication--;
+      return _unknownObject;
+    }
     final body = _body(request);
-    final baseTree = body['base_tree'];
-    final base = baseTree == null
-        ? <String, Uint8List>{}
-        : Map<String, Uint8List>.from(_trees[baseTree]!);
+    final baseTree = _trees[body['base_tree']];
+    if (baseTree == null) return _unknownObject;
+    final base = Map<String, Uint8List>.from(baseTree);
     for (final raw in body['tree'] as List) {
       final entry = raw as Map<String, dynamic>;
       final path = entry['path'] as String;
       final sha = entry['sha'];
       if (sha == null) {
         base.removeWhere((key, _) => key == path || key.startsWith('$path/'));
-      } else {
-        base[path] = blobs[sha]!;
+        continue;
       }
+      final bytes = blobs[sha];
+      if (bytes == null) return _unknownObject;
+      base[path] = bytes;
     }
     final tree = 't${_sequence++}';
     _trees[tree] = base;
@@ -301,6 +322,7 @@ class FakeGitHubApi implements HttpClientAdapter {
   void _advanceExternal() => _advance(Map<String, Uint8List>.from(files));
 
   void _advance(Map<String, Uint8List> next) {
+    next.values.forEach(_store);
     final parent = branch;
     final tree = 't${_sequence++}';
     final commit = 'c${_sequence++}';
@@ -314,52 +336,66 @@ class FakeGitHubApi implements HttpClientAdapter {
   static Map<String, dynamic> _body(RequestOptions request) =>
       jsonDecode(request.data as String) as Map<String, dynamic>;
 
-  static String _blobSha(Uint8List bytes) {
-    final header = utf8.encode('blob ${bytes.length}\u0000');
-    return sha1.convert([...header, ...bytes]).toString();
-  }
+  static const _unknownObject = TestHttpResponse(
+    422,
+    '{"message":"GitRPC::BadObjectState"}',
+  );
 
-  List<Map<String, Object>> _recursiveTree(Map<String, Uint8List> files) => [
-    for (final entry in files.entries)
-      {
-        'path': entry.key,
-        'mode': '100644',
-        'type': 'blob',
-        'sha': _registerBlob(entry.value),
-        'size': entry.value.length,
-      },
-  ];
+  static final Expando<String> _blobShas = Expando();
 
-  String _registerBlob(Uint8List bytes) {
+  static String _blobSha(Uint8List bytes) => _blobShas[bytes] ??= sha1.convert([
+    ...utf8.encode('blob ${bytes.length}\u0000'),
+    ...bytes,
+  ]).toString();
+
+  String _store(Uint8List bytes) {
     final sha = _blobSha(bytes);
     blobs[sha] = bytes;
     return sha;
   }
 
-  List<Map<String, Object>> _topLevelTree(Map<String, Uint8List> files) {
+  /// Subdirectories are addressed as `<root tree>:<path>/`.
+  TestHttpResponse _readTree(String treeSha) {
+    final [root, ...rest] = treeSha.split(':');
+    final files = _trees[root];
+    if (files == null) return const TestHttpResponse(404, '{}');
+    final prefix = rest.join();
+    if (objectListingStatus case final status?
+        when prefix.endsWith('objects/')) {
+      return TestHttpResponse(status, '{"message":"Server Error"}');
+    }
     final entries = <String, Map<String, Object>>{};
-    for (final entry in files.entries) {
-      final slash = entry.key.indexOf('/');
-      final name = slash < 0 ? entry.key : entry.key.substring(0, slash);
+    for (final MapEntry(key: path, value: bytes) in files.entries) {
+      if (!path.startsWith(prefix)) continue;
+      final name = path.substring(prefix.length);
+      final slash = name.indexOf('/');
       if (slash < 0) {
-        final sha = _blobSha(entry.value);
-        blobs[sha] = entry.value;
         entries[name] = {
           'path': name,
           'mode': '100644',
           'type': 'blob',
-          'sha': sha,
+          'sha': _blobSha(bytes),
+          'size': bytes.length,
         };
       } else {
-        entries[name] = {
-          'path': name,
+        final directory = name.substring(0, slash);
+        entries[directory] ??= {
+          'path': directory,
           'mode': '040000',
           'type': 'tree',
-          'sha': 'directory-$name',
+          'sha': '$root:$prefix$directory/',
         };
       }
     }
-    return entries.values.toList();
+    final limit = maxListedEntries ?? entries.length;
+    return TestHttpResponse(
+      200,
+      jsonBody({
+        'sha': treeSha,
+        'tree': entries.values.take(limit).toList(),
+        'truncated': reportsShortenedListings && entries.length > limit,
+      }),
+    );
   }
 
   @override

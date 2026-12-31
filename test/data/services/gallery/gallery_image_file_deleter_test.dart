@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
-import 'package:nai_launcher/core/mosaic/mosaic_derivative_registry.dart';
+import 'package:nai_launcher/core/derivatives/derivative_kind.dart';
+import 'package:nai_launcher/core/derivatives/derivative_registry.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
-import 'package:nai_launcher/core/watermark/watermark_derivative_registry.dart';
 import 'package:nai_launcher/data/services/gallery/gallery_image_file_deleter.dart';
 
 void main() {
@@ -25,8 +25,8 @@ void main() {
     final output = File('${directory.path}/output.png');
     await source.writeAsBytes([1]);
     await output.writeAsBytes([2]);
-    final watermarks = WatermarkDerivativeRegistry(storage);
-    final mosaics = MosaicDerivativeRegistry(storage);
+    final watermarks = DerivativeRegistry(storage, DerivativeKind.watermark);
+    final mosaics = DerivativeRegistry(storage, DerivativeKind.mosaic);
     await watermarks.register(outputPath: output.path, sourcePath: source.path);
     await mosaics.register(outputPath: output.path, sourcePath: source.path);
 
@@ -41,7 +41,7 @@ void main() {
 
   test('文件已不存在时返回 false 且不改动登记', () async {
     final missing = '${directory.path}/missing.png';
-    final watermarks = WatermarkDerivativeRegistry(storage);
+    final watermarks = DerivativeRegistry(storage, DerivativeKind.watermark);
     await watermarks.register(
       outputPath: missing,
       sourcePath: '${directory.path}/source.png',
@@ -63,8 +63,8 @@ void main() {
 
   test('登记写入失败时文件已消失，另一种登记仍完成清理', () async {
     final output = await File('${directory.path}/output.png').create();
-    final watermarks = WatermarkDerivativeRegistry(storage);
-    final mosaics = MosaicDerivativeRegistry(storage);
+    final watermarks = DerivativeRegistry(storage, DerivativeKind.watermark);
+    final mosaics = DerivativeRegistry(storage, DerivativeKind.mosaic);
     for (final registry in [watermarks, mosaics]) {
       await registry.register(
         outputPath: output.path,

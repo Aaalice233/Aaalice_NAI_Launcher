@@ -148,6 +148,30 @@ void main() {
       expect(container.read(estimatedCostProvider), 0);
     });
 
+    test('should charge only the requests one click may send', () async {
+      container.read(subscriptionNotifierProvider.notifier).state =
+          const SubscriptionState.loaded(UserSubscription(tier: 1));
+      container.read(generationParamsNotifierProvider.notifier)
+        ..updateSize(832, 1216)
+        ..updateSteps(28)
+        ..updateNSamples(3);
+      Future<int> settledCost() async => (await readSettledEstimatedCost(
+        container,
+        readGenerationPageRequest(container),
+      )).knownCost;
+
+      final single = container.read(estimatedCostProvider)!;
+      expect(single, greaterThan(0));
+      expect(await settledCost(), single);
+
+      await container
+          .read(generationAutoContinueAllowedProvider.notifier)
+          .set(true);
+
+      expect(container.read(estimatedCostProvider), single * 3);
+      expect(await settledCost(), single * 3);
+    });
+
     test('should price V5 by the server quota flag, not the extra pool', () {
       final subscription = container.read(
         subscriptionNotifierProvider.notifier,
@@ -446,7 +470,7 @@ void main() {
         workflow.enterInpaintMode();
         workflow.setFocusedInpaintEnabled(true);
         workflow.setMinimumContextMegaPixels(1.0);
-        container.listen(estimatedCostProvider, (_, __) {});
+        container.listen(estimatedCostProvider, (_, _) {});
         workflow.onMaskChanged(mask);
         final settledCost = await readSettledEstimatedCost(
           container,
@@ -485,7 +509,7 @@ void main() {
 
     test('mask bounds wait for the shared compute gate', () async {
       _enterMaskOnlyFocusedInpaint(container);
-      container.listen(estimatedCostProvider, (_, __) {});
+      container.listen(estimatedCostProvider, (_, _) {});
       final mask = _buildMask(
         width: 1536,
         height: 1536,
@@ -512,7 +536,7 @@ void main() {
 
     test('a changed mask keeps the previous cost until decoded', () async {
       _enterMaskOnlyFocusedInpaint(container);
-      container.listen(estimatedCostProvider, (_, __) {});
+      container.listen(estimatedCostProvider, (_, _) {});
       final workflow = container.read(imageWorkflowControllerProvider.notifier);
       final first = _buildMask(
         width: 1536,
@@ -559,7 +583,7 @@ void main() {
 
     test('context size changes reuse the decoded mask bounds', () async {
       _enterMaskOnlyFocusedInpaint(container);
-      container.listen(estimatedCostProvider, (_, __) {});
+      container.listen(estimatedCostProvider, (_, _) {});
       final workflow = container.read(imageWorkflowControllerProvider.notifier);
       final mask = _buildMask(
         width: 1536,

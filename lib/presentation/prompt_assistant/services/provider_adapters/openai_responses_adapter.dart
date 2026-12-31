@@ -47,8 +47,7 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
         if (responsesReasoningEffort(request.reasoningRequest, null)
             case final effort?)
           'reasoning': {'effort': effort},
-        if (request.maxOutputTokens case final count?)
-          'max_output_tokens': count,
+        'max_output_tokens': ?request.maxOutputTokens,
         if (request.responseFormat == PromptAssistantResponseFormat.jsonObject)
           'text': {
             'format': {'type': 'json_object'},
@@ -179,7 +178,7 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
                   final itemId = rawItem['id'] as String;
                   final stored = reasoningItems[itemId];
                   final merged = <String, dynamic>{
-                    if (stored != null) ...stored,
+                    ...?stored,
                     ...rawItem,
                   };
                   if (!reasoningTextSeen.contains(itemId)) {
@@ -340,6 +339,10 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
                 'type': 'function_call',
                 'call_id': block.id,
                 'name': block.name,
+                // OpenAI 返回的调用带 status "completed"，回放时保持一致，
+                // 否则历史前缀对不上，GPT-6.2 起会丢掉其后的推理
+                // （对齐 Pi 1.10.0 #12367）。失败的消息不会回放，所以恒为 completed。
+                'status': 'completed',
                 'arguments': jsonEncode(block.arguments),
               });
             default:
@@ -399,6 +402,9 @@ class OpenAiResponsesAdapter extends PromptAssistantProviderAdapter {
               'name': tool.name,
               'description': tool.description,
               'parameters': tool.parameters,
+              // Without `strict`, Responses treats the tool as strict and
+              // forces the model to fill every optional parameter.
+              'strict': false,
             },
         ],
     };

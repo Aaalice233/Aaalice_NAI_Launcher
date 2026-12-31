@@ -234,6 +234,50 @@ void main() {
       expect(sent.single['message'], contains('1088x1920'));
     });
 
+    test('rejects a request before the minimum interval has passed', () async {
+      final sent = <Map<String, dynamic>>[];
+      var streamCalls = 0;
+      var remaining = const Duration(milliseconds: 4200);
+      final service = KritaBridgeService(
+        readBaseParams: () => const ImageParams(),
+        send: sent.add,
+        isUiGenerating: () => false,
+        authGuard: () => true,
+        generateStream: (_) {
+          streamCalls++;
+          return Stream.value(
+            ImageStreamChunk.complete(Uint8List.fromList([7])),
+          );
+        },
+        generateFallback: (_) async => const [],
+        registerExternalImage: (_, {required params, addToDisplay}) async =>
+            null,
+        cancelGeneration: () {},
+        readIntervalRemaining: () => remaining,
+      );
+      Future<void> sendRequest(String id) => service.handle(
+        KritaImg2ImgMessage(
+          id: id,
+          image: Uint8List.fromList([1]),
+          prompt: '',
+          negativePrompt: '',
+          strength: 0.5,
+          noise: 0.0,
+        ),
+      );
+
+      await sendRequest('img-early');
+      expect(streamCalls, 0);
+      expect(sent.single['id'], 'img-early');
+      expect(sent.single['code'], KritaBridgeErrorCode.rateLimited.value);
+      expect(sent.single['message'], contains('5 seconds'));
+
+      remaining = Duration.zero;
+      await sendRequest('img-later');
+      expect(streamCalls, 1);
+      expect(sent.last['type'], 'result');
+    });
+
     test('rate limits immediate retry after failed Krita request', () async {
       final sent = <Map<String, dynamic>>[];
       var streamCalls = 0;
@@ -1055,6 +1099,51 @@ void main() {
       },
     );
 
+    test(
+      'cancelling turned off lets the request run through cancel and disconnect',
+      () async {
+        final sent = <Map<String, dynamic>>[];
+        var cancelCalled = false;
+        final streamController = StreamController<ImageStreamChunk>();
+        final service = KritaBridgeService(
+          readBaseParams: () => const ImageParams(),
+          send: sent.add,
+          isUiGenerating: () => false,
+          authGuard: () => true,
+          generateStream: (_) => streamController.stream,
+          generateFallback: (_) async => const [],
+          registerExternalImage: (_, {required params, addToDisplay}) async =>
+              null,
+          cancelGeneration: () {
+            cancelCalled = true;
+          },
+          readCancelAllowed: () => false,
+        );
+
+        final generation = service.handle(
+          KritaImg2ImgMessage(
+            id: 'img-kept',
+            image: Uint8List.fromList([1]),
+            prompt: '',
+            negativePrompt: '',
+            strength: 0.5,
+            noise: 0.0,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        await service.handle(const KritaCancelMessage(id: 'img-kept'));
+        service.handleClientDisconnected();
+
+        expect(cancelCalled, isFalse);
+        expect(sent, isEmpty);
+        expect(service.isBridgeGenerating, isTrue);
+
+        await streamController.close();
+        await generation;
+      },
+    );
+
     test('cancels active request when Krita disconnects', () async {
       var cancelCalled = false;
       final streamController = StreamController<ImageStreamChunk>();
@@ -1531,7 +1620,7 @@ class _RecordingGenerationAdapter implements HttpClientAdapter {
     final archive = Archive()
       ..addFile(ArchiveFile('image.png', generated.length, generated));
     return ResponseBody.fromBytes(
-      ZipEncoder().encode(archive) ?? const <int>[],
+      ZipEncoder().encode(archive),
       200,
       headers: {
         Headers.contentTypeHeader: ['application/x-zip-compressed'],

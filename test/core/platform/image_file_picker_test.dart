@@ -1,81 +1,88 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/platform/image_file_picker.dart';
+import 'package:nai_launcher/core/platform/platform_capabilities.dart';
 
+import '../../helpers/fake_open_file_picker.dart';
 import '../../helpers/fake_save_file_picker.dart';
 
 void main() {
+  tearDown(() => PlatformCapabilities.debugOverride = null);
+
+  for (final platform in [
+    TargetPlatform.windows,
+    TargetPlatform.macOS,
+    TargetPlatform.linux,
+  ]) {
+    test('$platform 选图时列出 WebP', () async {
+      PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+        platform,
+      );
+      final picker = FakeOpenFilePicker();
+      useFakeFilePicker(picker);
+
+      await pickImageFiles();
+
+      final request = picker.requests.single;
+      expect(request.type, FileType.custom);
+      expect(
+        request.allowedExtensions,
+        unorderedEquals(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']),
+      );
+    });
+  }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    test('$platform 选图仍打开系统相册', () async {
+      PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+        platform,
+      );
+      final picker = FakeOpenFilePicker();
+      useFakeFilePicker(picker);
+
+      await pickImageFiles();
+
+      final request = picker.requests.single;
+      expect(request.type, FileType.image);
+      expect(request.allowedExtensions, isNull);
+    });
+  }
+
   test('始终关闭 file_picker 的图片压缩', () async {
-    final picker = _RecordingFilePicker();
+    final picker = FakeOpenFilePicker();
     useFakeFilePicker(picker);
 
-    await pickImageFiles();
-    await pickImageFiles(allowMultiple: true, withData: true);
+    for (final platform in TargetPlatform.values) {
+      PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+        platform,
+      );
+      await pickImageFiles();
+      await pickImageFiles(allowMultiple: true, withData: true);
+    }
 
-    expect(picker.calls, hasLength(2));
-    for (final call in picker.calls) {
-      expect(call.type, FileType.image);
-      expect(call.allowCompression, isFalse);
-      expect(call.compressionQuality, 0);
+    expect(picker.requests, hasLength(TargetPlatform.values.length * 2));
+    for (final request in picker.requests) {
+      expect(request.allowCompression, isFalse);
+      expect(request.compressionQuality, 0);
     }
   });
 
   test('透传多选与预读字节参数，并原样返回选择结果', () async {
-    final selected = FilePickerResult([
+    final picker = FakeOpenFilePicker([
       PlatformFile(name: 'source.png', size: 0, path: '/tmp/source.png'),
     ]);
-    final picker = _RecordingFilePicker(result: selected);
     useFakeFilePicker(picker);
 
-    expect(await pickImageFiles(), same(selected));
+    expect(await pickImageFiles(), same(picker.result));
     expect(
       await pickImageFiles(allowMultiple: true, withData: true),
-      same(selected),
+      same(picker.result),
     );
 
-    expect(picker.calls[0].allowMultiple, isFalse);
-    expect(picker.calls[0].withData, isFalse);
-    expect(picker.calls[1].allowMultiple, isTrue);
-    expect(picker.calls[1].withData, isTrue);
+    expect(picker.requests[0].allowMultiple, isFalse);
+    expect(picker.requests[0].withData, isFalse);
+    expect(picker.requests[1].allowMultiple, isTrue);
+    expect(picker.requests[1].withData, isTrue);
   });
-}
-
-typedef _PickCall = ({
-  FileType type,
-  bool allowCompression,
-  int compressionQuality,
-  bool allowMultiple,
-  bool withData,
-});
-
-class _RecordingFilePicker extends FilePicker {
-  _RecordingFilePicker({this.result});
-
-  final FilePickerResult? result;
-  final List<_PickCall> calls = [];
-
-  @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
-    calls.add((
-      type: type,
-      allowCompression: allowCompression,
-      compressionQuality: compressionQuality,
-      allowMultiple: allowMultiple,
-      withData: withData,
-    ));
-    return result;
-  }
 }

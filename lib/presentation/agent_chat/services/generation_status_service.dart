@@ -18,9 +18,12 @@ class GenerationStatusService {
     final gen = _ref.read(imageGenerationNotifierProvider);
     final queue = _ref.read(replicationQueueNotifierProvider);
     final execution = _ref.read(queueExecutionNotifierProvider);
+    final cooldown = _ref.read(generationCooldownProvider);
     return {
       'generation': {
         'status': gen.status.name,
+        if (cooldown.isHoldingRequest)
+          'waiting_for_interval_seconds': cooldown.remainingSeconds,
         'progress': (gen.progress * 100).round(),
         'image': '${gen.currentImage}/${gen.totalImages}',
         if (gen.errorMessage != null) 'error': gen.errorMessage,
@@ -37,6 +40,7 @@ class GenerationStatusService {
         'completed': queue.completedCount,
         'failed': queue.failedCount,
         'execution': execution.status.name,
+        if (execution.awaitingContinue) 'awaiting_user_continue': true,
         'session_progress': (execution.progress * 100).round(),
       },
     };

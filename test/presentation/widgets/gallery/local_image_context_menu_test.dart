@@ -36,8 +36,7 @@ void main() {
       final expected = LocalImageContextAction.values
           .where(
             (action) => !{
-              LocalImageContextAction.createWatermark,
-              LocalImageContextAction.createMosaic,
+              LocalImageContextAction.watermarkMosaic,
               LocalImageContextAction.saveToSystemGallery,
               // 只在相簿里浏览时才有
               LocalImageContextAction.removeFromAlbum,
@@ -66,10 +65,10 @@ void main() {
   );
 
   testWidgets(
-    'metadata availability and optional watermark affect the same descriptor set',
+    'metadata availability and watermark tools affect the same descriptor set',
     (tester) async {
       await tester.pumpWidget(
-        const _MenuHarness(metadata: false, watermark: true, krita: true),
+        const _MenuHarness(metadata: false, derivativeTools: true, krita: true),
       );
       await tester.tap(find.text('Open'), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
@@ -80,7 +79,7 @@ void main() {
       expect(ids, isNot(contains(ImageCardActionId.copySeed.name)));
       expect(
         items
-            .singleWhere((i) => i.id == ImageCardActionId.createWatermark.name)
+            .singleWhere((i) => i.id == ImageCardActionId.watermarkMosaic.name)
             .enabled,
         isTrue,
       );
@@ -97,7 +96,7 @@ void main() {
     'send menu reuses business descriptors without information or delete actions',
     (tester) async {
       await tester.pumpWidget(
-        const _MenuHarness(sendOnly: true, watermark: true),
+        const _MenuHarness(sendOnly: true, derivativeTools: true),
       );
       await tester.tap(find.text('Open'), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
@@ -115,7 +114,7 @@ void main() {
           ImageCardActionId.upscale.name,
           ImageCardActionId.dlssEnhance.name,
           ImageCardActionId.shareDiscord.name,
-          ImageCardActionId.createWatermark.name,
+          ImageCardActionId.watermarkMosaic.name,
         ]),
       );
       expect(ids.length, 11);
@@ -194,7 +193,7 @@ class _MenuHarness extends StatelessWidget {
   const _MenuHarness({
     this.metadata = true,
     this.krita = false,
-    this.watermark = false,
+    this.derivativeTools = false,
     this.sendOnly = false,
     this.touch = false,
     this.position = const Offset(20, 20),
@@ -202,7 +201,7 @@ class _MenuHarness extends StatelessWidget {
     this.scale = 1,
     this.onSelected,
   });
-  final bool metadata, krita, watermark, sendOnly, touch;
+  final bool metadata, krita, derivativeTools, sendOnly, touch;
   final Offset position;
   final EdgeInsets safePadding;
   final double scale;
@@ -240,7 +239,7 @@ class _MenuHarness extends StatelessWidget {
                   context,
                   onAction: (value) async => onSelected?.call(value),
                   isKritaConnected: krita,
-                  watermarkEnabled: watermark,
+                  derivativeToolsEnabled: derivativeTools,
                 ),
               );
             } else {
@@ -251,7 +250,7 @@ class _MenuHarness extends StatelessWidget {
                 hasPrompt: metadata,
                 hasSeed: metadata,
                 isKritaConnected: krita,
-                watermarkEnabled: watermark,
+                derivativeToolsEnabled: derivativeTools,
               );
               onSelected?.call(selected);
             }

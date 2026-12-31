@@ -50,7 +50,7 @@ Future<void> submitGenerationWithProtection(
   var becameBusy = false;
   final account = container.listen(
     authNotifierProvider.select((auth) => auth.accountId),
-    (_, __) => accountChanged = true,
+    (_, _) => accountChanged = true,
   );
   final busy = container.listen(
     imageGenerationNotifierProvider.select((state) => state.isBusy),

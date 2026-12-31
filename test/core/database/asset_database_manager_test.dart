@@ -204,7 +204,7 @@ void main() {
       CREATE TABLE danbooru_tags(tag TEXT PRIMARY KEY);
       INSERT INTO danbooru_tags(tag) VALUES ('legacy_tag');
     ''');
-    runtimeDb.dispose();
+    runtimeDb.close();
 
     await AssetDatabaseManager.initialize();
 
@@ -229,7 +229,7 @@ void main() {
         isEmpty,
       );
     } finally {
-      migratedDb.dispose();
+      migratedDb.close();
     }
     expect(
       await File(
@@ -256,7 +256,7 @@ Future<File> _createCatalogFixture(String directory) async {
     CREATE VIRTUAL TABLE tag_search USING fts5(term, search_key, tag_id UNINDEXED, kind UNINDEXED);
     CREATE TABLE zh_translations(tag TEXT PRIMARY KEY, zh_cn TEXT, mode INTEGER);
   ''');
-  db.dispose();
+  db.close();
   return file;
 }
 

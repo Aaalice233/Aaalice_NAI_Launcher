@@ -135,10 +135,13 @@ class _MainShellState extends ConsumerState<MainShell> {
   );
 
   // IndexedStack 排除隐藏分支的焦点、外壳面板关闭后焦点会退到分支之上，只接管这种退回
+  // 窗口失去系统焦点或应用转入非活动时框架把焦点停在根作用域，这时要回页面会让框架请求聚焦视图，
+  // Windows 引擎随即对已隐藏的窗口调用 SetFocus（#467），所以不接管
   void _handlePrimaryFocusChange() {
     final primaryFocus = FocusManager.instance.primaryFocus;
     final branchScope = _branchFocusScopes[widget.navigationShell.currentIndex];
     if (primaryFocus == null ||
+        identical(primaryFocus, FocusManager.instance.rootScope) ||
         branchScope == null ||
         branchScope.hasFocus ||
         !branchScope.ancestors.contains(primaryFocus)) {

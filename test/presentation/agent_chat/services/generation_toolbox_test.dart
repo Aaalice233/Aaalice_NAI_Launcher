@@ -1108,24 +1108,35 @@ void main() {
     },
   );
 
-  for (final scenario
-      in <(String, ImageGenerationState, GenerationOutcome, String)>[
-        (
-          'busy after an earlier failure',
-          const ImageGenerationState(
-            status: GenerationStatus.error,
-            errorMessage: 'earlier failure',
-          ),
-          const GenerationBusy(),
-          'generation_page_busy',
-        ),
-        (
-          'login required after an earlier cancellation',
-          const ImageGenerationState(status: GenerationStatus.cancelled),
-          const GenerationAuthRequired(),
-          'generation_not_started',
-        ),
-      ]) {
+  for (final scenario in <(String, ImageGenerationState, GenerationOutcome, String)>[
+    (
+      'busy after an earlier failure',
+      const ImageGenerationState(
+        status: GenerationStatus.error,
+        errorMessage: 'earlier failure',
+      ),
+      const GenerationBusy(),
+      'generation_page_busy',
+    ),
+    (
+      'login required after an earlier cancellation',
+      const ImageGenerationState(status: GenerationStatus.cancelled),
+      const GenerationAuthRequired(),
+      'generation_not_started',
+    ),
+    (
+      'rate limited by NovelAI',
+      const ImageGenerationState(),
+      const GenerationRunFailed('API_ERROR_429|Too many requests'),
+      'generation_rate_limited',
+    ),
+    (
+      'an ordinary failure',
+      const ImageGenerationState(),
+      const GenerationRunFailed('API_ERROR_500|Internal error'),
+      'generation_failed',
+    ),
+  ]) {
     test('submission reports its own outcome, not the state left by an '
         'earlier generation: ${scenario.$1}', () async {
       final fake = _FakeImageGenerationNotifier()
@@ -2098,7 +2109,7 @@ void main() {
         {
           'operation': operation,
           'prompt': '1girl',
-          if (savePath != null) 'save_path': savePath,
+          'save_path': ?savePath,
         },
       ),
     );

@@ -707,6 +707,29 @@ void main() {
       );
     });
 
+    test('不允许自动连续生成时同样重试，请求还没有发出过', () async {
+      final capture = CapturingImageGenerationNotifier();
+      final container = buildQueueStartContainer(
+        task,
+        AuthStatus.authenticated,
+        generationNotifier: capture,
+        localStorage: RetryingLocalStorageService(),
+        extraOverrides: [_blobStoreOverride],
+      );
+      addTearDown(container.dispose);
+      await container
+          .read(generationAutoContinueAllowedProvider.notifier)
+          .set(false);
+
+      await container
+          .read(queueExecutionNotifierProvider.notifier)
+          .startQueue();
+      final generated = await capture.firstGeneration.future;
+
+      expect(generated.sourceImage, sourceImage);
+      expect(_failedReads, 0);
+    });
+
     test('重试用尽后按失败策略结算，不当作无效快照', () async {
       final capture = CapturingImageGenerationNotifier();
       final container = buildQueueStartContainer(
@@ -1019,6 +1042,54 @@ void main() {
           run.flush();
           expect(run.started, ['flaky', 'flaky']);
           expect(run.state.status, QueueExecutionStatus.running);
+        },
+      );
+    });
+  });
+
+  group('重试间隔随机浮动', () {
+    test('等待从设置值起，最多加长两成', () {
+      const settings = QueueSettings(retryIntervalSeconds: 5);
+
+      expect(settings.retryDelay(jitter: 0), const Duration(seconds: 5));
+      expect(
+        settings.retryDelay(jitter: 0.5),
+        const Duration(milliseconds: 5500),
+      );
+      expect(settings.longestRetrySeconds, 6);
+    });
+
+    test('每次重试各取一次随机值', () {
+      final jitters = [0.5, 0.0].iterator;
+      driveQueueRun(
+        (async) => QueueRun(
+          async,
+          prompts: ['flaky'],
+          localStorage: queueRetries(3),
+          extraOverrides: [
+            queueRetryJitterProvider.overrideWithValue(
+              () => (jitters..moveNext()).current,
+            ),
+          ],
+        ),
+        (run) {
+          void fail(int index) {
+            run.generation.fail(index);
+            run.generation.settle(index);
+            run.flush();
+          }
+
+          fail(0);
+          run.elapse(const Duration(milliseconds: 1099));
+          expect(run.started, hasLength(1));
+          run.elapse(const Duration(milliseconds: 1));
+          expect(run.started, hasLength(2));
+
+          fail(1);
+          run.elapse(const Duration(milliseconds: 999));
+          expect(run.started, hasLength(2));
+          run.elapse(const Duration(milliseconds: 1));
+          expect(run.started, hasLength(3));
         },
       );
     });
@@ -1344,6 +1415,84 @@ void main() {
           );
 
           resumeOnce(run, ['first', 'second']);
+        },
+      );
+    });
+  });
+
+  test('失败后重新排到队尾的任务算进总数，进度不超过 100%', () {
+    driveQueueRun(
+      (async) => QueueRun(
+        async,
+        prompts: ['flaky', 'steady'],
+        strategy: FailureHandlingStrategy.autoRetry,
+        localStorage: NoRetryLocalStorageService(),
+      ),
+      (run) {
+        run.generation.fail(0);
+        run.generation.settle(0);
+        run.elapse(Duration.zero);
+        expect(run.started, ['flaky', 'steady']);
+        expect(run.state.totalTasksInSession, 3);
+
+        run.completeAndSettle(1);
+        run.completeAndSettle(2);
+        expect(run.started, ['flaky', 'steady', 'flaky']);
+        expect(run.state.isCompleted, isTrue);
+        expect(run.state.progress, 1);
+      },
+    );
+  });
+
+  group('NovelAI 返回 429', () {
+    const rateLimited = 'API_ERROR_429|Too many requests';
+
+    void failWithRateLimit(QueueRun run) {
+      run.generation.fail(0, message: rateLimited);
+      run.generation.settle(0);
+      run.elapse(const Duration(seconds: 30));
+    }
+
+    for (final strategy in FailureHandlingStrategy.values) {
+      test('${strategy.name} 下不重试也不推进，队列暂停在该任务上', () {
+        driveQueueRun(
+          (async) => QueueRun(
+            async,
+            prompts: ['limited', 'next'],
+            strategy: strategy,
+            localStorage: queueRetries(3),
+          ),
+          (run) {
+            failWithRateLimit(run);
+
+            expect(run.started, ['limited']);
+            expect(run.state.status, QueueExecutionStatus.paused);
+            expect(run.state.pausedForFailure, isTrue);
+            expect(run.state.retryCount, 0);
+            final queue = run.container.read(replicationQueueNotifierProvider);
+            expect(queue.tasks.map((task) => task.prompt), ['limited', 'next']);
+            expect(queue.tasks.first.status, ReplicationTaskStatus.failed);
+            expect(queue.tasks.first.errorMessage, rateLimited);
+          },
+        );
+      });
+    }
+
+    test('用户恢复后只重新提交一次该任务', () {
+      driveQueueRun(
+        (async) => QueueRun(
+          async,
+          prompts: ['limited', 'next'],
+          localStorage: queueRetries(3),
+        ),
+        (run) {
+          failWithRateLimit(run);
+
+          run.execution.resume();
+          run.flush();
+          expect(run.started, ['limited', 'limited']);
+          run.elapse(const Duration(seconds: 30));
+          expect(run.started, ['limited', 'limited']);
         },
       );
     });
@@ -1822,8 +1971,7 @@ void main() {
     );
   });
 
-  group('开了生成间隔时准备阶段的结局', () {
-    // 这次提交的冷却在准备开始前就已计时，结局不能从冷却是否在计时倒推
+  group('限制生图频率时准备阶段的结局', () {
     QueueRun afterManualRun(
       FakeAsync async,
       String previous, {
@@ -1834,7 +1982,7 @@ void main() {
         prompts: ['first', 'second'],
         localStorage: queueRetries(retries),
         autoStart: false,
-        extraOverrides: protectedGenerationInterval(async),
+        extraOverrides: limitedGenerationInterval(async),
       );
       unawaited(run.generation.generate(const ImageParams(prompt: 'manual')));
       run.flush();
@@ -1850,7 +1998,7 @@ void main() {
     }
 
     for (final previous in ['成功', '取消']) {
-      test('上一次以$previous结束，准备阶段取消后队列停止，冷却结束也不再提交', () {
+      test('上一次以$previous结束，准备阶段取消后队列停止，间隔过后也不再提交', () {
         driveQueueRun(
           (async) {
             final run = afterManualRun(async, previous);
@@ -1860,10 +2008,6 @@ void main() {
             return run;
           },
           (run) {
-            expect(
-              run.container.read(generationCooldownProvider).isActive,
-              isTrue,
-            );
             run.generation.cancel();
             run.generation.preparationGate!.complete();
             run.flush();
@@ -1888,7 +2032,7 @@ void main() {
       });
     }
 
-    test('冷却计时中被本地拒绝时按失败结算，不再每隔一个间隔空转', () {
+    test('被本地拒绝的一条没有发出请求，下一条不用等间隔', () {
       driveQueueRun(
         (async) {
           final run = afterManualRun(async, '成功');
@@ -1907,8 +2051,29 @@ void main() {
                 .id,
             run.tasks[0].id,
           );
-          run.elapse(const Duration(seconds: 6));
+          run.elapse(Duration.zero);
           expect(run.started, ['manual', 'second']);
+        },
+      );
+    });
+
+    test('上一条的请求结束后隔够设定秒数才提交下一条', () {
+      driveQueueRun(
+        (async) => QueueRun(
+          async,
+          prompts: ['first', 'second'],
+          extraOverrides: limitedGenerationInterval(async),
+        ),
+        (run) {
+          run.elapse(const Duration(seconds: 30));
+          run.completeAndSettle(0);
+
+          run.elapse(const Duration(milliseconds: 4900));
+          expect(run.started, ['first']);
+          expect(run.state.status, QueueExecutionStatus.ready);
+
+          run.elapse(const Duration(milliseconds: 400));
+          expect(run.started, ['first', 'second']);
         },
       );
     });

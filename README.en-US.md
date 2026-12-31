@@ -74,7 +74,7 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 - Vibe Transfer accepts images, pre-encoded Vibes, and Bundles, with information extraction and reference strength controls and model-aware encoding reuse.
 - V4.5 and V5 support Precise Reference. V5 adds outfit references and a same-outfit preference. The library supports multi-select, batch type changes, and portable packages that include their images.
 - Dedicated Vibe and Precise Reference libraries provide categories, search, previews, batch management, import/export, and direct use in the current generation.
-- The inpaint editor includes brushes, masks, Focused Inpaint regions, and canvas expansion. Agent Chat can prepare a mask or outpaint draft for review.
+- The inpaint editor includes brushes, masks, Magnetic Lasso, Focused Inpaint regions, and canvas expansion. Agent Chat can prepare a mask or outpaint draft for review.
 - NovelAI image metadata can restore selected model, size, sampler, Steps, CFG, Seed, pinned tags, and character content; the next import reuses the items you last checked. Imported characters can replace your existing characters or be appended in the order they appear in the image.
 - On Android, share a single image or a direct image link from apps such as Discord to NAI Launcher, then choose metadata import, img2img, or reference use. Direct links must be accessible, and restoring parameters requires an original image with metadata intact.
 
@@ -82,15 +82,16 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 
 - Scan only the folders you choose, then find artwork by folder, album, favorite status, Prompt, or generation metadata.
 - Image details separate positive and negative Prompts, pinned tags, character content, and full parameters for all-at-once or selective copying.
-- Batch categorization, favorites, moving, and deletion sit alongside comparison, slideshows, watermarks, redacted copies, and several viewing modes.
+- Batch categorization, favorites, moving, and deletion sit alongside comparison, slideshows, watermarked and redacted copies, and several viewing modes.
 - In the local gallery viewer, use Delete in the toolbar or the ⋮ menu on narrower screens. The default keyboard shortcut is Delete. Confirming permanently deletes the current image file.
 - In Settings → Privacy & Sharing, independently enable "Add watermark when copying or dragging" to apply the saved default watermark to an output copy without changing the original. Adding a watermark does not remove metadata. To remove it, also enable Protection Mode and "Remove all metadata when copying or dragging"; metadata is removed before the watermark is added.
-- The watermark editor offers Auto placement: the anchor you set is preferred, and when another corner is clearly cleaner, the whole watermark is mirrored there. Text and logo each have Auto grayscale, which picks a gray from the background beneath them, with Tone difference controlling how far it stands out.
+- Watermarks and redactions share one editor, so both can go on the same image and into a single copy. Watermarks offer Auto placement: the anchor you set is preferred, and when another corner is clearly cleaner, the whole watermark is mirrored there. Text and logo each have Auto grayscale, which picks a gray from the background beneath them, with Tone difference controlling how far it stands out.
 - Desktop gets context menus, hover previews, and drag-and-drop; touch devices get equivalent menus instead of losing features.
 - Persistent sidebars in the local gallery, Vibe library, Precise Reference library, and tag library can be resized by dragging. Each page remembers its width on this device only, outside cloud sync.
 - Local gallery folders, albums, Vibe categories, and tag-library categories support original order or ascending/descending name and count sorting, remembered separately on this device only. Folders default to descending names, placing consistently formatted date folders newest first. Dragging to reorder starts from the displayed order and switches to original order automatically. Drag directly on desktop or long-press and drag on touchscreens; folders, albums, and tag-library categories also support nesting, while Vibe categories remain flat.
 - Under Custom Sort, tag-library entries can be reordered by dragging: drag cards directly on desktop, or long-press and drag on touchscreens, where multi-select is entered from the card's More menu instead. Dragging a selected entry moves the whole selection, favorites always stay first, and in the grouped view dropping onto another category moves the entry into that category at the drop position.
 - Image and resource cards use consistent actions across context menus, More menus, and batch toolbars. Selected cards open batch actions; unselected cards act only on themselves. Desktop supports Ctrl/Cmd toggling, Shift range selection, and selecting the current page, with selection preserved across pages.
+- Select several images in the generation history or local gallery, then upscale them with NovelAI or ComfyUI, run DLSSNR image enhancement (Windows), or watermark and redact them together from the context menu or batch toolbar. Results are saved as new files and the originals stay untouched. You can stop at any time, retry failed images on their own, and close the progress panel while the batch keeps running. With NovelAI, each click upscales one image by default; images are processed one after another only when "Allow automatic continuous generation" is on, and any error stops the batch without resending anything.
 - Dragging a selected card includes the entire selected set: actual images for image cards and portable resource files for Vibes, Bundles, and Precise References. In-app targets include compatible generation references, Agent, categories, and albums; single-item targets reject multiple items.
 - Local images can go directly to generation, Agent Chat, or Krita without repeated exports and file picking.
 - Choose how the gallery stores images in Settings → Data & Storage → Folders & File Names: subfolders by date, by month, by year then month, or none; file names as time + seed, date and time + seed, or prompt + seed, or a custom template using the same syntax as the NovelAI website (for example `{prompt} s-{seed}` or `{model}/{date}`), with a live preview of the full path. By default images still go into date folders and are named by time and seed; changes only apply to images saved afterwards, and existing files are not renamed or moved.
@@ -108,7 +109,7 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 
 - From a desktop sidebar or mobile drawer, the agent can search tags, organize Prompts, inspect generation history, use libraries, and prepare generation tasks.
 - Images, Vibes, and Precise References can be added directly as context. Images can also be pasted into the input with Ctrl/Cmd+V or dragged onto the panel from a file manager or browser, and Android keyboards can insert them. The agent can also prepare masks, expanded canvases, and inpaint drafts, or upscale and enhance images directly.
-- Preparation verifies the cost before generation. In Full Access, verified zero-Anlas generations proceed directly; deleting saved data and paid operations still require approval. For unattended batch work, switch to Autopilot: paid operations run directly and only ask when a single request reaches the Protection Mode high-cost threshold, while deleting saved data still requires approval.
+- Preparation verifies the cost before generation. In Full Access, verified zero-Anlas generations proceed directly; deleting saved data and paid operations still require approval. For unattended batch work, switch to Autopilot: paid operations run directly and only ask when a single request reaches the Protection Mode high-cost threshold, while deleting saved data still requires approval. Submitting several images at once or letting the queue run to its end also requires "Allow automatic continuous generation" under Settings → Generation.
 - The default character research workflow combines online identity verification, canonical tag lookup, and gallery appearance evidence, noting disabled web access or missing evidence.
 - Customize the system prompt by adding plain-language instructions or replacing the built-in body; no placeholders are needed. The working directory, web availability, Skills, and app execution rules are added automatically, with a preview of the final prompt. Customization does not bypass app permission checks.
 - Structured questions offer three feasible directions, one Recommended marker, and a custom-answer option per question. Answer sequentially, then review and submit the full set. After two minutes without submission, all recommended options are selected automatically. New questions show a Toast, a question-mark entry icon, and an Android system notification.
@@ -119,7 +120,7 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 
 ### 📋 Queue, history, and statistics
 
-- Queue multiple generations, pause, resume, reorder, cancel, and retry failures.
+- Queue multiple generations, pause, resume, reorder, cancel, and retry failures. NovelAI requires a person to start every generation, so by default the queue stops after each task until you continue. To let it run to its end, turn on "Allow automatic continuous generation" under Settings → Generation; the launcher explains the account risk first and suggests limiting the generation frequency as well.
 - See per-job status, overall progress, and failure details without supervising every request.
 - Review creation activity by time, image size, sampler, model, and Anlas usage.
 
@@ -133,7 +134,7 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 ### ☁️ Sync and backup
 
 - Supports OneDrive, GitHub, and WebDAV. New Google Drive connections are temporarily disabled pending authorization approval. Connecting an account never uploads, downloads, or overwrites content by itself.
-- Push, pull, and restore start only when requested, with change previews and conflict handling.
+- Push, pull, and restore start only when requested. Pull and restore first list everything they would overwrite or delete, and you pick item by item; whatever you leave out stays as it is on this device.
 - Select settings, Prompts and libraries, previews, online-gallery settings and favorites, local albums, fixed-tag usage records, Agent Prompts and Skills, and optional Vibe or Precise Reference content independently.
 - Original local and remote gallery images, credentials, caches, and logs never enter a backup.
 - Backups use readable plain data and need no separate recovery key. Check the destination's permissions before syncing.

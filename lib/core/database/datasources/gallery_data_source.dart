@@ -13,6 +13,7 @@ import 'gallery_favorite_tag_repository.dart';
 import 'gallery_fts_index.dart';
 import 'gallery_image_repository.dart';
 import 'gallery_metadata_repository.dart';
+import 'gallery_model_source_backfill.dart';
 import 'gallery_query.dart';
 import 'gallery_records.dart';
 import 'gallery_schema.dart';
@@ -39,6 +40,12 @@ class GalleryDataSource extends EnhancedBaseDataSource {
   GalleryDataSource._internal() {
     _gateway = EnhancedGalleryDatabaseGateway(this);
     _ftsIndex = GalleryFtsIndex(gateway: _gateway, context: _context);
+    _modelBackfill = GalleryModelSourceBackfill(
+      gateway: _gateway,
+      context: _context,
+      ftsIndex: _ftsIndex,
+      onRowsCorrected: () async => onIndexedModelsCorrected?.call(),
+    );
     _schema = GallerySchema(
       gateway: _gateway,
       context: _context,
@@ -72,6 +79,7 @@ class GalleryDataSource extends EnhancedBaseDataSource {
   final GalleryStoreContext _context = GalleryStoreContext();
   late final GalleryDatabaseGateway _gateway;
   late final GalleryFtsIndex _ftsIndex;
+  late final GalleryModelSourceBackfill _modelBackfill;
   late final GallerySchema _schema;
   late final GalleryImageRepository _images;
   late final GalleryMetadataRepository _metadata;
@@ -89,6 +97,11 @@ class GalleryDataSource extends EnhancedBaseDataSource {
   Set<String> get dependencies => const {};
 
   int get dataRevision => _context.dataRevision;
+
+  /// 后台回填按 Source 改写了已入库记录的模型后调用一次。
+  ///
+  /// 数据层的查询缓存已自行失效；统计等上层缓存由初始化前设置的这个回调负责。
+  Future<void> Function()? onIndexedModelsCorrected;
 
   void clearCache() => _context.clearCache();
   void clearQueryCache() => _context.clearQueryCache();
@@ -328,10 +341,15 @@ class GalleryDataSource extends EnhancedBaseDataSource {
   /// 全文索引的后台回填结束后完成；没有待回填时立即完成。
   Future<void> whenFtsIndexSettled() => _ftsIndex.whenRebuildSettled();
 
+  /// 入库记录按 Source 重算模型的后台回填结束后完成；没有待回填时立即完成。
+  Future<void> whenModelBackfillSettled() => _modelBackfill.whenSettled();
+
   @override
   Future<void> doInitialize() async {
     await _schema.initialize();
+    await _modelBackfill.prepare();
     unawaited(_ftsIndex.resumePendingRebuild());
+    unawaited(_modelBackfill.resumePending());
   }
 
   @override
@@ -346,6 +364,7 @@ class GalleryDataSource extends EnhancedBaseDataSource {
   @override
   Future<void> doDispose() async {
     await _ftsIndex.stopRebuild();
+    await _modelBackfill.stop();
     clearCache();
     AppLogger.i('Gallery data source disposed', 'GalleryDS');
   }

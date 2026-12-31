@@ -174,6 +174,7 @@ class AgentLoopConfig extends SimpleStreamOptions {
     this.toolExecution,
     this.beforeToolCall,
     this.afterToolCall,
+    this.missingToolError,
   });
 
   final Model model;
@@ -235,6 +236,10 @@ class AgentLoopConfig extends SimpleStreamOptions {
   )?
   afterToolCall;
 
+  /// 调用了 context 中没有的工具时的错误文本；未设置或返回 null 时为
+  /// `Tool <name> not found`。用于说明该工具应从哪里调用，不触发前后钩子。
+  final String? Function(ToolCallContent toolCall)? missingToolError;
+
   @override
   AgentLoopConfig copyWith({String? apiKey, AbortSignal? signal}) {
     return AgentLoopConfig(
@@ -256,6 +261,7 @@ class AgentLoopConfig extends SimpleStreamOptions {
       toolExecution: toolExecution,
       beforeToolCall: beforeToolCall,
       afterToolCall: afterToolCall,
+      missingToolError: missingToolError,
     );
   }
 
@@ -284,6 +290,7 @@ class AgentLoopConfig extends SimpleStreamOptions {
       toolExecution: toolExecution,
       beforeToolCall: beforeToolCall,
       afterToolCall: afterToolCall,
+      missingToolError: missingToolError,
     );
   }
 }

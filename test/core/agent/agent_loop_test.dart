@@ -345,6 +345,39 @@ void main() {
       expect(results.single.text, contains('not found'));
     });
 
+    test('missingToolError explains a missing tool, else not found', () async {
+      final scripted = ScriptedStreamFn([
+        ScriptedResponse(
+          toolCalls: const [
+            ToolCallContent(id: 'c1', name: 'hidden', arguments: {}),
+            ToolCallContent(id: 'c2', name: 'missing', arguments: {}),
+          ],
+          stopReason: StopReason.toolUse,
+        ),
+        ScriptedResponse(textChunks: ['ok']),
+      ]);
+      final agent = Agent(
+        AgentOptions(
+          streamFn: scripted.fn,
+          initialModel: _testModel,
+          missingToolError: (toolCall) => toolCall.name == 'hidden'
+              ? 'Call hidden from a script'
+              : null,
+        ),
+      );
+
+      await agent.prompt([UserMessage.text('go')]);
+
+      final results = scripted.receivedContexts[1].messages
+          .whereType<ToolResultMessage>()
+          .toList();
+      expect(results.map((result) => result.text), [
+        'Call hidden from a script',
+        'Tool missing not found',
+      ]);
+      expect(results.map((result) => result.isError), everyElement(isTrue));
+    });
+
     test(
       'steering messages injected after tool batch, before next LLM call',
       () async {

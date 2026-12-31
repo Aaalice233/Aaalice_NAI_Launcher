@@ -1,4 +1,9 @@
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui'
+    show
+        PointerDeviceKind,
+        ViewFocusDirection,
+        ViewFocusEvent,
+        ViewFocusState;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -157,6 +162,33 @@ bool _focusInside(WidgetTester tester, Finder finder) {
 
 final _desktop = TargetPlatformVariant.only(TargetPlatform.windows);
 
+// 模拟引擎发来的视图焦点事件；窗口重新获得焦点时 Windows 引擎发的方向是 undefined
+Future<void> _sendViewFocus(WidgetTester tester, ViewFocusState state) async {
+  tester.binding.platformDispatcher.onViewFocusChange?.call(
+    ViewFocusEvent(
+      viewId: tester.view.viewId,
+      state: state,
+      direction: ViewFocusDirection.undefined,
+    ),
+  );
+  await tester.pump();
+}
+
+// 让视图先处于聚焦态；清理放在用例结束后，它会对仍聚焦的视图补发一次失焦
+Future<void> _focusView(WidgetTester tester) async {
+  addTearDown(tester.binding.platformDispatcher.resetFocusedViewTestValues);
+  await _sendViewFocus(tester, ViewFocusState.focused);
+}
+
+// 框架经 requestViewFocusChange 发给引擎的请求数
+int _viewFocusRequests(WidgetTester tester) =>
+    tester.binding.platformDispatcher.testFocusEvents.length;
+
+bool _focusParkedAtRoot() => identical(
+  FocusManager.instance.primaryFocus,
+  FocusManager.instance.rootScope,
+);
+
 void main() {
   setUpAll(() async {
     PackageInfo.setMockInitialValues(
@@ -256,6 +288,87 @@ void main() {
 
     expect(harness.location, _path(AppBranch.localGallery));
   });
+
+  // #467：窗口收进托盘后不能对已隐藏的窗口再请求聚焦
+  testWidgets('视图失焦时不把焦点要回页面，也不请求引擎聚焦视图', (tester) async {
+    await _pumpShell(tester);
+    await _focusView(tester);
+    final requests = _viewFocusRequests(tester);
+
+    await _sendViewFocus(tester, ViewFocusState.unfocused);
+
+    expect(_focusParkedAtRoot(), isTrue);
+    expect(_viewFocusRequests(tester), requests);
+  }, variant: _desktop);
+
+  testWidgets('视图失焦后重新获得焦点时焦点回到页面，页面快捷键可用', (tester) async {
+    final harness = await _pumpShell(tester);
+    await _focusView(tester);
+    await _sendViewFocus(tester, ViewFocusState.unfocused);
+    expect(_focusParkedAtRoot(), isTrue);
+
+    await _sendViewFocus(tester, ViewFocusState.focused);
+
+    expect(_focusParkedAtRoot(), isFalse);
+    await harness.pressGenerate();
+    expect(harness.generations, 1);
+  }, variant: _desktop);
+
+  testWidgets('失焦前焦点在输入框里，重新获得焦点后回到这个输入框', (tester) async {
+    await _pumpShell(tester);
+    await _focusView(tester);
+    final field = find.byKey(const ValueKey('field-generation'));
+    await tester.tap(field, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(_focusInside(tester, field), isTrue);
+
+    await _sendViewFocus(tester, ViewFocusState.unfocused);
+    expect(_focusParkedAtRoot(), isTrue);
+    await _sendViewFocus(tester, ViewFocusState.focused);
+
+    // 框架沿各级作用域记住的上次焦点下钻，桌面端回到原输入框
+    expect(_focusInside(tester, field), isTrue);
+  }, variant: _desktop);
+
+  testWidgets('失焦前焦点在外壳面板里，重新获得焦点后仍在面板内', (tester) async {
+    final harness = await _pumpShell(tester);
+    await _focusView(tester);
+    harness.container.read(shellPanelProvider.notifier).open(ShellPanel.queue);
+    await tester.pumpAndSettle();
+    final panel = find.byKey(const ValueKey('shell-panel-surface'));
+    expect(_focusInside(tester, panel), isTrue);
+
+    await _sendViewFocus(tester, ViewFocusState.unfocused);
+    expect(_focusParkedAtRoot(), isTrue);
+    await _sendViewFocus(tester, ViewFocusState.focused);
+
+    expect(_focusInside(tester, panel), isTrue);
+  }, variant: _desktop);
+
+  testWidgets('应用转入非活动时不把焦点要回页面，也不请求引擎聚焦视图', (tester) async {
+    final harness = await _pumpShell(tester);
+    FocusManager.instance.listenToApplicationLifecycleChangesIfSupported();
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    await _focusView(tester);
+    final requests = _viewFocusRequests(tester);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+
+    expect(_focusParkedAtRoot(), isTrue);
+    expect(_viewFocusRequests(tester), requests);
+
+    // 恢复活动后由框架把挂起的焦点交还页面
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(_focusParkedAtRoot(), isFalse);
+    await harness.pressGenerate();
+    expect(harness.generations, 1);
+  }, variant: _desktop);
 }
 
 class _TestAccountManager extends AccountManagerNotifier {

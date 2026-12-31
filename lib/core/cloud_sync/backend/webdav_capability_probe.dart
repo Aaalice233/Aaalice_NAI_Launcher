@@ -1,14 +1,15 @@
-import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:xml/xml.dart';
 
 import 'backend_http.dart';
 import 'cloud_sync_backend.dart';
 import 'webdav_collection_ensurer.dart';
+import 'webdav_entity_tag.dart';
 import 'webdav_etag_reader.dart';
+import 'webdav_propfind.dart';
+import 'webdav_status.dart';
 
 class WebDavCapabilityProbe {
   const WebDavCapabilityProbe({
@@ -62,8 +63,8 @@ class WebDavCapabilityProbe {
       );
       _expect(initial, const {200, 201, 204}, '写入服务商大小探针');
       objectEtag =
-          _strongEtag(initial.headers.value('etag')) ??
-          _strongEtag(await _readEtag(object));
+          strongEntityTag(initial.headers.value('etag')) ??
+          strongEntityTag(await _readEtag(object));
       final downloaded = await _get(object, maxCloudObjectResponseBytes);
       if (downloaded.length != maximum.length ||
           downloaded.first != 1 ||
@@ -96,15 +97,15 @@ class WebDavCapabilityProbe {
           data: Uint8List.fromList(const [3]),
         );
         final matchedEtag =
-            _strongEtag(matched.headers.value('etag')) ??
-            _strongEtag(await _readEtag(object));
+            strongEntityTag(matched.headers.value('etag')) ??
+            strongEntityTag(await _readEtag(object));
         final staleRejected = await http.request(
           'PUT',
           object,
           headers: {...headers, 'If-Match': initialEtag},
           data: Uint8List.fromList(const [4]),
         );
-        objectEtag = _strongEtag(await _readEtag(object)) ?? matchedEtag;
+        objectEtag = strongEntityTag(await _readEtag(object)) ?? matchedEtag;
         final matchedBytes = await _get(object, maxCloudObjectResponseBytes);
         if (createRejected.statusCode != 412 ||
             matchRejected.statusCode != 412 ||
@@ -114,7 +115,7 @@ class WebDavCapabilityProbe {
             matchedBytes.length != 1 ||
             matchedBytes.single != 3) {
           manualReason = '服务器未可靠执行 If-Match 或 If-None-Match。';
-          objectEtag = _strongEtag(await _readEtag(object)) ?? objectEtag;
+          objectEtag = strongEntityTag(await _readEtag(object)) ?? objectEtag;
         }
       }
 
@@ -127,8 +128,8 @@ class WebDavCapabilityProbe {
       );
       _expect(historyWrite, const {200, 201, 204}, '写入历史探针');
       manifestEtag =
-          _strongEtag(historyWrite.headers.value('etag')) ??
-          _strongEtag(await _readEtag(manifest));
+          strongEntityTag(historyWrite.headers.value('etag')) ??
+          strongEntityTag(await _readEtag(manifest));
       if (manifestEtag == null) {
         manualReason ??= '服务器未为历史对象返回强 ETag。';
       }
@@ -146,8 +147,8 @@ class WebDavCapabilityProbe {
         // Refresh the ETag before cleanup instead of deleting with the stale
         // revision returned by the first write.
         manifestEtag =
-            _strongEtag(await _readEtag(manifest)) ??
-            _strongEtag(historyCreateRejected.headers.value('etag')) ??
+            strongEntityTag(await _readEtag(manifest)) ??
+            strongEntityTag(historyCreateRejected.headers.value('etag')) ??
             manifestEtag;
       }
       final expectedHistoryByte = historyCreateRejected.statusCode == 412
@@ -242,33 +243,18 @@ class WebDavCapabilityProbe {
       WebDavEtagReader(http: http, headers: headers).read(uri);
 
   Future<bool> _historyContains(String id) async {
-    final response = await http.request(
-      'PROPFIND',
+    final history = await WebDavPropfind(http: http, headers: headers).list(
       snapshots,
-      headers: {
-        ...headers,
-        'Depth': '1',
-        'Content-Type': 'application/xml; charset=utf-8',
+      properties: const ['resourcetype'],
+      start: () => <String>{},
+      add: (found, resource) {
+        final path = Uri.tryParse(resource.href)?.path;
+        if (path != null && path.endsWith('/$id.json')) found.add(id);
+        return found.isEmpty;
       },
-      data: utf8.encode(
-        '<?xml version="1.0"?><d:propfind xmlns:d="DAV:">'
-        '<d:prop><d:resourcetype/></d:prop></d:propfind>',
-      ),
-      maxResponseBytes: maxCloudListingResponseBytes,
     );
-    _expect(response, const {207}, '列出历史探针');
-    try {
-      return XmlDocument.parse(BackendHttp.rawTextOf(response))
-          .findAllElements('href', namespace: 'DAV:')
-          .any(
-            (node) => Uri.decodeComponent(node.innerText).endsWith('/$id.json'),
-          );
-    } catch (_) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.invalidResponse,
-        'WebDAV 历史探针列表无法解析。',
-      );
-    }
+    _expectStatus(history.status, const {207}, '列出历史探针');
+    return history.value.isNotEmpty;
   }
 
   Future<void> _deleteExact(
@@ -289,15 +275,6 @@ class WebDavCapabilityProbe {
     _expect(response, const {200, 202, 204, 404}, action);
   }
 
-  static String? _strongEtag(String? value) {
-    final normalized = value?.trim();
-    return normalized != null &&
-            !normalized.startsWith('W/') &&
-            RegExp(r'^"[^"\r\n]*"$').hasMatch(normalized)
-        ? normalized
-        : null;
-  }
-
   static CloudBackendCapability _manual(String message) =>
       CloudBackendCapability(
         mode: CloudBackendMode.manualBackupOnly,
@@ -311,18 +288,12 @@ class WebDavCapabilityProbe {
     Response<Uint8List> response,
     Set<int> accepted,
     String action,
-  ) {
-    final status = response.statusCode ?? 0;
+  ) => _expectStatus(response.statusCode ?? 0, accepted, action);
+
+  static void _expectStatus(int status, Set<int> accepted, String action) {
     if (accepted.contains(status)) return;
     throw CloudBackendException(
-      switch (status) {
-        401 => CloudBackendErrorKind.authentication,
-        403 => CloudBackendErrorKind.authorization,
-        409 || 412 => CloudBackendErrorKind.conflict,
-        413 || 507 => CloudBackendErrorKind.quota,
-        429 => CloudBackendErrorKind.rateLimited,
-        _ => CloudBackendErrorKind.invalidResponse,
-      },
+      webDavErrorKind(status),
       '$action失败（HTTP $status）。',
       statusCode: status,
     );

@@ -59,6 +59,37 @@ void main() {
     );
   });
 
+  for (final name in [
+    '@artist/image notes.txt',
+    '会議\u3000メモ/a.txt',
+    'my\u00A0notes.txt',
+  ]) {
+    test('read opens the path exactly as written: $name', () async {
+      final file = File('${tmp.path}/$name');
+      await file.create(recursive: true);
+      await file.writeAsString('as written');
+      // The file the path used to be rewritten to must not win.
+      final rewritten = name.replaceAll(RegExp('^@|[\u00A0\u3000]'), ' ');
+      final sibling = File('${tmp.path}/${rewritten.trimLeft()}');
+      await sibling.create(recursive: true);
+      await sibling.writeAsString('sibling');
+
+      final result = await tool('read').execute('exact', {'path': name});
+
+      expect(textOf(result), 'as written');
+    });
+  }
+
+  test('read still finds a plain-space name from a Unicode space', () async {
+    await File('${tmp.path}/会議 メモ.txt').writeAsString('memo');
+
+    final result = await tool(
+      'read',
+    ).execute('fallback', {'path': '会議\u3000メモ.txt'});
+
+    expect(textOf(result), 'memo');
+  });
+
   test('read never guesses a typographic filename variant', () async {
     await File(
       '${tmp.path}${Platform.pathSeparator}model’s image.png',
@@ -157,6 +188,7 @@ void main() {
 
     final result = await tool('read').execute('t11', {'path': 'image.bmp'});
 
+    expect(textOf(result), startsWith('Read image file image.bmp [image/bmp]'));
     expect(textOf(result), contains('Image omitted'));
     expect(result.isError, isTrue);
   });
@@ -199,6 +231,10 @@ void main() {
     );
 
     expect(result.isError, isFalse);
+    expect(
+      textOf(result),
+      startsWith('Read image file large-image.png [image/'),
+    );
     expect(textOf(result), contains('1536px'));
     expect(result.details['files'], [file.absolute.path]);
     expect(decoded, isNotNull);

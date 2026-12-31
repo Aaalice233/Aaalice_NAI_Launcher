@@ -168,6 +168,7 @@ class GenerationPreparationService {
         'Parameter "count" must be between 1 and $maximum.',
       );
     }
+    if (_disallowedCount(kind, count) case final rejection?) return rejection;
 
     final ImageParams base =
         baseOverride ?? _ref.read(generationParamsNotifierProvider);
@@ -483,6 +484,22 @@ class GenerationPreparationService {
     return agentToolJsonResult(preparation.toJson());
   }
 
+  /// 生成多张要连续发多个请求；用户没开自动连续生成时直接拒绝，不悄悄少出。
+  AgentToolResult? _disallowedCount(GenerationPreparationKind kind, int count) {
+    if (kind != GenerationPreparationKind.generate ||
+        count == 1 ||
+        _ref.read(generationAutoContinueAllowedProvider)) {
+      return null;
+    }
+    return agentToolError(
+      'auto_continue_disabled',
+      'Automatic continuous generation is off in the launcher, so one '
+          'submission produces one request. Use count 1. Only the user can '
+          'turn it on in Settings > Generation; do not submit repeatedly to '
+          'reach the requested count.',
+    );
+  }
+
   Future<HarnessResult<_RequestGeometry, AgentToolResult>>
   _resolveRequestGeometry(
     Map<String, dynamic> args, {
@@ -728,6 +745,10 @@ class GenerationPreparationService {
         'confirmation_required',
         'A paid preparation requires confirmed=true and tool permission approval.',
       );
+    }
+    if (_disallowedCount(preparation.kind, preparation.count)
+        case final rejection?) {
+      return rejection;
     }
     preparation.status = GenerationPreparationStatus.submitted;
     if (preparation.kind == GenerationPreparationKind.queue) {

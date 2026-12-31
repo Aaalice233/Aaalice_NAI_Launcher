@@ -41,11 +41,11 @@ class WriteHarnessTool extends AgentHarnessTool {
     final path = params['path'] as String;
     final content = params['content'] as String;
 
-    final absolutePath = await resolveToolPath(env, path, signal);
-    return withFileMutationQueue(env, absolutePath, () async {
+    return withFileMutationQueue(env, path, () async {
       if (signal?.aborted == true) {
         throw StateError('Operation aborted');
       }
+      final absolutePath = await resolveWriteToolPath(env, path, signal);
       getOrThrow(await env.writeFile(absolutePath, content, signal));
       if (signal?.aborted == true) {
         throw StateError('Operation aborted');

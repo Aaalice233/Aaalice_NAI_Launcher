@@ -160,10 +160,11 @@ void main() {
   );
 
   for (final (preset, model, field) in [
-    (ProviderPreset.openaiChat, 'gpt-5', 'reasoning_effort'),
-    (ProviderPreset.openaiResponses, 'gpt-5', 'reasoning'),
+    (ProviderPreset.openaiChat, 'gpt-6-astra', 'reasoning_effort'),
+    (ProviderPreset.openaiResponses, 'gpt-6-astra', 'reasoning'),
     (ProviderPreset.deepseek, 'deepseek-v4-flash', 'thinking'),
-    (ProviderPreset.anthropic, 'claude-sonnet-4-5', 'thinking'),
+    // Pi 1.10 dropped claude-sonnet-4-5; any budget-thinking Claude model works.
+    (ProviderPreset.anthropic, 'claude-opus-4-5', 'thinking'),
     (ProviderPreset.gemini, 'gemini-2.5-flash', 'generationConfig'),
   ]) {
     test(

@@ -1,3 +1,4 @@
+import '../../../core/cloud_sync/change_review.dart';
 import '../../../core/cloud_sync/coordinator.dart';
 import '../../../core/cloud_sync/merge.dart';
 import '../../../core/cloud_sync/operation.dart';
@@ -62,10 +63,6 @@ class CloudSyncOperationRunner {
             token: operation,
             onProgress: _updateProgress,
           ),
-          CloudSyncInitialAction.download => await coordinator.downloadRemote(
-            token: operation,
-            onProgress: _updateProgress,
-          ),
           _ when readState().remoteExists != true =>
             await coordinator.uploadLocal(
               token: operation,
@@ -100,7 +97,9 @@ class CloudSyncOperationRunner {
                   CloudSyncSnapshotView(
                     id: outcome.snapshotId,
                     createdAt: lastSync,
-                    objectCount: outcome.snapshot.records.length,
+                    objectCount: outcome.snapshot.records.values
+                        .where((record) => !record.deleted)
+                        .length,
                   ),
                 )
               : state.snapshots,
@@ -185,7 +184,29 @@ class CloudSyncOperationRunner {
     }
   }
 
-  Future<void> previewRestore(
+  /// Completes with null when the differences wait to be confirmed.
+  Future<CloudSyncPullReport?> pull(OperationToken operation) async {
+    final coordinator = _requireCoordinator();
+    _start();
+    try {
+      final result = await _trace(
+        'pull',
+        () => coordinator.pull(token: operation, onProgress: _updateProgress),
+      );
+      final outcome = result.outcome;
+      if (outcome == null) {
+        _awaitConfirmation(CloudSyncPreviewView.items(result.review.changes));
+        return null;
+      }
+      return await _finishPull(outcome, result.review.everyId);
+    } catch (error) {
+      _recordOperationError(error);
+      rethrow;
+    }
+  }
+
+  /// Completes with null when the differences wait to be confirmed.
+  Future<CloudSyncPullReport?> previewRestore(
     String snapshotId,
     OperationToken operation,
   ) async {
@@ -193,7 +214,7 @@ class CloudSyncOperationRunner {
     final coordinator = _requireCoordinator();
     _start(clearError: false);
     try {
-      final preview = await _trace(
+      final CloudSyncChangeReview(:changes) = await _trace(
         'previewRestore',
         () => coordinator.previewRestore(
           snapshotId,
@@ -201,67 +222,81 @@ class CloudSyncOperationRunner {
           onProgress: _updateProgress,
         ),
       );
-      final counts = <CloudSyncDataKind, List<int>>{};
-      for (final change in preview.changes) {
-        final kind = await cloudSyncRecordKind(change.record);
-        final values = counts.putIfAbsent(kind, () => [0, 0, 0]);
-        values[change.kind.index]++;
+      if (changes.isEmpty) {
+        _stop();
+        return const CloudSyncPullReport(applied: 0);
       }
-      final state = readState();
-      writeState(
-        state.copyWith(
-          activityStatus: CloudSyncActivityStatus.idle,
-          clearProgress: true,
-          pendingPreview: CloudSyncPreviewView(
-            snapshotId: snapshotId,
-            isRestore: true,
-            changes: [
-              for (final entry in counts.entries)
-                CloudSyncChangeSummary(
-                  kind: entry.key,
-                  added: entry.value[0],
-                  modified: entry.value[1],
-                  deleted: entry.value[2],
-                ),
-            ],
-          ),
-        ),
+      _awaitConfirmation(
+        CloudSyncPreviewView.items(changes, snapshotId: snapshotId),
       );
+      return null;
     } catch (error) {
       recordError(error, resetActivity: true);
       rethrow;
     }
   }
 
-  Future<void> restore(String snapshotId, OperationToken operation) async {
+  Future<CloudSyncPullReport> confirmPreview(
+    CloudSyncPreviewView preview,
+    Set<String> accepted,
+    OperationToken operation,
+  ) async {
     final coordinator = _requireCoordinator();
     _start();
     try {
+      final snapshotId = preview.snapshotId;
       final outcome = await _trace(
-        'restore',
-        () => coordinator.restore(
-          snapshotId,
-          token: operation,
-          onProgress: _updateProgress,
-        ),
+        snapshotId == null ? 'confirmPull' : 'restore',
+        () => snapshotId == null
+            ? coordinator.confirmPull(
+                accepted,
+                token: operation,
+                onProgress: _updateProgress,
+              )
+            : coordinator.restore(
+                snapshotId,
+                accepted: accepted,
+                token: operation,
+                onProgress: _updateProgress,
+              ),
       );
-      final lastSync = DateTime.now().toUtc();
-      final state = readState();
-      writeState(
-        state.copyWith(
-          activityStatus: CloudSyncActivityStatus.idle,
-          lastSync: lastSync,
-          remoteRevision: outcome.snapshotId,
-          clearProgress: true,
-          clearPendingPreview: true,
-          pendingFfdkjInstall: readPendingFfdkjIntent(),
-        ),
-      );
-      await persistSyncState(outcome.snapshotId, lastSync);
+      return await _finishPull(outcome, accepted);
     } catch (error) {
       _recordOperationError(error);
       rethrow;
     }
+  }
+
+  Future<void> discardPreview() async {
+    await _requireCoordinator().discardReviews();
+    writeState(readState().copyWith(clearPendingPreview: true));
+  }
+
+  void _awaitConfirmation(CloudSyncPreviewView preview) {
+    _stop();
+    writeState(readState().copyWith(pendingPreview: preview));
+  }
+
+  Future<CloudSyncPullReport> _finishPull(
+    SyncOutcome outcome,
+    Set<String> accepted,
+  ) async {
+    final lastSync = DateTime.now().toUtc();
+    _stop();
+    writeState(
+      readState().copyWith(
+        lastSync: lastSync,
+        remoteRevision: outcome.snapshotId,
+        remoteExists: true,
+        clearPendingPreview: true,
+        pendingFfdkjInstall: readPendingFfdkjIntent(),
+      ),
+    );
+    await persistSyncState(outcome.snapshotId, lastSync);
+    return CloudSyncPullReport(
+      applied: accepted.difference(outcome.keptIds).length,
+      kept: outcome.keptIds.length,
+    );
   }
 
   void _recordOperationError(Object error) {
@@ -284,6 +319,13 @@ class CloudSyncOperationRunner {
 
   SyncCoordinator _requireCoordinator() =>
       coordinator() ?? (throw StateError('Cloud sync is not connected.'));
+
+  void _stop() => writeState(
+    readState().copyWith(
+      activityStatus: CloudSyncActivityStatus.idle,
+      clearProgress: true,
+    ),
+  );
 
   void _start({bool clearError = true}) {
     final state = readState();

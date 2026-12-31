@@ -2,10 +2,14 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../../core/cloud_sync/change_review.dart';
 import '../models/gallery/gallery_album.dart';
 import '../services/gallery/gallery_album_sidecar_service.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/record_review_section.dart';
+import 'review/record_shape.dart';
+import 'review/review_section.dart';
 
 /// 单次云恢复中的相簿定义与相对成员路径。
 class GalleryAlbumCloudImport {
@@ -23,7 +27,8 @@ class GalleryAlbumCloudImport {
 /// 同步相簿定义与成员引用（相对图库根目录的路径），不同步图片本体；
 /// 与在线收藏等适配器一致无条件参与同步。旧数据格式（v1）不含
 /// coverPath / description 字段时按缺省处理。
-class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
+class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
+    implements CloudSyncReviewableAdapter, CloudSyncRollbackAdapter {
   GalleryAlbumCloudSyncAdapter({
     required this.readAlbums,
     required this.readMemberPaths,
@@ -45,6 +50,45 @@ class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
 
   @override
   Set<String> get allowedKinds => const {'album'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    RecordReviewSection(
+      CloudSyncItemCategory.galleryAlbums,
+      id,
+      (_) => RecordShape(
+        CloudSyncItemType.galleryAlbum,
+        title: (album) => shortTitle(album['name']),
+        fields: const {
+          'name': RecordField(CloudSyncDetailField.name),
+          'description': RecordField(CloudSyncDetailField.description),
+          'images': RecordField(
+            CloudSyncDetailField.images,
+            compare: _asSet,
+            show: _count,
+          ),
+          // 没有设置图库目录的设备导不出封面
+          'coverPath': RecordField(
+            CloudSyncDetailField.cover,
+            mayBeOmitted: true,
+          ),
+        },
+        container: RecordContainer(
+          'parentId',
+          (albumId) => '$id/${_portableId(albumId)}',
+        ),
+        orderKey: 'sortOrder',
+        ignoredKeys: const {'albumId', 'createdAt', 'updatedAt'},
+      ),
+    ),
+  ];
+
+  // 成员先后只取决于加入时间，不算改动
+  static Object? _asSet(Object? images) =>
+      images is Iterable ? images.toSet() : images;
+
+  static Object? _count(Object? images) =>
+      images is Iterable ? images.length : null;
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
@@ -106,6 +150,11 @@ class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
     if (record.data['name'] is! String) {
       throw const CloudSyncPreflightException('Album record lacks name');
     }
+    if (record.data['parentId'] is! String?) {
+      throw const CloudSyncPreflightException(
+        'Album parentId must be a string',
+      );
+    }
     if (record.data['images'] is! List) {
       throw const CloudSyncPreflightException('Album record lacks images');
     }
@@ -130,41 +179,81 @@ class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
   Future<void> preflight(List<PortableSyncRecord> records) async {
     await super.preflight(records);
 
-    final activeAlbums = <String, String?>{};
-    for (final record in records) {
-      if (record.deleted) continue;
-      final albumId = record.data['albumId']! as String;
-      final parentId = record.data['parentId'];
-      if (parentId != null && parentId is! String) {
-        throw const CloudSyncPreflightException(
-          'Album parentId must be a string',
-        );
-      }
-      activeAlbums[albumId] = parentId as String?;
-    }
-
-    for (final entry in activeAlbums.entries) {
-      final parentId = entry.value;
-      if (parentId != null && !activeAlbums.containsKey(parentId)) {
-        throw CloudSyncPreflightException(
-          'Album parent does not exist: $parentId',
-        );
-      }
-      final seen = <String>{};
-      String? current = entry.key;
-      while (current != null) {
-        if (!seen.add(current)) {
-          throw CloudSyncPreflightException(
-            'Album parent graph contains a cycle at ${entry.key}',
-          );
-        }
-        current = activeAlbums[current];
-      }
+    final incoming = _incomingParents(records);
+    final parentOf = await _parentsAfterWriting(records, incoming);
+    for (final albumId in incoming.keys) {
+      final problem = _parentProblem(albumId, parentOf);
+      if (problem != null) throw CloudSyncPreflightException(problem);
     }
   }
 
   @override
-  Future<void> apply(List<PortableSyncRecord> records) async {
+  Future<void> apply(List<PortableSyncRecord> records) =>
+      _write(records, _incomingParents(records));
+
+  /// 中断之后父相簿可能已被用户删除或移到子相簿下，
+  /// 放不回原位的相簿移到根级，与删除父相簿时一致。
+  @override
+  Future<void> rollback(List<PortableSyncRecord> records) async {
+    final incoming = _incomingParents(records);
+    final parentOf = await _parentsAfterWriting(records, incoming);
+    for (final albumId in incoming.keys) {
+      if (_parentProblem(albumId, parentOf) != null) parentOf[albumId] = null;
+    }
+    await _write(records, parentOf);
+  }
+
+  static Map<String, String?> _incomingParents(
+    List<PortableSyncRecord> records,
+  ) => {
+    for (final record in records)
+      if (!record.deleted)
+        record.data['albumId']! as String: record.data['parentId'] as String?,
+  };
+
+  /// 写入 [records] 之后各相簿的父相簿。
+  /// 父相簿都在本批内时与本机其他相簿无关，不读库。
+  Future<Map<String, String?>> _parentsAfterWriting(
+    List<PortableSyncRecord> records,
+    Map<String, String?> incoming,
+  ) async {
+    if (incoming.values.nonNulls.every(incoming.containsKey)) {
+      return {...incoming};
+    }
+    final deleted = {
+      for (final record in records)
+        if (record.deleted) record.data['albumId']! as String,
+    };
+    return {
+      for (final album in await readAlbums())
+        if (!deleted.contains(album.id))
+          album.id: deleted.contains(album.parentId) ? null : album.parentId,
+      ...incoming,
+    };
+  }
+
+  static String? _parentProblem(String albumId, Map<String, String?> parentOf) {
+    final parentId = parentOf[albumId];
+    if (parentId != null && !parentOf.containsKey(parentId)) {
+      return 'Album parent does not exist: $parentId';
+    }
+    final seen = <String>{};
+    for (
+      var current = parentId;
+      current != null && seen.add(current);
+      current = parentOf[current]
+    ) {
+      if (current == albumId) {
+        return 'Album parent graph contains a cycle at $albumId';
+      }
+    }
+    return null;
+  }
+
+  Future<void> _write(
+    List<PortableSyncRecord> records,
+    Map<String, String?> parentOf,
+  ) async {
     final imports = <GalleryAlbumCloudImport>[];
     final deletedAlbumIds = <String>{};
     for (final record in records) {
@@ -180,7 +269,7 @@ class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
             id: albumId,
             name: record.data['name']! as String,
             description: record.data['description'] as String?,
-            parentId: record.data['parentId'] as String?,
+            parentId: parentOf[albumId],
             sortOrder: (record.data['sortOrder'] as num?)?.toInt() ?? 0,
             coverPath: record.data['coverPath'] as String?,
             createdAt: DateTime.fromMillisecondsSinceEpoch(

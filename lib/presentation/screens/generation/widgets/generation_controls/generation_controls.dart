@@ -14,13 +14,13 @@ import 'package:nai_launcher/presentation/providers/image_generation_provider.da
 import 'package:nai_launcher/presentation/providers/krita/krita_bridge_notifier.dart';
 import 'package:nai_launcher/presentation/screens/generation/handlers/generation_action_handlers.dart';
 import 'package:nai_launcher/presentation/widgets/common/app_toast.dart';
-import 'package:nai_launcher/presentation/widgets/common/draggable_number_input.dart';
 import 'package:nai_launcher/presentation/widgets/generation/auto_save_toggle_chip.dart';
 import 'package:nai_launcher/presentation/widgets/anlas/anlas_balance_chip.dart';
 import 'package:nai_launcher/presentation/widgets/anlas/opus_usage_chip.dart';
 import 'batch_settings_button.dart';
 import 'generate_button.dart';
 import 'random_mode_toggle.dart';
+import 'request_count_input.dart';
 
 /// 生成控制按钮
 class GenerationControls extends ConsumerStatefulWidget {
@@ -40,16 +40,12 @@ class _GenerationControlsState extends ConsumerState<GenerationControls> {
     final batchStatus = ref.watch(
       imageGenerationNotifierProvider.select(selectGenerationButtonViewData),
     );
-    final cooldownState = ref.watch(generationCooldownProvider);
     final isAuthenticated = ref.watch(
       authNotifierProvider.select((state) => state.isAuthenticated),
     );
     final isKritaGenerating =
         PlatformCapabilities.current.supportsKritaBridge &&
         ref.watch(kritaBridgeNotifierProvider).isBridgeGenerating;
-    final nSamples = ref.watch(
-      generationParamsNotifierProvider.select((params) => params.nSamples),
-    );
     final isLauncherGenerating = batchStatus.isGenerating;
     final isGenerating = isLauncherGenerating || isKritaGenerating;
 
@@ -67,16 +63,6 @@ class _GenerationControlsState extends ConsumerState<GenerationControls> {
     final compact = widget.compact;
     final opusUsage = OpusUsageChip(compact: compact);
     final anlasBalance = AnlasBalanceChip(compact: compact);
-    final sampleCountInput = DraggableNumberInput(
-      value: nSamples,
-      min: 1,
-      prefix: '×',
-      onChanged: (value) {
-        ref
-            .read(generationParamsNotifierProvider.notifier)
-            .updateNSamples(value);
-      },
-    );
     final leftActions = <Widget>[opusUsage, anlasBalance];
     final rightActions = <Widget>[
       if (compact)
@@ -84,9 +70,12 @@ class _GenerationControlsState extends ConsumerState<GenerationControls> {
           visible: !showCancel,
           child: const BatchSettingsButton(compact: true),
         ),
-      if (!compact) sampleCountInput,
+      if (!compact) const RequestCountInput(),
       if (compact)
-        Visibility.maintain(visible: !showCancel, child: sampleCountInput),
+        Visibility.maintain(
+          visible: !showCancel,
+          child: const RequestCountInput(),
+        ),
       if (showRandomTools)
         RandomModeToggle(enabled: randomMode, compact: compact),
       if (compact) const AutoSaveToggleChip(compact: true),
@@ -102,11 +91,13 @@ class _GenerationControlsState extends ConsumerState<GenerationControls> {
           height: 48,
           isGenerating: isGenerating,
           showCancel: showCancel,
+          cancelAllowed: ref.watch(generationCancellableProvider),
           batchStatus: batchStatus,
-          cooldownRemainingSeconds: cooldownState.remainingSeconds,
+          cooldown: ref.watch(generationCooldownProvider),
           onGenerate: () => unawaited(_handleGenerate(context, ref)),
-          onCancel: () =>
-              ref.read(imageGenerationNotifierProvider.notifier).cancel(),
+          onCancel: () => ref
+              .read(imageGenerationNotifierProvider.notifier)
+              .cancelIfAllowed(),
           onSkipCurrent: () => ref
               .read(imageGenerationNotifierProvider.notifier)
               .skipCurrentRequest(),

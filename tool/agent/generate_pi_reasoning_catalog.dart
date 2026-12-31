@@ -179,6 +179,8 @@ String _generateReasoningCatalog(Directory root, String version) {
         supportedLevels,
         sourceLevelMap,
       );
+      final budgetField = _thinkingTokenBudgetField(model, compat);
+      final requiresToolCallId = compat['requiresToolCallId'] as bool?;
       output.writeln(
         '    ${_quote(model['id'] as String)}: AgentReasoningModelRule('
         'api: AgentReasoningApi.$api, '
@@ -191,6 +193,8 @@ String _generateReasoningCatalog(Directory root, String version) {
         "alwaysIncludeEncryptedReasoning: ${provider == 'xai'}, "
         'thinkingBudgets: {${thinkingBudgets.entries.map((entry) => 'ThinkingLevel.${entry.key}: ${entry.value}').join(', ')}}, '
         "disabledEffort: ${disabledEffort == null ? 'null' : _quote(disabledEffort)}, "
+        "${budgetField == null ? '' : 'thinkingTokenBudgetField: ${_quote(budgetField)}, '}"
+        "${requiresToolCallId == null ? '' : 'requiresToolCallId: $requiresToolCallId, '}"
         "contextWindow: ${model['contextWindow']}, "
         "maxOutputTokens: ${model['maxTokens']}),",
       );
@@ -334,13 +338,41 @@ String? _disabledEffort(
   return _googleThinkingLevel(levelMap, fallback);
 }
 
-bool _usesGoogleThinkingLevel(String modelId) {
+// Pi 1.11 google-shared usesGoogleThinkingLevel: the catalog flag wins, since IDs
+// such as gemini-helium carry no version; the ID rule covers entries without it.
+bool _usesGoogleThinkingLevel(String modelId, Map<String, dynamic> compat) {
+  if (compat['thinkingConfig'] case final String format) {
+    return format == 'level';
+  }
   final id = modelId.toLowerCase();
   return RegExp(r'gemini-3(?:\.\d+)?-(?:pro|flash)').hasMatch(id) ||
-      RegExp(r'gemini-(?:[4-9]|[1-9]\d)').hasMatch(id) ||
+      (_geminiMajorVersion(id) ?? 0) >= 4 ||
       id == 'gemini-flash-latest' ||
       id == 'gemini-flash-lite-latest' ||
       RegExp(r'gemma-?4').hasMatch(id);
+}
+
+// Pi google-model-id getGeminiMajorVersion: unanchored, so vendor-prefixed IDs
+// such as vendor-gemini-4-argon keep their version.
+int? _geminiMajorVersion(String modelId) {
+  final match = RegExp(r'gemini(?:-live)?-(\d+)').firstMatch(modelId);
+  return match == null ? null : int.parse(match.group(1)!);
+}
+
+// Pi openai-completions resolveThinkingTokenBudgetField.
+String? _thinkingTokenBudgetField(
+  Map<String, dynamic> model,
+  Map<String, dynamic> compat,
+) {
+  if (model['api'] != 'openai-completions') return null;
+  if (compat['thinkingTokenBudgetField'] case final String field
+      when field.isNotEmpty) {
+    return field;
+  }
+  if (compat['supportsThinkingTokenBudget'] == true) {
+    return 'thinking_token_budget';
+  }
+  return null;
 }
 
 String _reasoningApi(Map<String, dynamic> model, Map<String, dynamic> compat) {
@@ -353,7 +385,9 @@ String _reasoningApi(Map<String, dynamic> model, Map<String, dynamic> compat) {
         : 'anthropicBudget';
   }
   if (api == 'google-generative-ai') {
-    return _usesGoogleThinkingLevel(id) ? 'geminiLevel' : 'geminiBudget';
+    return _usesGoogleThinkingLevel(id, compat)
+        ? 'geminiLevel'
+        : 'geminiBudget';
   }
   if (api == 'mistral-conversations') {
     return model['thinkingLevelMap'] == null
@@ -361,7 +395,8 @@ String _reasoningApi(Map<String, dynamic> model, Map<String, dynamic> compat) {
         : 'mistralEffort';
   }
   return switch (compat['thinkingFormat']) {
-    'deepseek' => 'deepSeek',
+    // Pi 1.10 treats the deprecated "ant-ling" format as "deepseek".
+    'deepseek' || 'ant-ling' => 'deepSeek',
     'openrouter' => 'openRouter',
     'qwen' => 'qwen',
     _ => 'openAiCompletions',

@@ -14,7 +14,9 @@ import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 
 import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
+import 'fake_cloud_providers.dart';
 import 'github_fake_api.dart';
+import 'large_folder_sync_contract.dart';
 
 void main() {
   test('malformed Git blob SHA never bypasses content validation', () {
@@ -31,6 +33,22 @@ void main() {
       mode: CloudBackendMode.bidirectional,
     ),
   );
+
+  runCloudUploadRejectionContract(
+    provider: 'GitHub',
+    createBackend: (rejection) => _backend(
+      UploadRejectingAdapter(
+        FakeGitHubApi(),
+        rejection,
+        isUpload: (request) => request.method == 'POST',
+      ),
+    ),
+    rejections: const {
+      TestHttpResponse(413): CloudBackendErrorKind.payloadTooLarge,
+    },
+  );
+
+  runLargeFolderSyncContract(fakeGitHub);
 
   test('default backend writes only the isolated v3 namespace', () async {
     final api = FakeGitHubApi();
@@ -256,20 +274,30 @@ void main() {
     );
   });
 
-  test('读取固定 tree 中的不可变 blob，不使用逐 path Contents', () async {
+  test('按固定 commit 直接读取文件，不下载目录清单', () async {
     final wanted = Uint8List.fromList([1, 2, 3, 4]);
-    final api = FakeGitHubApi(initialFiles: {'cloud/objects/item': wanted});
+    final api = FakeGitHubApi(
+      initialFiles: {
+        'cloud/HEAD.json': Uint8List.fromList([5]),
+        'cloud/objects/item': wanted,
+      },
+    );
+    final backend = _backend(api);
 
-    final read = await _backend(api).readObject('item');
+    final head = await backend.readHead();
+    final read = await backend.readObject('item');
 
+    expect(head!.bytes, [5]);
     expect(read!.bytes, wanted);
     expect(
-      api.requests.any((request) => request.uri.path.contains('/git/blobs/')),
-      isTrue,
+      api.requests.where((request) => request.uri.path.contains('/git/')),
+      isEmpty,
     );
     expect(
-      api.requests.any((request) => request.uri.path.contains('/contents/')),
-      isFalse,
+      api.requests
+          .where((request) => request.uri.path.contains('/contents/'))
+          .map((request) => request.uri.queryParameters['ref']),
+      ['c0', 'c0'],
     );
   });
 
@@ -295,24 +323,417 @@ void main() {
     },
   );
 
-  test(
-    'recursive inventory fails closed when GitHub truncates the tree',
-    () async {
-      final api = FakeGitHubApi()..truncateNextRecursiveTree = true;
-      final backend = _backend(api) as CloudObjectInventoryBackend;
+  for (final (description, hideFiles)
+      in <(String, void Function(FakeGitHubApi))>[
+        ('cannot be listed', (api) => api.objectListingStatus = 502),
+        ('is listed in part', (api) => api.maxListedEntries = 3),
+      ]) {
+    group('when the object directory $description', () {
+      final objects = {
+        for (var index = 0; index < 5; index++)
+          '${sha256.convert([index])}': Uint8List.fromList([index]),
+      };
+      final expected = objects.map((id, bytes) => MapEntry(id, bytes.length));
+      late FakeGitHubApi api;
+
+      setUp(() {
+        api = FakeGitHubApi(
+          initialFiles: {
+            for (final MapEntry(key: id, value: bytes) in objects.entries)
+              'cloud/objects/$id': bytes,
+          },
+        );
+      });
+
+      GitHubCloudSyncBackend connect() => _backend(api, sleeper: (_) async {});
+
+      Future<void> publish(Set<String> existing) async {
+        final backend = connect();
+        final found = await backend.findExistingObjects(expected);
+        expect(found.existingObjectIds, existing);
+        for (final MapEntry(key: id, value: bytes) in objects.entries) {
+          if (found.contains(id)) continue;
+          await backend.putObject(id, bytes, sha256: id);
+        }
+        await backend.commitHead(
+          Uint8List.fromList([9]),
+          expectedRevision: null,
+        );
+      }
+
+      test('published files are looked up before an upload', () async {
+        hideFiles(api);
+
+        await publish({
+          if (api.maxListedEntries case final listed?)
+            ...objects.keys.take(listed),
+        });
+
+        expect(api.files, hasLength(objects.length + 1));
+        expect(
+          api.requests.where(
+            (request) =>
+                request.method == 'POST' &&
+                request.uri.path.endsWith('/git/blobs'),
+          ),
+          hasLength(1),
+          reason: 'only HEAD is new',
+        );
+      });
+
+      test('checked files are neither read nor uploaded again', () async {
+        final proofs = (await connect().findExistingObjects(
+          expected,
+        )).verifiedRevisions;
+        hideFiles(api);
+        api.requests.clear();
+
+        final existing = await connect().findExistingObjects(
+          expected,
+          trustedRevisions: proofs,
+        );
+
+        expect(existing.existingObjectIds, objects.keys.toSet());
+        expect(
+          api.requests.where(
+            (request) =>
+                request.uri.path.contains('/git/blobs') ||
+                request.uri.path.contains('/contents/'),
+          ),
+          isEmpty,
+        );
+      });
+    });
+  }
+
+  group('a commit that this GitHub server does not know yet', () {
+    late FakeGitHubApi api;
+    late List<Duration> waits;
+
+    setUp(() {
+      api = FakeGitHubApi(
+        initialFiles: {
+          'cloud/HEAD.json': Uint8List.fromList([1]),
+        },
+      );
+      waits = [];
+    });
+
+    GitHubCloudSyncBackend connect() =>
+        _backend(api, sleeper: (delay) async => waits.add(delay));
+
+    test('is waited for', () async {
+      api.readsBeforeReplication = 1;
+
+      expect((await connect().readHead())!.bytes, [1]);
+      expect(waits, const [Duration(seconds: 2)]);
+    });
+
+    test('never counts as a cloud without a backup', () async {
+      api.readsBeforeReplication = 3;
 
       await expectLater(
-        backend.findExistingObjects(const {}),
+        connect().readHead(),
         throwsA(
           isA<CloudBackendException>().having(
             (error) => error.kind,
             'kind',
-            CloudBackendErrorKind.invalidResponse,
+            CloudBackendErrorKind.network,
           ),
         ),
       );
+      expect(waits, const [Duration(seconds: 2), Duration(seconds: 5)]);
+    });
+  });
+
+  test('a commit with thousands of files is built in steps', () async {
+    final api = FakeGitHubApi();
+    final backend = _backend(api);
+    final objects = {
+      for (var index = 0; index < 2500; index++)
+        sha256.convert(utf8.encode('$index')).toString(): Uint8List.fromList(
+          utf8.encode('$index'),
+        ),
+    };
+    await backend.findExistingObjects({
+      for (final entry in objects.entries) entry.key: entry.value.length,
+    });
+    await Future.wait([
+      for (final entry in objects.entries)
+        backend.putObject(entry.key, entry.value, sha256: entry.key),
+    ]);
+
+    await backend.commitHead(Uint8List.fromList([9]), expectedRevision: null);
+
+    final trees = api.requests.where(
+      (request) =>
+          request.method == 'POST' && request.uri.path.endsWith('/git/trees'),
+    );
+    expect(
+      [
+        for (final request in trees)
+          ((jsonDecode(request.data as String) as Map)['tree'] as List).length,
+      ],
+      [1000, 1000, 501],
+    );
+    expect(api.snapshotCommitCount, 1);
+    expect(api.files, hasLength(objects.length + 1));
+  });
+
+  test(
+    'a backup hidden by a shortened listing does not count as absent',
+    () async {
+      final api = FakeGitHubApi(
+        initialFiles: {
+          for (var index = 0; index < 5; index++)
+            'project-$index/file': Uint8List.fromList([index]),
+          'cloud/HEAD.json': Uint8List.fromList([1]),
+          'cloud/snapshots/s1.json': Uint8List.fromList([2]),
+        },
+      )..maxListedEntries = 3;
+      final backend = _backend(api);
+
+      await expectLater(
+        backend.deleteNamespace(),
+        throwsA(isA<CloudUnreadableResponseException>()),
+      );
+      await expectLater(
+        backend.listSnapshotIds(),
+        throwsA(isA<CloudUnreadableResponseException>()),
+      );
+
+      expect(api.files.keys, contains('cloud/HEAD.json'));
     },
   );
+
+  test('a listing may be cut anywhere on its way', () async {
+    final objects = {
+      for (final text in ['first', 'second', 'third'])
+        if (utf8.encode(text) case final bytes)
+          sha256.convert(bytes).toString(): bytes,
+    };
+    final api = FakeGitHubApi(
+      initialFiles: {
+        for (final MapEntry(key: objectId, value: bytes) in objects.entries)
+          'cloud/objects/$objectId': bytes,
+        'cloud/说明/日本語.md': Uint8List.fromList([1]),
+      },
+    );
+
+    for (final pieceBytes in [1, 2, 3, 5, 64]) {
+      api.pieceBytes = pieceBytes;
+      final existing = await _backend(api).findExistingObjects(
+        objects.map((objectId, bytes) => MapEntry(objectId, bytes.length)),
+      );
+      expect(existing.existingObjectIds, objects.keys.toSet());
+    }
+  });
+
+  test('a shortened history is not passed off as complete', () async {
+    final api = FakeGitHubApi(
+      initialFiles: {
+        for (var index = 0; index < 5; index++)
+          'cloud/snapshots/s$index.json': Uint8List.fromList([index]),
+      },
+    )..maxListedEntries = 3;
+
+    await expectLater(
+      _backend(api).listSnapshotIds(),
+      throwsA(isA<CloudUnreadableResponseException>()),
+    );
+  });
+
+  test('a folder named like a manifest is no backup', () async {
+    final api = FakeGitHubApi(
+      initialFiles: {
+        'cloud/snapshots/s1.json': Uint8List.fromList([1]),
+        'cloud/snapshots/s2.json/notes': Uint8List.fromList([2]),
+      },
+    );
+
+    expect(await _backend(api).listSnapshotIds(), ['s1']);
+  });
+
+  group('files stored by an interrupted upload', () {
+    final objects = [
+      for (var index = 0; index < 3; index++)
+        Uint8List.fromList(utf8.encode('interrupted-$index')),
+    ];
+    final expected = {
+      for (final bytes in objects)
+        sha256.convert(bytes).toString(): bytes.length,
+    };
+
+    int blobUploads(FakeGitHubApi api) => api.requests
+        .where(
+          (request) =>
+              request.method == 'POST' &&
+              request.uri.path.endsWith('/git/blobs'),
+        )
+        .length;
+
+    /// Stores every object without publishing and returns their proofs.
+    Future<Map<String, String>> interruptUpload(FakeGitHubApi api) async {
+      final backend = _backend(api);
+      await backend.findExistingObjects(expected);
+      for (final bytes in objects) {
+        final objectId = sha256.convert(bytes).toString();
+        await backend.putObject(objectId, bytes, sha256: objectId);
+      }
+      return backend.verifiedObjectProofs(expected.keys);
+    }
+
+    Future<CloudObjectInventoryResult> publish(
+      GitHubCloudSyncBackend backend,
+      Map<String, String> proofs,
+    ) async {
+      final existing = await backend.findExistingObjects(
+        expected,
+        trustedRevisions: proofs,
+      );
+      for (final bytes in objects) {
+        final objectId = sha256.convert(bytes).toString();
+        if (existing.contains(objectId)) continue;
+        await backend.putObject(objectId, bytes, sha256: objectId);
+      }
+      await backend.commitHead(
+        Uint8List.fromList(utf8.encode('head')),
+        expectedRevision: null,
+      );
+      return existing;
+    }
+
+    Matcher containsEveryObject() => containsAll([
+      for (final objectId in expected.keys) 'cloud/objects/$objectId',
+    ]);
+
+    test('are published without uploading them again', () async {
+      final api = FakeGitHubApi();
+      final proofs = await interruptUpload(api);
+      final uploads = blobUploads(api);
+
+      final existing = await publish(_backend(api), proofs);
+
+      expect(existing, expected.keys.toSet());
+      expect(existing.verifiedRevisions, proofs);
+      expect(blobUploads(api), uploads + 1, reason: 'only HEAD is new');
+      expect(api.files.keys, containsEveryObject());
+      expect(api.snapshotCommitCount, 1);
+    });
+
+    test('are uploaded again once GitHub has dropped them', () async {
+      final api = FakeGitHubApi();
+      final proofs = await interruptUpload(api);
+      api.collectUnreachableBlobs();
+      final waits = <Duration>[];
+
+      final existing = await publish(
+        _backend(api, sleeper: (delay) async => waits.add(delay)),
+        proofs,
+      );
+
+      expect(existing, isEmpty);
+      expect(waits, const [Duration(seconds: 2), Duration(seconds: 5)]);
+      expect(api.files.keys, containsEveryObject());
+    });
+
+    test(
+      'are uploaded again when a proof names a blob of another size',
+      () async {
+        final api = FakeGitHubApi();
+        final proofs = await interruptUpload(api);
+        final other = Uint8List.fromList(utf8.encode('another, longer file'));
+        final otherId = sha256.convert(other).toString();
+        final writer = _backend(api);
+        await writer.putObject(otherId, other, sha256: otherId);
+        final affected = expected.keys.first;
+
+        final existing = await publish(_backend(api), {
+          ...proofs,
+          affected: writer.verifiedObjectProofs([otherId])[otherId]!,
+        });
+
+        expect(existing, isEmpty);
+        expect(api.files['cloud/objects/$affected'], objects.first);
+      },
+    );
+
+    test('are waited for while GitHub is still replicating them', () async {
+      final api = FakeGitHubApi();
+      final proofs = await interruptUpload(api);
+      final uploads = blobUploads(api);
+      api.treesBeforeReplication = 1;
+      final waits = <Duration>[];
+
+      await publish(
+        _backend(api, sleeper: (delay) async => waits.add(delay)),
+        proofs,
+      );
+
+      expect(waits, const [Duration(seconds: 2)]);
+      expect(blobUploads(api), uploads + 1);
+      expect(api.files.keys, containsEveryObject());
+    });
+
+    test('are uploaded when the stored tree does not show them', () async {
+      final api = FakeGitHubApi();
+      final proofs = await interruptUpload(api);
+      final uploads = blobUploads(api);
+      api
+        ..maxListedEntries = 0
+        ..reportsShortenedListings = false;
+
+      await publish(_backend(api), proofs);
+
+      expect(blobUploads(api), uploads + objects.length + 1);
+      expect(api.files.keys, containsEveryObject());
+    });
+
+    test('are published although the directory cannot be listed', () async {
+      final api = FakeGitHubApi();
+      final proofs = await interruptUpload(api);
+      final uploads = blobUploads(api);
+      api.objectListingStatus = 502;
+
+      await publish(_backend(api, sleeper: (_) async {}), proofs);
+
+      expect(blobUploads(api), uploads + 1, reason: 'only HEAD is new');
+      expect(api.files.keys, containsEveryObject());
+    });
+
+    test('are ignored when they belong to another repository', () async {
+      final api = FakeGitHubApi();
+      final proofs = {
+        for (final MapEntry(key: id, value: proof) in (await interruptUpload(
+          api,
+        )).entries)
+          id: proof.replaceFirst('alice/private', 'alice/other'),
+      };
+      final uploads = blobUploads(api);
+
+      final existing = await publish(_backend(api), proofs);
+
+      expect(existing, isEmpty);
+      expect(blobUploads(api), uploads + objects.length + 1);
+    });
+
+    test('never reach the commit of a later upload that omits them', () async {
+      final api = FakeGitHubApi();
+      final backend = _backend(api);
+      await backend.findExistingObjects(expected);
+      final abandoned = objects.first;
+      final abandonedId = sha256.convert(abandoned).toString();
+      await backend.putObject(abandonedId, abandoned, sha256: abandonedId);
+
+      await backend.findExistingObjects(const {});
+      await backend.commitHead(
+        Uint8List.fromList(utf8.encode('head')),
+        expectedRevision: null,
+      );
+
+      expect(api.files.keys, ['cloud/HEAD.json']);
+    });
+  });
 
   test(
     'N objects use one inventory and only C new object blob uploads',
@@ -359,8 +780,7 @@ void main() {
         api.requests.where(
           (request) =>
               request.method == 'GET' &&
-              request.uri.path.contains('/git/trees/') &&
-              request.uri.queryParameters['recursive'] == '1',
+              Uri.decodeComponent(request.uri.path).endsWith(':cloud/objects/'),
         ),
         hasLength(1),
       );
@@ -396,12 +816,7 @@ void main() {
       final read = await _backend(api).readObject('item');
 
       expect(read!.bytes, original);
-      expect(
-        api.requests.any(
-          (request) => request.uri.path.endsWith('/git/commits/c0'),
-        ),
-        isTrue,
-      );
+      expect(api.requests.last.uri.queryParameters['ref'], 'c0');
     },
   );
 
@@ -454,12 +869,8 @@ void main() {
     );
   });
 
-  test('downloads a valid 4 MiB GitHub blob using raw media type', () async {
+  test('downloads a valid 4 MiB GitHub file using raw media type', () async {
     final bytes = Uint8List(maxCloudObjectResponseBytes);
-    final blobSha = sha1.convert([
-      ...utf8.encode('blob ${bytes.length}\u0000'),
-      ...bytes,
-    ]).toString();
     final adapter = RecordingAdapter((request) {
       final path = request.uri.path;
       if (path.endsWith('/branches/sync')) {
@@ -470,30 +881,7 @@ void main() {
           }),
         );
       }
-      if (path.endsWith('/git/commits/fixed-commit')) {
-        return TestHttpResponse(
-          200,
-          jsonEncode({
-            'tree': {'sha': 'fixed-tree'},
-          }),
-        );
-      }
-      if (path.endsWith('/git/trees/fixed-tree')) {
-        return TestHttpResponse(
-          200,
-          jsonEncode({
-            'truncated': false,
-            'tree': [
-              {
-                'path': 'cloud/objects/item',
-                'type': 'blob',
-                'sha': blobSha,
-                'size': bytes.length,
-              },
-            ],
-          }),
-        );
-      }
+      expect(path, endsWith('/contents/cloud/objects/item'));
       expect(request.headers['Accept'], 'application/vnd.github.raw+json');
       return TestHttpResponse(200, bytes);
     });

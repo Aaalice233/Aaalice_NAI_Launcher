@@ -45,10 +45,14 @@ class McpImageResponseService {
        _writeDisplayFile = writeDisplayFile ?? McpImageDisplayCache().prepare,
        _publishDisplayImage = publishDisplayImage;
 
+  static final RegExp _piClientPattern = RegExp(
+    r'(?:^|[^a-z0-9])pi(?:$|[^a-z0-9])',
+  );
+
   /// Claude Desktop 渲染图片 Markdown 但用点击门拦住自动加载，于是图片之外再附
   /// 一条链接绕开那一下；终端里的 Claude Code（`claude-code`）画不出图片，只能
   /// 给链接。`local-agent-mode` 是 Claude Code 桌面版，只认工作目录内的文件；
-  /// `pi-mcp` 是 Pi 终端，同样只能给链接。
+  /// Pi 终端（`pi` / 旧版 `pi-mcp`）同样只能给链接。
   /// claude-code 与 local-agent-mode 必须先判，否则会被 claude 前缀吞掉。
   static McpImageDisplayStyle styleForClient(String clientLabel) {
     final label = clientLabel.toLowerCase();
@@ -58,7 +62,7 @@ class McpImageResponseService {
     }
     if (label.contains('claude')) return McpImageDisplayStyle.inlineWithLink;
     if (label.contains('codex')) return McpImageDisplayStyle.inlineFile;
-    if (label.contains('pi-mcp')) return McpImageDisplayStyle.link;
+    if (_piClientPattern.hasMatch(label)) return McpImageDisplayStyle.link;
     return McpImageDisplayStyle.inlineUrl;
   }
 
@@ -156,8 +160,8 @@ class McpImageResponseService {
           if (entry['size'] is String) 'size': entry['size'],
           if (entry['saved'] is bool) 'saved': entry['saved'],
           if (!stripMetadata && entry['seed'] is num) 'seed': entry['seed'],
-          if (savedPath != null) 'saved_path': savedPath,
-          if (savedPathSource != null) 'saved_path_source': savedPathSource,
+          'saved_path': ?savedPath,
+          'saved_path_source': ?savedPathSource,
           if (entry['save_error'] is Map)
             'save_error': Map<String, dynamic>.from(entry['save_error'] as Map),
           'resource_ref': _referenceJson(reference, stripMetadata),
@@ -274,7 +278,7 @@ class McpImageResponseService {
         'size': '${size.$1}x${size.$2}',
         'mime_type': image.mimeType,
         'metadata_stripped': stripMetadata,
-        if (displayPath != null) 'display_path': displayPath,
+        'display_path': ?displayPath,
         if (displayLink != null) ...{
           'display_url': displayLink.url.toString(),
           'display_url_expires_at': displayLink.expiresAt.toIso8601String(),
@@ -345,12 +349,11 @@ class McpImageResponseService {
       McpImageDisplayStyle.inlineWithLink => urlMarkdown,
     };
     return {
-      if (fileMarkdown != null) 'display_file_markdown': fileMarkdown,
-      if (fileLinkMarkdown != null)
-        'display_file_link_markdown': fileLinkMarkdown,
-      if (urlMarkdown != null) 'display_url_markdown': urlMarkdown,
-      if (linkMarkdown != null) 'display_link_markdown': linkMarkdown,
-      if (markdown != null) 'display_markdown': markdown,
+      'display_file_markdown': ?fileMarkdown,
+      'display_file_link_markdown': ?fileLinkMarkdown,
+      'display_url_markdown': ?urlMarkdown,
+      'display_link_markdown': ?linkMarkdown,
+      'display_markdown': ?markdown,
     };
   }
 

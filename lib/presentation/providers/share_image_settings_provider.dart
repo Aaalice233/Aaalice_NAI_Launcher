@@ -13,8 +13,6 @@ class ShareImageSettings {
     this.preventOverwrite = true,
     this.warnHighAnlasCost = true,
     this.highAnlasCostThreshold = 50,
-    this.limitGenerationInterval = false,
-    this.generationIntervalSeconds = 5,
   });
 
   final bool protectionMode;
@@ -25,8 +23,6 @@ class ShareImageSettings {
   final bool preventOverwrite;
   final bool warnHighAnlasCost;
   final int highAnlasCostThreshold;
-  final bool limitGenerationInterval;
-  final int generationIntervalSeconds;
 
   bool get effectiveStripMetadataForCopyAndDrag =>
       protectionMode && stripMetadataForCopyAndDrag;
@@ -45,9 +41,6 @@ class ShareImageSettings {
   int? get effectiveHighAnlasCostThreshold =>
       effectiveWarnHighAnlasCost ? highAnlasCostThreshold : null;
 
-  int get effectiveGenerationIntervalSeconds =>
-      protectionMode && limitGenerationInterval ? generationIntervalSeconds : 0;
-
   ShareImageSettings copyWith({
     bool? protectionMode,
     bool? stripMetadataForCopyAndDrag,
@@ -57,8 +50,6 @@ class ShareImageSettings {
     bool? preventOverwrite,
     bool? warnHighAnlasCost,
     int? highAnlasCostThreshold,
-    bool? limitGenerationInterval,
-    int? generationIntervalSeconds,
   }) {
     return ShareImageSettings(
       protectionMode: protectionMode ?? this.protectionMode,
@@ -74,10 +65,6 @@ class ShareImageSettings {
       warnHighAnlasCost: warnHighAnlasCost ?? this.warnHighAnlasCost,
       highAnlasCostThreshold:
           highAnlasCostThreshold ?? this.highAnlasCostThreshold,
-      limitGenerationInterval:
-          limitGenerationInterval ?? this.limitGenerationInterval,
-      generationIntervalSeconds:
-          generationIntervalSeconds ?? this.generationIntervalSeconds,
     );
   }
 }
@@ -99,14 +86,6 @@ class ShareImageSettingsNotifier extends Notifier<ShareImageSettings> {
           defaultValue: false,
         ) ??
         false;
-    final generationIntervalSeconds =
-        (_storage.getSetting<int>(
-                  StorageKeys.protectionGenerationIntervalSeconds,
-                  defaultValue: 5,
-                ) ??
-                5)
-            .clamp(1, 3600)
-            .toInt();
 
     return ShareImageSettings(
       protectionMode: protectionMode,
@@ -148,13 +127,6 @@ class ShareImageSettingsNotifier extends Notifier<ShareImageSettings> {
             defaultValue: 50,
           ) ??
           50,
-      limitGenerationInterval:
-          _storage.getSetting<bool>(
-            StorageKeys.protectionLimitGenerationInterval,
-            defaultValue: false,
-          ) ??
-          false,
-      generationIntervalSeconds: generationIntervalSeconds,
     );
   }
 
@@ -205,23 +177,6 @@ class ShareImageSettingsNotifier extends Notifier<ShareImageSettings> {
     state = state.copyWith(highAnlasCostThreshold: clamped);
     await _storage.setSetting(
       StorageKeys.protectionHighAnlasCostThreshold,
-      clamped,
-    );
-  }
-
-  Future<void> setLimitGenerationInterval(bool value) async {
-    state = state.copyWith(limitGenerationInterval: value);
-    await _storage.setSetting(
-      StorageKeys.protectionLimitGenerationInterval,
-      value,
-    );
-  }
-
-  Future<void> setGenerationIntervalSeconds(int value) async {
-    final clamped = value.clamp(1, 3600).toInt();
-    state = state.copyWith(generationIntervalSeconds: clamped);
-    await _storage.setSetting(
-      StorageKeys.protectionGenerationIntervalSeconds,
       clamped,
     );
   }

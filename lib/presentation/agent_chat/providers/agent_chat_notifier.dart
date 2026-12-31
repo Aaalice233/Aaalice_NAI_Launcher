@@ -47,7 +47,6 @@ import '../services/agent_chat_auto_retry.dart';
 import '../services/agent_chat_draft_controller.dart';
 import '../services/agent_chat_event_controller.dart';
 import '../services/agent_chat_session_controller.dart';
-import '../services/agent_chat_session_recovery.dart';
 import '../../prompt_assistant/models/assistant_model_capability.dart';
 import '../services/agent_stream_bridge.dart';
 import '../services/agent_system_prompt.dart';
@@ -591,15 +590,16 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         (error, _) => err(error),
       );
       final compactResult = result.valueOrNull;
-      state = state.copyWith(compacting: false);
       // 摘要已返回也不写入：停止后不能再改动会话。
       if (signal?.aborted == true) {
+        state = state.copyWith(compacting: false);
         return (
           messages: messages,
           outcome: const AgentChatCompactionCancelled(),
         );
       }
       if (compactResult == null) {
+        state = state.copyWith(compacting: false);
         final error = result.errorOrNull;
         return (
           messages: messages,
@@ -609,59 +609,50 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         );
       }
 
-      final entry =
-          await session.appendEntry(
-                session_types.CompactionEntry(
-                  id: session.idGenerator(),
-                  summary: compactResult.summary,
-                  retainedTail: compactResult.retainedTail,
-                  tokensBefore: compactResult.tokensBefore,
-                  details: compactResult.details,
-                  usage: compactResult.usage,
-                ),
-                'main',
-              )
-              as session_types.CompactionEntry;
-      final compressed = <AgentMessage>[
-        createCompactionSummaryMessage(
-          entry.summary,
-          entry.tokensBefore,
-          entry.timestamp,
-          retainedTailLength: compactResult.retainedTail.length,
-        ),
-        ...compactResult.retainedTail,
-      ];
+      final compressed = await _sessionController.recordCompaction(
+        session,
+        compactResult,
+        summarizedEntries: entries.length,
+      );
       messages
         ..clear()
         ..addAll(compressed);
-      _sessionController.agent?.state.messages = List.of(compressed);
-      if (compactResult.usage != null) {
-        _sessionController.totalUsage =
-            _sessionController.totalUsage + compactResult.usage!;
-      }
-      final contextUsage = resolveAgentContextUsage(
-        compressed,
-        contextWindow: contextWindow,
-      );
-      state = state.copyWith(
-        messages: List.of(compressed),
-        totalUsage: _sessionController.totalUsage,
-        lastRequestUsage: compactResult.usage,
-        clearLastRequestUsage: compactResult.usage == null,
-        contextUsage: contextUsage,
-      );
       return (
         messages: messages,
-        outcome: AgentChatCompactionDone(
-          tokensBefore: compactResult.tokensBefore,
-          tokensAfter: contextUsage.tokens ?? compactResult.tokensBefore,
-        ),
+        outcome: _publishCompaction(compressed, compactResult, contextWindow),
       );
     } catch (e) {
       AppLogger.w('agent compaction skipped: $e', 'AgentChat');
       state = state.copyWith(compacting: false);
       return (messages: messages, outcome: AgentChatCompactionFailed('$e'));
     }
+  }
+
+  AgentChatCompactionDone _publishCompaction(
+    List<AgentMessage> compressed,
+    CompactResult result,
+    int contextWindow,
+  ) {
+    if (result.usage != null) {
+      _sessionController.totalUsage =
+          _sessionController.totalUsage + result.usage!;
+    }
+    final contextUsage = resolveAgentContextUsage(
+      compressed,
+      contextWindow: contextWindow,
+    );
+    state = state.copyWith(
+      compacting: false,
+      messages: List.of(compressed),
+      totalUsage: _sessionController.totalUsage,
+      lastRequestUsage: result.usage,
+      clearLastRequestUsage: result.usage == null,
+      contextUsage: contextUsage,
+    );
+    return AgentChatCompactionDone(
+      tokensBefore: result.tokensBefore,
+      tokensAfter: contextUsage.tokens ?? result.tokensBefore,
+    );
   }
 
   RetryCallbacks _compactionRetryCallbacks(String Function() displayError) =>
@@ -1332,6 +1323,41 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
       return false;
     }
     await ensureInitialized();
+    var attachedResources = const <AgentChatResourceReference>[];
+    return _dispatchPrompt(
+      compose: () async {
+        if (state.sessionTransitioning) return null;
+        final dispatchSessionId = state.activeSessionId;
+        if (!await validatePendingResourcesForSend()) return null;
+        await _pendingThinking[_sessionController.session];
+        if (state.sessionTransitioning ||
+            state.activeSessionId != dispatchSessionId) {
+          return null;
+        }
+        attachedResources = List.of(state.pendingResources);
+        final invokedSkill = _invokedSkill(message);
+        return attachedResources.isEmpty && invokedSkill == null
+            ? message
+            : _draftController.promptEnvelope(
+                message,
+                references: attachedResources,
+                skill: invokedSkill,
+              );
+      },
+      followUp: followUp,
+      onAccepted: () async {
+        await _draftController.consumePendingResources(attachedResources);
+        await onAccepted?.call();
+      },
+    );
+  }
+
+  /// 逐条派发：前一条启动运行或进入排队后才轮到下一条。
+  Future<bool> _dispatchPrompt({
+    required Future<AgentMessage?> Function() compose,
+    required bool followUp,
+    required Future<void> Function() onAccepted,
+  }) async {
     final previousDispatch = _sendDispatch;
     final dispatchDone = Completer<void>();
     _sendDispatch = dispatchDone.future;
@@ -1342,14 +1368,8 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
 
     try {
       await previousDispatch;
-      if (state.sessionTransitioning) return false;
-      final dispatchSessionId = state.activeSessionId;
-      if (!await validatePendingResourcesForSend()) return false;
-      await _pendingThinking[_sessionController.session];
-      if (state.sessionTransitioning ||
-          state.activeSessionId != dispatchSessionId) {
-        return false;
-      }
+      final promptMessage = await compose();
+      if (promptMessage == null) return false;
       final agent = _sessionController.agent;
       if (agent == null) {
         state = state.copyWith(
@@ -1357,64 +1377,14 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         );
         return false;
       }
-      final attachedResources = List<AgentChatResourceReference>.of(
-        state.pendingResources,
-      );
-      final invokedSkill = _invokedSkill(message);
-      final promptMessage = attachedResources.isEmpty && invokedSkill == null
-          ? message
-          : _draftController.promptEnvelope(
-              message,
-              references: attachedResources,
-              skill: invokedSkill,
-            );
-
-      if (_runActive) {
-        await _sessionController.acceptQueuedPrompt(
-          promptMessage,
-          followUp
-              ? session_types.QueueKind.followUp
-              : session_types.QueueKind.steer,
-          enqueue: () {
-            if (followUp) {
-              agent.followUp(promptMessage);
-            } else {
-              agent.steer(promptMessage);
-            }
-          },
-        );
-        await _draftController.consumePendingResources(attachedResources);
-        state = state.copyWith(queuedMessages: _queuedMessages(agent));
-        await onAccepted?.call();
+      if (_runActive || _manualCompaction != null) {
+        await _queuePrompt(agent, promptMessage, followUp: followUp);
+        await onAccepted();
         return true;
       }
 
       ownsRun = true;
-      _preparingRun = true;
-      _autoRetry.beginRun();
-      state = state.copyWith(
-        status: AgentChatRunStatus.running,
-        error: '',
-        activities: const [],
-        clearStreamingMessage: true,
-        workPhase: AgentChatWorkPhase.preparing,
-      );
-      await _settingsRefresh;
-      if (_settingsApplyPending) await _applyAgentSettings();
-      _refreshRoute();
-      if (!state.routeReady) {
-        state = state.copyWith(
-          error: state.routeError.isNotEmpty
-              ? state.routeError
-              : 'No LLM provider configured. Open Settings to add one.',
-        );
-        _preparingRun = false;
-        state = state.copyWith(
-          status: AgentChatRunStatus.idle,
-          workPhase: AgentChatWorkPhase.idle,
-        );
-        return false;
-      }
+      if (!await _beginRun()) return false;
       final agentSettings = ref.read(agentSettingsProvider).settings;
       final permissionMode = agentSettings.chat.permissionMode;
       _activeAgentSettings = agentSettings;
@@ -1432,46 +1402,11 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
       agent.setSystemPrompt(
         await _buildSystemPrompt(settingsOverride: agentSettings),
       );
-      final resumeSuspendedRun = _sessionController.hasSuspendedRun;
-      AgentChatSuspendedRecovery? recovery;
-      if (resumeSuspendedRun) {
-        recovery = await _sessionController.restoreSuspendedRun();
-        agent.state.messages.addAll(
-          recovery.transcriptEntries.map((entry) => entry.message),
-        );
-        await _sessionController.acceptQueuedPrompt(
-          promptMessage,
-          session_types.QueueKind.steer,
-          enqueue: () {},
-        );
-      } else {
-        _sessionController.prepareRunPrompt(promptMessage);
-        await _sessionController.startTurn();
-      }
-      if (!resumeSuspendedRun) {
-        run = agent.prompt(promptMessage);
-      } else if (agent.state.messages.isEmpty) {
-        for (final queued in recovery!.followUpMessages) {
-          agent.followUp(queued.message);
-        }
-        run = agent.prompt([
-          ...recovery.steeringMessages.map((queued) => queued.message),
-          promptMessage,
-        ]);
-      } else {
-        for (final queued in recovery!.steeringMessages) {
-          agent.steer(queued.message);
-        }
-        for (final queued in recovery.followUpMessages) {
-          agent.followUp(queued.message);
-        }
-        agent.steer(promptMessage);
-        run = agent.continueRun();
-      }
+      final launch = await _openRun(agent, promptMessage);
+      run = launch();
       runAgent = agent;
       _preparingRun = false;
-      await _draftController.consumePendingResources(attachedResources);
-      await onAccepted?.call();
+      await onAccepted();
     } catch (e, stackTrace) {
       _preparingRun = false;
       AppLogger.e('Agent dispatch failed', e, stackTrace, 'AgentChat');
@@ -1494,6 +1429,136 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
     }
 
     if (run == null || runAgent == null) return false;
+    return _superviseRun(runAgent, run, releaseForeground);
+  }
+
+  /// 占住运行状态并应用积压的设置；没有可用模型时退回空闲。
+  Future<bool> _beginRun() async {
+    _preparingRun = true;
+    _autoRetry.beginRun();
+    state = state.copyWith(
+      status: AgentChatRunStatus.running,
+      error: '',
+      activities: const [],
+      clearStreamingMessage: true,
+      workPhase: AgentChatWorkPhase.preparing,
+    );
+    await _settingsRefresh;
+    if (_settingsApplyPending) await _applyAgentSettings();
+    _refreshRoute();
+    if (state.routeReady) return true;
+    _preparingRun = false;
+    state = state.copyWith(
+      status: AgentChatRunStatus.idle,
+      error: state.routeError.isNotEmpty
+          ? state.routeError
+          : 'No LLM provider configured. Open Settings to add one.',
+      workPhase: AgentChatWorkPhase.idle,
+    );
+    return false;
+  }
+
+  /// 排队记录归属于运行中的 operation；手动压缩期间没有运行，只留在内存里。
+  Future<void> _queuePrompt(
+    Agent agent,
+    AgentMessage promptMessage, {
+    required bool followUp,
+  }) async {
+    if (!_runActive) {
+      _holdPrompt(agent, promptMessage, followUp: followUp);
+      return;
+    }
+    await _sessionController.acceptQueuedPrompt(
+      promptMessage,
+      followUp
+          ? session_types.QueueKind.followUp
+          : session_types.QueueKind.steer,
+      enqueue: () => _holdPrompt(agent, promptMessage, followUp: followUp),
+    );
+  }
+
+  void _holdPrompt(
+    Agent agent,
+    AgentMessage promptMessage, {
+    required bool followUp,
+  }) {
+    if (followUp) {
+      agent.followUp(promptMessage);
+    } else {
+      agent.steer(promptMessage);
+    }
+    state = state.copyWith(queuedMessages: _queuedMessages(agent));
+  }
+
+  /// 压缩期间收下的消息已经离开输入框，压缩无论成败都要接着发出。
+  void _sendHeldPrompts(Agent agent) {
+    final held = _queuedMessages(agent);
+    agent.clearAllQueues();
+    for (final queued in held) {
+      unawaited(_sendHeldPrompt(agent, queued));
+    }
+  }
+
+  Future<void> _sendHeldPrompt(Agent agent, AgentQueuedMessage held) async {
+    final followUp = held.kind == AgentQueuedMessageKind.followUp;
+    bool ownsSession() =>
+        ref.mounted && identical(_sessionController.agent, agent);
+    var accepted = false;
+    await _dispatchPrompt(
+      compose: () async =>
+          ownsSession() && !state.sessionTransitioning ? held.message : null,
+      followUp: followUp,
+      onAccepted: () async => accepted = true,
+    );
+    // 没能发出就放回排队区，由用户编辑或重发。
+    if (!accepted && ownsSession()) {
+      _holdPrompt(agent, held.message, followUp: followUp);
+    }
+  }
+
+  /// 把提示写进会话，返回启动循环的方式；中断过的运行接着原来的 operation。
+  Future<Future<void> Function()> _openRun(
+    Agent agent,
+    AgentMessage promptMessage,
+  ) async {
+    if (!_sessionController.hasSuspendedRun) {
+      _sessionController.prepareRunPrompt(promptMessage);
+      await _sessionController.startTurn();
+      return () => agent.prompt(promptMessage);
+    }
+    final recovery = await _sessionController.restoreSuspendedRun();
+    agent.state.messages.addAll(
+      recovery.transcriptEntries.map((entry) => entry.message),
+    );
+    await _sessionController.acceptQueuedPrompt(
+      promptMessage,
+      session_types.QueueKind.steer,
+      enqueue: () {},
+    );
+    if (agent.state.messages.isEmpty) {
+      for (final queued in recovery.followUpMessages) {
+        agent.followUp(queued.message);
+      }
+      return () => agent.prompt([
+        ...recovery.steeringMessages.map((queued) => queued.message),
+        promptMessage,
+      ]);
+    }
+    for (final queued in recovery.steeringMessages) {
+      agent.steer(queued.message);
+    }
+    for (final queued in recovery.followUpMessages) {
+      agent.followUp(queued.message);
+    }
+    agent.steer(promptMessage);
+    return agent.continueRun;
+  }
+
+  Future<bool> _superviseRun(
+    Agent runAgent,
+    Future<void> run,
+    Future<void> Function()? releaseForeground,
+  ) async {
     var succeeded = true;
     Object? runError;
     try {
@@ -1664,7 +1729,7 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
   /// 手动 compaction。
   Future<AgentChatCompactionOutcome> compactNow() async {
     final agent = _sessionController.agent;
-    if (agent == null || state.status == AgentChatRunStatus.running) {
+    if (agent == null || !canManageAgentChatSessions(state)) {
       return const AgentChatCompactionSkipped(
         AgentChatCompactionSkipReason.busy,
       );
@@ -1677,13 +1742,10 @@ class AgentChatNotifier extends Notifier<AgentChatState> {
         controller.signal,
         force: true,
       );
-      if (result.outcome is AgentChatCompactionDone) {
-        agent.state.messages = List.of(result.messages);
-        state = state.copyWith(messages: List.of(result.messages));
-      }
       return result.outcome;
     } finally {
       _manualCompaction = null;
+      if (ref.mounted) _sendHeldPrompts(agent);
     }
   }
 

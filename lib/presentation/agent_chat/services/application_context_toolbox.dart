@@ -34,7 +34,7 @@ class ApplicationContextToolbox {
         'Read the current destination, gallery filters, selected generated image, local drafts, and queue state. '
         'online_gallery is keyed like browse_online_gallery parameters; date_start, date_end, artist_hunt and quick_tag_cloud are filters only the gallery page can set.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       final uri = _ref
           .read(appRouterProvider)
           .routeInformationProvider
@@ -94,6 +94,7 @@ class ApplicationContextToolbox {
         'queue': {
           'panel_visible': _ref.read(shellPanelProvider) == ShellPanel.queue,
           'status': execution.status.name,
+          if (execution.awaitingContinue) 'awaiting_user_continue': true,
           'current_task_id': execution.currentTaskId,
           'pending_count': queue.tasks.length,
           'failed_count': queue.failedTasks.length,

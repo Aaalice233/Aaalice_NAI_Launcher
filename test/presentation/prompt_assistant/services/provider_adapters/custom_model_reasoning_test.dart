@@ -557,6 +557,7 @@ void main() {
                 'name': 'lookup',
                 'description': 'Lookup',
                 'parameters': {},
+                'strict': false,
               },
             ],
           'input': [
@@ -570,7 +571,8 @@ void main() {
               ],
             },
             if (toolTurn) ...[
-              call,
+              // Replayed calls carry the status OpenAI returned (Pi 1.10.0).
+              {...call, 'status': 'completed'},
               {
                 'type': 'function_call_output',
                 'call_id': 'call-1',
@@ -926,7 +928,7 @@ void main() {
       test('HTTP $status: $reason, agent=$agent', () async {
         server.status = status;
         server.error = {
-          'error': {'message': reason, if (field != null) 'param': field},
+          'error': {'message': reason, 'param': ?field},
         };
         final provider = ProviderPreset.openaiCompatibleChat
             .createConfig()

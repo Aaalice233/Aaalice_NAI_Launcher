@@ -49,8 +49,7 @@ class GalleryBlacklistRemoteSnapshot {
 
   Set<String> get simpleTags => {
     for (final rule in rules)
-      if (GalleryBlacklistTagNormalizer.simpleCloudRule(rule) case final tag?)
-        tag,
+      ?GalleryBlacklistTagNormalizer.simpleCloudRule(rule),
   };
 
   List<String> get opaqueRules => [

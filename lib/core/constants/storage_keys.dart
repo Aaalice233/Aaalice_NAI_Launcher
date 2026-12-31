@@ -55,6 +55,9 @@ class StorageKeys {
   static const String mosaicDerivativeRegistryV1 =
       'mosaic_derivative_registry_v1';
 
+  /// 停用水印与打码前开着哪几样，重新启用时照原样恢复；只存在本机。
+  static const String derivativePausedToolsV1 = 'derivative_paused_tools_v1';
+
   // Gallery album migration flag (图库相簿一次性导入标记)
   static const String galleryAlbumImportDone = 'gallery_album_import_done_v1';
 
@@ -169,6 +172,10 @@ class StorageKeys {
   static const String showRandomPromptTools = 'show_random_prompt_tools';
   static const String generationStreamPreviewEnabled =
       'generation_stream_preview_enabled';
+  static const String generationCancelAllowed = 'generation_cancel_allowed';
+  static const String generationAutoContinueAllowed =
+      'generation_auto_continue_allowed';
+  static const String generationLastEndedAt = 'generation_last_ended_at';
   static const String imagesPerRequest = 'images_per_request';
   static const String enableAutocomplete = 'enable_autocomplete';
   static const String autocompleteResultLimit = 'autocomplete_result_limit';
@@ -456,8 +463,6 @@ class StorageKeys {
       'protection_limit_generation_interval';
   static const String protectionGenerationIntervalSeconds =
       'protection_generation_interval_seconds';
-  static const String protectionLastGenerationStartedAt =
-      'protection_last_generation_started_at';
 
   // 旧版资产保护 key，保留读取兼容。
   static const String assetProtectionMode = 'asset_protection_mode';

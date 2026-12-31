@@ -92,8 +92,15 @@ class AnthropicMessagesAdapter extends PromptAssistantProviderAdapter {
         switch (event) {
           case 'error':
             sawError = true;
+            // Pi 以事件原始 data 作为错误文本，重试分类靠其中的
+            // "type":"api_error" 识别 Anthropic 内部错误（对齐 Pi 1.10.0 #12206）。
+            final error = ProviderResponseError(json, payload);
             pending.add(
-              agentWireErrorFrom(ProviderResponseError(json, payload), request),
+              AgentWireError(
+                error.describe(request.provider.name, request.model),
+                retryMessage: data.trim(),
+                rejectedReasoningField: error.field,
+              ),
             );
           case 'message_start':
             final message = json['message'];
@@ -178,13 +185,20 @@ class AnthropicMessagesAdapter extends PromptAssistantProviderAdapter {
                 stopReason = switch (reason) {
                   'tool_use' => StopReason.toolUse,
                   'max_tokens' => StopReason.length,
-                  'refusal' || 'sensitive' => StopReason.error,
+                  'refusal' ||
+                  'sensitive' ||
+                  _schemaEnforcementFailed => StopReason.error,
                   _ => StopReason.stop,
                 };
                 if (stopReason == StopReason.error) {
                   sawError = true;
                   pending.add(
-                    AgentWireError('Provider stopped with: $reason'),
+                    AgentWireError(
+                      reason == _schemaEnforcementFailed
+                          ? "Claude's output did not match a strict schema "
+                                '($reason); the request can be sent again'
+                          : 'Provider stopped with: $reason',
+                    ),
                   );
                 }
               }
@@ -392,8 +406,7 @@ class AnthropicMessagesAdapter extends PromptAssistantProviderAdapter {
                       if (toolMsg.text.trim().isNotEmpty)
                         {'type': 'text', 'text': toolMsg.text},
                       for (final image in images)
-                        if (_encodeAnthropicImage(image) case final encoded?)
-                          encoded,
+                        ?_encodeAnthropicImage(image),
                     ],
               'is_error': toolMsg.isError,
             });
@@ -535,6 +548,10 @@ class AnthropicMessagesAdapter extends PromptAssistantProviderAdapter {
     return null;
   }
 }
+
+/// Claude 5.6 起，输出无法满足严格工具 schema 时的停止原因。此时回复只有思考、
+/// 失败前的文本或空内容，Anthropic 建议丢弃并重发（对齐 Pi 1.11.0）。
+const _schemaEnforcementFailed = 'schema_enforcement_failed';
 
 class _AnthropicBlock {
   String id = '';

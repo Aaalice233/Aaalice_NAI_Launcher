@@ -218,7 +218,7 @@ List<int> runtimeZip({bool duplicate = false, bool missing = false}) {
   if (duplicate) {
     zip.addFile(ArchiveFile('other/nvngx_dlssnr.dll', pe.length, pe));
   }
-  return ZipEncoder().encode(zip)!;
+  return ZipEncoder().encode(zip);
 }
 
 class _ArchiveAdapter implements HttpClientAdapter {

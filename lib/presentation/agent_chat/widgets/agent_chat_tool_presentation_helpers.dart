@@ -64,6 +64,7 @@ String agentToolLabel(BuildContext context, String toolName) {
     'create_inpaint_mask' => l10n.agentChat_toolCreateInpaintMask,
     'expand_inpaint_canvas' => l10n.agentChat_toolExpandInpaintCanvas,
     'load_inpaint_draft_into_panel' => l10n.agentChat_toolLoadInpaintPanel,
+    'cloud_sync_push' => l10n.cloudSync_pushLocal,
     String() when toolName.contains('generated_image') =>
       l10n.agentChat_toolRecentImages,
     String() when toolName.contains('queue') =>
@@ -109,6 +110,7 @@ IconData agentToolIcon(String toolName) => switch (toolName) {
   'read' => Icons.description_outlined,
   'web_search' => Icons.travel_explore_outlined,
   'web_read' => Icons.language_outlined,
+  'cloud_sync_push' => Icons.cloud_upload_outlined,
   String() when toolName.contains('gallery') => Icons.collections_outlined,
   String() when toolName.contains('queue') => Icons.list_alt_outlined,
   _ => Icons.build_outlined,

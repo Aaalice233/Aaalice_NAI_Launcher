@@ -98,9 +98,13 @@ class NaiImageMetadataRawDecoder {
     }
 
     // 安全获取字段值
+    // 有的客户端把 prompt / uc 留空，正文只写在 V4 底稿里
     String rawPrompt = '';
     try {
       rawPrompt = commentData['prompt'] as String? ?? '';
+      if (rawPrompt.isEmpty) {
+        rawPrompt = _baseCaptionOf(commentData['v4_prompt']) ?? '';
+      }
     } catch (e) {
       PortableLogger.d(
         'Failed to parse prompt field: ${metadataErrorSummary(e)}',
@@ -111,6 +115,10 @@ class NaiImageMetadataRawDecoder {
     String negativePrompt = '';
     try {
       negativePrompt = commentData['uc'] as String? ?? '';
+      if (negativePrompt.isEmpty) {
+        negativePrompt =
+            _baseCaptionOf(commentData['v4_negative_prompt']) ?? '';
+      }
     } catch (e) {
       PortableLogger.d(
         'Failed to parse negative prompt field: ${metadataErrorSummary(e)}',
@@ -847,9 +855,12 @@ class NaiImageMetadataRawDecoder {
     if (descriptions is! List || index >= descriptions.length) {
       return null;
     }
-    final description = descriptions[index];
-    if (description is Map<String, dynamic>) {
-      final caption = description['caption'];
+    return _baseCaptionOf(descriptions[index]);
+  }
+
+  static String? _baseCaptionOf(dynamic value) {
+    if (value is Map<String, dynamic>) {
+      final caption = value['caption'];
       if (caption is Map<String, dynamic>) {
         return caption['base_caption'] as String?;
       }
@@ -966,8 +977,13 @@ class NaiImageMetadataRawDecoder {
     return ModelCapabilityRegistry.tryOf(model) == null ? null : model;
   }
 
-  // 启动器旧版本写入的 `NovelAI Diffusion V4.5 Full` 等文字名，以及测试站的 `DiffusionModelMetaName.NAIv5 <hash>`
+  // 启动器旧版本写入的 `NovelAI Diffusion V4.5 Full` 等文字名，以及测试站的 `DiffusionModelMetaName.NAIv5 <hash>`。
+  // Source 也会装进 EXIF 的相机/软件名或别家模型名（如 `RealVisXL v3`、`Indigo Furry Mix`），
+  // 整串没有 `NovelAI` 或 `NAIv` 标识时不按版本号猜
   static String? _modelIdFromSourceText(String normalized) {
+    final hasNovelAiMarker =
+        normalized.contains('novelai') || normalized.contains('naiv');
+    if (!hasNovelAiMarker) return null;
     if (normalized.contains('naiv5')) {
       return ImageModels.animeDiffusionV5Curated;
     }

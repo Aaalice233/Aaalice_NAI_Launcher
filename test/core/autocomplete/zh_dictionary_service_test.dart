@@ -170,7 +170,7 @@ void main() {
       final wrongSchema = File(p.join(temp.path, 'wrong.sqlite'));
       final db = native.sqlite3.open(wrongSchema.path);
       db.execute('CREATE TABLE tags(name TEXT, cn_name TEXT)');
-      db.dispose();
+      db.close();
       final tooSmall = _createDictionary('${temp.path}/small.sqlite', rows: 10);
 
       expect(
@@ -594,7 +594,7 @@ void main() {
             files[file] = await file.readAsBytes();
           }
         } finally {
-          writer.dispose();
+          writer.close();
         }
         // Restore the snapshot taken before the last writer checkpointed its WAL.
         for (final entry in files.entries) {
@@ -801,7 +801,7 @@ File _createDictionary(
     statement.execute([entry.key, 0, entry.value, 1]);
   }
   db.execute('COMMIT');
-  statement.dispose();
-  db.dispose();
+  statement.close();
+  db.close();
   return File(path);
 }

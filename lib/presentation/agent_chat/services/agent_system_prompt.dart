@@ -70,6 +70,11 @@ String buildAgentSystemPromptBody({required bool webAccessEnabled}) {
         'batch. For DIFFERENT prompts, call it once per prompt. This '
         'compatibility tool likewise submits its preparation in a second '
         'call; do not request confirmation for an exact zero-cost estimate.',
+    '- Automatic continuous generation is a launcher setting that is off by '
+        'default. While it is off, "count" above 1 is rejected and each queue '
+        'start or resume runs one task. Never make up for it by repeating a '
+        'generation call or resuming the queue in a loop: generate once, then '
+        'let the user decide.',
     '- get_generation_status reports generation progress and queue stats.',
     '- Images returned directly by generate_image or submit_generation are '
         'already visible in the conversation. Do not call get_recent_images, '

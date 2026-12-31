@@ -253,6 +253,7 @@ void main() {
     final storage = _MemoryLocalStorageService({
       StorageKeys.autoSaveImages: false,
       StorageKeys.showRandomPromptTools: true,
+      StorageKeys.generationCancelAllowed: true,
     });
     late ProviderContainer container;
 
@@ -343,6 +344,7 @@ void main() {
     final storage = _MemoryLocalStorageService({
       StorageKeys.autoSaveImages: false,
       StorageKeys.showRandomPromptTools: true,
+      StorageKeys.generationCancelAllowed: true,
     });
     late ProviderContainer container;
 
@@ -1007,6 +1009,7 @@ Future<ProviderContainer> _pumpBillingControls(
         storage: _MemoryLocalStorageService({
           StorageKeys.protectionMode: true,
           StorageKeys.protectionHighAnlasCostThreshold: threshold,
+          StorageKeys.generationAutoContinueAllowed: true,
         }),
         subscription: subscription,
         imageGeneration: () => generation,
@@ -1070,6 +1073,7 @@ Future<_TestImageGenerationNotifier> _pumpLargeTextBatchControls(
   final storage = _MemoryLocalStorageService({
     StorageKeys.autoSaveImages: false,
     StorageKeys.showRandomPromptTools: true,
+    StorageKeys.generationCancelAllowed: true,
   });
   final container = ProviderContainer(
     overrides: _footerOverrides(

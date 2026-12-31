@@ -40,8 +40,8 @@ void main() {
           .toList();
       expect(directors, hasLength(2));
       expect(directors.map((part) => sha256.convert(part.bytes).toString()), [
-        '04e685dea5a5340d4f12759046de01e12a4bc7418244f6a608fe41a1de9593dd',
-        '07c17823f91b9187421e6569c292e2c1f82684ca5a145a84852ed2df601a88c5',
+        'c4b5483c9c3517cf7c25fdcf54a94148f97fb83936c0a0e291410334a98dee30',
+        '33525ef20e2687c4b4f550dd7131ab2f23f8cd475de3843589c7045faa273468',
       ]);
       for (final part in directors) {
         expect(part.filename, 'blob');

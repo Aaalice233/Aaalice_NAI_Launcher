@@ -36,7 +36,7 @@ class TruncationResult {
   final int outputLines;
   final int outputBytes;
 
-  /// 最后一行是否被部分截断（仅尾部截断边界情况）。
+  /// 首个输出行是否被部分截断：末尾的超长行，其后可能还有空行（仅尾部截断）。
   final bool lastLinePartial;
 
   /// 首行是否超过字节限制（头部截断）。
@@ -209,10 +209,21 @@ TruncationResult truncateTail(
 
     if (outputBytesCount + lineBytes > maxBytes) {
       truncatedBy = TruncatedBy.bytes;
-      if (outputLinesArr.isEmpty) {
-        final truncatedLine = _truncateStringToBytesFromEnd(line, maxBytes);
+      // 该行超限且其后什么都没有或只有空行时，取该行末尾，避免输出只剩空行
+      // （对齐 Pi 1.10.0 #12350）。
+      final remainingBytes =
+          maxBytes - outputBytesCount - (outputLinesArr.isNotEmpty ? 1 : 0);
+      if (outputLinesArr.isEmpty ||
+          (!_isBlankLine(line) &&
+              outputLinesArr.every(_isBlankLine) &&
+              remainingBytes > 0)) {
+        final truncatedLine = _truncateStringToBytesFromEnd(
+          line,
+          remainingBytes,
+        );
         outputLinesArr.insert(0, truncatedLine);
-        outputBytesCount = _utf8ByteLength(truncatedLine);
+        outputBytesCount +=
+            lineBytes - _utf8ByteLength(line) + _utf8ByteLength(truncatedLine);
         lastLinePartial = true;
       }
       break;
@@ -243,6 +254,8 @@ TruncationResult truncateTail(
     maxBytes: maxBytes,
   );
 }
+
+bool _isBlankLine(String line) => line.trim().isEmpty;
 
 /// 把字符串截到字节上限内（从尾部保留），正确处理多字节 UTF-8。
 String _truncateStringToBytesFromEnd(String str, int maxBytes) {

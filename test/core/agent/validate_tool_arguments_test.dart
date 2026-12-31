@@ -85,6 +85,199 @@ void main() {
       },
     );
   });
+
+  group('optional nulls', () {
+    const nullable = _NullableTool();
+    Map<String, dynamic> validate(Map<String, dynamic> arguments) =>
+        validateToolArguments(
+          nullable,
+          ToolCallContent(id: 'call', name: 'nullable', arguments: arguments),
+        );
+
+    test('drops a null optional property whose schema rejects null', () {
+      expect(validate({'name': 'n', 'count': null}), {'name': 'n'});
+    });
+
+    test('still rejects a null required property', () {
+      expect(
+        () => validate({'name': null}),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('nullable.name: expected string, got null'),
+          ),
+        ),
+      );
+      expect(
+        () => validate({
+          'name': 'n',
+          'nested': {'label': null},
+        }),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('nullable.nested.label: expected string, got null'),
+          ),
+        ),
+      );
+    });
+
+    test('keeps null where the schema accepts it', () {
+      final result = validate({
+        'name': 'n',
+        'category_id': null,
+        'mode': null,
+        'anything': null,
+      });
+      expect(result, {
+        'name': 'n',
+        'category_id': null,
+        'mode': null,
+        'anything': null,
+      });
+    });
+
+    test('leaves a null on a \$ref property for validation', () {
+      expect(
+        () => validate({'name': 'n', 'linked': null}),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('nullable.linked: expected string, got null'),
+          ),
+        ),
+      );
+    });
+
+    test('drops nulls inside nested objects and array items', () {
+      expect(
+        validate({
+          'name': 'n',
+          'nested': {'x': null, 'label': 'a'},
+          'rows': [
+            {'x': null},
+            {'x': 1},
+          ],
+        }),
+        {
+          'name': 'n',
+          'nested': {'label': 'a'},
+          'rows': [
+            <String, dynamic>{},
+            {'x': 1},
+          ],
+        },
+      );
+    });
+
+    test('recurses into additionalProperties schemas', () {
+      expect(
+        validate({
+          'name': 'n',
+          'extra': {
+            'first': {'y': null},
+            'second': {'y': 2},
+          },
+        }),
+        {
+          'name': 'n',
+          'extra': {
+            'first': <String, dynamic>{},
+            'second': {'y': 2},
+          },
+        },
+      );
+    });
+
+    test('copies on write and returns the input when nothing changes', () {
+      final rows = <dynamic>[
+        <String, dynamic>{'x': 1},
+      ];
+      final nested = <String, dynamic>{'x': 1, 'label': 'a'};
+      final input = <String, dynamic>{
+        'name': 'n',
+        'count': null,
+        'nested': nested,
+        'rows': rows,
+      };
+
+      final result = validate(input);
+
+      expect(result, isNot(same(input)));
+      expect(input, containsPair('count', null));
+      expect(result.containsKey('count'), isFalse);
+      expect(result['nested'], same(nested));
+      expect(result['rows'], same(rows));
+
+      final unchanged = <String, dynamic>{'name': 'n', 'nested': nested};
+      expect(validate(unchanged), same(unchanged));
+    });
+  });
+}
+
+class _NullableTool extends AgentTool {
+  const _NullableTool()
+    : super(
+        name: 'nullable',
+        label: 'Nullable',
+        description: 'Test tool',
+        parameters: const {
+          'type': 'object',
+          'properties': {
+            'name': {'type': 'string'},
+            'count': {'type': 'number'},
+            'category_id': {
+              'type': ['string', 'null'],
+            },
+            'mode': {
+              'enum': ['a', null],
+            },
+            'anything': <String, dynamic>{},
+            'linked': {r'$ref': '#/definitions/name', 'type': 'string'},
+            'nested': {
+              'type': 'object',
+              'properties': {
+                'x': {'type': 'number'},
+                'label': {'type': 'string'},
+              },
+              'required': ['label'],
+            },
+            'rows': {
+              'type': 'array',
+              'items': {
+                'type': 'object',
+                'properties': {
+                  'x': {'type': 'number'},
+                },
+              },
+            },
+            'extra': {
+              'type': 'object',
+              'additionalProperties': {
+                'type': 'object',
+                'properties': {
+                  'y': {'type': 'number'},
+                },
+              },
+            },
+          },
+          'required': ['name'],
+          'additionalProperties': false,
+        },
+      );
+
+  @override
+  Future<AgentToolResult> execute(
+    String toolCallId,
+    Map<String, dynamic> params, [
+    AbortSignal? signal,
+    AgentToolUpdateCallback? onUpdate,
+  ]) async {
+    return AgentToolResult(content: const [], details: const {});
+  }
 }
 
 class _BoundedTool extends AgentTool {

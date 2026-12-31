@@ -1,9 +1,10 @@
-import 'dart:convert';
-
-import 'package:xml/xml.dart';
-
+import '../bounded_transfer_scheduler.dart';
+import '../operation.dart';
 import 'backend_http.dart';
 import 'cloud_sync_backend.dart';
+import 'webdav_multistatus_parser.dart';
+import 'webdav_propfind.dart';
+import 'webdav_status.dart';
 
 /// Deletes only verified files. Collections are deliberately left in place.
 class WebDavNamespaceCleaner {
@@ -13,6 +14,7 @@ class WebDavNamespaceCleaner {
     required this.root,
     required this.objects,
     required this.snapshots,
+    required this.maxConcurrentItems,
   });
 
   final BackendHttp http;
@@ -20,6 +22,9 @@ class WebDavNamespaceCleaner {
   final Uri root;
   final Uri objects;
   final Uri snapshots;
+  final int maxConcurrentItems;
+
+  Uri get _head => root.resolve('HEAD.json');
 
   Future<void> clean() async {
     final first = await _inventory();
@@ -30,27 +35,23 @@ class WebDavNamespaceCleaner {
         'WebDAV 同步空间在删除前发生变化；并发数据已保留。',
       );
     }
-    for (final entry in verified.entries) {
-      final response = await http.request(
-        'DELETE',
-        entry.key,
-        headers: {...headers, 'If-Match': entry.value},
-      );
-      final status = response.statusCode ?? 0;
-      if (status == 412 || status == 404) {
-        throw const CloudBackendException(
-          CloudBackendErrorKind.conflict,
-          'WebDAV 对象在删除期间发生变化；其余数据已保留。',
-        );
-      }
-      if (!{200, 202, 204}.contains(status)) {
-        throw CloudBackendException(
-          _kindFor(status),
-          '删除 WebDAV 对象失败（HTTP $status）；其余数据已保留。',
-          statusCode: status,
-        );
-      }
-    }
+    // Without HEAD an interrupted deletion leaves unused files, not a backup
+    // that points at missing ones.
+    final headEtag = verified.remove(_head);
+    if (headEtag != null) await _delete(_head, headEtag);
+    await BoundedTransferScheduler(
+      maxConcurrentItems: maxConcurrentItems.clamp(
+        1,
+        cloudTransferPlatformLimits.maxConcurrentItems,
+      ),
+    ).run<MapEntry<Uri, String>, void>(
+      items: [
+        for (final entry in verified.entries)
+          BoundedTransferItem(value: entry, bytes: 0),
+      ],
+      token: OperationToken.current ?? OperationToken(),
+      transfer: (entry) => _delete(entry.key, entry.value),
+    );
     final remaining = await _inventory();
     if (remaining.isNotEmpty) {
       throw const CloudBackendException(
@@ -60,10 +61,34 @@ class WebDavNamespaceCleaner {
     }
   }
 
+  Future<void> _delete(Uri uri, String etag) async {
+    final response = await http.request(
+      'DELETE',
+      uri,
+      headers: {...headers, 'If-Match': etag},
+      retryable: true,
+    );
+    final status = response.statusCode ?? 0;
+    // The answer to an earlier attempt may have been lost.
+    if (status == 404) return;
+    if (status == 412) {
+      throw const CloudBackendException(
+        CloudBackendErrorKind.conflict,
+        'WebDAV 对象在删除期间发生变化；其余数据已保留。',
+      );
+    }
+    if (!{200, 202, 204}.contains(status)) {
+      throw CloudBackendException(
+        webDavErrorKind(status),
+        '删除 WebDAV 对象失败（HTTP $status）；其余数据已保留。',
+        statusCode: status,
+      );
+    }
+  }
+
   Future<Map<Uri, String>> _inventory() async {
     final result = <Uri, String>{};
-    final rootEntries = await _scan(root, allowNotFound: true);
-    for (final entry in rootEntries) {
+    for (final entry in await _scan(root)) {
       if (entry.isCollection) {
         if (entry.uri != objects && entry.uri != snapshots) {
           throw const CloudBackendException(
@@ -73,7 +98,7 @@ class WebDavNamespaceCleaner {
         }
         continue;
       }
-      if (entry.uri != root.resolve('HEAD.json')) {
+      if (entry.uri != _head) {
         throw const CloudBackendException(
           CloudBackendErrorKind.conflict,
           'WebDAV 同步空间包含未知文件，已保留全部数据。',
@@ -82,7 +107,7 @@ class WebDavNamespaceCleaner {
       result[entry.uri] = entry.etag!;
     }
     for (final collection in [objects, snapshots]) {
-      for (final entry in await _scan(collection, allowNotFound: true)) {
+      for (final entry in await _scan(collection)) {
         if (entry.isCollection) {
           throw const CloudBackendException(
             CloudBackendErrorKind.conflict,
@@ -95,89 +120,46 @@ class WebDavNamespaceCleaner {
     return result;
   }
 
-  Future<List<_Entry>> _scan(
-    Uri collection, {
-    required bool allowNotFound,
-  }) async {
-    final response = await http.request(
-      'PROPFIND',
+  Future<List<_Entry>> _scan(Uri collection) async {
+    final listing = await WebDavPropfind(http: http, headers: headers).list(
       collection,
-      headers: {
-        ...headers,
-        'Depth': '1',
-        'Content-Type': 'application/xml; charset=utf-8',
+      properties: const ['resourcetype', 'getetag'],
+      start: () => <_Entry>[],
+      add: (entries, resource) {
+        final entry = _entryOf(collection, resource);
+        if (entry != null) entries.add(entry);
+        return true;
       },
-      data: utf8.encode(
-        '<?xml version="1.0"?><d:propfind xmlns:d="DAV:">'
-        '<d:prop><d:resourcetype/><d:getetag/></d:prop></d:propfind>',
-      ),
-      maxResponseBytes: maxCloudListingResponseBytes,
     );
-    if (allowNotFound && response.statusCode == 404) return const [];
-    if (response.statusCode != 207) {
-      final status = response.statusCode ?? 0;
+    if (listing.status == 404) return const [];
+    if (listing.status != 207) {
       throw CloudBackendException(
-        _kindFor(status),
-        '读取 WebDAV 删除清单失败（HTTP $status）。',
-        statusCode: status,
+        webDavErrorKind(listing.status),
+        '读取 WebDAV 删除清单失败（HTTP ${listing.status}）。',
+        statusCode: listing.status,
       );
     }
-    try {
-      final entries = <_Entry>[];
-      final document = XmlDocument.parse(BackendHttp.rawTextOf(response));
-      for (final item in document.findAllElements(
-        'response',
-        namespace: 'DAV:',
-      )) {
-        final href = item
-            .getElement('href', namespace: 'DAV:')
-            ?.innerText
-            .trim();
-        final prop = item
-            .findElements('propstat', namespace: 'DAV:')
-            .where(
-              (node) => _is200(
-                node.getElement('status', namespace: 'DAV:')?.innerText,
-              ),
-            )
-            .map((node) => node.getElement('prop', namespace: 'DAV:'))
-            .whereType<XmlElement>()
-            .firstOrNull;
-        if (href == null || prop == null) {
-          throw const FormatException('missing DAV properties');
-        }
-        var uri = collection.resolve(href);
-        if (_sameResourcePath(uri.path, collection.path)) {
-          continue;
-        }
-        if (!_isDirectChild(collection, uri)) {
-          throw const FormatException('unsafe DAV child');
-        }
-        final isCollection =
-            prop
-                .getElement('resourcetype', namespace: 'DAV:')
-                ?.findElements('collection', namespace: 'DAV:')
-                .isNotEmpty ??
-            false;
-        if (isCollection && !uri.path.endsWith('/')) {
-          uri = uri.replace(path: '${uri.path}/');
-        }
-        final etag = prop
-            .getElement('getetag', namespace: 'DAV:')
-            ?.innerText
-            .trim();
-        if (!isCollection && (etag == null || etag.isEmpty)) {
-          throw const FormatException('missing ETag');
-        }
-        entries.add(_Entry(uri, etag, isCollection));
-      }
-      return entries;
-    } catch (_) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.invalidResponse,
-        'WebDAV 删除清单无法安全验证，未删除任何数据。',
-      );
+    return listing.value;
+  }
+
+  /// Null for the collection itself.
+  _Entry? _entryOf(Uri collection, WebDavResource resource) {
+    final href = Uri.tryParse(resource.href);
+    final properties = resource.properties;
+    if (resource.href.isEmpty || href == null || properties == null) {
+      throw _unverifiable();
     }
+    var uri = collection.resolveUri(href);
+    if (_sameResourcePath(uri.path, collection.path)) return null;
+    final isCollection = properties.isCollection ?? false;
+    final etag = properties.etag;
+    if (!_isDirectChild(collection, uri) || (!isCollection && etag == null)) {
+      throw _unverifiable();
+    }
+    if (isCollection && !uri.path.endsWith('/')) {
+      uri = uri.replace(path: '${uri.path}/');
+    }
+    return (uri: uri, etag: etag, isCollection: isCollection);
   }
 
   bool _isDirectChild(Uri collection, Uri uri) {
@@ -206,21 +188,10 @@ class WebDavNamespaceCleaner {
   static bool _sameResourcePath(String a, String b) =>
       a.replaceFirst(RegExp(r'/$'), '') == b.replaceFirst(RegExp(r'/$'), '');
 
-  static bool _is200(String? value) =>
-      value != null && RegExp(r'HTTP/\S+\s+200(?:\s|$)').hasMatch(value);
-
-  static CloudBackendErrorKind _kindFor(int status) => switch (status) {
-    401 => CloudBackendErrorKind.authentication,
-    403 => CloudBackendErrorKind.authorization,
-    409 || 412 => CloudBackendErrorKind.conflict,
-    507 => CloudBackendErrorKind.quota,
-    _ => CloudBackendErrorKind.invalidResponse,
-  };
+  static CloudBackendException _unverifiable() => const CloudBackendException(
+    CloudBackendErrorKind.invalidResponse,
+    'WebDAV 删除清单无法安全验证，未删除任何数据。',
+  );
 }
 
-class _Entry {
-  const _Entry(this.uri, this.etag, this.isCollection);
-  final Uri uri;
-  final String? etag;
-  final bool isCollection;
-}
+typedef _Entry = ({Uri uri, String? etag, bool isCollection});

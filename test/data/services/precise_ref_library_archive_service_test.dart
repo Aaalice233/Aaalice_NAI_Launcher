@@ -384,6 +384,6 @@ Future<String> _writeArchive(
   }
   archive.addFile(ArchiveFile(resource, bytes.length, bytes));
   final path = p.join(directory.path, fileName);
-  await File(path).writeAsBytes(ZipEncoder().encode(archive)!);
+  await File(path).writeAsBytes(ZipEncoder().encode(archive));
   return path;
 }

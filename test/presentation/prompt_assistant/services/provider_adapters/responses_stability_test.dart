@@ -21,7 +21,8 @@ const _provider = ProviderConfig(
 );
 
 void main() {
-  for (final model in ['deepseek-flash', 'glm-5']) {
+  // glm-5.1 has the [off, high, max] qwen mapping that Pi 1.10 dropped with glm-5.
+  for (final model in ['deepseek-flash', 'glm-5.1']) {
     test('$model keeps catalog levels across protocol switches', () {
       final responses = AssistantModelCatalog.resolveProvider(
         provider: _provider,

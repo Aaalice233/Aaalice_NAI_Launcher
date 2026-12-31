@@ -427,7 +427,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.xai:
         return const ['grok-4.7'];
       case ProviderPreset.mistral:
-        return const ['devstral-medium-latest'];
+        return const ['mistral-medium-latest'];
       case ProviderPreset.groq:
         return const ['openai/gpt-oss-120b'];
       case ProviderPreset.cerebras:
@@ -679,7 +679,7 @@ class ProviderConfig {
     final formats = {
       if (rawFormats is Map<String, dynamic>)
         for (final entry in rawFormats.entries)
-          if (byName[entry.value] case final format?) entry.key: format,
+          entry.key: ?byName[entry.value],
     };
     final ids = json['modelReasoningFormatIds'];
     final rawVertex = json['vertex'];

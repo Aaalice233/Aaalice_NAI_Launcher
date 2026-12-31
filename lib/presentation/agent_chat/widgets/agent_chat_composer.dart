@@ -830,7 +830,7 @@ class _AgentChatComposerState extends State<AgentChatComposer> {
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
         scrollDirection: Axis.horizontal,
         itemCount: imageCount + viewData.state.pendingResources.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
         itemBuilder: (context, index) {
           if (index < imageCount) {
             return AgentChatPendingImageCard(

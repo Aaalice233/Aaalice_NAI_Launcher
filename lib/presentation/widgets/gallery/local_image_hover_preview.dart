@@ -281,7 +281,7 @@ class _LocalImageHoverPreviewCardState
                     ),
                   );
                 },
-                errorBuilder: (_, __, ___) {
+                errorBuilder: (_, _, _) {
                   LocalGalleryThumbnailMemoryCache.instance.releasePendingOwner(
                     imageProvider,
                   );

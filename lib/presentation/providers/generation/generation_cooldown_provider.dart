@@ -2,142 +2,91 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/constants/storage_keys.dart';
-import '../../../core/storage/local_storage_service.dart';
-import '../../../core/utils/app_logger.dart';
-import '../share_image_settings_provider.dart';
+import '../../../core/network/generation_rate_limit_provider.dart';
+import '../../../data/datasources/remote/nai_generation_pacer.dart';
 
 class GenerationCooldownState {
-  const GenerationCooldownState({this.availableAt, this.remainingSeconds = 0});
+  const GenerationCooldownState({
+    this.remainingSeconds = 0,
+    this.isHoldingRequest = false,
+  });
 
-  final DateTime? availableAt;
   final int remainingSeconds;
 
-  bool get isActive => remainingSeconds > 0;
-}
+  /// 有生图请求在等间隔结束，此时还没有发给 NovelAI。
+  final bool isHoldingRequest;
 
-final generationCooldownClockProvider = Provider<DateTime Function()>(
-  (ref) => DateTime.now,
-);
+  bool get isActive => remainingSeconds > 0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GenerationCooldownState &&
+      other.remainingSeconds == remainingSeconds &&
+      other.isHoldingRequest == isHoldingRequest;
+
+  @override
+  int get hashCode => Object.hash(remainingSeconds, isHoldingRequest);
+}
 
 final generationCooldownProvider =
     NotifierProvider<GenerationCooldownNotifier, GenerationCooldownState>(
       GenerationCooldownNotifier.new,
     );
 
+/// 把发送层的生图间隔变成界面倒计时；间隔本身由 [NaiGenerationPacer] 执行。
 class GenerationCooldownNotifier extends Notifier<GenerationCooldownState> {
   static const _tickInterval = Duration(milliseconds: 250);
 
+  late NaiGenerationPacer _pacer;
   Timer? _ticker;
-  DateTime? _lastGenerationStartedAt;
-
-  LocalStorageService get _storage => ref.read(localStorageServiceProvider);
-  DateTime get _now => ref.read(generationCooldownClockProvider)();
-  int get _intervalSeconds =>
-      ref.read(shareImageSettingsProvider).effectiveGenerationIntervalSeconds;
 
   @override
   GenerationCooldownState build() {
-    final storedTimestamp = _storage.getSetting<int>(
-      StorageKeys.protectionLastGenerationStartedAt,
-    );
-    _lastGenerationStartedAt = storedTimestamp == null
-        ? null
-        : DateTime.fromMillisecondsSinceEpoch(storedTimestamp, isUtc: true);
-    if (_lastGenerationStartedAt?.isAfter(_now) ?? false) {
-      _lastGenerationStartedAt = _now;
-    }
-
-    ref.listen<ShareImageSettings>(shareImageSettingsProvider, (_, __) {
-      _refresh();
+    final pacer = _pacer = ref.watch(naiGenerationPacerProvider)
+      ..addListener(_refresh);
+    ref.listen(generationRateLimitProvider, (_, _) => _refresh());
+    ref.onDispose(() {
+      pacer.removeListener(_refresh);
+      _stopTicker();
     });
-    ref.onDispose(() => _ticker?.cancel());
 
-    final initialState = _calculateState();
-    if (initialState.isActive) {
-      _startTicker();
-    }
+    final initialState = _readState();
+    _tickWhileActive(initialState);
     return initialState;
   }
 
-  bool tryStartGeneration() {
-    _refresh();
-    if (state.isActive) {
-      return false;
-    }
-
-    if (_intervalSeconds <= 0) {
-      return true;
-    }
-
-    _lastGenerationStartedAt = _now;
-    _refresh();
-    unawaited(_persistLastGenerationStartedAt());
-    return true;
-  }
-
-  Future<void> _persistLastGenerationStartedAt() async {
-    try {
-      await _storage.setSetting(
-        StorageKeys.protectionLastGenerationStartedAt,
-        _lastGenerationStartedAt!.toUtc().millisecondsSinceEpoch,
-      );
-    } catch (error) {
-      AppLogger.w(
-        'Failed to persist generation cooldown timestamp: $error',
-        'GenerationCooldown',
-      );
-    }
-  }
+  /// 间隔是否已过，现在能否发起新的生成。
+  bool canStartGeneration() => _pacer.remaining == Duration.zero;
 
   Future<void> waitUntilAvailable() async {
-    while (true) {
-      _refresh();
-      if (!state.isActive) {
-        return;
-      }
+    while (!canStartGeneration()) {
       await Future<void>.delayed(_tickInterval);
     }
   }
 
-  GenerationCooldownState _calculateState() {
-    final intervalSeconds = _intervalSeconds;
-    final startedAt = _lastGenerationStartedAt;
-    if (intervalSeconds <= 0 || startedAt == null) {
-      return const GenerationCooldownState();
-    }
-
-    final availableAt = startedAt.add(Duration(seconds: intervalSeconds));
-    final remainingMilliseconds = availableAt.difference(_now).inMilliseconds;
-    if (remainingMilliseconds <= 0) {
-      return const GenerationCooldownState();
-    }
-
-    return GenerationCooldownState(
-      availableAt: availableAt,
-      remainingSeconds: (remainingMilliseconds / 1000).ceil(),
-    );
-  }
+  GenerationCooldownState _readState() => GenerationCooldownState(
+    remainingSeconds:
+        (_pacer.remaining.inMicroseconds / Duration.microsecondsPerSecond)
+            .ceil(),
+    isHoldingRequest: _pacer.isHolding,
+  );
 
   void _refresh() {
-    final nextState = _calculateState();
-    if (state.availableAt != nextState.availableAt ||
-        state.remainingSeconds != nextState.remainingSeconds) {
-      state = nextState;
-    }
+    final next = _readState();
+    if (state != next) state = next;
+    _tickWhileActive(next);
+  }
 
-    if (nextState.isActive) {
-      _startTicker();
+  void _tickWhileActive(GenerationCooldownState current) {
+    if (current.isActive) {
+      _ticker ??= Timer.periodic(_tickInterval, (_) => _refresh());
     } else {
-      _ticker?.cancel();
-      _ticker = null;
+      _stopTicker();
     }
   }
 
-  void _startTicker() {
-    if (_ticker?.isActive ?? false) {
-      return;
-    }
-    _ticker = Timer.periodic(_tickInterval, (_) => _refresh());
+  void _stopTicker() {
+    _ticker?.cancel();
+    _ticker = null;
   }
 }

@@ -46,6 +46,8 @@ const mcpImageToolDescriptions = <String, String>{
       'Without preparation_id this only prepares; follow next_action to submit. '
       'With an ID it enqueues the stored snapshot, without waiting for images. '
       'auto_start controls queue startup AFTER submission, not preparation. '
+      'Unless the launcher allows automatic continuous generation, the queue '
+      'runs one task and then waits for the user. '
       'Use only for explicit background/queue requests.',
   'save_generated_image':
       'Export a generated image resource to one explicit destination_path '
@@ -68,7 +70,8 @@ const mcpImageToolDescriptions = <String, String>{
       'zero cost; follow next_action, not status/history polling. With an ID it '
       'submits the stored snapshot; prompt is then unnecessary. Paid submissions '
       'need confirmed=true and launcher approval. count is 1-8 variations of '
-      'one prompt. Omitted settings inherit the generation page and omitted size '
+      'one prompt; above 1 needs automatic continuous generation turned on. '
+      'Omitted settings inherit the generation page and omitted size '
       'follows source_image when given; source_image, mask_image and enhance '
       'affect only this request. $_imageContract$_ownTurn',
   'submit_generation':

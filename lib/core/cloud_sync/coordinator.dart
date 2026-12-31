@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'backend/cloud_sync_backend.dart';
+import 'change_review.dart';
 import 'data_source.dart';
 import 'journal.dart';
 import 'merge.dart';
@@ -9,6 +10,7 @@ import 'models.dart';
 import 'operation.dart';
 import 'record_merge.dart';
 import 'snapshot_transfer.dart';
+import 'step_progress.dart';
 import 'sync_operation_runner.dart';
 import 'sync_types.dart';
 
@@ -24,12 +26,15 @@ class SyncCoordinator {
   }) : _now = now ?? DateTime.now,
        _random = random ?? Random.secure();
 
+  static const _maxPullAttempts = 3;
+
   final CloudSyncBackend backend;
-  final CloudSyncDataSource dataSource;
+  final CloudSyncReviewableDataSource dataSource;
   final JournalStore journalStore;
   final DateTime Function() _now;
   final Random _random;
   _PendingSyncPreview? _pendingSyncPreview;
+  _PendingPull? _pendingPull;
   final Map<String, _PendingRestorePreview> _restorePreviews = {};
 
   CloudSnapshotTransfer get _transfer =>
@@ -57,9 +62,7 @@ class SyncCoordinator {
         ),
       );
     }
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
     final base =
         await dataSource.readBase() ?? const CloudSyncSnapshotData.empty();
     final remoteHead = await backend.readHead();
@@ -119,7 +122,7 @@ class SyncCoordinator {
         ),
       );
     }
-    await _recoverPending(cancellation, onProgress);
+    await recoverPending(token: cancellation, onProgress: onProgress);
     final plan = await _previewForSynchronization(
       resolve: resolve,
       token: cancellation,
@@ -147,7 +150,6 @@ class SyncCoordinator {
     final target = await _runner.run(
       journal,
       token: cancellation,
-      recovering: false,
       onProgress: onProgress,
     );
     return SyncOutcome(
@@ -173,9 +175,7 @@ class SyncCoordinator {
       await _deleteSyncPreview();
       throw const CloudPreviewStaleException();
     }
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
     await token.checkpoint();
     if (!_sameSnapshot(local, cached.local)) {
       _pendingSyncPreview = null;
@@ -220,22 +220,33 @@ class SyncCoordinator {
   Future<void> discardPending() async {
     await _runner.discardPending();
     _pendingSyncPreview = null;
-    _restorePreviews.clear();
     await _deleteSyncPreview();
+    await discardReviews();
+  }
+
+  /// Forgets every pull and restore that waits to be confirmed.
+  Future<void> discardReviews() async {
+    _pendingPull = null;
     await _deleteRestorePreviews();
   }
 
   Future<void> recoverPending({
     OperationToken? token,
     SyncProgressCallback? onProgress,
-  }) {
+  }) async {
     final cancellation = token ?? OperationToken();
     if (!identical(OperationToken.current, cancellation)) {
       return cancellation.runInScope(
         () => recoverPending(token: cancellation, onProgress: onProgress),
       );
     }
-    return _runner.recoverPending(token: cancellation, onProgress: onProgress);
+    if (await journalStore.read() == null) return;
+    await _runner.recoverPending(token: cancellation, onProgress: onProgress);
+    // Recovery can change the persisted base without changing local records or
+    // remote HEAD. Cached merge inputs are therefore no longer trustworthy;
+    // restore previews do not depend on the base.
+    _pendingSyncPreview = null;
+    await _deleteSyncPreview();
   }
 
   Future<List<SnapshotHistoryEntry>> history({
@@ -256,7 +267,13 @@ class SyncCoordinator {
       if (read == null) {
         throw const CloudFormatException('history manifest is missing');
       }
-      final manifest = SnapshotManifest.decode(read.bytes);
+      final SnapshotManifestDocument manifest;
+      try {
+        manifest = SnapshotManifestDocument.decode(read.bytes);
+      } on CloudDamagedDocumentException {
+        // Its upload was interrupted, so it never became a backup.
+        continue;
+      }
       if (manifest.snapshotId != id) {
         throw const CloudFormatException('history manifest identity mismatch');
       }
@@ -264,16 +281,14 @@ class SyncCoordinator {
         SnapshotHistoryEntry(
           id: id,
           createdAt: manifest.createdAt,
-          objectCount: manifest.records
-              .where((record) => !record.deleted)
-              .length,
+          objectCount: manifest.liveRecordCount,
         ),
       );
     }
     return entries;
   }
 
-  Future<RestorePreview> previewRestore(
+  Future<CloudSyncChangeReview> previewRestore(
     String snapshotId, {
     OperationToken? token,
     SyncProgressCallback? onProgress,
@@ -294,102 +309,124 @@ class SyncCoordinator {
       cancellation,
       onProgress,
     );
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
-    _restorePreviews
-      ..clear()
-      ..[snapshotId] = _PendingRestorePreview(
-        target: target,
-        local: local,
-        remoteRevision: head?.revision,
-      );
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
+    final review = await _review(local: local, target: target);
     await _deleteRestorePreviews();
-    await _saveRestorePreview(snapshotId, _restorePreviews[snapshotId]!);
-    final changes = <SnapshotChange>[];
-    final ids = {...local.records.keys, ...target.records.keys}.toList()
-      ..sort();
-    for (final id in ids) {
-      final before = local.records[id];
-      final after = target.records[id];
-      if (_sameRecord(before, after)) continue;
-      if (after == null || after.deleted) {
-        if (before != null && !before.deleted) {
-          changes.add(
-            SnapshotChange(
-              id: id,
-              kind: SnapshotChangeKind.deleted,
-              record: before,
-            ),
-          );
-        }
-      } else {
-        changes.add(
-          SnapshotChange(
-            id: id,
-            kind: before == null || before.deleted
-                ? SnapshotChangeKind.added
-                : SnapshotChangeKind.modified,
-            record: after,
-          ),
-        );
-      }
-    }
-    return RestorePreview(snapshotId: snapshotId, changes: changes);
+    final preview = _PendingRestorePreview(
+      review: review,
+      remoteRevision: head?.revision,
+    );
+    _restorePreviews[snapshotId] = preview;
+    await _saveRestorePreview(snapshotId, preview);
+    return review;
   }
 
+  /// Makes the [accepted] changes of [previewRestore] and publishes the result.
   Future<SyncOutcome> restore(
     String oldSnapshotId, {
+    required Set<String> accepted,
     OperationToken? token,
     SyncProgressCallback? onProgress,
   }) async {
     final cancellation = token ?? OperationToken();
     if (!identical(OperationToken.current, cancellation)) {
       return cancellation.runInScope(
-        () =>
-            restore(oldSnapshotId, token: cancellation, onProgress: onProgress),
+        () => restore(
+          oldSnapshotId,
+          accepted: accepted,
+          token: cancellation,
+          onProgress: onProgress,
+        ),
       );
     }
-    await _recoverPending(cancellation, onProgress);
+    await recoverPending(token: cancellation, onProgress: onProgress);
     final head = await backend.readHead();
     final preview =
-        _restorePreviews.remove(oldSnapshotId) ??
+        _restorePreviews[oldSnapshotId] ??
         await _readRestorePreview(oldSnapshotId);
-    if (preview != null && preview.remoteRevision != head?.revision) {
+    if (preview == null || preview.remoteRevision != head?.revision) {
       await _deleteRestorePreviews();
       throw const CloudPreviewStaleException();
     }
-    final restored =
-        preview?.target ??
-        await _transfer.downloadId(oldSnapshotId, cancellation, onProgress);
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final recoveryPoint = await dataSource.captureLocal();
-    if (preview != null && !_sameSnapshot(recoveryPoint, preview.local)) {
-      await _deleteRestorePreviews();
-      throw const CloudPreviewStaleException();
-    }
+    final selection = await _readLocal(
+      onProgress,
+      () => dataSource.selectChanges(
+        preview.review,
+        accepted: accepted,
+        reread: true,
+      ),
+    );
     final newId = _newId('snapshot');
     final journal = await _runner.prepare(
       operationId: _newId('restore'),
       operation: JournalOperation.restore,
       snapshotId: newId,
-      target: restored,
+      target: selection.result,
       recoveryPoint: await _buildRecoveryPoint(
-        local: recoveryPoint,
-        target: restored,
+        local: selection.local,
+        target: selection.result,
       ),
       expectedRevision: head?.revision,
       uploadRequired: true,
     );
+    var keptIds = selection.keptIds;
+    CloudSyncSnapshotData target;
+    try {
+      target = await _runner.run(
+        journal,
+        token: cancellation,
+        onProgress: onProgress,
+      );
+    } on CloudSyncLocalDataChangedException {
+      final outcome = await _finishRestore(
+        selection,
+        newId,
+        token: cancellation,
+        onProgress: onProgress,
+      );
+      target = outcome.snapshot;
+      keptIds = keptIds.union(outcome.keptIds);
+    }
+    // Until then a failed restore is confirmed again against what was reviewed.
     await _deleteRestorePreviews();
-    final target = await _runner.run(
-      journal,
-      token: cancellation,
-      recovering: false,
+    return SyncOutcome(
+      snapshotId: newId,
+      uploaded: true,
+      snapshot: target,
+      keptIds: keptIds,
+    );
+  }
+
+  /// Takes over the published [selection] except for what was edited during
+  /// its upload.
+  Future<SyncOutcome> _finishRestore(
+    CloudSyncChangeSelection selection,
+    String snapshotId, {
+    required OperationToken token,
+    required SyncProgressCallback? onProgress,
+  }) async {
+    final head = await backend.readHead();
+    if (head == null ||
+        SnapshotHead.decode(head.bytes).snapshotId != snapshotId) {
+      throw const CloudPreviewStaleException();
+    }
+    final review = await dataSource.reviewChanges(
+      local: selection.local,
+      target: selection.result,
+      base: selection.local,
+      targetIsComplete: true,
+    );
+    return _applyPull(
+      _PendingPull(
+        review: review,
+        snapshotId: snapshotId,
+        remoteRevision: head.revision,
+      ),
+      accepted: review.everyId,
+      reread: true,
+      token: token,
       onProgress: onProgress,
     );
-    return SyncOutcome(snapshotId: newId, uploaded: true, snapshot: target);
   }
 
   Future<SyncOutcome> uploadLocal({
@@ -402,12 +439,10 @@ class SyncCoordinator {
         () => uploadLocal(token: cancellation, onProgress: onProgress),
       );
     }
-    await _recoverPending(cancellation, onProgress);
+    await recoverPending(token: cancellation, onProgress: onProgress);
     onProgress?.call(const SyncProgress(phase: SyncPhase.preparing));
     final head = await backend.readHead();
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
     final snapshotId = _newId('snapshot');
     final journal = await _runner.prepare(
       operationId: _newId('upload'),
@@ -421,7 +456,6 @@ class SyncCoordinator {
     final target = await _runner.run(
       journal,
       token: cancellation,
-      recovering: false,
       onProgress: onProgress,
     );
     return SyncOutcome(
@@ -431,17 +465,20 @@ class SyncCoordinator {
     );
   }
 
-  Future<SyncOutcome> downloadRemote({
+  /// Downloads the backup and compares it with local data. Additions alone are
+  /// made at once; anything else waits for [confirmPull].
+  Future<PullResult> pull({
     OperationToken? token,
     SyncProgressCallback? onProgress,
   }) async {
     final cancellation = token ?? OperationToken();
     if (!identical(OperationToken.current, cancellation)) {
       return cancellation.runInScope(
-        () => downloadRemote(token: cancellation, onProgress: onProgress),
+        () => pull(token: cancellation, onProgress: onProgress),
       );
     }
-    await _recoverPending(cancellation, onProgress);
+    _pendingPull = null;
+    await recoverPending(token: cancellation, onProgress: onProgress);
     final headRead = await backend.readHead();
     if (headRead == null) throw StateError('Remote snapshot is missing.');
     final head = SnapshotHead.decode(headRead.bytes);
@@ -458,33 +495,152 @@ class SyncCoordinator {
         'Remote HEAD advanced while downloading the snapshot.',
       );
     }
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final recoveryPoint = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
+    onProgress?.call(const SyncProgress(phase: SyncPhase.merging));
+    final pending = _PendingPull(
+      review: await _review(local: local, target: snapshot),
+      snapshotId: head.snapshotId,
+      remoteRevision: headRead.revision,
+    );
+    await cancellation.checkpoint();
+    if (pending.review.needsConfirmation) {
+      _pendingPull = pending;
+      return PullResult(pending.review);
+    }
+    return PullResult(
+      pending.review,
+      outcome: await _applyPull(
+        pending,
+        accepted: pending.review.everyId,
+        reread: false,
+        token: cancellation,
+        onProgress: onProgress,
+      ),
+    );
+  }
+
+  /// Makes the [accepted] changes of the last [pull] and keeps the rest of the
+  /// local data as it is.
+  Future<SyncOutcome> confirmPull(
+    Set<String> accepted, {
+    OperationToken? token,
+    SyncProgressCallback? onProgress,
+  }) async {
+    final cancellation = token ?? OperationToken();
+    if (!identical(OperationToken.current, cancellation)) {
+      return cancellation.runInScope(
+        () =>
+            confirmPull(accepted, token: cancellation, onProgress: onProgress),
+      );
+    }
+    await recoverPending(token: cancellation, onProgress: onProgress);
+    final pending = _pendingPull;
+    final head = await backend.readHead();
+    if (pending == null || head?.revision != pending.remoteRevision) {
+      _pendingPull = null;
+      throw const CloudPreviewStaleException();
+    }
+    onProgress?.call(const SyncProgress(phase: SyncPhase.merging));
+    final outcome = await _applyPull(
+      pending,
+      accepted: accepted,
+      reread: false,
+      token: cancellation,
+      onProgress: onProgress,
+    );
+    _pendingPull = null;
+    return outcome;
+  }
+
+  /// Reads local data again only if it was edited since the review, which the
+  /// data source notices right before it writes.
+  Future<SyncOutcome> _applyPull(
+    _PendingPull pending, {
+    required Set<String> accepted,
+    required bool reread,
+    required OperationToken token,
+    required SyncProgressCallback? onProgress,
+  }) async {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await _tryPull(
+          pending,
+          accepted: accepted,
+          reread: reread || attempt > 1,
+          token: token,
+          onProgress: onProgress,
+        );
+      } on CloudSyncLocalDataChangedException {
+        if (attempt == _maxPullAttempts) rethrow;
+      }
+    }
+  }
+
+  Future<SyncOutcome> _tryPull(
+    _PendingPull pending, {
+    required Set<String> accepted,
+    required bool reread,
+    required OperationToken token,
+    required SyncProgressCallback? onProgress,
+  }) async {
+    Future<CloudSyncChangeSelection> select() => dataSource.selectChanges(
+      pending.review,
+      accepted: accepted,
+      reread: reread,
+    );
+    final selection = await (reread
+        ? _readLocal(onProgress, select)
+        : select());
     final journal = await _runner.prepare(
       operationId: _newId('download'),
       operation: JournalOperation.downloadRemote,
-      snapshotId: head.snapshotId,
-      target: snapshot,
+      snapshotId: pending.snapshotId,
+      target: selection.result,
       recoveryPoint: await _buildRecoveryPoint(
-        local: recoveryPoint,
-        target: snapshot,
+        local: selection.local,
+        target: selection.result,
       ),
-      expectedRevision: headRead.revision,
+      // Whatever stays local then still counts as an edit in later syncs.
+      base: pending.review.target,
+      expectedRevision: pending.remoteRevision,
       uploadRequired: false,
     );
     final target = await _runner.run(
       journal,
-      token: cancellation,
-      recovering: false,
+      token: token,
       onProgress: onProgress,
     );
     return SyncOutcome(
-      snapshotId: head.snapshotId,
+      snapshotId: pending.snapshotId,
       uploaded: false,
       snapshot: target,
+      keptIds: selection.keptIds,
     );
   }
+
+  /// Passes on how far [read] is, because a large library takes a while.
+  Future<T> _readLocal<T>(
+    SyncProgressCallback? onProgress,
+    Future<T> Function() read,
+  ) {
+    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
+    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
+    return StepProgress.listen(
+      (completed) => onProgress?.call(
+        SyncProgress(phase: SyncPhase.hashing, objectsCompleted: completed),
+      ),
+      read,
+    );
+  }
+
+  Future<CloudSyncChangeReview> _review({
+    required CloudSyncSnapshotData local,
+    required CloudSyncSnapshotData target,
+  }) async => dataSource.reviewChanges(
+    local: local,
+    target: target,
+    base: await dataSource.readBase(),
+  );
 
   Future<void> _saveSyncPreview(_PendingSyncPreview preview) async {
     final store = dataSource;
@@ -530,8 +686,8 @@ class SyncCoordinator {
     await (store as CloudSyncPreviewStore).saveRestorePreview(
       snapshotId,
       CloudSyncPreparedRestore(
-        local: preview.local,
-        target: preview.target,
+        local: preview.review.local,
+        target: preview.review.target,
         remoteRevision: preview.remoteRevision,
       ),
     );
@@ -545,13 +701,13 @@ class SyncCoordinator {
     );
     if (preview == null) return null;
     return _PendingRestorePreview(
-      local: preview.local,
-      target: preview.target,
+      review: await _review(local: preview.local, target: preview.target),
       remoteRevision: preview.remoteRevision,
     );
   }
 
   Future<void> _deleteRestorePreviews() async {
+    _restorePreviews.clear();
     final store = dataSource;
     if (store is CloudSyncPreviewStore) {
       await (store as CloudSyncPreviewStore).deleteRestorePreviews();
@@ -570,20 +726,6 @@ class SyncCoordinator {
       );
     }
     return Future.value(local);
-  }
-
-  Future<void> _recoverPending(
-    OperationToken token,
-    SyncProgressCallback? onProgress,
-  ) async {
-    if (await journalStore.read() == null) return;
-    await recoverPending(token: token, onProgress: onProgress);
-    // Recovery can change the persisted base without changing local records or
-    // remote HEAD. Cached merge inputs are therefore no longer trustworthy.
-    _pendingSyncPreview = null;
-    _restorePreviews.clear();
-    await _deleteSyncPreview();
-    await _deleteRestorePreviews();
   }
 
   bool _sameSnapshot(CloudSyncSnapshotData left, CloudSyncSnapshotData right) {
@@ -629,14 +771,24 @@ final class _PendingSyncPreview {
   final CloudSyncSnapshotData? remote;
 }
 
-final class _PendingRestorePreview {
-  const _PendingRestorePreview({
-    required this.target,
-    required this.local,
+final class _PendingPull {
+  const _PendingPull({
+    required this.review,
+    required this.snapshotId,
     required this.remoteRevision,
   });
 
-  final CloudSyncSnapshotData target;
-  final CloudSyncSnapshotData local;
+  final CloudSyncChangeReview review;
+  final String snapshotId;
+  final String remoteRevision;
+}
+
+final class _PendingRestorePreview {
+  const _PendingRestorePreview({
+    required this.review,
+    required this.remoteRevision,
+  });
+
+  final CloudSyncChangeReview review;
   final String? remoteRevision;
 }
