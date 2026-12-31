@@ -7464,6 +7464,8 @@
   "cloudSync_errorNetwork": "無法連接雲端儲存，請檢查網路後重試。",
   "cloudSync_errorPreviewStale": "預覽後資料已變更，請重新查看變更後再繼續。",
   "cloudSync_errorFormat": "備份格式或完整性驗證失敗。",
+  "cloudSync_errorLocalFile": "無法讀寫本機檔案，可能正被其他程式佔用，或磁碟空間不足。",
+  "cloudSync_errorLocalSkill": "本機的 Skill 遺失、目錄無法使用，或有同名衝突。請在「選擇備份內容」中檢查 Skill。",
   "cloudSync_errorConfiguration": "無法讀取已儲存的同步設定。",
   "cloudSync_errorState": "同步狀態已變更，請重試目前操作。",
   "cloudSync_errorUnknown": "同步失敗，請檢查連線後重試。",

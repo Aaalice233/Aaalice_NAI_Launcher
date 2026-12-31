@@ -8,6 +8,11 @@ class CloudSyncPreflightException implements Exception {
   String toString() => 'CloudSyncPreflightException: $message';
 }
 
+/// Rejected because of the Skills on this device, while the backup is fine.
+class CloudSyncLocalSkillException extends CloudSyncPreflightException {
+  const CloudSyncLocalSkillException(super.message);
+}
+
 abstract interface class CloudSyncDataAdapter {
   String get id;
 

@@ -7171,6 +7171,8 @@
   "cloudSync_errorNetwork": "クラウドストレージに接続できません。ネットワークを確認して再試行してください。",
   "cloudSync_errorPreviewStale": "プレビュー後にデータが変更されました。更新された変更内容を確認してから続行してください。",
   "cloudSync_errorFormat": "バックアップ形式または整合性の検証に失敗しました。",
+  "cloudSync_errorLocalFile": "ローカルファイルを読み書きできません。他のプログラムが使用中か、ディスクの空き容量が不足している可能性があります。",
+  "cloudSync_errorLocalSkill": "この端末の Skill が見つからない、フォルダーを利用できない、または同名の Skill と競合しています。「バックアップ内容を選択」で Skill を確認してください。",
   "cloudSync_errorConfiguration": "保存済みの同期設定を読み取れません。",
   "cloudSync_errorState": "同期状態が変更されました。操作を再試行してください。",
   "cloudSync_errorUnknown": "同期に失敗しました。接続を確認して再試行してください。",

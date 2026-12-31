@@ -25724,6 +25724,18 @@ abstract class AppLocalizations {
   /// **'The backup format or integrity check failed.'**
   String get cloudSync_errorFormat;
 
+  /// No description provided for @cloudSync_errorLocalFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read or write a local file. Another program may be using it, or the disk may be full.'**
+  String get cloudSync_errorLocalFile;
+
+  /// No description provided for @cloudSync_errorLocalSkill.
+  ///
+  /// In en, this message translates to:
+  /// **'A Skill on this device is missing, its folder is unavailable, or another one has the same name. Check the Skills under \"Choose backup content\".'**
+  String get cloudSync_errorLocalSkill;
+
   /// No description provided for @cloudSync_errorConfiguration.
   ///
   /// In en, this message translates to:

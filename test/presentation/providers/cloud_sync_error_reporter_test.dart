@@ -1,6 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
+import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
+import 'package:nai_launcher/core/cloud_sync/sync_types.dart';
+import 'package:nai_launcher/data/cloud_sync/cloud_sync_data_adapter.dart';
+import 'package:nai_launcher/data/services/precise_ref_portable_importer.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_error_reporter.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_ui_provider.dart';
 
@@ -48,6 +54,41 @@ void main() {
         refused(CloudBackendErrorKind.invalidResponse, 500),
       ),
       'backend.invalidResponse',
+    );
+  });
+
+  test('failures that have nothing to do with the connection say so', () {
+    const rejected = CloudSyncPreflightException('Album identity mismatch');
+    const locked = PathAccessException('note.json', OSError('in use', 32));
+
+    expect(cloudSyncErrorMessage(rejected), 'format');
+    expect(cloudSyncErrorMessage(locked), 'localFile');
+    expect(
+      cloudSyncErrorMessage(const CloudSyncRollbackException(rejected, locked)),
+      'format',
+    );
+    expect(
+      cloudSyncErrorMessage(
+        const CloudSyncRollbackException(OperationCancelledException(), locked),
+      ),
+      'localFile',
+    );
+    expect(
+      cloudSyncErrorMessage(const CloudSyncLocalSkillException('missing')),
+      'localSkill',
+    );
+    expect(
+      cloudSyncErrorMessage(const InvalidPreciseRefImageException()),
+      'format',
+    );
+    expect(
+      cloudSyncErrorMessage(
+        const CloudDriveOAuthException(
+          CloudDriveOAuthFailureCode.invalidGrant,
+          'revoked',
+        ),
+      ),
+      'backend.authentication',
     );
   });
 
