@@ -326,7 +326,7 @@ class AdaptivePresenter {
       requestFocus: requestFocus,
       barrierColor: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.36),
       transitionDuration: reduceMotion ? Duration.zero : motion.fastDuration,
-      pageBuilder: (dialogContext, _, __) => _CenteredFormPanel(
+      pageBuilder: (dialogContext, _, _) => _CenteredFormPanel(
         width: width,
         titleBuilder: titleBuilder,
         builder: builder,

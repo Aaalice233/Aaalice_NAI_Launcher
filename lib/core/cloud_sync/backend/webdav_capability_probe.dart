@@ -259,7 +259,7 @@ class WebDavCapabilityProbe {
     _expect(response, const {207}, '列出历史探针');
     try {
       return XmlDocument.parse(BackendHttp.rawTextOf(response))
-          .findAllElements('href', namespace: 'DAV:')
+          .findAllElements('href', namespaceUri: 'DAV:')
           .any(
             (node) => Uri.decodeComponent(node.innerText).endsWith('/$id.json'),
           );

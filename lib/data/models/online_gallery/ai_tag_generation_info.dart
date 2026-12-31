@@ -285,11 +285,7 @@ class AiTagGenerationInfo {
         : normalized.contains('full')
         ? (normalized.contains('medium') ? 'Full Medium' : 'Full')
         : null;
-    return [
-      'NAI',
-      if (version != null) 'V$version',
-      if (variant != null) variant,
-    ].join(' ');
+    return ['NAI', if (version != null) 'V$version', ?variant].join(' ');
   }
 
   /// Human-readable sampler label including scheduler when present.

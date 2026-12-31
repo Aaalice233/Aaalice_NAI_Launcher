@@ -57,7 +57,7 @@ class ModelPickerOption<T> {
 
   String get searchText => [
     title,
-    if (subtitle != null) subtitle!,
+    ?subtitle,
     if (group != null) group!.label,
     ...searchTerms,
   ].join('\n').toLowerCase();
@@ -748,7 +748,7 @@ class _ModelPickerTile<T> extends StatelessWidget {
       button: true,
       label: [
         option.title,
-        if (subtitle != null) subtitle,
+        ?subtitle,
         if (option.group != null) option.group!.label,
       ].join(', '),
       child: Material(

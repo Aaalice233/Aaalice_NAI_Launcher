@@ -144,10 +144,14 @@ class NAIImageEnhancementApiService {
     return size;
   }
 
+  // 端点可能直接返回图片字节，也可能返回 ZIP
   Future<Uint8List> _extractUpscaleResult(Uint8List raw) async {
+    if (DecodedImageSize.readHeader(raw) != null) return raw;
     final images = await ZipUtils.extractAllImagesAsync(raw);
-    if (images.isNotEmpty) return images.first;
-    return raw;
+    if (images.isEmpty) {
+      throw Exception('No images found in upscale response');
+    }
+    return images.first;
   }
 
   /// 官网图像端点共用的 multipart 布局：图片分块在前，`request` JSON 在后。

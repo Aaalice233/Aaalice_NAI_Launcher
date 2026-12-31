@@ -459,7 +459,7 @@ void main() {
                         state: _GroupedGalleryState(record, grouped: grouped),
                         selectionState: const _InactiveSelectionState(),
                         idExtractor: (item) => item.path,
-                        onSendAction: (_, __) async {},
+                        onSendAction: (_, _) async {},
                         inAlbum: inAlbum,
                       ),
                     ),

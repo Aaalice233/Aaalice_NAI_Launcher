@@ -18,8 +18,7 @@ import '../../../../core/windowing/workspace_side_panel_contract.dart';
 import '../../../adaptive/adaptive_presenter.dart';
 import '../../../providers/share_image_settings_provider.dart';
 import '../../../providers/copy_drag_watermark_provider.dart';
-import '../../../screens/mosaic/mosaic_editor_launcher.dart';
-import '../../../screens/watermark/watermark_editor_launcher.dart';
+import '../../../screens/derivatives/derivative_editor_launcher.dart';
 import '../../../utils/clipboard_image.dart';
 import '../../shortcuts/shortcuts.dart';
 import '../app_toast.dart';
@@ -922,8 +921,7 @@ class _ImageDetailViewerState extends ConsumerState<ImageDetailViewer> {
             onShare: PlatformCapabilities.current.supportsNativeShare
                 ? () => _shareImage(context)
                 : null,
-            onWatermark: () => _openWatermarkEditor(context),
-            onMosaic: () => _openMosaicEditor(context),
+            onWatermarkMosaic: () => _openDerivativeEditor(context),
             onSendToImg2Img: widget.callbacks?.onSendToImg2Img != null
                 ? () => widget.callbacks!.onSendToImg2Img!(
                     current,
@@ -1031,10 +1029,10 @@ class _ImageDetailViewerState extends ConsumerState<ImageDetailViewer> {
     }
   }
 
-  Future<void> _openWatermarkEditor(BuildContext context) async {
+  Future<void> _openDerivativeEditor(BuildContext context) async {
     final fileInfo = _currentImage.fileInfo;
     if (fileInfo != null) {
-      await WatermarkEditorLauncher.openForLocalPath(
+      await DerivativeEditorLauncher.openForLocalPath(
         context: context,
         path: fileInfo.path,
       );
@@ -1042,25 +1040,7 @@ class _ImageDetailViewerState extends ConsumerState<ImageDetailViewer> {
     }
     final bytes = await _currentImage.getImageBytes();
     if (!context.mounted) return;
-    await WatermarkEditorLauncher.open(
-      context: context,
-      sourceBytes: bytes,
-      sourceFileName: 'image.png',
-    );
-  }
-
-  Future<void> _openMosaicEditor(BuildContext context) async {
-    final fileInfo = _currentImage.fileInfo;
-    if (fileInfo != null) {
-      await MosaicEditorLauncher.openForLocalPath(
-        context: context,
-        path: fileInfo.path,
-      );
-      return;
-    }
-    final bytes = await _currentImage.getImageBytes();
-    if (!context.mounted) return;
-    await MosaicEditorLauncher.open(
+    await DerivativeEditorLauncher.open(
       context: context,
       sourceBytes: bytes,
       sourceFileName: 'image.png',

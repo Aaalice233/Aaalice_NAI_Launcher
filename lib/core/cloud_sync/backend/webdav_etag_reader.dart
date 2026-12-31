@@ -37,7 +37,7 @@ class WebDavEtagReader {
     try {
       final document = XmlDocument.parse(BackendHttp.rawTextOf(response));
       final items = document
-          .findAllElements('response', namespace: 'DAV:')
+          .findAllElements('response', namespaceUri: 'DAV:')
           .toList(growable: false);
       // Depth 0 has exactly one resource. Using that response also supports
       // servers that canonicalize or decode the returned href differently.
@@ -45,18 +45,18 @@ class WebDavEtagReader {
       for (final item in items) {
         for (final propstat in item.findElements(
           'propstat',
-          namespace: 'DAV:',
+          namespaceUri: 'DAV:',
         )) {
           final status = propstat
-              .getElement('status', namespace: 'DAV:')
+              .getElement('status', namespaceUri: 'DAV:')
               ?.innerText;
           if (status == null ||
               !RegExp(r'HTTP/\S+\s+200(?:\s|$)').hasMatch(status)) {
             continue;
           }
           final etag = propstat
-              .getElement('prop', namespace: 'DAV:')
-              ?.getElement('getetag', namespace: 'DAV:')
+              .getElement('prop', namespaceUri: 'DAV:')
+              ?.getElement('getetag', namespaceUri: 'DAV:')
               ?.innerText
               .trim();
           if (etag != null && etag.isNotEmpty) return etag;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/autocomplete/autocomplete_settings.dart';
+import 'package:nai_launcher/core/platform/platform_capabilities.dart';
 import 'package:nai_launcher/data/models/gallery/gallery_album.dart';
 import 'package:nai_launcher/data/models/gallery/gallery_category.dart';
 import 'package:nai_launcher/data/models/gallery/gallery_index_admission.dart';
@@ -16,14 +18,18 @@ import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
 import 'package:nai_launcher/data/services/gallery/gallery_filter_service.dart';
 import 'package:nai_launcher/data/services/gallery/unified_gallery_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
+import 'package:nai_launcher/presentation/image_batch/widgets/image_batch_upscale_form.dart';
 import 'package:nai_launcher/presentation/providers/gallery_album_provider.dart';
 import 'package:nai_launcher/presentation/providers/gallery_category_provider.dart';
 import 'package:nai_launcher/presentation/providers/local_gallery_provider.dart';
 import 'package:nai_launcher/presentation/providers/gallery_scan_progress_provider.dart';
+import 'package:nai_launcher/presentation/providers/selection_mode_provider.dart';
 import '../../../helpers/gallery_folder_notifications.dart';
 import 'package:nai_launcher/presentation/screens/local_gallery/local_gallery_screen.dart';
 import 'package:nai_launcher/presentation/screens/local_gallery/local_gallery_category_panel.dart';
+import 'package:nai_launcher/presentation/widgets/bulk_action_bar.dart';
 import 'package:nai_launcher/presentation/widgets/common/pagination_bar.dart';
+import 'package:nai_launcher/presentation/widgets/common/pro_context_menu.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/gallery_state_views.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/local_image_card_3d.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -288,6 +294,69 @@ void main() {
       checkScope();
     });
   }
+  testWidgets('多选后右键与批量栏都能放大和增强，来源是选中的文件', (tester) async {
+    PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+      TargetPlatform.windows,
+    );
+    addTearDown(() => PlatformCapabilities.debugOverride = null);
+    final service = _Gallery()
+      ..records.addAll([
+        for (final name in ['one.png', 'two.png', 'three.png'])
+          LocalImageRecord(
+            path: 'gallery/$name',
+            size: 1,
+            modifiedAt: DateTime(2026),
+          ),
+      ]);
+    final container = await _pumpGallery(tester, service);
+    container.read(localGallerySelectionNotifierProvider.notifier)
+      ..enterAndSelect('gallery/one.png')
+      ..enterAndSelect('gallery/three.png');
+    await tester.pump(const Duration(milliseconds: 300));
+    final bar = find.byType(BulkActionBar);
+    for (final label in ['放大', 'DLSSNR 图像增强…']) {
+      expect(
+        find.descendant(of: bar, matching: find.byTooltip(label)),
+        findsOneWidget,
+        reason: label,
+      );
+    }
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(LocalImageCard3D).first),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final menu = tester.widget<ProContextMenu>(find.byType(ProContextMenu));
+    expect(
+      menu.items.map((item) => item.label),
+      containsAll(['已选择 2 项', '放大', 'DLSSNR 图像增强…', '删除']),
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ProContextMenu),
+        matching: find.text('放大'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final form = tester.widget<ImageBatchUpscaleForm>(
+      find.byType(ImageBatchUpscaleForm),
+    );
+    expect(
+      [for (final source in form.sources) source.fileName],
+      ['one.png', 'three.png'],
+    );
+    expect(tester.takeException(), isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('只有浏览范围时空态无清除按钮', (tester) async {
     await _pumpGallery(tester, _Gallery());
     tester

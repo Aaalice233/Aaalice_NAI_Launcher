@@ -67,11 +67,8 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
           {'role': 'user', 'parts': _parts(request.userParts)},
         ],
         'generationConfig': {
-          if (geminiThinkingConfig(request.reasoningRequest)
-              case final thinking?)
-            'thinkingConfig': thinking,
-          if (request.maxOutputTokens case final count?)
-            'maxOutputTokens': count,
+          'thinkingConfig': ?geminiThinkingConfig(request.reasoningRequest),
+          'maxOutputTokens': ?request.maxOutputTokens,
           if (request.responseFormat ==
               PromptAssistantResponseFormat.jsonObject)
             'responseMimeType': 'application/json',
@@ -444,9 +441,8 @@ class GeminiGenerateContentAdapter extends PromptAssistantProviderAdapter {
       'contents': turns,
       if (thinkingConfig != null || request.effectiveMaxOutputTokens != null)
         'generationConfig': {
-          if (thinkingConfig != null) 'thinkingConfig': thinkingConfig,
-          if (request.effectiveMaxOutputTokens case final maxTokens?)
-            'maxOutputTokens': maxTokens,
+          'thinkingConfig': ?thinkingConfig,
+          'maxOutputTokens': ?request.effectiveMaxOutputTokens,
         },
       if (request.tools.isNotEmpty)
         'tools': [

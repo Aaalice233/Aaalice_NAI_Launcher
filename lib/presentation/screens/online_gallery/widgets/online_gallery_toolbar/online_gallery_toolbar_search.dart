@@ -429,7 +429,7 @@ class OnlineGalleryToolbarSearch {
         borderRadius: fieldHeight / 2,
         child: ValueListenableBuilder<TextEditingValue>(
           valueListenable: controller,
-          builder: (context, _, __) => TextField(
+          builder: (context, _, _) => TextField(
             controller: controller,
             focusNode: focusNode,
             style: theme.textTheme.bodyMedium,

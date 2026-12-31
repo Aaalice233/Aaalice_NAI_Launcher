@@ -122,7 +122,7 @@ class _FakeDictionary extends Fake implements ZhDictionaryService {
     required String locale,
   }) async => {
     for (final tag in canonicalTags)
-      if (values[tag] case final value?) tag: value,
+      tag: ?values[tag],
   };
 
   @override

@@ -64,6 +64,7 @@ class _Harness {
     when(() => manager.clientId).thenReturn('client');
     when(() => socket.imageStream).thenAnswer((_) => frames.stream);
     when(() => socket.progressStream).thenAnswer((_) => progress.stream);
+    when(() => socket.closed).thenAnswer((_) => Completer<void>().future);
     when(() => templates.getById('test')).thenReturn(template);
     when(
       () => templates.uploadInputImages(
@@ -92,7 +93,7 @@ class _Harness {
         Uint8List.fromList([9]),
       ],
     );
-    when(() => api.interrupt()).thenAnswer((_) async {});
+    when(() => api.cancelPrompt(any())).thenAnswer((_) async {});
     container = ProviderContainer(
       overrides: [
         comfyUIConnectionProvider.overrideWith(() => _Connection(manager)),

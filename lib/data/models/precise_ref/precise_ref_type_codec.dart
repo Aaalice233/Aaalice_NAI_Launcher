@@ -7,7 +7,7 @@ Map<String, Object?> encodePreciseRefType(
   'type':
       (type == PreciseRefType.costume ? PreciseRefType.character : type).name,
   if (type == PreciseRefType.costume) 'typeV2': type.name,
-  if (preferSameOutfit != null) 'preferSameOutfit': preferSameOutfit,
+  'preferSameOutfit': ?preferSameOutfit,
 };
 
 PreciseReferenceTypeSettings decodePreciseRefType(Map data) {

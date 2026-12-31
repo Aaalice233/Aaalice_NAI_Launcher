@@ -811,7 +811,7 @@ class _Translations implements TranslationResolver {
     required String locale,
   }) async => {
     for (final tag in canonicalTags)
-      if (values[tag] case final value?) tag: value,
+      tag: ?values[tag],
   };
 }
 
@@ -843,7 +843,7 @@ class _CachedTranslations implements CachedTranslationResolver {
     cachedRequests.add(List.unmodifiable(canonicalTags));
     return {
       for (final tag in canonicalTags)
-        if (values[tag] case final value?) tag: value,
+        tag: ?values[tag],
     };
   }
 

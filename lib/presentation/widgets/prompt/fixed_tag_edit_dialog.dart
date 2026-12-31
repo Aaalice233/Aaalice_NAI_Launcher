@@ -54,7 +54,7 @@ class FixedTagEditDialog extends ConsumerStatefulWidget {
           ? context.l10n.fixedTags_add
           : context.l10n.fixedTags_edit,
       dialogWidth: 860,
-      builder: (_, __) => FixedTagEditDialog(
+      builder: (_, _) => FixedTagEditDialog(
         entry: entry,
         initialPromptType: initialPromptType,
         presentationManaged: true,

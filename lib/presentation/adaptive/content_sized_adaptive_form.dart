@@ -57,7 +57,7 @@ class ContentSizedAdaptiveForm extends StatelessWidget {
             children: content,
           ),
         ),
-        if (footer != null) footer!,
+        ?footer,
       ],
     );
   }

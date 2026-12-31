@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -156,7 +157,57 @@ void main() {
         );
       },
     );
+
+    test('damaged compressed vibe data is reported as an error', () async {
+      final text = base64Encode(
+        utf8.encode(
+          jsonEncode({
+            'identifier': 'novelai-vibe-transfer',
+            'name': 'compressed' * 20,
+          }),
+        ),
+      );
+      final compressed = zlib.encode(latin1.encode(text));
+      final middle = compressed.length ~/ 2;
+      final damaged = {
+        'corrupted': [...compressed]..[middle] ^= 0xff,
+        'truncated': compressed.sublist(0, middle),
+      };
+
+      for (final MapEntry(key: name, value: data) in damaged.entries) {
+        await expectLater(
+          VibeImageEmbedder.extractVibeFromImage(
+            _pngWithCompressedNaiData(data),
+          ),
+          throwsA(
+            isA<VibeExtractException>().having(
+              (error) => error.message,
+              'message',
+              contains('Failed to decompress data'),
+            ),
+          ),
+          reason: name,
+        );
+      }
+    });
   });
+}
+
+Uint8List _pngWithCompressedNaiData(List<int> compressed) {
+  const signatureLength = 8;
+  const ihdrChunkLength = 25;
+  const headerLength = signatureLength + ihdrChunkLength;
+  final png = _createInMemoryPngBytes();
+  final data = [...latin1.encode('naidata'), 0, 1, 0, 0, 0, ...compressed];
+  final length = ByteData(4)..setUint32(0, data.length);
+  return Uint8List.fromList([
+    ...png.sublist(0, headerLength),
+    ...length.buffer.asUint8List(),
+    ...ascii.encode('iTXt'),
+    ...data,
+    0, 0, 0, 0, // 读取端不校验块 CRC
+    ...png.sublist(headerLength),
+  ]);
 }
 
 Uint8List _createInMemoryPngBytes() {

@@ -91,9 +91,7 @@ Future<void> main(List<String> args) async {
           .transform(const LineSplitter());
       await for (final line in lines) {
         if (line.trim().isEmpty) continue;
-        final parsed = const CsvToListConverter(
-          shouldParseNumbers: false,
-        ).convert(line);
+        final parsed = const CsvDecoder(fieldDelimiter: ',').convert(line);
         if (parsed.isEmpty || parsed.first.length < 3) {
           skipped++;
           continue;
@@ -160,11 +158,11 @@ Future<void> main(List<String> args) async {
       db.execute('ROLLBACK');
       rethrow;
     } finally {
-      insertTag.dispose();
-      findTag.dispose();
-      insertAlias.dispose();
-      insertSearch.dispose();
-      insertTranslation.dispose();
+      insertTag.close();
+      findTag.close();
+      insertAlias.close();
+      insertSearch.close();
+      insertTranslation.close();
     }
 
     final metadata = <String, String>{
@@ -192,7 +190,7 @@ Future<void> main(List<String> args) async {
         insertMeta.execute([entry.key, entry.value]);
       }
     } finally {
-      insertMeta.dispose();
+      insertMeta.close();
     }
 
     db.execute('INSERT INTO tag_search(tag_search) VALUES (\'optimize\')');
@@ -203,7 +201,7 @@ Future<void> main(List<String> args) async {
       'Built ${output.path}: tags=$imported aliases=$aliases skipped=$skipped sha256=$actualHash',
     );
   } finally {
-    db.dispose();
+    db.close();
   }
 
   final outputHash = await sha256.bind(output.openRead()).first;

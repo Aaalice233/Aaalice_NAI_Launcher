@@ -324,7 +324,7 @@ void main() {
       database.execute(
         "UPDATE metadata SET value = '1' WHERE key = 'schema_version'",
       );
-      database.dispose();
+      database.close();
       final databaseBytes = await invalidDatabase.readAsBytes();
       final archiveBytes = gzip.encode(databaseBytes);
       final manifest = fixture.manifestWithPayload(
@@ -522,7 +522,7 @@ class _DataPackFixture {
         (1, 3, 10),
         (3, 1, 10);
     ''');
-    database.dispose();
+    database.close();
 
     final databaseBytes = await databaseFile.readAsBytes();
     final archiveBytes = gzip.encode(databaseBytes);

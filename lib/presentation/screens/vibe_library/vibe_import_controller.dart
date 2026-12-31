@@ -17,6 +17,7 @@ import '../../../core/utils/vibe_export_utils.dart';
 import '../../../core/agent/resources/agent_chat_resource_drag_format.dart';
 import '../../utils/card_drop_reader.dart';
 import '../../utils/gallery_drop_reader.dart';
+import '../../utils/import_file_selection.dart';
 import '../../../core/utils/vibe_image_embedder.dart';
 import '../../../data/models/vibe/vibe_import_progress.dart';
 import '../../../data/models/vibe/vibe_library_entry.dart';
@@ -35,7 +36,9 @@ import 'widgets/vibe_bundle_import_dialog.dart' as bundle_dialog;
 import 'widgets/vibe_image_encode_dialog.dart' as encode_dialog;
 import 'widgets/vibe_import_naming_dialog.dart' as naming_dialog;
 
+const _vibeExtensions = ['naiv4vibe', 'naiv4vibebundle'];
 const _imageExtensions = ['png', 'jpg', 'jpeg', 'webp'];
+const _importExtensions = [..._vibeExtensions, ..._imageExtensions];
 
 /// Owns every Vibe import source and encoding orchestration path.
 ///
@@ -72,11 +75,17 @@ class VibeImportController {
 
   Future<void> importFiles() async {
     if (screenController.isBusy) return;
-    final files = await screenController.pickFiles(
-      allowedExtensions: ['naiv4vibe', 'naiv4vibebundle', ..._imageExtensions],
+    final picked = await screenController.pickFiles(
+      allowedExtensions: _importExtensions,
       dialogTitle: context().l10n.vibeLibrary_importFileDialogTitle,
     );
-    if (files == null || files.isEmpty || !mounted()) return;
+    if (picked == null || !mounted()) return;
+    final files = await takeSupportedImportFiles(
+      context(),
+      picked,
+      extensions: _importExtensions,
+    );
+    if (files.isEmpty || !mounted()) return;
     await _runImport((epoch) async {
       final sources = await _categorize(files);
       final result = await _processSources(
@@ -174,6 +183,14 @@ class VibeImportController {
       await _runImport((epoch) async {
         final paths = [for (final input in inputs) ...input.paths];
         final classified = await classifyVibeDropPaths(paths);
+        // 文件夹里混有其他文件很常见，只提示直接拖进来的
+        if (mounted()) {
+          showSkippedImportFiles(
+            context(),
+            classified.unsupported.length,
+            extensions: _importExtensions,
+          );
+        }
         for (final folder in classified.folders) {
           final nested = await _scanFolder(folder);
           classified.images.addAll(nested.images);
@@ -272,26 +289,22 @@ class VibeImportController {
     final vibes = <PlatformFile>[];
     var failed = 0;
     for (final file in files) {
-      final extension = file.extension?.toLowerCase() ?? '';
-      if (_imageExtensions.contains(extension)) {
-        try {
-          images.add(
-            VibeImageImportItem(
-              source: file.name,
-              bytes: await _readBytes(file),
-            ),
-          );
-        } catch (error, stackTrace) {
-          failed++;
-          AppLogger.e(
-            'Failed to read ${file.name}',
-            error,
-            stackTrace,
-            'VibeLibrary',
-          );
-        }
-      } else if (extension == 'naiv4vibe' || extension == 'naiv4vibebundle') {
+      if (_vibeExtensions.contains(file.extension?.toLowerCase())) {
         vibes.add(file);
+        continue;
+      }
+      try {
+        images.add(
+          VibeImageImportItem(source: file.name, bytes: await _readBytes(file)),
+        );
+      } catch (error, stackTrace) {
+        failed++;
+        AppLogger.e(
+          'Failed to read ${file.name}',
+          error,
+          stackTrace,
+          'VibeLibrary',
+        );
       }
     }
     return (images: images, vibes: vibes, failed: failed);
@@ -619,6 +632,7 @@ typedef VibeDropClassifiedPaths = ({
   List<String> folders,
   List<String> images,
   List<String> vibes,
+  List<String> unsupported,
 });
 
 typedef VibeDropPathTypeReader =
@@ -631,14 +645,14 @@ Future<VibeDropClassifiedPaths> classifyVibeDropPaths(
   List<String> paths, {
   VibeDropPathTypeReader typeReader = _readPathType,
 }) async {
-  final result = (folders: <String>[], images: <String>[], vibes: <String>[]);
+  final result = _emptyClassification();
   for (final path in paths) {
     try {
       final type = await typeReader(path);
       if (type == FileSystemEntityType.directory) {
         result.folders.add(path);
       } else if (type == FileSystemEntityType.file) {
-        _classifyFile(path, result.images, result.vibes);
+        _classifyFile(path, result);
       }
     } catch (_) {
       // A stale or inaccessible drop item must not discard the other items.
@@ -659,12 +673,12 @@ Future<VibeDropClassifiedPaths> scanVibeDropFolder(
   VibeDropFolderExistsReader existsReader = _folderExists,
   VibeDropFolderLister folderLister = _listFolder,
 }) async {
-  final result = (folders: <String>[], images: <String>[], vibes: <String>[]);
+  final result = _emptyClassification();
   try {
     if (!await existsReader(path)) return result;
     await for (final entity in folderLister(path)) {
       if (entity is File) {
-        _classifyFile(entity.path, result.images, result.vibes);
+        _classifyFile(entity.path, result);
       }
     }
   } catch (error, stackTrace) {
@@ -683,11 +697,16 @@ Future<bool> _folderExists(String path) => Directory(path).exists();
 Stream<FileSystemEntity> _listFolder(String path) =>
     Directory(path).list(recursive: true, followLinks: false);
 
-void _classifyFile(String path, List<String> images, List<String> vibes) {
+VibeDropClassifiedPaths _emptyClassification() =>
+    (folders: [], images: [], vibes: [], unsupported: []);
+
+void _classifyFile(String path, VibeDropClassifiedPaths result) {
   final extension = p.extension(path).toLowerCase().replaceFirst('.', '');
   if (_imageExtensions.contains(extension)) {
-    images.add(path);
-  } else if (extension == 'naiv4vibe' || extension == 'naiv4vibebundle') {
-    vibes.add(path);
+    result.images.add(path);
+  } else if (_vibeExtensions.contains(extension)) {
+    result.vibes.add(path);
+  } else {
+    result.unsupported.add(path);
   }
 }

@@ -68,10 +68,10 @@ class WebDavOperationInventory {
       final seenNames = <String>{};
       for (final item in document.findAllElements(
         'response',
-        namespace: 'DAV:',
+        namespaceUri: 'DAV:',
       )) {
         final href = item
-            .getElement('href', namespace: 'DAV:')
+            .getElement('href', namespaceUri: 'DAV:')
             ?.innerText
             .trim();
         if (href == null || href.isEmpty) {
@@ -89,18 +89,18 @@ class WebDavOperationInventory {
         if (properties == null) continue;
         final resourceType = properties.getElement(
           'resourcetype',
-          namespace: 'DAV:',
+          namespaceUri: 'DAV:',
         );
         if (resourceType == null) {
           throw _invalid('WebDAV 对象清单缺少 resourcetype。');
         }
         if (resourceType
-            .findElements('collection', namespace: 'DAV:')
+            .findElements('collection', namespaceUri: 'DAV:')
             .isNotEmpty) {
           continue;
         }
         final lengthText = properties
-            .getElement('getcontentlength', namespace: 'DAV:')
+            .getElement('getcontentlength', namespaceUri: 'DAV:')
             ?.innerText
             .trim();
         final length = lengthText == null ? null : int.tryParse(lengthText);
@@ -116,7 +116,7 @@ class WebDavOperationInventory {
           );
         }
         final etag = properties
-            .getElement('getetag', namespace: 'DAV:')
+            .getElement('getetag', namespaceUri: 'DAV:')
             ?.innerText
             .trim();
         if (!_isStrongEtag(etag)) continue;
@@ -213,13 +213,13 @@ class WebDavOperationInventory {
   }
 
   static XmlElement? _successfulProperties(XmlElement item) {
-    for (final propstat in item.findElements('propstat', namespace: 'DAV:')) {
+    for (final propstat in item.findElements('propstat', namespaceUri: 'DAV:')) {
       final status = propstat
-          .getElement('status', namespace: 'DAV:')
+          .getElement('status', namespaceUri: 'DAV:')
           ?.innerText;
       if (status != null &&
           RegExp(r'HTTP/\S+\s+200(?:\s|$)').hasMatch(status)) {
-        return propstat.getElement('prop', namespace: 'DAV:');
+        return propstat.getElement('prop', namespaceUri: 'DAV:');
       }
     }
     return null;

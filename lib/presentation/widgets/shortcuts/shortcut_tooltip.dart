@@ -63,7 +63,7 @@ class ShortcutTooltip extends ConsumerWidget {
         waitDuration: waitDuration,
         child: child,
       ),
-      error: (_, __) => Tooltip(
+      error: (_, _) => Tooltip(
         message: message,
         waitDuration: waitDuration,
         child: child,
@@ -188,7 +188,7 @@ class ShortcutBadge extends ConsumerWidget {
         return _buildBadge(context, shortcut);
       },
       loading: () => child,
-      error: (_, __) => child,
+      error: (_, _) => child,
     );
   }
 
@@ -315,7 +315,7 @@ class ShortcutText extends ConsumerWidget {
       loading: () => fallback != null
           ? Text(fallback!, style: style)
           : const SizedBox.shrink(),
-      error: (_, __) => fallback != null
+      error: (_, _) => fallback != null
           ? Text(fallback!, style: style)
           : const SizedBox.shrink(),
     );
@@ -356,7 +356,7 @@ class ShortcutLabel extends ConsumerWidget {
         return _buildLabel(context, shortcut);
       },
       loading: () => const SizedBox.shrink(),
-      error: (_, __) => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
     );
   }
 

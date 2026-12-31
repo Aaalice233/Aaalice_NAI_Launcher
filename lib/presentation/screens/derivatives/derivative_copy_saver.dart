@@ -1,8 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
+import '../../../core/derivatives/derivative_kind.dart';
 import '../../../core/derivatives/derivative_registry.dart';
+import '../../../core/derivatives/derivative_render.dart';
 import '../../../core/save_naming/image_save_naming.dart';
 import '../../../core/save_naming/save_name_context.dart';
 import '../../../core/services/system_gallery_publisher.dart';
@@ -28,6 +31,7 @@ typedef DerivativeRegistration =
     Future<void> Function({
       required String outputPath,
       required String sourcePath,
+      required Set<DerivativeKind> kinds,
     });
 
 // 实现须自行记录并吞掉失败：副本此时已落盘
@@ -38,27 +42,23 @@ typedef DerivativeFixedTagUsageCopier =
     });
 
 // keepAlive：编辑器卸载后写入之后的步骤仍要用这些句柄跑完
-final derivativeCopySaverProvider =
-    Provider.family<DerivativeCopySaver, DerivativeKind>((ref, kind) {
-      final gallery = ref.read(localGalleryNotifierProvider.notifier);
-      return DerivativeCopySaver(
-        kind: kind,
-        resolveGalleryRootPath: GalleryFolderRepository.instance.getRootPath,
-        resolveNaming: () => ref.read(imageSaveSettingsNotifierProvider).naming,
-        resolveSystemGallery: () => ref.read(systemGalleryPublisherProvider),
-        registerDerivative: DerivativeRegistry(
-          ref.read(localStorageServiceProvider),
-          kind,
-        ).register,
-        copyFixedTagUsage: FixedTagUsageRecordStore().copyForDerivative,
-        addGalleryImages: gallery.addNewlySavedImages,
-      );
-    });
+final derivativeCopySaverProvider = Provider<DerivativeCopySaver>((ref) {
+  final gallery = ref.read(localGalleryNotifierProvider.notifier);
+  return DerivativeCopySaver(
+    resolveGalleryRootPath: GalleryFolderRepository.instance.getRootPath,
+    resolveNaming: () => ref.read(imageSaveSettingsNotifierProvider).naming,
+    resolveSystemGallery: () => ref.read(systemGalleryPublisherProvider),
+    registerDerivative: DerivativeLinks(
+      ref.read(localStorageServiceProvider),
+    ).register,
+    copyFixedTagUsage: FixedTagUsageRecordStore().copyForDerivative,
+    addGalleryImages: gallery.addNewlySavedImages,
+  );
+});
 
 /// 衍生副本写入图库，以及写入之后的登记与图库收录。
 class DerivativeCopySaver {
   DerivativeCopySaver({
-    required this.kind,
     required Future<String?> Function() resolveGalleryRootPath,
     required ImageSaveNaming Function() resolveNaming,
     required SystemGalleryPublisher Function() resolveSystemGallery,
@@ -77,7 +77,6 @@ class DerivativeCopySaver {
 
   static const _logTag = 'DerivativeCopySaver';
 
-  final DerivativeKind kind;
   final Future<String?> Function() _resolveGalleryRootPath;
   final ImageSaveNaming Function() _resolveNaming;
   final SystemGalleryPublisher Function() _resolveSystemGallery;
@@ -96,40 +95,46 @@ class DerivativeCopySaver {
   /// 返回写入的文件路径；同名时自动追加序号，不覆盖已有文件。
   Future<String> write({
     required String rootPath,
-    required Uint8List bytes,
-    required String fileName,
+    required DerivativeRenderedCopy copy,
   }) => _writeToGallery(
     rootPath: rootPath,
-    bytes: bytes,
+    bytes: copy.bytes,
     naming: _resolveNaming(),
     context: SaveNameContext(
       createdAt: DateTime.now(),
-      fileNameSuffix: kind.fileNameSuffix,
+      fileNameSuffix: copy.fileNameSuffix,
     ),
-    preferredFileName: fileName,
+    preferredFileName: copy.fileName,
   );
 
   /// 各步骤立即并行开始、互不等待：图库扫描排队或后台计算拥堵只拖慢自己那一步。
   DerivativeCopyFollowUp followUp({
     required String outputPath,
-    required Uint8List outputBytes,
-    required String fileName,
+    required DerivativeRenderedCopy copy,
     required Uint8List sourceBytes,
-    String? sourcePath,
+    String? originalPath,
   }) => DerivativeCopyFollowUp(
-    registered: _register(outputPath, sourcePath),
+    registered: _register(outputPath, originalPath, copy.kinds),
     fixedTagUsageCopied: _copyFixedTagUsage(
       sourceBytes: sourceBytes,
-      outputBytes: outputBytes,
+      outputBytes: copy.bytes,
     ),
-    systemGallery: _publish(outputBytes, fileName),
+    systemGallery: _publish(outputPath),
     galleryIndexed: _indexInGallery(outputPath),
   );
 
-  Future<void> _register(String outputPath, String? sourcePath) async {
-    if (sourcePath == null) return;
+  Future<void> _register(
+    String outputPath,
+    String? originalPath,
+    Set<DerivativeKind> kinds,
+  ) async {
+    if (originalPath == null) return;
     try {
-      await _registerDerivative(outputPath: outputPath, sourcePath: sourcePath);
+      await _registerDerivative(
+        outputPath: outputPath,
+        sourcePath: originalPath,
+        kinds: kinds,
+      );
     } on Object catch (error, stackTrace) {
       AppLogger.e(
         'Derivative copy saved but its source link was not registered',
@@ -140,15 +145,13 @@ class DerivativeCopySaver {
     }
   }
 
-  Future<SystemGalleryPublishOutcome> _publish(
-    Uint8List bytes,
-    String fileName,
-  ) async {
+  Future<SystemGalleryPublishOutcome> _publish(String outputPath) async {
     SystemGalleryPublishOutcome outcome;
     try {
-      outcome = await _resolveSystemGallery().publishPng(
-        bytes: bytes,
-        fileName: fileName,
+      outcome = await _resolveSystemGallery().publishFile(
+        sourcePath: outputPath,
+        fileName: p.basename(outputPath),
+        mimeType: 'image/png',
       );
     } on Object catch (error, stackTrace) {
       outcome = SystemGalleryPublishFailed(error, stackTrace);

@@ -75,7 +75,7 @@ abstract final class AgentChatResourceReferenceCodec {
       'kind': reference.kind.name,
       'source': reference.source,
       'resourceId': reference.resourceId,
-      if (reference.mediaId case final mediaId?) 'mediaId': mediaId,
+      'mediaId': ?reference.mediaId,
       if (reference.display.isNotEmpty) 'display': reference.display,
       if (reference.provenance.isNotEmpty) 'provenance': reference.provenance,
     };

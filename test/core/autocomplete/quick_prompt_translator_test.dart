@@ -190,7 +190,7 @@ void main() {
         };
         return {
           for (final tag in tags)
-            if (values[tag] case final translation?) tag: translation,
+            tag: ?values[tag],
         };
       },
       fuzzyResolver: (tags) async {

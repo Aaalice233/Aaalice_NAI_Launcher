@@ -3,11 +3,13 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:nai_launcher/core/utils/inpaint_mask_utils.dart';
 import 'package:nai_launcher/data/models/image/image_stream_chunk.dart';
 import 'package:nai_launcher/presentation/providers/generation/stream_snapshot_composition.dart';
 
 import '../../../helpers/grayscale_png_fixture.dart';
 import '../../../helpers/image_pixel_matchers.dart';
+import '../../../helpers/raw_png_fixture.dart';
 
 final _red = img.ColorRgb8(255, 0, 0);
 final _blue = img.ColorRgb8(0, 0, 255);
@@ -98,6 +100,44 @@ void main() {
       expect(composed.getPixel(2, 2).toList().take(3), [160, 160, 160]);
     });
 
+    for (final layout in RawPngLayout.values) {
+      test('pastes the preview onto a ${layout.name} source', () {
+        final source = RawPngFixture(layout, width: 48, height: 8);
+        final opaqueMask = img.Image(width: 24, height: 8, numChannels: 4)
+          ..clear(img.ColorRgba8(255, 255, 255, 255));
+
+        for (final mask in [
+          null,
+          Uint8List.fromList(img.encodePng(opaqueMask)),
+        ]) {
+          final frame = StreamPreviewFrame(
+            bytes: _solidPng(width: 24, height: 8, color: _red),
+            placement: FocusedStreamPreviewPlacement(
+              sourceImage: source.encode(),
+              maskImage: mask,
+              xPercent: 0.5,
+              yPercent: 0,
+              widthPercent: 0.5,
+              heightPercent: 1,
+            ),
+          );
+
+          final composed = img.decodePng(composeStreamSnapshot(frame))!;
+
+          for (final pixel in composed) {
+            final (r, g, b) = pixel.x < 24
+                ? source.rgbAt(pixel.x, pixel.y)
+                : (255, 0, 0);
+            expect(
+              [pixel.r, pixel.g, pixel.b, pixel.a],
+              [r, g, b, 255],
+              reason: 'masked=${mask != null} at ${pixel.x},${pixel.y}',
+            );
+          }
+        }
+      });
+    }
+
     test('returns the preview bytes when no valid placement exists', () {
       final bytes = _noisePng(width: 16, height: 16, seed: 5);
       final invalid = FocusedStreamPreviewPlacement(
@@ -126,21 +166,38 @@ void main() {
       );
     });
 
-    test('falls back to the preview bytes when the source cannot decode', () {
-      final bytes = _noisePng(width: 16, height: 16, seed: 7);
-      final frame = StreamPreviewFrame(
-        bytes: bytes,
-        placement: FocusedStreamPreviewPlacement(
-          sourceImage: Uint8List.fromList(List<int>.filled(64, 7)),
-          maskImage: _softMaskPng(width: 16, height: 16),
-          xPercent: 0,
-          yPercent: 0,
-          widthPercent: 1,
-          heightPercent: 1,
-        ),
-      );
+    test('names the input that cannot decode', () {
+      final png = _noisePng(width: 16, height: 16, seed: 7);
+      final garbage = Uint8List.fromList(List<int>.filled(64, 7));
 
-      expect(composeStreamSnapshot(frame), same(bytes));
+      for (final (source, preview, mask, input) in [
+        (garbage, png, png, InpaintPasteBackInput.source),
+        (png, garbage, png, InpaintPasteBackInput.generated),
+        (png, png, garbage, InpaintPasteBackInput.mask),
+      ]) {
+        final frame = StreamPreviewFrame(
+          bytes: preview,
+          placement: FocusedStreamPreviewPlacement(
+            sourceImage: source,
+            maskImage: mask,
+            xPercent: 0,
+            yPercent: 0,
+            widthPercent: 1,
+            heightPercent: 1,
+          ),
+        );
+
+        expect(
+          () => composeStreamSnapshot(frame),
+          throwsA(
+            isA<InpaintPasteBackException>().having(
+              (error) => error.reason,
+              'reason',
+              '${input.name} image is unreadable',
+            ),
+          ),
+        );
+      }
     });
 
     test(

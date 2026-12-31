@@ -14,13 +14,15 @@ enum InteractiveWorkPriority { userVisible, normal, maintenance }
 /// A visible window without focus has no interaction of its own: the user is
 /// working in another window, so earlier input no longer delays queued work.
 class InteractiveWorkGate {
-  InteractiveWorkGate._();
+  InteractiveWorkGate._() : _now = DateTime.now;
 
   @visibleForTesting
-  InteractiveWorkGate.forTesting();
+  InteractiveWorkGate.forTesting({required DateTime Function() now})
+    : _now = now;
 
   static final InteractiveWorkGate instance = InteractiveWorkGate._();
 
+  final DateTime Function() _now;
   DateTime _lastInteraction = DateTime.fromMillisecondsSinceEpoch(0);
   // Windows scrolls an unfocused window under the cursor; that input counts.
   DateTime _lastUnfocusedInteraction = DateTime.fromMillisecondsSinceEpoch(0);
@@ -32,7 +34,7 @@ class InteractiveWorkGate {
   Completer<void>? _queueChanged;
 
   void markInteraction() {
-    final now = DateTime.now();
+    final now = _now();
     _lastInteraction = now;
     if (!_isFocused) _lastUnfocusedInteraction = now;
     _signalStateChanged();
@@ -69,7 +71,7 @@ class InteractiveWorkGate {
     required Future<void> Function() action,
   }) {
     final work = _PendingIdleWork(
-      notBefore: DateTime.now().add(minimumDelay),
+      notBefore: _now().add(minimumDelay),
       quietPeriod: quietPeriod,
       pollInterval: pollInterval,
       priority: priority,
@@ -86,7 +88,7 @@ class InteractiveWorkGate {
     _draining = true;
     try {
       while (_pending.isNotEmpty) {
-        final now = DateTime.now();
+        final now = _now();
         _pending.sort((a, b) => _eligibleAt(a).compareTo(_eligibleAt(b)));
         final remaining = _eligibleAt(_pending.first).difference(now);
         if (remaining > Duration.zero) {
@@ -103,7 +105,7 @@ class InteractiveWorkGate {
             .reduce((a, b) => a < b ? a : b);
         if (!await _waitForAdmission(pollInterval)) continue;
 
-        final selectionTime = DateTime.now();
+        final selectionTime = _now();
         final ready =
             _pending
                 .where((work) => _isAdmissible(work, selectionTime))
@@ -135,7 +137,7 @@ class InteractiveWorkGate {
   /// sleep until the next task becomes due instead of polling.
   Future<bool> _waitForAdmission(Duration pollInterval) async {
     while (true) {
-      final now = DateTime.now();
+      final now = _now();
       if (_pending.any((work) => _isAdmissible(work, now))) return true;
       if (_pending.every((work) => _eligibleAt(work).isAfter(now))) {
         return false;

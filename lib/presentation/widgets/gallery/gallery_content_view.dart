@@ -300,7 +300,7 @@ class _GenericGalleryContentViewState<T>
         itemCount: widget.state.currentImages.isNotEmpty
             ? widget.state.currentImages.length
             : 20,
-        itemBuilder: (_, __) => const Card(
+        itemBuilder: (_, _) => const Card(
           clipBehavior: Clip.antiAlias,
           child: ShimmerSkeleton(height: 250),
         ),

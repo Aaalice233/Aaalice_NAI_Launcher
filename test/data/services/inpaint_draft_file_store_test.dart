@@ -39,13 +39,16 @@ void main() {
     });
 
     test('rejects bytes that are not an image', () async {
-      final bytes = Uint8List.fromList(utf8.encode('not an image ' * 20));
-      expect(img.decodeImage(bytes), isNull);
-
-      await expectLater(
-        InpaintDraftFileStore().inspectImage(bytes, label: 'mask'),
-        throwsA(_integrityError('mask is not a supported image')),
-      );
+      for (final text in ['not an image', 'not an image ' * 20]) {
+        await expectLater(
+          InpaintDraftFileStore().inspectImage(
+            utf8.encode(text),
+            label: 'mask',
+          ),
+          throwsA(_integrityError('mask is not a supported image')),
+          reason: '${text.length} 字节',
+        );
+      }
     });
 
     test('keeps the decoder error type across the isolate boundary', () async {

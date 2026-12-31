@@ -397,7 +397,7 @@ class TagLibraryToolbox {
     label: 'List Tag Library Categories',
     description: 'List the complete persisted tag-library category tree.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       final state = _ref.read(tagLibraryPageNotifierProvider);
       return agentToolJsonResult({
         'ok': true,

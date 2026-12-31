@@ -199,16 +199,20 @@ Uint8List? pngExifPayload(Uint8List png) {
 }
 
 /// 在 [png] 的首个 IDAT 前插入载荷为 [tiff] 的 eXIf 块。
-Uint8List withPngExif(Uint8List png, Uint8List tiff) {
+Uint8List withPngExif(Uint8List png, Uint8List tiff) =>
+    withPngChunk(png, 'eXIf', tiff);
+
+/// 在像素数据之前插入一个块。
+Uint8List withPngChunk(Uint8List png, String type, List<int> data) {
   final view = ByteData.sublistView(png);
   var offset = 8;
   while (ascii.decode(png.sublist(offset + 4, offset + 8)) != 'IDAT') {
     offset += 12 + view.getUint32(offset);
   }
-  final typeAndData = [...ascii.encode('eXIf'), ...tiff];
+  final typeAndData = [...ascii.encode(type), ...data];
   return Uint8List.fromList([
     ...png.sublist(0, offset),
-    ..._uint32BigEndian(tiff.length),
+    ..._uint32BigEndian(data.length),
     ...typeAndData,
     ..._uint32BigEndian(getCrc32(typeAndData)),
     ...png.sublist(offset),

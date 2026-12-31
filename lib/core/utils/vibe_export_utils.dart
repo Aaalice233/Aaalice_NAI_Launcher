@@ -387,11 +387,10 @@ class VibeExportUtils {
 
     final zipBytes = ZipEncoder().encode(
       archive,
-      level: compress ? Deflate.BEST_COMPRESSION : Deflate.NO_COMPRESSION,
+      level: compress
+          ? DeflateLevel.bestCompression
+          : DeflateLevel.none,
     );
-    if (zipBytes == null) {
-      throw StateError('ZIP 编码失败');
-    }
 
     return Uint8List.fromList(zipBytes);
   }

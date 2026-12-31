@@ -108,7 +108,7 @@ class PromptEditorToolbar extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         // 前置自定义按钮
-        if (leadingActions != null) ...leadingActions!,
+        ...?leadingActions,
 
         // 随机按钮（次要操作，紧凑模式隐藏）
         if (showRandomButton) _buildRandomButton(context, theme, isCompact),
@@ -124,7 +124,7 @@ class PromptEditorToolbar extends StatelessWidget {
         if (showSettingsButton) _buildSettingsButton(context, theme, isCompact),
 
         // 后置自定义按钮
-        if (trailingActions != null) ...trailingActions!,
+        ...?trailingActions,
       ],
     );
   }

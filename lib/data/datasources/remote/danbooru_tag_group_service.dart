@@ -210,7 +210,7 @@ class DanbooruTagGroupService {
         items: childTitles,
         maxConcurrency: maxConcurrency,
         task: (childTitle) => getTagGroup(childTitle, fetchPostCounts: true),
-        onItemComplete: (_, __) {
+        onItemComplete: (_, _) {
           completedCount++;
           onProgress?.call(
             TagGroupSyncProgress.fetchingGroup(

@@ -133,7 +133,7 @@ class _LabeledControlRowView extends StatelessWidget {
         children: [
           SizedBox(width: labelWidth, child: label),
           Expanded(child: row.control),
-          if (trailing != null) trailing,
+          ?trailing,
         ],
       ),
       _Arrangement.labelAbove => Column(
@@ -145,7 +145,7 @@ class _LabeledControlRowView extends StatelessWidget {
             spacing: columnGap,
             children: [
               Expanded(child: row.control),
-              if (trailing != null) trailing,
+              ?trailing,
             ],
           ),
         ],

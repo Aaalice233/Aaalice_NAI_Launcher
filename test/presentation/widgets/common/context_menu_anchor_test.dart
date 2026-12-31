@@ -24,7 +24,7 @@ void main() {
                   Expanded(
                     child: Navigator(
                       onGenerateRoute: (_) => PageRouteBuilder(
-                        pageBuilder: (_, __, ___) => child,
+                        pageBuilder: (_, _, _) => child,
                       ),
                     ),
                   ),

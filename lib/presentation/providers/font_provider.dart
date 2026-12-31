@@ -37,7 +37,11 @@ class FontConfig {
     if (parts.length >= 2) {
       final source =
           parts[0] == 'google' ? FontSource.google : FontSource.system;
-      final fontFamily = parts.sublist(1).join(':'); // 处理字体名中包含冒号的情况
+      final rawFontFamily = parts.sublist(1).join(':'); // 处理字体名中包含冒号的情况
+      final fontFamily =
+          source == FontSource.google && rawFontFamily == 'Saira Condensed'
+              ? 'Barlow Condensed'
+              : rawFontFamily;
 
       // 检查是否是默认字体
       if (fontFamily == defaultFont.fontFamily) {
@@ -143,7 +147,7 @@ class GoogleFontPresets {
         ),
         const FontConfig(
           displayName: '现代窄体',
-          fontFamily: 'Saira Condensed',
+          fontFamily: 'Barlow Condensed',
           source: FontSource.google,
         ),
         const FontConfig(
