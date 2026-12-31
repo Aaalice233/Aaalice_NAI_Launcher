@@ -6,6 +6,7 @@ import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/screens/settings/sections/generation_settings_section.dart';
+import 'package:nai_launcher/presentation/widgets/common/themed_input.dart';
 
 import '../../../../helpers/labeled_rows_expectations.dart';
 import '../../../../helpers/text_layout_expectations.dart';
@@ -170,13 +171,14 @@ void main() {
     final count = _sliderNode('失败重试次数');
     expect(find.text(count.value), findsOneWidget);
     final before = int.parse(RegExp(r'\d+').firstMatch(count.value)![0]!);
+    expect(count.increasedValue, '最多 ${before + 1} 次');
     tester.semantics.increase(
       find.semantics.byPredicate(
         (node) => node.flagsCollection.isSlider && node.label == '失败重试次数',
       ),
     );
     await tester.pumpAndSettle();
-    expect(count.increasedValue, '最多 ${before + 1} 次');
+    expect(count.value, '最多 ${before + 1} 次');
     expect(storage.values[StorageKeys.queueRetryCount], before + 1);
   });
 
@@ -227,6 +229,95 @@ void main() {
     await tester.tap(find.byTooltip('增加失败重试次数'));
     await tester.pumpAndSettle();
     expect(storage.values[StorageKeys.queueRetryCount], before + 1);
+  });
+
+  testWidgets('改重试次数和间隔不会重建存储服务及依赖它的服务', (tester) async {
+    final values = <String, Object?>{
+      StorageKeys.generationAutoContinueAllowed: true,
+    };
+    var dependentBuilds = 0;
+    final storageDependent = Provider<Object>((ref) {
+      ref.watch(localStorageServiceProvider);
+      dependentBuilds++;
+      return Object();
+    });
+    await tester.binding.setSurfaceSize(const Size(1000, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          // 同一实例会被当成没有变化，每次重建都给新的才能看出连带重建
+          localStorageServiceProvider.overrideWith(
+            (ref) => _MemoryLocalStorageService.sharing(values),
+          ),
+        ],
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, child) {
+                ref.watch(storageDependent);
+                return child!;
+              },
+              child: const SingleChildScrollView(
+                child: GenerationSettingsSection(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(dependentBuilds, 1);
+
+    await tester.tap(find.byTooltip('增加失败重试次数'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('增加失败重试间隔'));
+    await tester.pumpAndSettle();
+
+    expect(values[StorageKeys.queueRetryCount], 11);
+    expect(values[StorageKeys.queueRetryInterval], 1.5);
+    expect(_sliderNode('失败重试次数').value, '最多 11 次');
+    expect(_sliderNode('失败重试间隔').value, '随机 1.5–1.8 秒');
+    expect(find.widgetWithText(ThemedInput, '11'), findsOneWidget);
+    expect(find.widgetWithText(ThemedInput, '1.5'), findsOneWidget);
+    expect(dependentBuilds, 1);
+  });
+
+  testWidgets('重试次数已到上限时输入更大的数，输入框收回到上限', (tester) async {
+    final storage = _MemoryLocalStorageService(
+      initialValues: {
+        StorageKeys.generationAutoContinueAllowed: true,
+        StorageKeys.queueRetryCount: 30,
+      },
+    );
+    await _pumpRetrySettings(tester, storage);
+
+    await tester.enterText(find.widgetWithText(ThemedInput, '30'), '99');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ThemedInput, '99'), findsNothing);
+    expect(find.widgetWithText(ThemedInput, '30'), findsOneWidget);
+    expect(storage.values[StorageKeys.queueRetryCount], 30);
+  });
+
+  testWidgets('重试设置写入失败时提示并退回已保存的值', (tester) async {
+    final storage = _MemoryLocalStorageService(
+      initialValues: {StorageKeys.generationAutoContinueAllowed: true},
+      writeError: StateError('settings write failed'),
+    );
+    await _pumpRetrySettings(tester, storage);
+
+    await tester.tap(find.byTooltip('增加失败重试次数'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('保存失败'), findsOneWidget);
+    expect(find.widgetWithText(ThemedInput, '10'), findsOneWidget);
+    expect(_sliderNode('失败重试次数').value, '最多 10 次');
   });
 
   testWidgets('透明图像 Alpha 模式默认直通并可切换为预乘', (tester) async {
@@ -411,6 +502,28 @@ void main() {
   });
 }
 
+Future<void> _pumpRetrySettings(
+  WidgetTester tester,
+  LocalStorageService storage,
+) async {
+  await tester.binding.setSurfaceSize(const Size(1000, 1600));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [localStorageServiceProvider.overrideWithValue(storage)],
+      child: const MaterialApp(
+        locale: Locale('zh'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SingleChildScrollView(child: GenerationSettingsSection()),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 SemanticsNode _sliderNode(String label) {
   final slider = find.semantics.byPredicate(
     (node) => node.flagsCollection.isSlider && node.label == label,
@@ -424,6 +537,8 @@ class _MemoryLocalStorageService extends LocalStorageService {
     Map<String, Object?> initialValues = const {},
     this.writeError,
   }) : values = Map<String, Object?>.from(initialValues);
+
+  _MemoryLocalStorageService.sharing(this.values) : writeError = null;
 
   final Map<String, Object?> values;
   final Object? writeError;

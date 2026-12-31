@@ -85,7 +85,8 @@ final cloudDriveProviderRegistryProvider = Provider<CloudDriveProviderRegistry>(
 
 final cloudSyncApplicationServiceProvider =
     Provider<CloudSyncApplicationService>((ref) {
-      final local = ref.watch(localStorageServiceProvider);
+      // A rebuild would drop the connection and any transfer in progress.
+      final local = ref.read(localStorageServiceProvider);
       final driveProviders = ref.watch(cloudDriveProviderRegistryProvider);
       final service = CloudSyncApplicationService(
         secureStorage: ref.watch(secureStorageServiceProvider),

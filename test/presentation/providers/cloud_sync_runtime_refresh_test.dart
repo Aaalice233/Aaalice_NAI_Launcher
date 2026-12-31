@@ -11,6 +11,7 @@ import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_runtim
 import 'package:nai_launcher/presentation/providers/history_click_behavior_provider.dart';
 import 'package:nai_launcher/core/utils/locale_provider.dart';
 import 'package:nai_launcher/presentation/providers/online_gallery_output_filter_provider.dart';
+import 'package:nai_launcher/presentation/providers/queue_retry_settings_provider.dart';
 import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
 import 'package:nai_launcher/presentation/providers/theme_provider.dart';
 import 'package:nai_launcher/presentation/providers/watermark_settings_provider.dart';
@@ -60,6 +61,8 @@ void main() {
       AppStyle.appleLight.index,
     );
     await storage.setSetting(StorageKeys.darkThemeType, AppStyle.neoDark.index);
+    await storage.setSetting(StorageKeys.queueRetryCount, 3);
+    await storage.setSetting(StorageKeys.queueRetryInterval, 2.0);
 
     final container = ProviderContainer(
       overrides: [localStorageServiceProvider.overrideWithValue(storage)],
@@ -85,6 +88,11 @@ void main() {
       ),
     );
 
+    expect(container.read(queueRetrySettingsProvider), (
+      count: 3,
+      intervalSeconds: 2.0,
+    ));
+
     await storage.setSetting(StorageKeys.locale, 'ja');
     await storage.setSetting(
       StorageKeys.historyClickBehavior,
@@ -104,6 +112,8 @@ void main() {
       AppStyle.boldRetro.index,
     );
     await storage.setSetting(StorageKeys.darkThemeType, AppStyle.social.index);
+    await storage.setSetting(StorageKeys.queueRetryCount, 7);
+    await storage.setSetting(StorageKeys.queueRetryInterval, 4.5);
 
     await container.read(_refreshInvokerProvider.notifier).invoke(const {
       'portable-settings',
@@ -127,6 +137,11 @@ void main() {
         darkStyle: AppStyle.social,
       ),
     );
+
+    expect(container.read(queueRetrySettingsProvider), (
+      count: 7,
+      intervalSeconds: 4.5,
+    ));
 
     expect(container.read(tagLibraryPageNotifierProvider).entries, isEmpty);
     final now = DateTime.utc(2026, 8, 30);
