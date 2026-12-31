@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:nai_launcher/data/cloud_sync/tag_library_thumbnail_compressor.dart';
 
+import '../../helpers/damaged_jpeg.dart';
 import '../../helpers/grayscale_png_fixture.dart';
 import '../../helpers/shared_compute_gate.dart';
 
@@ -43,14 +44,35 @@ void main() {
     expectUniformGray(img.decodeJpg(thumbnail.bytes)!, 32);
   });
 
-  final exported = File(
-    'test/fixtures/tag_previews/exported.jpg',
-  ).readAsBytesSync();
+  Uint8List fixture(String name) =>
+      File('test/fixtures/tag_previews/$name.jpg').readAsBytesSync();
+  final exported = fixture('exported');
 
   test('a preview from a backup is not compressed again', () async {
     final thumbnail = await compressor.compress(exported);
 
     expect(thumbnail.bytes, orderedEquals(exported));
+  });
+
+  test('a small gray JPEG is kept as it is', () async {
+    final gray = fixture('gray');
+
+    expect((await compressor.compress(gray)).bytes, orderedEquals(gray));
+  });
+
+  test('a damaged picture is no backup format and not passed on', () async {
+    final damaged = damagedJpeg(exported);
+    expect(
+      () => img.decodeJpg(damaged),
+      throwsA(isA<img.ImageException>()),
+      reason: 'only its content is damaged',
+    );
+
+    expect(TagLibraryThumbnailCompressor.isBackupFormat(damaged), isFalse);
+    await expectLater(
+      compressor.compress(damaged),
+      throwsA(isA<img.ImageException>()),
+    );
   });
 
   group('a JPEG original is compressed if it', () {
@@ -70,6 +92,9 @@ void main() {
         'has to be turned',
         () => img.encodeJpg(picture(40, 20)..exif.imageIfd.orientation = 6),
       ),
+      ('has four color channels', () => fixture('cmyk')),
+      ('is progressive', () => fixture('progressive')),
+      ('has 12 bits per channel', () => _withBitDepth(exported, 12)),
     ]) {
       test(reason, () async {
         final bytes = original();
@@ -186,14 +211,18 @@ void main() {
       expect((matches(120), matches(200)), (true, false));
     });
 
-    test('nothing in a damaged backup', () async {
-      expect(
-        await compressor.isRecompressed(
-          exported: exported,
-          backup: Uint8List(64),
-        ),
-        isFalse,
-      );
+    test('nothing if a picture is damaged', () async {
+      final damaged = damagedJpeg(exported);
+      for (final (exported, backup) in [
+        (exported, Uint8List(64)),
+        (exported, damaged),
+        (damaged, exported),
+      ]) {
+        expect(
+          await compressor.isRecompressed(exported: exported, backup: backup),
+          isFalse,
+        );
+      }
     });
   });
 
@@ -203,4 +232,11 @@ void main() {
       throwsA(isA<FormatException>()),
     );
   });
+}
+
+Uint8List _withBitDepth(Uint8List jpeg, int bits) {
+  final changed = Uint8List.fromList(jpeg);
+  // The marker, the length of the segment and then the depth.
+  changed[jpegMarker(jpeg, 0xC0) + 4] = bits;
+  return changed;
 }

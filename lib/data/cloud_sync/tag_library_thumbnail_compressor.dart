@@ -34,13 +34,16 @@ class TagLibraryThumbnailCompressor {
   /// 比较时最多再压几次。每压一次抵消掉一次偏移，经多台设备转手的图也认得出。
   static const int _maximumRepeats = 2;
 
-  /// 已是备份格式的图原样返回，其余在后台 isolate 解码、缩放并编码。
-  Future<CompressedTagThumbnail> compress(Uint8List original) async =>
-      isBackupFormat(original)
-      ? CompressedTagThumbnail(original)
-      : _compressInBackground(original);
+  /// 已是备份格式的图原样返回，其余解码、缩放并编码，都在后台 isolate 进行。
+  Future<CompressedTagThumbnail> compress(Uint8List original) =>
+      ComputeGate().runIsolate(
+        () => isBackupFormat(original)
+            ? CompressedTagThumbnail(original)
+            : compressBytes(original),
+      );
 
-  /// 再压一次会降低画质，字节也会变，没改过的图就要重传。只看文件头和结尾，不解码。
+  /// 再压一次会降低画质，字节也会变，没改过的图就要重传。损坏的图只看文件头认不出，
+  /// 传出去会让其他设备报错，所以要完整解码一遍。
   static bool isBackupFormat(Uint8List bytes) {
     if (bytes.length > targetBytes || !ExifContainer.isCompleteJpeg(bytes)) {
       return false;
@@ -48,12 +51,20 @@ class TagLibraryThumbnailCompressor {
     final size = DecodedImageSize.readHeader(bytes);
     return size != null &&
         math.max(size.$1, size.$2) <= maximumEdge &&
-        !ExifOrientation.transformsPixels(bytes);
+        _hasPlainFrame(bytes) &&
+        !ExifOrientation.transformsPixels(bytes) &&
+        _tryDecode(bytes) != null;
   }
 
-  static Future<CompressedTagThumbnail> _compressInBackground(
-    Uint8List bytes,
-  ) => ComputeGate().runIsolate(() => compressBytes(bytes));
+  /// 只认 8 位灰度或三通道的基线图，帧头依次是位深、高、宽、通道数。image 包不看位深，
+  /// 会把 12 位图解成乱码；CMYK 在各平台上颜色不一。
+  static bool _hasPlainFrame(Uint8List bytes) =>
+      ExifContainer.jpegHeaderSegments(bytes).any(
+        (segment) => switch (segment) {
+          (marker: 0xC0, payload: [8, _, _, _, _, 1 || 3, ...]) => true,
+          _ => false,
+        },
+      );
 
   /// 同步压缩，供后台 isolate 调用；源图无法解码时抛出 [FormatException]。
   static CompressedTagThumbnail compressBytes(Uint8List bytes) {
@@ -105,7 +116,8 @@ class TagLibraryThumbnailCompressor {
     }
   }
 
-  /// [backup] 是否由 [exported] 反复压缩而来。各版本图片库编码的字节不同，只能比较画面。
+  /// [backup] 是否由 [exported] 反复压缩而来。各版本图片库编码的字节不同，只能比较画面；
+  /// 有一张无法解码就不算。
   Future<bool> isRecompressed({
     required Uint8List exported,
     required Uint8List backup,
@@ -125,13 +137,21 @@ class TagLibraryThumbnailCompressor {
   }
 
   static _RgbPixels? _decodeRgb(Uint8List bytes) {
-    final decoded = ExifOrientation.decodeUpright(bytes);
+    final decoded = _tryDecode(bytes);
     if (decoded == null) return null;
     return (
       width: decoded.width,
       height: decoded.height,
       bytes: decoded.getBytes(order: img.ChannelOrder.rgb),
     );
+  }
+
+  static img.Image? _tryDecode(Uint8List bytes) {
+    try {
+      return ExifOrientation.decodeUpright(bytes);
+    } on img.ImageException {
+      return null;
+    }
   }
 
   static bool _looksSame(_RgbPixels one, _RgbPixels other) {

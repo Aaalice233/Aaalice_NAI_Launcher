@@ -129,14 +129,10 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       final shown = await _io.readThumbnail(path);
       if (shown != null && ByteContent.equals(shown, backup)) return true;
     }
-    try {
-      return await _thumbnailCompressor.isRecompressed(
-        exported: await _readAll(copies.exported.openRead()),
-        backup: backup,
-      );
-    } on FormatException {
-      return false;
-    }
+    return _thumbnailCompressor.isRecompressed(
+      exported: await _readAll(copies.exported.openRead()),
+      backup: backup,
+    );
   }
 
   static Future<Uint8List> _readAll(Stream<List<int>> content) async {

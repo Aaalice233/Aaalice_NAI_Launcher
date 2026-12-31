@@ -12,6 +12,8 @@ import 'package:nai_launcher/data/cloud_sync/verified_blob_store.dart';
 import 'package:nai_launcher/data/services/tag_library_io_service.dart';
 import 'package:nai_launcher/data/services/tag_library_portable_thumbnail_store.dart';
 
+import '../../helpers/damaged_jpeg.dart';
+
 void main() {
   late Directory root;
 
@@ -85,6 +87,31 @@ void main() {
       expect(records.single.data['entry'], isNot(contains('thumbnail')));
     },
   );
+
+  test('a damaged preview in the backup is not the same as any here', () async {
+    final exported = File(
+      'test/fixtures/tag_previews/exported.jpg',
+    ).readAsBytesSync();
+    final adapter = open(
+      _FailingStorage(entries: '[]', categories: '[]'),
+      TagLibraryIOService(),
+    );
+    PortableSyncResource preview(Uint8List bytes) => PortableSyncResource(
+      relativePath: 'tag-library/tag-1/thumbnail.jpg',
+      length: bytes.length,
+      openRead: () => Stream.value(bytes),
+    );
+
+    final same = await adapter.findSameContent({
+      for (final (id, backup) in [
+        ('entry:same', exported),
+        ('entry:damaged', damagedJpeg(exported)),
+      ])
+        id: (exported: preview(exported), backup: preview(backup)),
+    });
+
+    expect(same, {'entry:same'});
+  });
 
   test(
     'restoring a compressed thumbnail replaces the device-local preview',
