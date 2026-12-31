@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../../core/platform/import_file_picker.dart';
 import '../../../data/models/vibe/vibe_import_progress.dart';
 
 class VibeLibraryScreenController extends ChangeNotifier {
@@ -128,15 +129,12 @@ class VibeLibraryScreenController extends ChangeNotifier {
       if (useInjectedPicker && _injectedPicker != null) {
         return await _injectedPicker();
       }
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: allowedExtensions,
+      return await pickImportFiles(
+        extensions: allowedExtensions,
         allowMultiple: allowMultiple,
         dialogTitle: dialogTitle,
-        withData: false,
         lockParentWindow: true,
       );
-      return result?.files;
     } finally {
       _isPickingFile = false;
       notifyListeners();

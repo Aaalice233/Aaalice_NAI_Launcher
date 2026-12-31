@@ -25,10 +25,28 @@ void main() {
       );
 
       final activeRect = state.resolveActiveRect(
+        currentToolId: 'rect_selection',
         previewPath: Path()..addRect(const Rect.fromLTWH(180, 200, 64, 72)),
       );
 
       expect(activeRect, const Rect.fromLTWH(180, 200, 64, 72));
+    });
+
+    test('resolveActiveRect should ignore previews drawn by other tools', () {
+      const committed = Rect.fromLTWH(32, 40, 120, 96);
+      final state = FocusedSelectionState(
+        canvasSize: const Size(512, 512),
+        initialRect: committed,
+      );
+      final preview = Path()..addRect(const Rect.fromLTWH(180, 200, 64, 72));
+
+      for (final toolId in ['magnetic_lasso_selection', 'lasso_selection']) {
+        expect(
+          state.resolveActiveRect(currentToolId: toolId, previewPath: preview),
+          committed,
+          reason: toolId,
+        );
+      }
     });
 
     test('clear should remove previously committed focused rect', () {
@@ -40,7 +58,10 @@ void main() {
       state.clear();
 
       expect(state.committedRect, isNull);
-      expect(state.resolveActiveRect(), isNull);
+      expect(
+        state.resolveActiveRect(currentToolId: 'rect_selection'),
+        isNull,
+      );
     });
 
     test(

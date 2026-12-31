@@ -24,13 +24,13 @@ void main() {
       expect(
         hash,
         infill
-            ? '89660a9c37e22e3c2025778327d2ba9fff35cc5f8bd8c6cbe7d6780364c84d14'
-            : '765c664605cece81667fd3fefbe7f1af8572b22000942537b5e265790cf29e81',
+            ? 'f2dc84bab511d4d32d93b3c249f8e07e65dd5c3bfa4f34d52a6e7fffac0e4b97'
+            : '141fa7ee29a5f03fd11dda3ace8a212f7b38ebbdb2e77cc90aa6d931d66cae16',
       );
       expect(images, hasLength(2));
       expect(hashes, [
-        '04e685dea5a5340d4f12759046de01e12a4bc7418244f6a608fe41a1de9593dd',
-        '07c17823f91b9187421e6569c292e2c1f82684ca5a145a84852ed2df601a88c5',
+        'c4b5483c9c3517cf7c25fdcf54a94148f97fb83936c0a0e291410334a98dee30',
+        '33525ef20e2687c4b4f550dd7131ab2f23f8cd475de3843589c7045faa273468',
       ]);
       expect(
         images.map((image) {

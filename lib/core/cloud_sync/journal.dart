@@ -23,6 +23,8 @@ enum JournalPhase {
 
   /// Local data is complete; only the merge base is missing.
   savingBase,
+
+  /// Local data may be half restored.
   rollbackStarted,
   completed,
 }
@@ -87,6 +89,20 @@ class SyncJournal {
   final String? stackTrace;
 
   bool get appliesLocally => operation != JournalOperation.uploadLocal;
+
+  /// The phase this operation reached before it touched local data.
+  JournalPhase get untouchedPhase => manifestSha256 == null
+      ? JournalPhase.prepared
+      : JournalPhase.committingHead;
+
+  /// Published releases also record a rollback when their checks rejected the
+  /// target before the first write. Restoring would only revert later edits.
+  bool get rejectedBeforeWriting {
+    final trace = stackTrace ?? '';
+    return phase == JournalPhase.rollbackStarted &&
+        trace.contains('.preflight ') &&
+        trace.contains('AppCloudSyncDataSource.apply ');
+  }
 
   SyncJournal copyWith({
     JournalPhase? phase,

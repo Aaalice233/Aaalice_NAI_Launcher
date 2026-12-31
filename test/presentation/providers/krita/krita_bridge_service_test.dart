@@ -1620,7 +1620,7 @@ class _RecordingGenerationAdapter implements HttpClientAdapter {
     final archive = Archive()
       ..addFile(ArchiveFile('image.png', generated.length, generated));
     return ResponseBody.fromBytes(
-      ZipEncoder().encode(archive) ?? const <int>[],
+      ZipEncoder().encode(archive),
       200,
       headers: {
         Headers.contentTypeHeader: ['application/x-zip-compressed'],

@@ -597,8 +597,7 @@ class VibeImageEmbedder {
     }
 
     try {
-      const decoder = ZLibDecoder();
-      final result = decoder.decodeBytes(bytes);
+      final result = const ZLibDecoder().decodeBytes(bytes, verify: true);
       if (result.length > _maxDecompressedSize) {
         throw VibeExtractException(
           'Decompressed data too large: ${result.length} bytes '

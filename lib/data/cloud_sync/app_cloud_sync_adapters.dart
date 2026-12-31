@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:nai_launcher/core/database/datasources/gallery_data_source.dart';
 
 import '../../core/constants/storage_keys.dart';
+import '../../core/cloud_sync/change_review.dart';
 import '../../core/cloud_sync/content_selection.dart';
 import '../../core/shortcuts/shortcut_config.dart';
 import '../../core/storage/local_storage_service.dart';
@@ -27,6 +28,12 @@ import 'gallery_album_cloud_sync_adapter.dart';
 import 'online_favorites_cloud_sync_adapter.dart';
 import 'portable_sync_record.dart';
 import 'precise_ref_cloud_sync_adapter.dart';
+import 'review/app_review_sections.dart';
+import 'review/fixed_tag_review_section.dart';
+import 'review/record_shape.dart';
+import 'review/review_section.dart';
+import 'review/setting_review_section.dart';
+import 'review/silent_review_section.dart';
 import 'strict_hive_cloud_sync_adapter.dart';
 import 'vibe_library_cloud_sync_adapter.dart';
 import 'user_tag_library_cloud_sync_adapter.dart';
@@ -69,7 +76,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
           contentSelection.includeOnlineGallerySettings,
     ),
     AgentSystemPromptCloudSyncAdapter(localStorage),
-    if (agentSkills != null) agentSkills,
+    ?agentSkills,
     GalleryBlacklistCloudSyncAdapter(
       OnlineGalleryBlacklistRepository(localStorage),
     ),
@@ -81,6 +88,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
     StrictHiveCloudSyncAdapter(
       id: 'tag-favorites',
       boxName: StorageKeys.tagFavoritesBox,
+      reviewSections: tagFavoriteSections('tag-favorites'),
       allowedKeyPredicate: _isPortableModelId,
       valueNormalizer: _normalizeTagFavorite,
       modelIdOf: _modelIdOf,
@@ -88,6 +96,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
     StrictHiveCloudSyncAdapter(
       id: 'tag-templates',
       boxName: StorageKeys.tagTemplatesBox,
+      reviewSections: tagTemplateSections('tag-templates'),
       allowedKeyPredicate: _isPortableModelId,
       valueNormalizer: _normalizeTagTemplate,
       modelIdOf: _modelIdOf,
@@ -95,6 +104,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
     StrictHiveCloudSyncAdapter(
       id: 'random-presets',
       boxName: 'random_presets',
+      reviewSections: randomPresetSections('random-presets'),
       allowedKeyPredicate: _isRandomPresetKey,
       valueNormalizer: _normalizeRandomPreset,
       modelIdOf: (key, _) => key,
@@ -104,6 +114,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
     StrictHiveCloudSyncAdapter(
       id: 'shortcuts',
       boxName: 'shortcuts',
+      reviewSections: shortcutSections('shortcuts'),
       allowedKeys: const {'shortcut_config'},
       valueNormalizer: _normalizeShortcutConfig,
       modelIdOf: (key, _) => key,
@@ -308,7 +319,8 @@ const portableOnlineGallerySettingKeys = <String>{
   StorageKeys.quickTagCloudBrowsingFiltersV1,
 };
 
-class GalleryBlacklistCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
+class GalleryBlacklistCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
+    implements CloudSyncReviewableAdapter {
   GalleryBlacklistCloudSyncAdapter(this._repository);
   final OnlineGalleryBlacklistRepository _repository;
 
@@ -316,6 +328,26 @@ class GalleryBlacklistCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
   String get id => 'gallery-blacklist';
   @override
   Set<String> get allowedKinds => const {'rules'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    singleRecordSection(
+      CloudSyncItemCategory.onlineGallery,
+      id,
+      RecordShape(
+        CloudSyncItemType.blacklist,
+        title: (_) => null,
+        fields: const {
+          'desiredTags': RecordField(
+            CloudSyncDetailField.tags,
+            show: joinWords,
+          ),
+        },
+        ignoredKeys: const {'revision', 'tombstones'},
+        isBlank: (rules) => (rules['desiredTags'] as List?)?.isEmpty ?? true,
+      ),
+    ),
+  ];
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
@@ -377,7 +409,8 @@ class GalleryBlacklistCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
   }
 }
 
-class SettingsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
+class SettingsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
+    implements CloudSyncReviewableAdapter {
   SettingsCloudSyncAdapter(
     this._storage, {
     this.includeAppSettings = true,
@@ -393,6 +426,32 @@ class SettingsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
   String get id => 'portable-settings';
   @override
   Set<String> get allowedKinds => const {'setting'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    if (includeAppSettings)
+      const SettingReviewSection(
+        CloudSyncItemCategory.settings,
+        keys: portableSettingKeys,
+        units: appSettingUnits,
+      ),
+    if (includePromptsAndTags) ...[
+      const FixedTagReviewSection(
+        libraryCategoryItemId: UserTagLibraryCloudSyncAdapter.categoryItemId,
+      ),
+      // Nothing in the app edits these categories.
+      SilentReviewSection(
+        CloudSyncItemCategory.fixedTags,
+        belongs: (record) => record.id == StorageKeys.fixedTagCategoriesData,
+      ),
+    ],
+    if (includeOnlineGallerySettings)
+      const SettingReviewSection(
+        CloudSyncItemCategory.onlineGallery,
+        keys: portableOnlineGallerySettingKeys,
+        units: onlineGallerySettingUnits,
+      ),
+  ];
 
   Set<String> get keys => {
     ...portableSettingKeys,
@@ -512,7 +571,8 @@ Object? _normalizeShortcutConfig(String _, Object? value) {
 }
 
 class PromptAssistantProfileCloudSyncAdapter
-    extends ValidatingCloudSyncDataAdapter {
+    extends ValidatingCloudSyncDataAdapter
+    implements CloudSyncReviewableAdapter {
   PromptAssistantProfileCloudSyncAdapter(this._storage);
   final LocalStorageService _storage;
 
@@ -520,6 +580,32 @@ class PromptAssistantProfileCloudSyncAdapter
   String get id => 'prompt-assistant-profile';
   @override
   Set<String> get allowedKinds => const {'profile'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    singleRecordSection(
+      CloudSyncItemCategory.assistants,
+      id,
+      const RecordShape(
+        CloudSyncItemType.assistantRules,
+        title: _untitled,
+        fields: {
+          'rules': RecordField(CloudSyncDetailField.rules, show: _ruleNames),
+        },
+        isBlank: _hasNoRules,
+      ),
+    ),
+  ];
+
+  static String? _untitled(Map<String, Object?> _) => null;
+
+  static String _ruleNames(Object? rules) => joinWords([
+    if (rules is Iterable)
+      for (final rule in rules) asModel(rule)['name'],
+  ]);
+
+  static bool _hasNoRules(Map<String, Object?> profile) =>
+      (profile['rules'] as List?)?.isEmpty ?? true;
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {

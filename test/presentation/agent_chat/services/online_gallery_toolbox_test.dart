@@ -690,7 +690,7 @@ void main() {
     ]) {
       final adapter = _ScriptedGalleryAdapter(
         GallerySourceId.aiTag,
-        (_, __) => throw GallerySourceException(
+        (_, _) => throw GallerySourceException(
           code,
           source: GallerySourceId.aiTag,
           message: 'diagnostic ${code.name}',

@@ -670,6 +670,61 @@ void main() {
     );
   });
 
+  test('recognizes the same files in differently encoded archives', () async {
+    final manifest = File('${temp.path}/source/demo/SKILL.md')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(_skill('demo', 'Demo skill'));
+    final guide = File('${manifest.parent.path}/guide.txt')
+      ..writeAsStringSync('guide');
+    Future<Uint8List> export() =>
+        service.exportSkills([(name: 'demo', manifest: manifest)]);
+    Future<String> contentHash(Uint8List bytes) async =>
+        (await service.previewImport(
+          bytes: bytes,
+          targetDirectory: Directory('${temp.path}/target'),
+        )).items.single.contentHash;
+
+    final bytes = await export();
+    final hash = await contentHash(bytes);
+    // Modification time in the header of the first file.
+    expect(await contentHash(Uint8List.fromList(bytes)..[10] ^= 1), hash);
+
+    guide.writeAsStringSync('other');
+    expect(await contentHash(await export()), isNot(hash));
+
+    guide
+      ..writeAsStringSync('guide')
+      ..renameSync('${manifest.parent.path}/notes.txt');
+    expect(await contentHash(await export()), isNot(hash));
+  });
+
+  test('drops an interrupted transaction with a cut-off journal', () async {
+    final target = Directory('${temp.path}/target')..createSync();
+    final manifest = File('${target.path}/a/SKILL.md')
+      ..parent.createSync()
+      ..writeAsStringSync(_skill('a', 'Original'));
+    final transaction = Directory('${target.path}/.skill-import-cut-off');
+    final backups = Directory('${transaction.path}/backups')
+      ..createSync(recursive: true);
+    File(
+      '${transaction.path}/transaction.json',
+    ).writeAsStringSync('{"names":["a"],"backed');
+
+    await service.recoverInterruptedInstalls(target);
+
+    expect(transaction.existsSync(), isFalse);
+    expect(manifest.readAsStringSync(), contains('Original'));
+
+    // Something was moved away, so only the journal could tell where to.
+    Directory('${backups.path}/b').createSync(recursive: true);
+    File('${transaction.path}/transaction.json').writeAsStringSync('');
+    await expectLater(
+      service.recoverInterruptedInstalls(target),
+      throwsFormatException,
+    );
+    expect(Directory('${backups.path}/b').existsSync(), isTrue);
+  });
+
   test(
     'rejects links in interrupted transactions without touching target',
     () async {
@@ -703,7 +758,7 @@ Uint8List _zip(List<ArchiveFile> files) {
   for (final file in files) {
     archive.addFile(file);
   }
-  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
 
 ArchiveFile _directory(String name) =>

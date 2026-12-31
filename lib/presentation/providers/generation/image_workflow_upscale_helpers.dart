@@ -1,3 +1,4 @@
+import '../../../core/comfyui/seedvr2_support.dart';
 import 'image_workflow_models.dart';
 
 String defaultComfyUpscaleModelForModule(ComfyUpscaleModule module) {
@@ -75,6 +76,57 @@ String? resolveComfyUpscaleModelForModule(
     ComfyUpscaleModule.regular when !currentIsSeedvr2 => trimmedCurrent,
     _ => null,
   };
+}
+
+/// 一份放大设置在当前 ComfyUI 上实际会用的后端与模型。
+final class ComfyUpscaleTarget {
+  const ComfyUpscaleTarget({
+    required this.backend,
+    required this.models,
+    required this.savedModel,
+    required this.model,
+  });
+
+  /// 只有 SeedVR2 才分后端；null 表示不适用，或服务器没装好所选引擎。
+  final ComfySeedvr2Backend? backend;
+
+  /// 可选模型。
+  final List<String> models;
+
+  /// 设置里记着的模型，服务器上可能已经没有。
+  final String savedModel;
+
+  /// 实际选用的模型；RTX 不需要模型，恒为 null。
+  final String? model;
+}
+
+ComfyUpscaleTarget resolveComfyUpscaleTarget(
+  UpscaleWorkflowSettings settings, {
+  required List<String> availableModels,
+  required ComfySeedvr2Capabilities capabilities,
+}) {
+  final module = settings.comfyModule;
+  final isSeedvr2 = module == ComfyUpscaleModule.seedvr2;
+  final backend = isSeedvr2
+      ? capabilities.resolveBackend(settings.seedvr2Engine)
+      : null;
+  final models = isSeedvr2
+      ? capabilities.modelsForBackend(backend)
+      : filterComfyUpscaleModelsForModule(availableModels, module: module);
+  final savedModel = settings.comfyModelForModule(
+    module,
+    seedvr2Backend: backend,
+  );
+  return ComfyUpscaleTarget(
+    backend: backend,
+    models: models,
+    savedModel: savedModel,
+    model: resolveComfyUpscaleModelForModule(
+      models,
+      module: module,
+      currentModel: savedModel,
+    ),
+  );
 }
 
 int calculateComfySeedvr2TargetResolution({

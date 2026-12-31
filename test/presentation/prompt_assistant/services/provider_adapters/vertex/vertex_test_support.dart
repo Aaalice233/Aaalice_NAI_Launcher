@@ -21,13 +21,13 @@ String serviceAccountJson({
   String? privateKey,
 }) => jsonEncode({
   'type': 'service_account',
-  if (projectId != null) 'project_id': projectId,
+  'project_id': ?projectId,
   'private_key_id': 'test-key-id',
   'private_key': privateKey ?? testPkcs8Pem(),
   'client_email': 'tester@sa-project.iam.gserviceaccount.com',
   'client_id': '1234567890',
   'token_uri': tokenUri,
-  if (universeDomain != null) 'universe_domain': universeDomain,
+  'universe_domain': ?universeDomain,
 });
 
 String authorizedUserJson({String? quotaProjectId = 'quota-project'}) =>
@@ -36,7 +36,7 @@ String authorizedUserJson({String? quotaProjectId = 'quota-project'}) =>
       'client_id': 'client-id.apps.googleusercontent.com',
       'client_secret': 'client-secret-value',
       'refresh_token': 'refresh-token-value',
-      if (quotaProjectId != null) 'quota_project_id': quotaProjectId,
+      'quota_project_id': ?quotaProjectId,
     });
 
 bool verifyRs256(String jwt) {

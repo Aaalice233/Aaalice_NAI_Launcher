@@ -14,6 +14,7 @@ import 'package:nai_launcher/core/cloud_sync/models.dart';
 import 'coordinator_test_backend.dart';
 import 'coordinator_test_source.dart';
 import 'packed_snapshot_contract.dart';
+import 'record_review.dart';
 
 void main() {
   late Directory root;
@@ -32,7 +33,7 @@ void main() {
 
     await desktop.coordinator.uploadLocal();
     expect(_head(backend).version, cloudSyncPagedSchemaVersion);
-    await phone.coordinator.downloadRemote();
+    await phone.coordinator.pullEverything();
     expect(phone.records, desktop.records);
 
     desktop.put(_usage(20000));
@@ -48,7 +49,7 @@ void main() {
       ...desktop.records,
       for (final record in [_usage(20001), _removedUsage(0)]) record.id: record,
     });
-    await desktop.coordinator.downloadRemote();
+    await desktop.coordinator.pullEverything();
     expect(desktop.records, phone.records);
   });
 
@@ -65,7 +66,7 @@ void main() {
     expect(history.map((entry) => entry.objectCount), [1, 1]);
     expect(backend.objectReads, 0);
 
-    await device.coordinator.restore(first.snapshotId);
+    await device.coordinator.restoreEverything(first.snapshotId);
     expect(device.records, CloudSyncSnapshotData(original).records);
   });
 
@@ -95,7 +96,7 @@ void main() {
     final reader = _Device(root, 'reader', backend, [configRecord('mine', 1)]);
 
     await expectLater(
-      reader.coordinator.downloadRemote(),
+      reader.coordinator.pullEverything(),
       throwsA(
         isA<CloudFormatException>().having(
           (error) => error.message,

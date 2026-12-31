@@ -97,7 +97,7 @@ class _AspectRatioChartState extends State<AspectRatioChart> {
           );
         }).toList(),
       ),
-      swapAnimationDuration: reducedMotion
+      duration: reducedMotion
           ? Duration.zero
           : theme.appTheme.fastDuration,
     );

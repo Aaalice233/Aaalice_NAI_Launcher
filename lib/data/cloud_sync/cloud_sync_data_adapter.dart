@@ -13,11 +13,29 @@ abstract interface class CloudSyncDataAdapter {
 
   Stream<PortableSyncRecord> exportRecords();
 
-  /// Validates every record without changing business data.
+  /// Validates every record without changing business data. A write only passes
+  /// the records it changes; whatever they refer to may already exist locally.
   Future<void> preflight(List<PortableSyncRecord> records);
 
   /// Called only after every adapter in the registry passed preflight.
   Future<void> apply(List<PortableSyncRecord> records);
+}
+
+/// Implemented by adapters whose records have to match each other. Preflight
+/// cannot check that, because it may only see some of them.
+abstract interface class CloudSyncSnapshotValidatingAdapter
+    implements CloudSyncDataAdapter {
+  /// Validates all records of this adapter in one snapshot.
+  Future<void> validateSnapshot(List<PortableSyncRecord> records);
+}
+
+/// Implemented by adapters that would refuse records because of other local
+/// data. That may have changed since the interrupted write, and a rollback
+/// that cannot finish blocks every later operation.
+abstract interface class CloudSyncRollbackAdapter
+    implements CloudSyncDataAdapter {
+  /// Puts back what [records] replaced, as far as local data still allows.
+  Future<void> rollback(List<PortableSyncRecord> records);
 }
 
 /// Implemented by adapters whose portable IDs also occur in metadata or
@@ -28,6 +46,19 @@ abstract interface class CloudSyncConflictCopyAdapter {
     PortableSyncRecord source, {
     required String newPortableId,
   });
+}
+
+/// Implemented by adapters that keep the binary content they have when a
+/// record arrives without any. Unchanged content is then not written again,
+/// which would replace an original with its compressed backup.
+abstract interface class CloudSyncOptionalResourceAdapter {}
+
+/// Implemented by adapters that take long to export, so that data nobody
+/// touched is not exported a second time.
+abstract interface class CloudSyncChangeStampAdapter
+    implements CloudSyncDataAdapter {
+  /// Differs whenever [exportRecords] would yield something else.
+  Future<String> changeStamp();
 }
 
 abstract class ValidatingCloudSyncDataAdapter implements CloudSyncDataAdapter {

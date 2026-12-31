@@ -57,7 +57,7 @@ class WorkspacePanelHeader extends StatelessWidget {
               const SizedBox(width: _iconGap),
               Expanded(child: title),
               ...actions,
-              if (trailing != null) trailing!,
+              ?trailing,
             ],
           ),
         ),

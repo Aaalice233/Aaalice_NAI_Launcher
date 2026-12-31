@@ -31,6 +31,16 @@ Listenable editorToolAvailability(EditorState state) {
   ]);
 }
 
+/// 撤销、重做与清空的可用状态：撤销先退回工具进行中的一步，选区工具下再走选区历史
+Listenable editorHistoryAvailability(EditorState state) {
+  return Listenable.merge([
+    state.historyManager,
+    state.selectionManager.selectionNotifier,
+    for (final tool in state.tools) tool.pendingSteps,
+    editorToolAvailability(state),
+  ]);
+}
+
 String? editorToolShortcutLabel(EditorTool tool) {
   final label = tool.shortcutKey?.keyLabel;
   return label == null || label.isEmpty ? null : label.toUpperCase();

@@ -308,6 +308,7 @@ class _NoopSource implements CloudSyncDataSource {
     String operationId,
     CloudSyncSnapshotData snapshot, {
     CloudSyncSnapshotData? recoveryPoint,
+    CloudSyncSnapshotData? base,
   }) async {
     stageCalls++;
   }

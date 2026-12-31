@@ -639,7 +639,7 @@ class QuickTagCloudRemoteCatalogService {
           _parsedCodexes.remove(key);
         }
       },
-      onError: (Object _, StackTrace __) {
+      onError: (Object _, StackTrace _) {
         if (identical(_parsedCodexes[key], pending)) _parsedCodexes.remove(key);
       },
     );

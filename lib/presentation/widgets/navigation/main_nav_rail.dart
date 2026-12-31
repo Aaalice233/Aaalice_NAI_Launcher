@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:nai_launcher/core/utils/localization_extension.dart';
 
 import '../../../core/constants/community_links.dart';
+import '../../image_batch/widgets/image_batch_nav_rail_item.dart';
 import '../../providers/layout_state_provider.dart';
 import '../../providers/queue_execution_provider.dart';
 import '../../providers/replication_queue_provider.dart';
@@ -255,6 +256,10 @@ class MainNavRail extends ConsumerWidget {
                             ? (queueCount > 99 ? '99+' : queueCount.toString())
                             : null,
                         onTap: () => onQueueVisibilityChanged(!isQueueVisible),
+                      ),
+
+                      const ImageBatchNavRailItem(
+                        key: Key('image-batch-nav-item'),
                       ),
 
                       NavRailIcon(

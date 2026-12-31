@@ -13,6 +13,7 @@ import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 
 import '../../core/cloud_sync/coordinator_test_backend.dart';
 import '../../core/cloud_sync/packed_snapshot_contract.dart';
+import '../../core/cloud_sync/record_review.dart';
 
 void main() {
   late Directory root;
@@ -134,7 +135,7 @@ void main() {
       cloudSyncPagedSchemaVersion,
     );
 
-    await device('reader', reader).downloadRemote();
+    await device('reader', reader).pullEverything();
     expect(reader.applied, hasLength(30));
     expect(reader.applied.every((record) => record.deleted), isTrue);
   });
@@ -356,7 +357,14 @@ void main() {
   test(
     'downloaded tombstone carries identity without a local common base',
     () async {
-      final adapter = _Adapter();
+      final adapter = _Adapter()
+        ..exported = [
+          PortableSyncRecord(
+            adapterId: 'test-adapter',
+            id: 'gone',
+            kind: 'item',
+          ),
+        ];
       final source = AppCloudSyncDataSource(
         registry: CloudSyncDataAdapterRegistry([adapter]),
         root: root,
@@ -450,6 +458,61 @@ void main() {
     expect(adapter.applied.single.deleted, isTrue);
     expect(adapter.applied.single.data, isEmpty);
   });
+
+  test('local data that cannot be read gets its recovery point back', () async {
+    final adapter = _Adapter()
+      ..exported = [
+        _portable('test-adapter', 'record', [1]),
+      ];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final recovery = await source.captureLocal();
+    adapter.exported = [
+      _portable('test-adapter', 'record', [2]),
+    ];
+    final target = await source.captureLocal();
+    await source.stage('unreadable', target, recoveryPoint: recovery);
+    adapter.exportError = const FileSystemException('half-written file');
+
+    await source.rollbackForRecovery('unreadable', keepEdits: true);
+
+    expect(adapter.applied.single.data, {'revision': 1});
+  });
+
+  for (final (name, resource) in [('files', true), ('data only', false)]) {
+    test('items with $name that are gone after a crash', () async {
+      PortableSyncRecord version(int number) => resource
+          ? _portable('test-adapter', 'record', [number])
+          : PortableSyncRecord(
+              adapterId: 'test-adapter',
+              id: 'record',
+              kind: 'item',
+              data: {'revision': number},
+            );
+      final adapter = _Adapter()..exported = [version(1)];
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: root,
+      );
+      final recovery = await source.captureLocal();
+      adapter.exported = [version(2)];
+      final target = await source.captureLocal();
+      await source.stage('gone', target, recoveryPoint: recovery);
+      adapter.exported = [];
+
+      await source.rollbackForRecovery('gone', keepEdits: true);
+
+      // Without a file only the user can have removed it.
+      expect(
+        [for (final record in adapter.applied) record.data],
+        [
+          if (resource) {'revision': 1},
+        ],
+      );
+    });
+  }
 
   test('corrupt staged ref cannot block durable recovery rollback', () async {
     final adapter = _Adapter();
@@ -968,6 +1031,9 @@ void main() {
         _portable('test-adapter', 'asset', [2]),
       ];
       final target = await source.captureLocal();
+      adapter.exported = [
+        _portable('test-adapter', 'asset', [1]),
+      ];
       await source.stage(
         'base-publication-crash',
         target,
@@ -1137,6 +1203,10 @@ void main() {
         _portable(adapter.id, 'changed', [3]),
       ];
       final target = await source.captureLocal();
+      adapter.exported = [
+        _portable(adapter.id, 'unchanged', [1]),
+        _portable(adapter.id, 'changed', [2]),
+      ];
       await source.stage('changed-op', target, recoveryPoint: local);
       await source.apply('changed-op');
 
@@ -1144,6 +1214,107 @@ void main() {
       expect(adapter.applied.map((record) => record.id), ['changed']);
     },
   );
+
+  group('changesBetween', () {
+    // Unlike _portable, whose metadata names the content.
+    PortableSyncRecord file(String id, List<int> bytes) => PortableSyncRecord(
+      adapterId: 'test-adapter',
+      id: id,
+      kind: 'item',
+      resource: PortableSyncResource(
+        relativePath: 'files/$id',
+        length: bytes.length,
+        openRead: () => Stream.value(bytes),
+      ),
+    );
+
+    Map<String, String> summary(List<PortableRecordChange> changes) => {
+      for (final change in changes)
+        change.after.id: change.after.deleted
+            ? 'deleted'
+            : change.before == null
+            ? 'added'
+            : 'changed',
+    };
+
+    test('pairs both states of every record that differs', () async {
+      final adapter = _Adapter();
+      final hidden = _Adapter('hidden-adapter');
+      final everything = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter, hidden]),
+        root: root,
+        chunkSize: 2,
+      );
+      adapter.exported = [
+        file('same', [1, 1, 1]),
+        file('same-size', [1, 1, 1]),
+        file('grown', [1]),
+        file('gone', [1]),
+      ];
+      final before = await everything.captureLocal();
+      adapter.exported = [
+        file('same', [1, 1, 1]),
+        file('same-size', [1, 1, 2]),
+        file('grown', [1, 1]),
+        file('new', [1]),
+      ];
+      hidden.exported = [
+        _portable(hidden.id, 'hidden', [1]),
+      ];
+      final after = await everything.captureLocal();
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry(
+          [adapter, hidden],
+          activeAdapterIds: {adapter.id},
+        ),
+        root: root,
+        chunkSize: 2,
+      );
+
+      final changes = await source.changesBetween(before, after);
+
+      expect(summary(changes), {
+        'same-size': 'changed',
+        'grown': 'changed',
+        'new': 'added',
+        'gone': 'deleted',
+      });
+      final edited = changes.singleWhere(
+        (change) => change.after.id == 'same-size',
+      );
+      expect(edited.recordId, _stableId(adapter.id, 'same-size'));
+      expect(await _readAll(edited.before!.resource!), [1, 1, 1]);
+      expect(await _readAll(edited.after.resource!), [1, 1, 2]);
+      expect(summary(await source.changesBetween(after, before)), {
+        'same-size': 'changed',
+        'grown': 'changed',
+        'new': 'deleted',
+        'gone': 'added',
+      });
+    });
+
+    test('drops deletions of records that were already missing', () async {
+      final adapter = _Adapter();
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: root,
+      );
+      final empty = await source.captureLocal();
+      adapter.exported = [
+        file('gone', [1]),
+      ];
+      final tombstones = await source.buildRecoveryPoint(
+        local: empty,
+        target: await source.captureLocal(),
+      );
+
+      expect(await source.changesBetween(empty, tombstones), isEmpty);
+      expect(await source.changesBetween(tombstones, tombstones), isEmpty);
+      expect(summary(await source.changesBetween(null, tombstones)), {
+        'gone': 'deleted',
+      });
+    });
+  });
 
   test('apply deletes a live baseline record omitted by the target', () async {
     final adapter = _Adapter();
@@ -1187,6 +1358,7 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
 
   List<PortableSyncRecord> exported = [];
   List<PortableSyncRecord> applied = [];
+  Exception? exportError;
   int exportCalls = 0;
   int applyCalls = 0;
 
@@ -1199,6 +1371,7 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
     exportCalls++;
+    if (exportError case final error?) throw error;
     yield* Stream.fromIterable(exported);
   }
 

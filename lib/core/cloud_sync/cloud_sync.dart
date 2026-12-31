@@ -1,4 +1,5 @@
 export 'bounded_transfer_scheduler.dart';
+export 'change_review.dart';
 export 'coordinator.dart';
 export 'data_source.dart';
 export 'journal.dart';

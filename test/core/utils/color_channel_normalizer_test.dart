@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/utils/color_channel_normalizer.dart';
 
+import '../../helpers/raw_png_fixture.dart';
+
 void main() {
   group('ColorChannelNormalizer.normalize', () {
     test('replicates 8-bit gray into every color channel', () {
@@ -125,6 +127,50 @@ void main() {
       expect(rgb.numFrames, 2);
       expect(rgb.frames.last.numChannels, 3);
       expect(rgb.frames.last.getPixel(0, 0).toList(), [20, 20, 20]);
+    });
+  });
+
+  group('ColorChannelNormalizer.toByteChannels', () {
+    void expectColors(RawPngFixture fixture, {int alpha = 255}) {
+      final image = ColorChannelNormalizer.toByteChannels(
+        img.decodePng(fixture.encode())!,
+      );
+
+      expect((image.format, image.hasPalette), (img.Format.uint8, false));
+      for (final pixel in image) {
+        final (r, g, b) = fixture.rgbAt(pixel.x, pixel.y);
+        expect(
+          [pixel.r, pixel.g, pixel.b, pixel.a],
+          [r, g, b, alpha],
+          reason: 'at ${pixel.x},${pixel.y}',
+        );
+      }
+    }
+
+    for (final layout in RawPngLayout.values) {
+      test('expands ${layout.name} to opaque 8-bit colors', () {
+        expectColors(RawPngFixture(layout, width: 65, height: 6));
+      });
+    }
+
+    test('keeps palette transparency', () {
+      expectColors(
+        RawPngFixture(
+          RawPngLayout.palette8,
+          width: 65,
+          height: 6,
+          paletteAlpha: 90,
+        ),
+        alpha: 90,
+      );
+    });
+
+    test('returns plain 8-bit color images unchanged', () {
+      for (final channels in [3, 4]) {
+        final image = img.Image(width: 1, height: 1, numChannels: channels);
+
+        expect(ColorChannelNormalizer.toByteChannels(image), same(image));
+      }
     });
   });
 }

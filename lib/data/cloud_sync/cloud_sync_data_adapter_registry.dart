@@ -1,6 +1,8 @@
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
 
+typedef _RecordGroups = Map<CloudSyncDataAdapter, List<PortableSyncRecord>>;
+
 class CloudSyncDataAdapterRegistry {
   CloudSyncDataAdapterRegistry(
     Iterable<CloudSyncDataAdapter> adapters, {
@@ -32,8 +34,10 @@ class CloudSyncDataAdapterRegistry {
 
   CloudSyncDataAdapter? adapter(String id) => _adapters[id];
 
-  Stream<PortableSyncRecord> exportRecords() async* {
+  /// Reads what the active adapters hold, or only those in [adapterIds].
+  Stream<PortableSyncRecord> exportRecords({Set<String>? adapterIds}) async* {
     for (final adapter in adapters) {
+      if (!(adapterIds?.contains(adapter.id) ?? true)) continue;
       final records = await adapter.exportRecords().toList();
       for (final record in records) {
         if (record.adapterId != adapter.id) {
@@ -45,6 +49,9 @@ class CloudSyncDataAdapterRegistry {
         // own preflight without extending the validating base class.
         ValidatingCloudSyncDataAdapter.rejectSecrets(record.data);
       }
+      if (adapter is CloudSyncSnapshotValidatingAdapter) {
+        await adapter.validateSnapshot(records);
+      }
       await adapter.preflight(records);
       for (final record in records) {
         yield record;
@@ -52,8 +59,53 @@ class CloudSyncDataAdapterRegistry {
     }
   }
 
-  Future<void> apply(Iterable<PortableSyncRecord> records) async {
-    final grouped = <String, List<PortableSyncRecord>>{};
+  /// Checks a complete snapshot, unlike [preflight] and [apply], which only
+  /// receive the records that change.
+  Future<void> validateSnapshot(Iterable<PortableSyncRecord> records) async {
+    for (final MapEntry(key: adapter, value: group) in _group(
+      records,
+    ).entries) {
+      if (adapter is CloudSyncSnapshotValidatingAdapter) {
+        await adapter.validateSnapshot(group);
+      }
+    }
+  }
+
+  Future<void> preflight(Iterable<PortableSyncRecord> records) =>
+      _preflight(_group(records));
+
+  /// [beforeWriting] runs between the last check and the first mutation.
+  Future<void> apply(
+    Iterable<PortableSyncRecord> records, {
+    Future<void> Function()? beforeWriting,
+  }) async {
+    final groups = _group(records);
+    if (groups.isEmpty) return;
+    await _preflight(groups);
+    await beforeWriting?.call();
+    for (final MapEntry(key: adapter, value: group) in groups.entries) {
+      await adapter.apply(group);
+    }
+    await _notifyApplied(groups);
+  }
+
+  /// Puts back [records] after an interrupted [apply]. They were exported
+  /// here, so they are not checked again.
+  Future<void> rollback(Iterable<PortableSyncRecord> records) async {
+    final groups = _group(records);
+    if (groups.isEmpty) return;
+    for (final MapEntry(key: adapter, value: group) in groups.entries) {
+      if (adapter is CloudSyncRollbackAdapter) {
+        await adapter.rollback(group);
+      } else {
+        await adapter.apply(group);
+      }
+    }
+    await _notifyApplied(groups);
+  }
+
+  _RecordGroups _group(Iterable<PortableSyncRecord> records) {
+    final _RecordGroups groups = {};
     for (final record in records) {
       final adapter = _adapters[record.adapterId];
       if (adapter == null || !_activeAdapterIds.contains(record.adapterId)) {
@@ -61,18 +113,18 @@ class CloudSyncDataAdapterRegistry {
           'Unknown adapter ${record.adapterId}',
         );
       }
-      (grouped[record.adapterId] ??= []).add(record);
+      (groups[adapter] ??= []).add(record);
     }
+    return groups;
+  }
 
-    // This loop must finish before the first mutation in the apply loop.
-    for (final entry in grouped.entries) {
-      await _adapters[entry.key]!.preflight(entry.value);
-    }
-    for (final entry in grouped.entries) {
-      await _adapters[entry.key]!.apply(entry.value);
-    }
-    if (grouped.isNotEmpty) {
-      await _afterApply?.call(Set.unmodifiable(grouped.keys.toSet()));
+  Future<void> _preflight(_RecordGroups groups) async {
+    for (final MapEntry(key: adapter, value: group) in groups.entries) {
+      await adapter.preflight(group);
     }
   }
+
+  Future<void> _notifyApplied(_RecordGroups groups) async => _afterApply?.call(
+    Set.unmodifiable(groups.keys.map((adapter) => adapter.id)),
+  );
 }

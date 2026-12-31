@@ -73,8 +73,7 @@ class VerifiedObjectLog {
     if (_saved.length <= 2 * objectIds.length + _unusedProofs) return;
     await _writes;
     await _cache.writeVerifiedCloudObjects({
-      for (final objectId in objectIds)
-        if (_saved[objectId] case final proof?) objectId: proof,
+      for (final objectId in objectIds) objectId: ?_saved[objectId],
     });
   }
 }

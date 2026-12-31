@@ -11,7 +11,10 @@ import 'package:nai_launcher/presentation/widgets/image_editor/core/layer_role_p
 import 'package:nai_launcher/presentation/widgets/image_editor/frame/editor_frame_commands.dart';
 import 'package:nai_launcher/presentation/widgets/image_editor/layers/layer.dart';
 import 'package:nai_launcher/presentation/widgets/image_editor/layers/layer_role.dart';
+import 'package:nai_launcher/presentation/widgets/image_editor/tools/selection/magnetic_lasso_selection_tool.dart';
 import 'package:nai_launcher/presentation/widgets/image_editor/widgets/toolbar/editor_toolbar_flyout.dart';
+
+import '../../tools/magnetic_lasso_test_helpers.dart';
 
 /// 工具栏只看会话是否提供了取景框命令
 class FrameCommandsStub extends Fake implements EditorFrameCommands {}
@@ -133,4 +136,51 @@ SemanticsData entrySemantics(WidgetTester tester, String group, String toolId) {
 bool isEntrySelected(WidgetTester tester, String group, String toolId) {
   return entrySemantics(tester, group, toolId).flagsCollection.isSelected ==
       Tristate.isTrue;
+}
+
+bool isActionEnabled(WidgetTester tester, IconData icon) {
+  final button = find.ancestor(
+    of: find.byIcon(icon),
+    matching: find.byType(InkWell),
+  );
+  return tester.widget<InkWell>(button.first).onTap != null;
+}
+
+/// 选区工具下撤销、重做先走选区历史，描边途中先退回上一个锚点，按钮都要随之更新
+Future<void> expectHistoryActionsFollowSelection(
+  WidgetTester tester,
+  EditorState state,
+) async {
+  state.setToolById('rect_selection');
+  await tester.pump();
+  expect(isActionEnabled(tester, Icons.undo), isFalse);
+
+  state.selectionManager.setSelection(
+    Path()..addRect(const Rect.fromLTWH(10, 10, 40, 40)),
+  );
+  await tester.pump();
+  expect(isActionEnabled(tester, Icons.undo), isTrue);
+  expect(isActionEnabled(tester, Icons.redo), isFalse);
+
+  await tester.tap(find.byIcon(Icons.undo));
+  await tester.pump();
+  expect(state.selectionPath, isNull);
+  expect(isActionEnabled(tester, Icons.undo), isFalse);
+  expect(isActionEnabled(tester, Icons.redo), isTrue);
+
+  state.setToolById('brush');
+  await tester.pump();
+  expect(isActionEnabled(tester, Icons.redo), isFalse);
+
+  state.setToolById(MagneticLassoSelectionTool.toolId);
+  lassoTap(state, const Offset(20, 20));
+  await tester.pump();
+  expect(isActionEnabled(tester, Icons.undo), isTrue);
+  expect(isActionEnabled(tester, Icons.redo), isFalse);
+
+  await tester.tap(find.byIcon(Icons.undo));
+  await tester.pump();
+  expect(state.previewPath, isNull);
+  expect(isActionEnabled(tester, Icons.undo), isFalse);
+  expect(isActionEnabled(tester, Icons.redo), isTrue);
 }

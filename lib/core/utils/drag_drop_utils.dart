@@ -109,7 +109,7 @@ Widget buildImageDragFeedback(
                 image: previewProvider,
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.high,
-                errorBuilder: (_, __, ___) =>
+                errorBuilder: (_, _, _) =>
                     _buildPlaceholder(theme, dragData),
               )
             else
@@ -340,7 +340,7 @@ Widget _buildImageSection(ThemeData theme, ImageDragData dragData) {
       dragData.previewBytes!,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.high,
-      errorBuilder: (_, __, ___) => _buildPlaceholder(theme, dragData),
+      errorBuilder: (_, _, _) => _buildPlaceholder(theme, dragData),
     );
   }
 
@@ -352,7 +352,7 @@ Widget _buildImageSection(ThemeData theme, ImageDragData dragData) {
         image: LocalFileImage(file.path),
         fit: BoxFit.contain,
         filterQuality: FilterQuality.high,
-        errorBuilder: (_, __, ___) => _buildPlaceholder(theme, dragData),
+        errorBuilder: (_, _, _) => _buildPlaceholder(theme, dragData),
       );
     }
   }

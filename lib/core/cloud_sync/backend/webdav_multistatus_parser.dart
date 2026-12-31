@@ -49,6 +49,7 @@ class WebDavMultistatusParser {
       validateNesting: true,
       validateDocument: true,
       withParent: true,
+      withNamespace: true,
     ).startChunkedConversion(_EventSink(_handle));
     _input = const Utf8Decoder(
       allowMalformed: true,

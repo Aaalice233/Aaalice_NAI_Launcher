@@ -4,7 +4,6 @@ import '../../selection/card_selection_scope.dart';
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../../core/constants/storage_keys.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +15,8 @@ import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../../../core/enums/precise_ref_type.dart';
 import '../../../core/agent/resources/agent_chat_resource_reference.dart';
+import '../../../core/platform/image_file_picker.dart';
+import '../../../core/platform/import_file_picker.dart';
 import '../../../core/platform/platform_capabilities.dart';
 import '../../../core/services/file_export_service.dart';
 import '../../../core/utils/file_explorer_utils.dart';
@@ -32,6 +33,7 @@ import '../../services/precise_ref_library_batch_sender.dart';
 import '../../router/app_routes.dart';
 import '../../services/image_workflow_launcher.dart';
 import '../../utils/card_drop_reader.dart';
+import '../../utils/import_file_selection.dart';
 import '../../utils/native_drop_callback.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../widgets/common/app_toast.dart';
@@ -61,6 +63,10 @@ class PreciseRefLibraryScreen extends ConsumerStatefulWidget {
 class _PreciseRefLibraryScreenState
     extends ConsumerState<PreciseRefLibraryScreen> {
   static const List<int> _pageSizeOptions = [20, 50, 100];
+  static const _importExtensions = [
+    ...commonImageExtensions,
+    PreciseRefLibraryArchiveService.extension,
+  ];
 
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounceTimer;
@@ -109,21 +115,15 @@ class _PreciseRefLibraryScreenState
     if (_isPickingFile) return;
     setState(() => _isPickingFile = true);
     try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const [
-          'png',
-          'jpg',
-          'jpeg',
-          'webp',
-          'gif',
-          'bmp',
-          PreciseRefLibraryArchiveService.extension,
-        ],
-        allowMultiple: true,
-        withData: false,
+      final picked = await pickImportFiles(extensions: _importExtensions);
+      if (picked == null || !mounted) return;
+      final files = await takeSupportedImportFiles(
+        context,
+        picked,
+        extensions: _importExtensions,
+        detectImages: true,
       );
-      if (result == null || !mounted) return;
+      if (files.isEmpty || !mounted) return;
 
       final importType = _importType;
       var archiveImportedCount = 0;
@@ -131,7 +131,7 @@ class _PreciseRefLibraryScreenState
       final archiveService = PreciseRefLibraryArchiveService(
         ref.read(preciseRefLibraryStorageServiceProvider),
       );
-      for (final file in result.files.where(
+      for (final file in files.where(
         (file) =>
             p.extension(file.name).toLowerCase() ==
             '.${PreciseRefLibraryArchiveService.extension}',
@@ -150,7 +150,7 @@ class _PreciseRefLibraryScreenState
         }
       }
       final sources = [
-        for (final file in result.files)
+        for (final file in files)
           if (p.extension(file.name).toLowerCase() !=
               '.${PreciseRefLibraryArchiveService.extension}')
             PreciseRefLibraryImportSource(

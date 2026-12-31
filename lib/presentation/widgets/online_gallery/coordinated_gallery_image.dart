@@ -261,7 +261,7 @@ class _CoordinatedGalleryImageState extends State<CoordinatedGalleryImage> {
           ],
         );
       },
-      errorBuilder: (_, error, __) {
+      errorBuilder: (_, error, _) {
         if (request.stableRequestKey != widget.request.stableRequestKey ||
             !identical(coordinator, widget.coordinator)) {
           return placeholder;

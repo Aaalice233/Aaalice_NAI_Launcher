@@ -399,6 +399,16 @@ extension GenerationPanelImagesProjection on GenerationPanelImages {
   List<GeneratedImage> get selectableMergedImages =>
       mergedPanelImages.where((image) => image.canBulkSelect).toList();
 
+  /// Everything a shared selection can point at. Clearing history keeps
+  /// [displayImages], which stay selectable in the central preview.
+  List<GeneratedImage> get bulkSelectableImages {
+    final seen = <String>{};
+    return [
+      for (final image in [...currentImages, ...history, ...displayImages])
+        if (image.canBulkSelect && seen.add(image.id)) image,
+    ];
+  }
+
   /// Resolves all state-backed drag/preview sources. [displayImages] must be
   /// checked separately because clearing history intentionally preserves it.
   GeneratedImage? findImageById(String? id) {

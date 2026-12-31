@@ -57,7 +57,7 @@ class GalleryScanCoordinator {
         (_) {
           if (identical(_initializing, operation)) _initializing = null;
         },
-        onError: (Object _, StackTrace __) {
+        onError: (Object _, StackTrace _) {
           if (identical(_initializing, operation)) _initializing = null;
         },
       ),

@@ -5,6 +5,7 @@ import '../../../core/utils/localization_extension.dart';
 import '../../providers/cloud_sync/cloud_sync_ui_provider.dart';
 import 'cloud_sync_widgets.dart';
 
+/// Sums up a merge, which is confirmed as a whole.
 class CloudSyncPreviewPanel extends ConsumerWidget {
   const CloudSyncPreviewPanel({super.key, required this.state});
 
@@ -15,12 +16,8 @@ class CloudSyncPreviewPanel extends ConsumerWidget {
     final preview = state.pendingPreview!;
     final hasUnresolved = state.conflicts.any((item) => item.choice == null);
     return CloudSyncSection(
-      title: preview.isRestore
-          ? context.l10n.cloudSync_restorePreviewTitle
-          : context.l10n.cloudSync_mergePreviewTitle,
-      subtitle: preview.isRestore
-          ? context.l10n.cloudSync_restorePreviewDescription
-          : context.l10n.cloudSync_mergePreviewDescription,
+      title: context.l10n.cloudSync_mergePreviewTitle,
+      subtitle: context.l10n.cloudSync_mergePreviewDescription,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -58,24 +55,12 @@ class CloudSyncPreviewPanel extends ConsumerWidget {
               key: const ValueKey('cloud-sync-confirm-preview'),
               onPressed: state.isBusy || hasUnresolved
                   ? null
-                  : () => _run(
+                  : () => runCloudSyncAction(
                       context,
-                      preview.isRestore
-                          ? ref
-                                .read(cloudSyncUiPortProvider)
-                                .confirmRestoreSnapshot
-                          : ref
-                                .read(cloudSyncUiPortProvider)
-                                .applyPendingPreview,
+                      ref.read(cloudSyncUiPortProvider).applyPendingPreview,
                     ),
-              icon: Icon(
-                preview.isRestore ? Icons.restore : Icons.merge_outlined,
-              ),
-              label: Text(
-                preview.isRestore
-                    ? context.l10n.cloudSync_confirmRestore
-                    : context.l10n.cloudSync_confirmMerge,
-              ),
+              icon: const Icon(Icons.merge_outlined),
+              label: Text(context.l10n.cloudSync_confirmMerge),
             ),
           ),
         ],
@@ -91,12 +76,3 @@ String _kindLabel(BuildContext context, CloudSyncDataKind kind) =>
       CloudSyncDataKind.galleries => context.l10n.cloudSync_kindGalleries,
       CloudSyncDataKind.largeBinary => context.l10n.cloudSync_kindLargeFiles,
     };
-
-Future<void> _run(BuildContext context, Future<void> Function() action) async {
-  try {
-    await action();
-  } catch (error) {
-    if (!context.mounted) return;
-    showCloudSyncActionError(context, error);
-  }
-}

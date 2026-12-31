@@ -259,10 +259,18 @@ abstract class NaiImageMetadata with _$NaiImageMetadata {
         source: base.source,
       );
       if (reparsed == null || !reparsed.hasData) return base;
+      final fillsPrompt = base.prompt.isEmpty && reparsed.prompt.isNotEmpty;
       return base.copyWith(
-        prompt: _adoptsReparsedPrompt(base, reparsed)
+        prompt: fillsPrompt || _adoptsReparsedPrompt(base, reparsed)
             ? reparsed.prompt
             : base.prompt,
+        // modelMode 靠原文里的数据集前缀判断，补提示词时原文要一起换
+        originalPrompt: fillsPrompt
+            ? reparsed.originalPrompt
+            : base.originalPrompt,
+        negativePrompt: base.negativePrompt.isEmpty
+            ? reparsed.negativePrompt
+            : base.negativePrompt,
         model: modelMayBeFallback ? reparsed.model ?? base.model : base.model,
         characterPrompts: base.characterPrompts.isEmpty
             ? reparsed.characterPrompts

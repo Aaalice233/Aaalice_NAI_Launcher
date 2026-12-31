@@ -26,7 +26,7 @@ class ReferenceLibraryToolbox {
     label: 'Get Active Generation References',
     description: 'Read current Vibe and Precise Reference parameters.',
     parameters: toolboxObject(),
-    executeFn: (_, __) async {
+    executeFn: (_, _) async {
       final params = _ref.read(generationParamsNotifierProvider);
       return agentToolJsonResult({
         'ok': true,

@@ -8,6 +8,7 @@ import 'package:nai_launcher/core/cloud_sync/journal.dart';
 import 'package:nai_launcher/core/cloud_sync/models.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 
+import 'record_review.dart';
 import 'sync_test_device.dart';
 
 const _shared = {'removed': 'v1', 'changed': 'v1', 'kept': 'v1'};
@@ -28,7 +29,7 @@ void main() {
 
   Future<Map<String, String>> cloudItems() async {
     final reader = device('reader-${readers++}', const {});
-    await reader.coordinator.downloadRemote();
+    await reader.coordinator.pullEverything();
     return reader.items;
   }
 
@@ -40,7 +41,7 @@ void main() {
     final here = device('here', _shared);
     final there = device('there', _shared);
     await here.coordinator.uploadLocal();
-    await there.coordinator.downloadRemote();
+    await there.coordinator.pullEverything();
     there.items
       ..remove('removed')
       ..['changed'] = 'there'
@@ -85,7 +86,7 @@ void main() {
       await interruptAt(
         JournalPhase.prepared,
         here,
-        here.coordinator.downloadRemote,
+        here.coordinator.pullEverything,
       );
       expect(here.items, _shared);
 
@@ -105,7 +106,7 @@ void main() {
       await interruptAt(
         JournalPhase.prepared,
         here,
-        here.coordinator.downloadRemote,
+        here.coordinator.pullEverything,
       );
 
       await here.coordinator.uploadLocal();
@@ -119,7 +120,7 @@ void main() {
       await interruptAt(
         JournalPhase.prepared,
         here,
-        here.coordinator.downloadRemote,
+        here.coordinator.pullEverything,
       );
       await for (final blob in Directory('${here.root.path}/blobs').list()) {
         await (blob as File).setLastModified(
@@ -128,7 +129,7 @@ void main() {
       }
 
       here.restart();
-      await here.coordinator.downloadRemote();
+      await here.coordinator.pullEverything();
 
       expect(here.items, there.items);
     });
@@ -181,7 +182,10 @@ void main() {
         await here.coordinator.uploadLocal();
         await interrupt(
           here,
-          (token) => here.coordinator.restore(first.snapshotId, token: token),
+          (token) => here.coordinator.restoreEverything(
+            first.snapshotId,
+            token: token,
+          ),
         );
         expect(here.items, {..._shared, 'changed': 'v2', 'added': 'v2'});
 
@@ -242,7 +246,7 @@ void main() {
         here.coordinator.uploadLocal,
       );
 
-      await here.coordinator.downloadRemote();
+      await here.coordinator.pullEverything();
 
       expect(here.items, there.items);
       expect(await cloudItems(), there.items);
@@ -276,7 +280,7 @@ void main() {
       await interruptAt(
         JournalPhase.prepared,
         here,
-        coordinator.downloadRemote,
+        coordinator.pullEverything,
       );
 
       expect(journal.phases, [JournalPhase.prepared, JournalPhase.completed]);
@@ -305,47 +309,55 @@ void main() {
   });
 
   group('an interrupted restore that is confirmed again', () {
-    Future<(SyncTestDevice, String)> interruptedRestore() async {
+    Future<(SyncTestDevice, String, Set<String>)> interruptedRestore() async {
       final here = device('here', _shared);
       final first = await here.coordinator.uploadLocal();
       here.items['changed'] = 'v2';
       await here.coordinator.uploadLocal();
-      await here.coordinator.previewRestore(first.snapshotId);
+      final review = await here.coordinator.previewRestore(first.snapshotId);
       await interruptAt(
         JournalPhase.committingHead,
         here,
-        () => here.coordinator.restore(first.snapshotId),
+        () => here.coordinator.restore(
+          first.snapshotId,
+          accepted: review.everyId,
+        ),
       );
-      return (here, first.snapshotId);
+      return (here, first.snapshotId, review.everyId);
     }
 
     test('uses the reviewed preview when nothing changed', () async {
-      final (here, first) = await interruptedRestore();
+      final (here, first, accepted) = await interruptedRestore();
 
-      final restored = await here.coordinator.restore(first);
+      final restored = await here.coordinator.restore(
+        first,
+        accepted: accepted,
+      );
 
       expect(here.items, _shared);
       expect(publishedId(), restored.snapshotId);
       expect(await here.source.readRestorePreview(first), isNull);
     });
 
-    test('asks for a new preview after an edit', () async {
-      final (here, first) = await interruptedRestore();
+    test('keeps what was edited after the review', () async {
+      final (here, first, accepted) = await interruptedRestore();
       here.items['changed'] = 'edited';
 
-      await expectLater(
-        here.coordinator.restore(first),
-        throwsA(isA<CloudPreviewStaleException>()),
+      final restored = await here.coordinator.restore(
+        first,
+        accepted: accepted,
       );
 
+      expect(restored.keptIds, {'items/changed'});
       expect(here.items, {..._shared, 'changed': 'edited'});
+      expect(await cloudItems(), here.items);
     });
   });
 
   group('an operation that had started writing local data', () {
     test('is finished before the next one after a crash', () async {
       final (here, there) = await divergedDevices();
-      await here.crashWhileWriting(here.coordinator.downloadRemote);
+      await here.crashWhileWriting(here.coordinator.pullEverything);
       expect(await here.pendingPhase, JournalPhase.applyStarted);
       expect(here.items, isNot(_shared));
       expect(here.items, isNot(there.items));
@@ -364,7 +376,7 @@ void main() {
         ..['added'] = 'v2';
       await here.coordinator.uploadLocal();
       await here.crashWhileWriting(
-        () => here.coordinator.restore(first.snapshotId),
+        () => here.coordinator.restoreEverything(first.snapshotId),
       );
       expect(await here.pendingPhase, JournalPhase.applyStarted);
 
@@ -396,7 +408,7 @@ void main() {
 
       test('leaves edits alone after a rollback and $ending', () async {
         final (here, _) = await divergedDevices();
-        await here.crashWhileWriting(here.coordinator.downloadRemote);
+        await here.crashWhileWriting(here.coordinator.pullEverything);
         await stopAfterRollback(here);
         expect(here.items, _shared);
 
@@ -438,7 +450,7 @@ void main() {
       final token = OperationToken();
 
       await expectLater(
-        here.coordinator.downloadRemote(
+        here.coordinator.pullEverything(
           token: token,
           onProgress: (progress) {
             if (progress.phase == SyncPhase.applying) token.cancel();
@@ -453,11 +465,11 @@ void main() {
 
     test('gives way once another device has moved on', () async {
       final (here, there) = await divergedDevices();
-      await here.crashWhileWriting(here.coordinator.downloadRemote);
+      await here.crashWhileWriting(here.coordinator.pullEverything);
       there.items['changed'] = 'there again';
       await there.coordinator.uploadLocal();
 
-      await here.coordinator.downloadRemote();
+      await here.coordinator.pullEverything();
 
       expect(here.items, there.items);
     });
@@ -474,7 +486,7 @@ void main() {
             ..failure = failure
             ..offline = () => here.items['changed'] == 'there';
           await expectLater(
-            here.coordinator.downloadRemote(),
+            here.coordinator.pullEverything(),
             throwsA(
               isA<CloudBackendException>().having(
                 (error) => error.kind,

@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 
 import '../../../core/utils/exif_container.dart';
 import '../../../core/utils/portable_logger.dart';
+import 'exif_embedded_images.dart';
 import 'exif_orientation_metadata.dart';
 
 /// Encodes and decodes metadata carried by image containers.
@@ -135,7 +136,8 @@ class ImageMetadataContainerCodec {
   /// 文本与标准 EXIF chunk，并在目标中去重。NovelAI stealth 元数据属于
   /// 像素载荷，调用方需要根据隐私策略显式重建，不能在这里复制。
   /// 目标像素按显示方向解码而来：JPEG 与 WebP 的 EXIF 方向已转进像素，复制的方向改为 1；
-  /// PNG 的 eXIf 不会被任何解码器应用，始终原样保留。
+  /// PNG 的 eXIf 不会被任何解码器应用，方向始终原样保留。
+  /// 内嵌的缩略图还是改动前的画面：EXIF 里的抹掉，带着它的文本块不搬。
   static Uint8List copySupportedMetadata({
     required Uint8List source,
     required Uint8List targetPng,
@@ -145,8 +147,6 @@ class ImageMetadataContainerCodec {
     }
     final sourceChunks = _supportedMetadataChunks(source);
     if (sourceChunks.isEmpty) return targetPng;
-    final orientationBaked =
-        ExifContainer.isJpeg(source) || ExifContainer.isWebp(source);
     const supportedTypes = {'tEXt', 'iTXt', 'zTXt', 'eXIf'};
     final targetChunks = _parsePngChunks(targetPng);
     final output = BytesBuilder()..add(targetPng.sublist(0, 8));
@@ -154,16 +154,8 @@ class ImageMetadataContainerCodec {
     for (final chunk in targetChunks) {
       if (supportedTypes.contains(chunk.type)) continue;
       if (!inserted && chunk.type == 'IDAT') {
-        for (final metadataChunk in sourceChunks) {
-          _writeChunk(
-            output,
-            metadataChunk.type,
-            orientationBaked && metadataChunk.type == 'eXIf'
-                ? ExifOrientationMetadata.withUprightOrientation(
-                    metadataChunk.data,
-                  )
-                : metadataChunk.data,
-          );
+        for (final sourceChunk in sourceChunks) {
+          _writeChunk(output, sourceChunk.type, sourceChunk.data);
         }
         inserted = true;
       }
@@ -178,34 +170,53 @@ class ImageMetadataContainerCodec {
   static List<_PngChunk> _supportedMetadataChunks(Uint8List source) {
     const supportedTypes = {'tEXt', 'iTXt', 'zTXt', 'eXIf'};
     if (isPngHeader(source)) {
-      final chunks = _parsePngChunks(source)
-          .where((chunk) => supportedTypes.contains(chunk.type))
-          .toList(growable: false);
-      for (final chunk in chunks.where((chunk) => chunk.type == 'eXIf')) {
-        _validateTiffMetadata(chunk.data);
-      }
-      return chunks;
+      return [
+        for (final chunk in _parsePngChunks(source))
+          if (chunk.type == 'eXIf')
+            _exifChunk(chunk.data, orientationBaked: false)
+          else if (supportedTypes.contains(chunk.type) &&
+              !_textCarriesPicture(chunk))
+            chunk,
+      ];
     }
-    if (ExifContainer.isJpeg(source)) {
-      return _validatedExifChunks(ExifContainer.jpegExifPayloads(source));
-    }
-    if (ExifContainer.isWebp(source)) {
-      return _validatedExifChunks(
-        ExifContainer.webpExifChunks(
-          source,
-        ).map(ExifContainer.withoutExifHeader),
-      );
-    }
-    return const [];
+    final payloads = ExifContainer.isJpeg(source)
+        ? ExifContainer.jpegExifPayloads(source)
+        : ExifContainer.isWebp(source)
+        ? ExifContainer.webpExifChunks(
+            source,
+          ).map(ExifContainer.withoutExifHeader)
+        : const <Uint8List>[];
+    return [
+      for (final tiff in payloads) _exifChunk(tiff, orientationBaked: true),
+    ];
   }
 
-  static List<_PngChunk> _validatedExifChunks(Iterable<Uint8List> payloads) {
-    final chunks = <_PngChunk>[];
-    for (final tiff in payloads) {
-      _validateTiffMetadata(tiff);
-      chunks.add(_PngChunk('eXIf', tiff));
+  static _PngChunk _exifChunk(
+    Uint8List tiff, {
+    required bool orientationBaked,
+  }) {
+    _validateTiffMetadata(tiff);
+    final erased = ExifEmbeddedImages.erasedFrom(tiff);
+    return _PngChunk(
+      'eXIf',
+      orientationBaked
+          ? ExifOrientationMetadata.withUprightOrientation(erased)
+          : erased,
+    );
+  }
+
+  /// 整段转存的 EXIF 或 Photoshop 资源，以及存有图像的 XMP；读不出来的 XMP 按有图像算。
+  static bool _textCarriesPicture(_PngChunk chunk) {
+    final keyword = _textChunkKeyword(chunk);
+    if (keyword == null) return false;
+    if (keyword.startsWith('Raw profile type ')) return true;
+    if (keyword != 'XML:com.adobe.xmp') return false;
+    try {
+      final xmp = _textEntryOf(chunk)?.$2;
+      return xmp == null || xmp.contains('http://ns.adobe.com/xap/1.0/g/img/');
+    } on FormatException {
+      return true;
     }
-    return chunks;
   }
 
   static void _validateTiffMetadata(Uint8List bytes) {
@@ -440,18 +451,21 @@ class ImageMetadataContainerCodec {
   static Map<String, String> _extractTextDataFromChunks(Uint8List bytes) {
     final result = <String, String>{};
     for (final chunk in _parsePngChunks(bytes)) {
-      final entry = switch (chunk.type) {
-        'tEXt' => _decodeTextChunk(chunk.data),
-        'iTXt' => _decodeInternationalTextChunk(chunk.data),
-        'zTXt' => _decodeCompressedTextChunk(chunk.data),
-        _ => null,
-      };
+      final entry = _textEntryOf(chunk);
       if (entry != null) {
         result[entry.$1] = entry.$2;
       }
     }
     return result;
   }
+
+  static (String, String)? _textEntryOf(_PngChunk chunk) =>
+      switch (chunk.type) {
+        'tEXt' => _decodeTextChunk(chunk.data),
+        'iTXt' => _decodeInternationalTextChunk(chunk.data),
+        'zTXt' => _decodeCompressedTextChunk(chunk.data),
+        _ => null,
+      };
 
   static (String, String)? _decodeTextChunk(Uint8List data) {
     final separator = data.indexOf(0);

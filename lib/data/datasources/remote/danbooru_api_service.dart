@@ -51,7 +51,7 @@ class DanbooruApiService {
   Map<String, String> _getHeaders() => {
     'Accept': 'application/json',
     'User-Agent': 'NAI-Launcher/1.0',
-    if (_authHeader != null) 'Authorization': _authHeader!,
+    'Authorization': ?_authHeader,
   };
 
   String _buildAuthHeader(DanbooruCredentials credentials) {
@@ -270,7 +270,7 @@ class DanbooruApiService {
     final queryParams = <String, dynamic>{
       'scale': scale.name,
       'page': page,
-      if (date != null) 'date': date,
+      'date': ?date,
     };
 
     final response = await _dio.get(
@@ -438,7 +438,7 @@ class DanbooruApiService {
       'search[name_matches]': '*${query.trim()}*',
       'search[order]': order,
       'limit': limit.clamp(1, _maxLimit),
-      if (category != null) 'search[category]': category,
+      'search[category]': ?category,
     };
 
     final response = await _dio.get(

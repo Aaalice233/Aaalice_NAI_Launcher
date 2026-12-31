@@ -10,37 +10,34 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as path;
 
-import '../../../core/mosaic/mosaic_derivative_registry.dart';
 import '../../../core/platform/platform_capabilities.dart';
 import '../../../core/agent/resources/agent_chat_resource_reference.dart';
 import '../../../core/database/database_providers.dart';
 import '../../../core/services/android_media_store_service.dart';
 import '../../../core/services/file_export_service.dart';
+import '../../../core/derivatives/derivative_registry.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/file_explorer_utils.dart';
 import '../../../core/utils/localization_extension.dart';
 import '../../../core/utils/zip_utils.dart';
-import '../../../core/watermark/watermark_derivative_registry.dart';
 import '../../../data/models/gallery/local_image_record.dart';
 import '../../../data/models/gallery/nai_image_metadata.dart';
 import '../../../data/models/image/image_params.dart';
 import '../../providers/bulk_operation_provider.dart';
 import '../../agent_chat/providers/agent_chat_notifier.dart';
+import '../../providers/derivative_tools_settings_provider.dart';
 import '../../providers/fixed_tags_provider.dart';
 import '../../providers/gallery_album_provider.dart';
 import '../../providers/gallery_category_provider.dart';
 import '../../providers/image_generation_provider.dart';
 import '../../providers/krita/krita_bridge_notifier.dart';
 import '../../providers/local_gallery_provider.dart';
-import '../../providers/mosaic_settings_provider.dart';
-import '../../providers/watermark_settings_provider.dart';
 import '../../providers/reverse_prompt_provider.dart';
 import '../../providers/selection_mode_provider.dart';
 import '../../services/local_gallery_deletion.dart';
 import '../../router/app_routes.dart';
-import '../mosaic/mosaic_editor_launcher.dart';
-import '../watermark/watermark_editor_launcher.dart';
+import '../derivatives/derivative_editor_launcher.dart';
 import 'local_gallery_move_target.dart';
 import '../../services/image_workflow_launcher.dart';
 import '../../services/image_send_action_dispatcher.dart';
@@ -169,11 +166,8 @@ class LocalGalleryActionCoordinator {
       ? _ref.read(localGallerySelectionNotifierProvider.notifier)
       : null;
 
-  WatermarkDerivativeRegistry get _watermarkRegistry =>
-      WatermarkDerivativeRegistry(_ref.read(localStorageServiceProvider));
-
-  MosaicDerivativeRegistry get _mosaicRegistry =>
-      MosaicDerivativeRegistry(_ref.read(localStorageServiceProvider));
+  DerivativeLinks get _derivativeLinks =>
+      DerivativeLinks(_ref.read(localStorageServiceProvider));
 
   Future<List<LocalImageRecord>> _selectedImages([Set<String>? targets]) async {
     final selectedIds =
@@ -383,8 +377,7 @@ class LocalGalleryActionCoordinator {
     final categories = _ref.read(galleryCategoryNotifierProvider.notifier);
     final gallery = _ref.read(localGalleryNotifierProvider.notifier);
     final albums = _ref.read(galleryAlbumNotifierProvider.notifier);
-    final watermark = _watermarkRegistry;
-    final mosaic = _mosaicRegistry;
+    final derivatives = _derivativeLinks;
     final protected = await AssetProtectionGuard.confirmDangerousAction(
       context: _context(),
       ref: _ref,
@@ -408,8 +401,7 @@ class LocalGalleryActionCoordinator {
         throw StateError('Unable to move image: ${image.path}');
       }
       movedPaths.add(image.path);
-      await watermark.relocatePath(oldPath: image.path, newPath: newPath);
-      await mosaic.relocatePath(oldPath: image.path, newPath: newPath);
+      await derivatives.relocatePath(oldPath: image.path, newPath: newPath);
     });
     if (movedPaths.isNotEmpty) {
       _selectionIfMounted?.removeDeleted(movedPaths);
@@ -496,17 +488,9 @@ class LocalGalleryActionCoordinator {
           _ref.read(kritaBridgeNotifierProvider).status ==
               KritaBridgeStatus.connected,
       inAlbum: _ref.read(galleryAlbumNotifierProvider).isInRegularAlbum,
-      watermarkEnabled: _ref
-          .read(watermarkSettingsProvider)
-          .configuration
+      derivativeToolsEnabled: _ref
+          .read(derivativeToolsSettingsProvider)
           .enabled,
-      isWatermarkDerivative: WatermarkDerivativeRegistry(
-        _ref.read(localStorageServiceProvider),
-      ).isDerivative(record.path),
-      mosaicEnabled: _ref.read(mosaicSettingsProvider).configuration.enabled,
-      isMosaicDerivative: MosaicDerivativeRegistry(
-        _ref.read(localStorageServiceProvider),
-      ).isDerivative(record.path),
     );
     if (action == null || !_mounted()) return;
     await routeImageAction(
@@ -560,13 +544,8 @@ class LocalGalleryActionCoordinator {
         );
       case LocalImageContextAction.shareToDiscord:
         await _shareLocalImageToDiscord(record);
-      case LocalImageContextAction.createWatermark:
-        await WatermarkEditorLauncher.openForLocalPath(
-          context: _context(),
-          path: record.path,
-        );
-      case LocalImageContextAction.createMosaic:
-        await MosaicEditorLauncher.openForLocalPath(
+      case LocalImageContextAction.watermarkMosaic:
+        await DerivativeEditorLauncher.openForLocalPath(
           context: _context(),
           path: record.path,
         );
@@ -643,10 +622,7 @@ class LocalGalleryActionCoordinator {
         .read(galleryCategoryNotifierProvider.notifier)
         .moveImageToCategory(record.path, targetId);
     if (newPath == null) return;
-    await _watermarkRegistry.relocatePath(
-      oldPath: record.path,
-      newPath: newPath,
-    );
+    await _derivativeLinks.relocatePath(oldPath: record.path, newPath: newPath);
     await _ref.read(localGalleryNotifierProvider.notifier).refresh(scan: false);
     unawaited(
       _ref.read(galleryAlbumNotifierProvider.notifier).exportSidecarNow(),

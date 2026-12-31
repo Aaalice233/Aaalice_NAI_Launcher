@@ -847,7 +847,10 @@ void main() {
     await mouse.moveTo(tester.getCenter(latestMessage));
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.widget<AnimatedOpacity>(actions).opacity, 1);
-    expect(find.text('14:24'), findsOneWidget);
+    expect(
+      find.descendant(of: latestMessage, matching: find.text('14:24')),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byKey(const ValueKey('agent-user-message-copy-2')));
     await tester.pump();

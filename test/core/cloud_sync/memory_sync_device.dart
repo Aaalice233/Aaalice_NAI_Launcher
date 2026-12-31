@@ -6,6 +6,7 @@ import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 import 'package:nai_launcher/core/cloud_sync/journal.dart';
 
 import 'coordinator_test_source.dart';
+import 'record_review.dart';
 
 /// One installation that keeps its data in memory. Every operation runs in a
 /// session of its own, as after an app restart.
@@ -30,7 +31,7 @@ class MemorySyncDevice {
 
   Future<void> push() async => (await _session()).uploadLocal();
 
-  Future<void> pull() async => (await _session()).downloadRemote();
+  Future<void> pull() async => (await _session()).pullEverything();
 
   Future<SyncCoordinator> _session() async => SyncCoordinator(
     backend: await _connect(),

@@ -5,10 +5,18 @@ import '../../core/cloud_sync/models.dart';
 import 'portable_sync_record.dart';
 
 class DecodedPortableSnapshot {
-  const DecodedPortableSnapshot(this.records, this.metadataChunks);
+  const DecodedPortableSnapshot(
+    this.records,
+    this.metadataChunks,
+    this.documents,
+  );
 
   final Map<String, PortableSyncRecord> records;
   final Map<String, List<String>> metadataChunks;
+
+  /// Parsed metadata by payload SHA-256. Snapshots share most of it, and
+  /// reading it again takes seconds in a large library.
+  final Map<String, Object?> documents;
 }
 
 class PortableRecordCodec {
@@ -32,7 +40,9 @@ class PortableRecordCodec {
   Future<DecodedPortableSnapshot> decode(
     CloudSyncSnapshotData snapshot, {
     bool rejectOrphans = true,
+    Iterable<Map<String, Object?>> known = const [],
   }) async {
+    final documents = <String, Object?>{};
     final records = <String, PortableSyncRecord>{};
     final metadataChunks = <String, List<String>>{};
     final referencedChunks = <String>{};
@@ -49,12 +59,16 @@ class PortableRecordCodec {
         metadataChunks[cloudRecord.id] = const [];
         continue;
       }
-      final bytes = await cloudRecord.readBytes();
-      if (bytes == null) {
-        throw const CloudFormatException('metadata payload is missing');
-      }
+      final digest = cloudRecord.payload!.sha256;
+      final parsed = known
+          .map((documents) => documents[digest])
+          .nonNulls
+          .firstOrNull;
+      final bytes = parsed == null ? await cloudRecord.readBytes() : null;
       try {
-        final document = strictJsonMap(jsonDecode(utf8.decode(bytes)), {
+        final json = parsed ?? jsonDecode(utf8.decode(bytes!));
+        documents[digest] = json;
+        final document = strictJsonMap(json, {
           'version',
           'adapterId',
           'portableId',
@@ -185,7 +199,7 @@ class PortableRecordCodec {
             !resources.containsAll(referencedChunks))) {
       throw const CloudFormatException('orphan resource chunk');
     }
-    return DecodedPortableSnapshot(records, metadataChunks);
+    return DecodedPortableSnapshot(records, metadataChunks, documents);
   }
 
   PortableSyncRecord _decodeTombstone(CloudSyncRecord record) {

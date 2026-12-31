@@ -152,6 +152,23 @@ void main() {
       ]);
     });
 
+    test('keeps emoticon tags whole in single-column csv files', () {
+      const tags = ['blue_hair', ';d', '|_|', 'smile'];
+
+      for (final newline in ['\r\n', '\n']) {
+        final labelSet = OnnxTaggerLabelFiles.parse(
+          ['name', ...tags].join(newline),
+          extension: 'csv',
+        );
+
+        expect(
+          labelSet.labels.map((label) => label.name),
+          tags,
+          reason: jsonEncode(newline),
+        );
+      }
+    });
+
     test('keeps reading plain tag lists as uncategorized labels', () {
       final labelSet = OnnxTaggerLabelFiles.parse(
         jsonEncode({

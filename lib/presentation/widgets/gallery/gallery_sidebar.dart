@@ -191,7 +191,7 @@ class GalleryCollectionWorkspace extends StatelessWidget {
                   child: Column(
                     children: [
                       Expanded(child: body),
-                      if (footer != null) footer!,
+                      ?footer,
                     ],
                   ),
                 ),
@@ -228,7 +228,7 @@ class GallerySidebarSurface extends StatelessWidget {
         child: Column(
           children: [
             Expanded(child: child),
-            if (footer != null) footer!,
+            ?footer,
           ],
         ),
       ),

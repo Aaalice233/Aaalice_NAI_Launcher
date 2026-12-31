@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -100,7 +101,7 @@ class FileExportService {
       return _channel.invokeMethod<String>('saveFileFromPath', {
         'sourcePath': sourcePath,
         'fileName': _safeFileName(fileName),
-        'mimeType': mimeType,
+        'mimeType': documentMimeType(fileName, mimeType),
       });
     }
 
@@ -192,7 +193,7 @@ class FileExportService {
             'directoryUri': directory,
             'sourcePath': sourcePath,
             'fileName': _safeFileName(fileName),
-            'mimeType': mimeType,
+            'mimeType': documentMimeType(fileName, mimeType),
           });
       if (outputUri == null) {
         throw const FileSystemException('Android document export failed');
@@ -249,6 +250,21 @@ class FileExportService {
         return action(path);
       },
     );
+  }
+
+  /// Android appends the extension of the declared type when the name lacks it,
+  /// which would turn `a.naiv4vibe` into `a.naiv4vibe.json`.
+  @visibleForTesting
+  static String documentMimeType(String fileName, String mimeType) {
+    final declaredExtension = switch (mimeType) {
+      'application/json' => '.json',
+      'application/zip' => '.zip',
+      _ => null,
+    };
+    return declaredExtension == null ||
+            p.extension(fileName).toLowerCase() == declaredExtension
+        ? mimeType
+        : 'application/octet-stream';
   }
 
   static String _safeFileName(String fileName) =>

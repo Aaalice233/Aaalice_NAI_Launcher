@@ -120,12 +120,10 @@ final cloudSyncApplicationServiceProvider =
         },
         coordinatorFactory:
             (backend, scope, contentSelection, connection) async {
-              final skillContext = await ref
-                  .read(agentSettingsProvider.notifier)
-                  .skillBackupContext();
               final agentSkills = AgentSkillsCloudSyncAdapter(
-                roots: skillContext.roots,
-                localEntries: skillContext.entries,
+                roots: await ref
+                    .read(agentSettingsProvider.notifier)
+                    .skillBackupRoots(),
                 selectedSkillIds: contentSelection.selectedSkillIds,
               );
               final all = createAppCloudSyncAdapterRegistry(

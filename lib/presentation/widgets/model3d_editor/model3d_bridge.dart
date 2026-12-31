@@ -107,14 +107,14 @@ class Model3dBridge {
     Map<String, dynamic>? sceneState,
   }) {
     return _send('loadModel', {
-      if (url != null) 'url': url,
-      if (builtin != null) 'builtin': builtin,
-      if (sceneState != null) 'sceneState': sceneState,
+      'url': ?url,
+      'builtin': ?builtin,
+      'sceneState': ?sceneState,
     });
   }
 
   Future<void> setMode({required String mode, String? gizmo}) =>
-      _send('setMode', {'mode': mode, if (gizmo != null) 'gizmo': gizmo});
+      _send('setMode', {'mode': mode, 'gizmo': ?gizmo});
 
   Future<void> resetPose() => _send('resetPose');
 

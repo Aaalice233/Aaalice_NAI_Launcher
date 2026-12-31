@@ -5,9 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/cloud_drive_provider.dart';
+import 'package:nai_launcher/core/cloud_sync/content_selection.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_config.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_models.dart';
+import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_error_reporter.dart';
@@ -624,7 +626,7 @@ void main() {
     expect(find.text('backend.network'), findsNothing);
   });
 
-  testWidgets('合并与恢复预览展示真实摘要且必须确认后应用', (tester) async {
+  testWidgets('合并预览展示真实摘要且必须确认后应用', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final port = _FakePort();
@@ -773,7 +775,7 @@ void main() {
     expect(find.textContaining('备份内容也会公开'), findsOneWidget);
   });
 
-  testWidgets('推送和拉取使用独立按钮并在执行前二次确认方向', (tester) async {
+  testWidgets('推送前二次确认，拉取直接开始比对', (tester) async {
     final port = _FakePort();
     final state = _connectedState(
       activityStatus: CloudSyncActivityStatus.idle,
@@ -790,11 +792,61 @@ void main() {
     expect(port.pulls, 0);
 
     await _tapText(tester, '从云端拉取');
-    expect(find.text('拉取云端数据？'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '确认'));
-    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     expect(port.pushes, 1);
     expect(port.pulls, 1);
+  });
+
+  group('确认弹窗开着时转屏或改变窗口宽度，操作仍然执行', () {
+    final confirm = find.widgetWithText(FilledButton, '确认');
+    final dialogs = {
+      'push': (opener: find.text('推送到云端'), confirm: confirm),
+      'updateContentSelection': (
+        opener: find.text('选择备份内容'),
+        confirm: find.byKey(const ValueKey('cloud-sync-content-save')),
+      ),
+      'installDictionary': (
+        opener: find.text('安装'),
+        confirm: find.widgetWithText(FilledButton, '安装').last,
+      ),
+      'disconnect': (opener: find.text('断开连接'), confirm: confirm),
+    };
+    for (final MapEntry(key: action, value: dialog) in dialogs.entries) {
+      testWidgets(action, (tester) async {
+        final port = _FakePort();
+        final state =
+            _connectedState(
+              activityStatus: CloudSyncActivityStatus.idle,
+              capabilityMode: CloudSyncCapabilityMode.bidirectional,
+            ).copyWith(
+              pendingFfdkjInstall: true,
+              conflicts: const [],
+              clearProgress: true,
+            );
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.binding.setSurfaceSize(const Size(412, 915));
+        await tester.pumpWidget(_subject(state: state, port: port));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          dialog.opener,
+          180,
+          scrollable: _pageScrollable,
+        );
+        await tester.tap(dialog.opener);
+        await tester.pumpAndSettle();
+        expect(port.calls, isEmpty);
+
+        await tester.binding.setSurfaceSize(const Size(915, 412));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(dialog.confirm);
+        await tester.pumpAndSettle();
+        await tester.tap(dialog.confirm);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(port.calls, [action]);
+      });
+    }
   });
 
   testWidgets('云盘连接不显示密钥流程且可直接选择同步方向', (tester) async {
@@ -819,6 +871,29 @@ void main() {
       find.widgetWithText(FilledButton, '推送到云端'),
     );
     expect(push.onPressed, isNotNull);
+  });
+
+  testWidgets('取消推送后提示已取消，不显示成失败', (tester) async {
+    final port = _FakePort()..syncError = const OperationCancelledException();
+    await tester.pumpWidget(
+      _subject(
+        state: _connectedState(
+          activityStatus: CloudSyncActivityStatus.idle,
+          capabilityMode: CloudSyncCapabilityMode.bidirectional,
+        ),
+        port: port,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _tapText(tester, '推送到云端');
+    await tester.tap(find.widgetWithText(FilledButton, '确认'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已取消'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('网络失败只显示可读提示且不暴露异常类型', (tester) async {
@@ -1096,6 +1171,7 @@ class _FakePort extends CloudSyncUiPortAdapter {
   var pulls = 0;
   Completer<CloudSyncConnectionDraft>? authorizationCompleter;
   final discardedAuthorizations = <CloudSyncConnectionDraft>[];
+  final calls = <String>[];
   var authorizationCancellations = 0;
 
   @override
@@ -1135,6 +1211,7 @@ class _FakePort extends CloudSyncUiPortAdapter {
 
   @override
   Future<void> pushNow() async {
+    calls.add('push');
     pushes++;
     final error = syncError;
     if (error != null) throw error;
@@ -1147,10 +1224,9 @@ class _FakePort extends CloudSyncUiPortAdapter {
   }
 
   @override
-  Future<void> pullNow() async {
+  Future<CloudSyncPullReport?> pullNow() async {
     pulls++;
-    final error = syncError;
-    if (error != null) throw error;
+    return const CloudSyncPullReport(applied: 0);
   }
 
   @override
@@ -1158,8 +1234,17 @@ class _FakePort extends CloudSyncUiPortAdapter {
 
   @override
   Future<void> respondToFfdkjInstallIntent({required bool install}) async {
+    calls.add('installDictionary');
     ffdkjInstallChoice = install;
   }
+
+  @override
+  Future<void> updateContentSelection(
+    CloudSyncContentSelection selection,
+  ) async => calls.add('updateContentSelection');
+
+  @override
+  Future<void> disconnect() async => calls.add('disconnect');
 
   @override
   Future<CloudSyncCapabilityResult> testConnection(

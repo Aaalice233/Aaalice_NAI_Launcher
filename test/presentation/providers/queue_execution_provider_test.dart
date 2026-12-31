@@ -1047,6 +1047,54 @@ void main() {
     });
   });
 
+  group('重试间隔随机浮动', () {
+    test('等待从设置值起，最多加长两成', () {
+      const settings = QueueSettings(retryIntervalSeconds: 5);
+
+      expect(settings.retryDelay(jitter: 0), const Duration(seconds: 5));
+      expect(
+        settings.retryDelay(jitter: 0.5),
+        const Duration(milliseconds: 5500),
+      );
+      expect(settings.longestRetrySeconds, 6);
+    });
+
+    test('每次重试各取一次随机值', () {
+      final jitters = [0.5, 0.0].iterator;
+      driveQueueRun(
+        (async) => QueueRun(
+          async,
+          prompts: ['flaky'],
+          localStorage: queueRetries(3),
+          extraOverrides: [
+            queueRetryJitterProvider.overrideWithValue(
+              () => (jitters..moveNext()).current,
+            ),
+          ],
+        ),
+        (run) {
+          void fail(int index) {
+            run.generation.fail(index);
+            run.generation.settle(index);
+            run.flush();
+          }
+
+          fail(0);
+          run.elapse(const Duration(milliseconds: 1099));
+          expect(run.started, hasLength(1));
+          run.elapse(const Duration(milliseconds: 1));
+          expect(run.started, hasLength(2));
+
+          fail(1);
+          run.elapse(const Duration(milliseconds: 999));
+          expect(run.started, hasLength(2));
+          run.elapse(const Duration(milliseconds: 1));
+          expect(run.started, hasLength(3));
+        },
+      );
+    });
+  });
+
   group('暂停期间的生成事件', () {
     ReplicationTaskStatus? taskStatus(QueueRun run, String taskId) {
       for (final task
