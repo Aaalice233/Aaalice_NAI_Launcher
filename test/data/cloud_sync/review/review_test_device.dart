@@ -52,7 +52,8 @@ class ReviewTestDevice {
   bool recompressesPreviews = false;
   final settings = MemorySettings();
 
-  /// Content of the preview files on this device, by path.
+  /// Content of the preview files on this device, by path. Nothing can read a
+  /// picture that starts with `broken`, or with `huge` for lack of memory.
   final Map<String, String> previewFiles = {};
   void Function()? whileStoringPreview;
 
@@ -279,7 +280,13 @@ class _MarkingCompressor extends TagLibraryThumbnailCompressor {
 
   @override
   Future<CompressedTagThumbnail> compress(Uint8List original) async {
-    final isCompressed = utf8.decode(original).startsWith('small');
+    final content = utf8.decode(original);
+    if (content.startsWith('broken') || content.startsWith('huge')) {
+      throw UndecodableThumbnailException(
+        ranOutOfMemory: content.startsWith('huge'),
+      );
+    }
+    final isCompressed = content.startsWith('small');
     return CompressedTagThumbnail(
       isCompressed && !recompresses ? original : _compress(original),
     );

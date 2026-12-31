@@ -3,7 +3,9 @@ import 'dart:io';
 
 import '../../core/cloud_sync/data_source.dart';
 import '../../core/cloud_sync/models.dart';
+import 'best_effort_json_file.dart';
 import 'cloud_sync_operation_storage.dart';
+import 'portable_sync_record.dart';
 
 /// Keeps the previews of a merge and of restores until they are confirmed.
 class CloudSyncPreviewStorage implements CloudSyncPreviewStore {
@@ -104,15 +106,21 @@ class CloudSyncPreviewStorage implements CloudSyncPreviewStore {
     }
   }
 
+  /// [damaged] holds the local records whose file nobody can read, by cloud id.
+  /// Nothing in the snapshot itself tells them from the others.
   @override
   Future<void> saveRestorePreview(
     String snapshotId,
-    CloudSyncPreparedRestore preview,
-  ) => _exclusivePreview(() => _saveRestorePreview(snapshotId, preview));
+    CloudSyncPreparedRestore preview, {
+    Map<String, PortableSyncRecord> damaged = const {},
+  }) => _exclusivePreview(
+    () => _saveRestorePreview(snapshotId, preview, damaged),
+  );
 
   Future<void> _saveRestorePreview(
     String snapshotId,
     CloudSyncPreparedRestore preview,
+    Map<String, PortableSyncRecord> damaged,
   ) async {
     final root = _restorePreview(snapshotId);
     final metadata = File('${root.path}/preview.json');
@@ -121,12 +129,56 @@ class CloudSyncPreviewStorage implements CloudSyncPreviewStore {
       (Directory('${root.path}/local'), (id: null, data: preview.local)),
       (Directory('${root.path}/target'), (id: null, data: preview.target)),
     ]);
+    await _damagedRecords(snapshotId).write({
+      for (final MapEntry(key: id, value: record) in damaged.entries)
+        id: {
+          'adapterId': record.adapterId,
+          'id': record.id,
+          'kind': record.kind,
+          'data': record.data,
+          'damagedResource': record.damagedResource,
+        },
+    });
     await _writePreviewMetadata(metadata, {
       'version': 2,
       'snapshotId': snapshotId,
       'remoteRevision': preview.remoteRevision,
     });
   }
+
+  /// Without this list the restore merely leaves the damaged files alone.
+  BestEffortJsonFile _damagedRecords(String snapshotId) => BestEffortJsonFile(
+    File('${_restorePreview(snapshotId).path}/damaged.json'),
+    'list of damaged files',
+  );
+
+  Future<Map<String, PortableSyncRecord>> readDamagedRecords(
+    String snapshotId,
+  ) async =>
+      await _damagedRecords(snapshotId).read(
+        (content) => {
+          for (final MapEntry(key: id, :value)
+              in (content! as Map<String, Object?>).entries)
+            id: switch (value) {
+              {
+                'adapterId': final String adapterId,
+                'id': final String portableId,
+                'kind': final String kind,
+                'data': final Map<String, Object?> data,
+                'damagedResource': final String damagedResource,
+              } =>
+                PortableSyncRecord(
+                  adapterId: adapterId,
+                  id: portableId,
+                  kind: kind,
+                  data: data,
+                  damagedResource: damagedResource,
+                ),
+              _ => throw const CloudFormatException('invalid damaged record'),
+            },
+        },
+      ) ??
+      const {};
 
   @override
   Future<CloudSyncPreparedRestore?> readRestorePreview(String snapshotId) =>

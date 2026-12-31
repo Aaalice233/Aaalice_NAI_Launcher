@@ -91,7 +91,13 @@ class SectionComparison {
     if (!_synced) return CloudSyncChangeOrigin.unknown;
     final before = _baseItems[here.id];
     if (before == null) return CloudSyncChangeOrigin.both;
-    if (ReviewItem.same(before, here)) return CloudSyncChangeOrigin.cloud;
+    // The last sync knows nothing about a file that could not be read.
+    final replacesUnreadable = here.unreadable.keys.any(
+      there.values.containsKey,
+    );
+    if (!replacesUnreadable && ReviewItem.same(before, here)) {
+      return CloudSyncChangeOrigin.cloud;
+    }
     return before.differences(there, fromBackup: true).isEmpty
         ? CloudSyncChangeOrigin.local
         : CloudSyncChangeOrigin.both;

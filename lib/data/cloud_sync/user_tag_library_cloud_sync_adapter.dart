@@ -5,7 +5,6 @@ import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 
 import '../../core/cloud_sync/change_review.dart';
-import '../../core/cloud_sync/data_source.dart';
 import '../../core/storage/local_storage_service.dart';
 import '../../core/utils/byte_content.dart';
 import '../services/tag_library_io_service.dart';
@@ -23,6 +22,7 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     implements
         CloudSyncChangeStampAdapter,
         CloudSyncOptionalResourceAdapter,
+        CloudSyncDamagedResourceAdapter,
         CloudSyncReviewableAdapter,
         CloudSyncReencodingAdapter {
   UserTagLibraryCloudSyncAdapter(
@@ -70,9 +70,7 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       'content': RecordField(CloudSyncDetailField.content),
       'tags': RecordField(CloudSyncDetailField.tags, show: joinWords),
       'isFavorite': RecordField(CloudSyncDetailField.favorite),
-      'thumbnailOffsetX': _previewCrop,
-      'thumbnailOffsetY': _previewCrop,
-      'thumbnailScale': _previewCrop,
+      ..._cropFields,
     },
     container: const RecordContainer('categoryId', categoryItemId),
     orderKey: 'sortOrder',
@@ -85,6 +83,13 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       describedBy: const {'thumbnailExtension'},
     ),
   );
+
+  /// How the preview is cropped, which fits no other picture.
+  static const _cropFields = {
+    'thumbnailOffsetX': _previewCrop,
+    'thumbnailOffsetY': _previewCrop,
+    'thumbnailScale': _previewCrop,
+  };
 
   static const _previewCrop = RecordField(
     CloudSyncDetailField.preview,
@@ -158,13 +163,14 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
     final entries = _decodeList(_storage.getTagLibraryEntriesJson());
-    final previews = includeThumbnails
+    final ExportedTagPreviews exported = includeThumbnails
         ? await _previews.export({
             for (final entry in entries) ?entry['thumbnail'] as String?,
           })
-        : const <String, CloudSyncPayload>{};
+        : (previews: const {}, damaged: const {});
     for (final entry in entries) {
-      final preview = previews[entry.remove('thumbnail')];
+      final path = entry.remove('thumbnail');
+      final preview = exported.previews[path];
       yield PortableSyncRecord(
         adapterId: id,
         id: 'entry:${entry['id']}',
@@ -184,6 +190,15 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
                 mediaType: CompressedTagThumbnail.mediaType,
                 openRead: preview.openRead,
               ),
+        damagedResource: switch (exported.damaged[path]) {
+          // A stand-in brings its own crop, so only this tells of the one here.
+          final stamp? => jsonEncode([
+            path,
+            stamp,
+            for (final key in _cropFields.keys) entry[key],
+          ]),
+          null => null,
+        },
       );
     }
     for (final category in _decodeList(
@@ -196,6 +211,36 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         data: {'category': category},
       );
     }
+  }
+
+  @override
+  PortableSyncRecord withResourceOf(
+    PortableSyncRecord record,
+    PortableSyncRecord backup,
+  ) => PortableSyncRecord(
+    adapterId: record.adapterId,
+    id: record.id,
+    kind: record.kind,
+    data: {
+      'entry': _withCropOf(
+        record.data['entry']! as Map,
+        backup.data['entry']! as Map,
+      ),
+      'thumbnailExtension': backup.data['thumbnailExtension'],
+    },
+    resource: backup.resource,
+  );
+
+  static Map<String, Object?> _withCropOf(Map entry, Map other) {
+    final cropped = Map<String, Object?>.from(entry);
+    for (final key in _cropFields.keys) {
+      if (other.containsKey(key)) {
+        cropped[key] = other[key];
+      } else {
+        cropped.remove(key);
+      }
+    }
+    return cropped;
   }
 
   @override
@@ -233,16 +278,20 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   @override
   Future<void> apply(List<PortableSyncRecord> records) async {
     final previews = <String, PortableThumbnailMutation>{};
+    final keepsCrop = <String>{};
     ({String? entries, String? categories})? replaced;
     try {
       final stored = _itemsById(_storage.getTagLibraryEntriesJson());
       for (final record in records.where((record) => record.kind == 'entry')) {
         final id = _itemId(record);
-        final preview = await _stagePreview(
-          record,
-          stored[id]?['thumbnail'] as String?,
-        );
-        if (preview != null) previews[id] = preview;
+        final path = stored[id]?['thumbnail'] as String?;
+        final preview = await _stagePreview(record, path);
+        if (preview != null) {
+          previews[id] = preview;
+        } else if (await _previews.isKnownDamaged(path)) {
+          // The crop came with the picture in the backup, not with this one.
+          keepsCrop.add(id);
+        }
       }
       // That took a while, and entries edited in the meantime have to stay.
       replaced = (
@@ -259,9 +308,13 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
           items.remove(id);
           continue;
         }
-        final preview = previews[id]?.path ?? items[id]?['thumbnail'];
+        final data = record.data[record.kind]! as Map;
+        final current = items[id];
+        final preview = previews[id]?.path ?? current?['thumbnail'];
         items[id] = {
-          ...(record.data[record.kind]! as Map).cast<String, dynamic>(),
+          ...isEntry && current != null && keepsCrop.contains(id)
+              ? _withCropOf(data, current)
+              : data.cast<String, dynamic>(),
           if (isEntry && preview != null) 'thumbnail': preview,
         };
       }

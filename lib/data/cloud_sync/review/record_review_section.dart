@@ -52,6 +52,7 @@ class RecordReviewSection extends ReviewSection {
         itemId(record.portable),
         record.data,
         resourceDigest: record.resourceDigest,
+        damagedResource: record.damagedResource,
       );
       if (item != null) yield item;
     }

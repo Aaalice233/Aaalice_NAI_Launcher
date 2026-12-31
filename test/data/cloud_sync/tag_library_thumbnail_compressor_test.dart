@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+// ignore: implementation_imports
+import 'package:image/src/formats/_guard_decode.dart';
 import 'package:nai_launcher/data/cloud_sync/tag_library_thumbnail_compressor.dart';
 
 import '../../helpers/damaged_jpeg.dart';
@@ -71,8 +73,37 @@ void main() {
     expect(TagLibraryThumbnailCompressor.isBackupFormat(damaged), isFalse);
     await expectLater(
       compressor.compress(damaged),
-      throwsA(isA<img.ImageException>()),
+      throwsA(isA<UndecodableThumbnailException>()),
     );
+  });
+
+  test('running out of memory is told from a damaged picture', () {
+    bool ranOutOfMemory(Object error) {
+      for (final fail in <img.Image? Function(Uint8List)>[
+        (_) => throw error,
+        (_) => guardDecode(() => throw error),
+      ]) {
+        try {
+          TagLibraryThumbnailCompressor.decodeOriginal(exported, decode: fail);
+        } on UndecodableThumbnailException catch (error) {
+          if (!error.ranOutOfMemory) return false;
+        }
+      }
+      return true;
+    }
+
+    expect(ranOutOfMemory(const OutOfMemoryError()), isTrue);
+    expect(ranOutOfMemory(img.ImageException('Bad chunk')), isFalse);
+  });
+
+  test('the decoder is named after the installed version', () {
+    // Pictures it could not decode are only tried again under another name.
+    final lock = File('pubspec.lock').readAsStringSync();
+    final version = RegExp(
+      r'\n  image:\r?\n(?:    .*\r?\n)*?    version: "(.+)"',
+    ).firstMatch(lock)!.group(1);
+
+    expect(TagLibraryThumbnailCompressor.decoder, 'image $version');
   });
 
   group('a JPEG original is compressed if it', () {
