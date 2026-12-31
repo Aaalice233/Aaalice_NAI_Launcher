@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../core/cloud_sync/data_source.dart';
+import '../../core/cloud_sync/item_batches.dart';
 import '../../core/cloud_sync/models.dart';
 import 'portable_sync_record.dart';
 
@@ -42,7 +43,7 @@ class PortableRecordCodec {
     bool rejectOrphans = true,
     Iterable<Map<String, Object?>> known = const [],
   }) async {
-    final documents = <String, Object?>{};
+    final documents = await _readDocuments(snapshot, known);
     final records = <String, PortableSyncRecord>{};
     final metadataChunks = <String, List<String>>{};
     final referencedChunks = <String>{};
@@ -59,16 +60,8 @@ class PortableRecordCodec {
         metadataChunks[cloudRecord.id] = const [];
         continue;
       }
-      final digest = cloudRecord.payload!.sha256;
-      final parsed = known
-          .map((documents) => documents[digest])
-          .nonNulls
-          .firstOrNull;
-      final bytes = parsed == null ? await cloudRecord.readBytes() : null;
       try {
-        final json = parsed ?? jsonDecode(utf8.decode(bytes!));
-        documents[digest] = json;
-        final document = strictJsonMap(json, {
+        final document = strictJsonMap(documents[cloudRecord.payload!.sha256], {
           'version',
           'adapterId',
           'portableId',
@@ -200,6 +193,33 @@ class PortableRecordCodec {
       throw const CloudFormatException('orphan resource chunk');
     }
     return DecodedPortableSnapshot(records, metadataChunks, documents);
+  }
+
+  /// Parses the metadata in [snapshot] that is not among the [known].
+  Future<Map<String, Object?>> _readDocuments(
+    CloudSyncSnapshotData snapshot,
+    Iterable<Map<String, Object?>> known,
+  ) async {
+    final documents = <String, Object?>{};
+    final unread = <String, CloudSyncRecord>{};
+    for (final record in snapshot.records.values) {
+      final digest = record.payload?.sha256;
+      if (record.kind != 'metadata' || digest == null) continue;
+      final parsed = known
+          .map((documents) => documents[digest])
+          .nonNulls
+          .firstOrNull;
+      parsed == null ? unread[digest] = record : documents[digest] = parsed;
+    }
+    await mapInBatches(unread.entries, (entry) async {
+      final bytes = await entry.value.readBytes();
+      try {
+        documents[entry.key] = jsonDecode(utf8.decode(bytes!));
+      } on FormatException catch (error) {
+        throw CloudFormatException('invalid portable metadata: $error');
+      }
+    }, bytesOf: (entry) => entry.value.payload!.length);
+    return documents;
   }
 
   PortableSyncRecord _decodeTombstone(CloudSyncRecord record) {

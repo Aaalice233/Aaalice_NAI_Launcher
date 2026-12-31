@@ -39,6 +39,11 @@ class SnapshotUploadPlan {
       final payload = record.payload;
       if (payload != null) payloads.putIfAbsent(payload.sha256, () => payload);
     }
+    final appendOnly = switch (dataSource) {
+      final CloudSyncAppendOnlyRecords source =>
+        await source.appendOnlyRecordIds(snapshot),
+      _ => const <String>{},
+    };
     final manifest = SnapshotManifest(
       snapshotId: snapshotId,
       createdAt: now().toUtc(),
@@ -48,11 +53,13 @@ class SnapshotUploadPlan {
         payloads,
         token,
         previous: previousLayout,
+        appendOnly: appendOnly,
       ),
     );
     final encoded = SnapshotManifestEncoder.encode(
       manifest,
       previousPageStarts: previousLayout.pageStarts,
+      appendOnly: appendOnly,
     );
     // Stored before the upload, so that starting over after an interruption
     // arrives at the same packs and finds them in the cloud.

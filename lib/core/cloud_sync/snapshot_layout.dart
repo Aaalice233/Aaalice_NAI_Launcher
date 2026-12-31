@@ -42,7 +42,8 @@ class SnapshotLayout {
     );
   }
 
-  /// The members of every pack, in the order of their bytes.
+  /// The members of every pack, in the order of their bytes. Packs are listed
+  /// by age, so that what is only ever added ends up on the last manifest page.
   final Map<String, List<String>> packs;
 
   /// Objects that stay on their own, so that the images of an earlier release

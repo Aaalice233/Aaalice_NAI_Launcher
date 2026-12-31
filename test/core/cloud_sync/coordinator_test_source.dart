@@ -1,5 +1,6 @@
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_layout.dart';
+import 'package:nai_launcher/core/cloud_sync/step_progress.dart';
 
 import 'record_review.dart';
 
@@ -8,7 +9,8 @@ class MemorySyncSource
     implements
         CloudSyncPreviewStore,
         CloudObjectVerificationDataSource,
-        CloudSyncLayoutStore {
+        CloudSyncLayoutStore,
+        CloudSyncAppendOnlyRecords {
   MemorySyncSource(this.local);
   CloudSyncSnapshotData local;
   CloudSyncSnapshotData? base;
@@ -28,6 +30,14 @@ class MemorySyncSource
   final Map<String, CloudSyncPreparedRestore> restorePreviews = {};
   Map<String, String> verifiedObjects = {};
   SnapshotLayout? layout;
+
+  /// Picks the records that are added but never edited.
+  bool Function(String recordId) isAppendOnly = (_) => false;
+
+  @override
+  Future<Set<String>> appendOnlyRecordIds(
+    CloudSyncSnapshotData snapshot,
+  ) async => snapshot.records.keys.where(isAppendOnly).toSet();
 
   @override
   Future<Map<String, String>> readVerifiedCloudObjects() async =>
@@ -81,6 +91,7 @@ class MemorySyncSource
   @override
   Future<CloudSyncSnapshotData> captureLocal() async {
     captureCount++;
+    StepProgress.add(1);
     return local;
   }
 

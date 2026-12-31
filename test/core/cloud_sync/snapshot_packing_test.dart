@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
+import 'package:nai_launcher/core/cloud_sync/item_batches.dart';
 import 'package:nai_launcher/core/cloud_sync/models.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_layout.dart';
@@ -164,6 +166,53 @@ void main() {
       );
     },
   );
+
+  test('the members of a pack are not read on once cancelled', () async {
+    var reads = 0;
+    void Function()? onRead;
+    CloudSyncPayload member(int index) {
+      final bytes = Uint8List(4)..buffer.asByteData().setUint32(0, index);
+      return CloudSyncPayload(
+        length: 4,
+        sha256: '${sha256.convert(bytes)}',
+        openRead: () {
+          reads++;
+          onRead?.call();
+          return Stream.value(bytes);
+        },
+      );
+    }
+
+    final snapshot = CloudSyncSnapshotData([
+      for (var index = 0; index < maxBatchItems * 2; index++)
+        CloudSyncRecord(
+          id: 'r$index',
+          kind: 'metadata',
+          binary: false,
+          deleted: false,
+          payload: member(index),
+        ),
+    ]);
+    final plan = await _plan(StatelessSyncSource(), snapshot);
+    final pack = plan.payloads.values.single;
+
+    for (final (step, read)
+        in <(String, Future<void> Function(OperationToken))>[
+          ('naming', (it) => _plan(StatelessSyncSource(), snapshot, token: it)),
+          ('uploading', (it) => it.runInScope(pack.readBytes)),
+        ]) {
+      reads = 0;
+      final operation = OperationToken();
+      onRead = operation.cancel;
+
+      await expectLater(
+        read(operation),
+        throwsA(isA<OperationCancelledException>()),
+        reason: step,
+      );
+      expect(reads, maxBatchItems, reason: step);
+    }
+  });
 
   test('a cancelled preparation leaves the stored layout alone', () async {
     final source = MemorySyncSource(const CloudSyncSnapshotData.empty());

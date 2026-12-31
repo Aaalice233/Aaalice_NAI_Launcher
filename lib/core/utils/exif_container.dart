@@ -9,6 +9,13 @@ abstract final class ExifContainer {
   static bool isJpeg(Uint8List bytes) =>
       bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
 
+  /// 以 EOI 结尾；传输中断的文件头部完整，但没有结尾。
+  static bool isCompleteJpeg(Uint8List bytes) =>
+      isJpeg(bytes) &&
+      bytes.length >= 4 &&
+      bytes[bytes.length - 2] == 0xFF &&
+      bytes.last == jpegEndOfImage;
+
   static bool isWebp(Uint8List bytes) =>
       bytes.length >= 12 &&
       _asciiAt(bytes, 0, 'RIFF') &&

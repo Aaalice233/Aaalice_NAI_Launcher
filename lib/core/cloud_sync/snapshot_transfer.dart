@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart' as hashes;
 import 'backend/cloud_sync_backend.dart';
 import 'bounded_transfer_scheduler.dart';
 import 'data_source.dart';
+import 'item_batches.dart';
 import 'models.dart';
 import 'operation.dart';
 import 'snapshot_layout.dart';
@@ -157,13 +158,13 @@ class CloudSnapshotTransfer {
     VerifiedObjectLog? proofs,
   ) async {
     final objects = <String, _DownloadedObject>{};
-    for (final id in transfer.members) {
-      await token.checkpoint();
+    await mapInBatches(transfer.members, (id) async {
       final local = await _resolveLocally(id, sizes[id]!);
       if (local != null) objects[id] = local;
-    }
+    }, token: token);
     if (objects.length == transfer.members.length) return objects;
 
+    await token.checkpoint();
     final read = await backend.readObject(transfer.objectId);
     if (read == null) {
       throw CloudFormatException('object ${transfer.objectId} is missing');
@@ -174,19 +175,19 @@ class CloudSnapshotTransfer {
         'object ${transfer.objectId} failed size or SHA-256 validation',
       );
     }
+    final missing = <String, Uint8List>{};
     var offset = 0;
     for (final id in transfer.members) {
-      await token.checkpoint();
-      final size = sizes[id]!;
+      final end = offset + sizes[id]!;
       if (!objects.containsKey(id)) {
-        objects[id] = await _materializeObject(
-          id,
-          size,
-          Uint8List.sublistView(read.bytes, offset, offset + size),
-        );
+        missing[id] = Uint8List.sublistView(read.bytes, offset, end);
       }
-      offset += size;
+      offset = end;
     }
+    await mapInBatches(missing.entries, (entry) async {
+      final MapEntry(key: id, value: bytes) = entry;
+      objects[id] = await _materializeObject(id, bytes.length, bytes);
+    }, token: token);
     return objects;
   }
 

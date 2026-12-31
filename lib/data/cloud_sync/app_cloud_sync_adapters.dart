@@ -22,6 +22,7 @@ import '../services/gallery/gallery_album_sidecar_service.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'cloud_sync_data_adapter_registry.dart';
 import 'agent_cloud_sync_adapters.dart';
+import 'compressed_preview_cache.dart';
 import 'ffdkj_install_intent_adapter.dart';
 import 'fixed_tag_usage_cloud_sync_adapter.dart';
 import 'gallery_album_cloud_sync_adapter.dart';
@@ -58,6 +59,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
   required PreciseRefLibraryStorageService preciseRefLibrary,
   required OnlineGalleryLocalFavoritesRepository onlineFavorites,
   required TagLibraryIOService tagLibraryIO,
+  required CompressedPreviewCache tagPreviewCache,
   required bool Function() isFfdkjInstalled,
   required Future<void> Function() recordPendingFfdkjInstallIntent,
   required CloudSyncContentSelection contentSelection,
@@ -83,6 +85,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
     UserTagLibraryCloudSyncAdapter(
       localStorage,
       tagLibraryIO,
+      previewCache: tagPreviewCache,
       includeThumbnails: contentSelection.includeTagThumbnails,
     ),
     StrictHiveCloudSyncAdapter(

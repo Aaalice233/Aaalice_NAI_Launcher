@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'models.dart';
@@ -37,10 +38,12 @@ class SnapshotManifestEncoder {
 
   /// Pages a manifest only when it does not fit in one document, so smaller
   /// backups stay readable for clients without paging support. Pages begin at
-  /// [previousPageStarts] where possible and are then often unchanged.
+  /// [previousPageStarts] where possible and are then often unchanged. Records
+  /// in [appendOnly] do not share a page with any that can be edited.
   static EncodedSnapshotManifest encode(
     SnapshotManifest manifest, {
     Set<String> previousPageStarts = const {},
+    Set<String> appendOnly = const {},
   }) {
     final inline = manifest.encode();
     if (inline.length <= maxCloudManifestBytes) {
@@ -48,29 +51,10 @@ class SnapshotManifestEncoder {
     }
     final pages = <String, Uint8List>{};
     final pageStarts = <String>{};
-    void add(SnapshotManifestPage page) {
+    for (final page in _pagesOf(manifest, previousPageStarts, appendOnly)) {
       final bytes = page.encode();
       pages[crypto.sha256.convert(bytes).toString()] = bytes;
       pageStarts.add(page.start!);
-    }
-
-    final recordPages = _paginate(
-      manifest.records,
-      (record) => record.recordId,
-      (record) => record.toJson(),
-      previousPageStarts,
-    );
-    for (final records in recordPages) {
-      add(SnapshotManifestPage.records(records));
-    }
-    final packPages = _paginate(
-      manifest.packs.entries.toList(),
-      (pack) => pack.key,
-      (pack) => [pack.key, pack.value],
-      previousPageStarts,
-    );
-    for (final packs in packPages) {
-      add(SnapshotManifestPage.packs(Map.fromEntries(packs)));
     }
     final index = PagedSnapshotManifest(
       snapshotId: manifest.snapshotId,
@@ -90,6 +74,54 @@ class SnapshotManifestEncoder {
       bytes: bytes,
       pages: pages,
       pageStarts: pageStarts,
+    );
+  }
+
+  /// What can be edited comes first; what is only ever added begins a new page.
+  static Iterable<SnapshotManifestPage> _pagesOf(
+    SnapshotManifest manifest,
+    Set<String> previousStarts,
+    Set<String> appendOnly,
+  ) sync* {
+    bool isAppendOnly(SnapshotRecordRef record) =>
+        appendOnly.contains(record.recordId);
+    final additions = manifest.records.where(isAppendOnly);
+    for (final records in [
+      manifest.records.whereNot(isAppendOnly).toList(),
+      _inPackOrder(additions, manifest.packs),
+    ]) {
+      yield* _paginate(
+        records,
+        (record) => record.recordId,
+        (record) => record.toJson(),
+        previousStarts,
+      ).map(SnapshotManifestPage.records);
+    }
+    final addedObjects = {for (final record in additions) ?record.objectId};
+    final packs = manifest.packs.entries.groupListsBy(
+      (pack) => addedObjects.containsAll(pack.value),
+    );
+    for (final section in [?packs[false], ?packs[true]]) {
+      yield* _paginate(
+        section,
+        (pack) => pack.key,
+        (pack) => [pack.key, pack.value],
+        previousStarts,
+      ).map((packs) => SnapshotManifestPage.packs(Map.fromEntries(packs)));
+    }
+  }
+
+  /// Lists new records after all others. By their ids they would spread over
+  /// every page.
+  static List<SnapshotRecordRef> _inPackOrder(
+    Iterable<SnapshotRecordRef> records,
+    Map<String, List<String>> packs,
+  ) {
+    final positions = {
+      for (final (index, id) in packs.values.flattened.indexed) id: index,
+    };
+    return records.sortedBy<num>(
+      (record) => positions[record.objectId] ?? positions.length,
     );
   }
 

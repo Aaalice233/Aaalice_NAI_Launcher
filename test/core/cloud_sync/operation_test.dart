@@ -16,6 +16,19 @@ void main() {
     expect(OperationToken.current, isNull);
   });
 
+  test('uninterrupted work does not see its operation', () async {
+    final token = OperationToken();
+
+    await token.runInScope(
+      () => OperationToken.runUninterrupted(() async {
+        token.cancel();
+        expect(OperationToken.current, isNull);
+        await Future<void>.delayed(Duration.zero);
+        expect(OperationToken.current, isNull);
+      }),
+    );
+  });
+
   test('removed cancellation listener is not called', () {
     final token = OperationToken();
     var calls = 0;

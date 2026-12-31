@@ -11,7 +11,7 @@ import 'review/silent_review_section.dart';
 /// 只同步“哪张图用了哪些固定词”：usage 记录携带图片内容哈希与快照指纹，
 /// snapshot 记录按指纹保存快照本体；不含路径、账号或图片字节。
 class FixedTagUsageCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
-    implements CloudSyncReviewableAdapter {
+    implements CloudSyncReviewableAdapter, CloudSyncAppendOnlyAdapter {
   FixedTagUsageCloudSyncAdapter(this._store);
 
   static final RegExp _hex64 = RegExp(r'^[0-9a-f]{64}$');
@@ -129,9 +129,7 @@ class FixedTagUsageCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     }
 
     await _store.applySync(snapshots: snapshots, usage: usage);
-    for (final contentHash in removedHashes) {
-      await _store.removeUsage(contentHash);
-    }
+    await _store.removeUsage(removedHashes);
   }
 
   void _validateSnapshot(PortableSyncRecord record) {

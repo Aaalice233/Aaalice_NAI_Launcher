@@ -10,9 +10,9 @@
 | 同步协调、上传与下载 | [coordinator.dart](../lib/core/cloud_sync/coordinator.dart)、[snapshot_uploader.dart](../lib/core/cloud_sync/snapshot_uploader.dart)、[snapshot_transfer.dart](../lib/core/cloud_sync/snapshot_transfer.dart) |
 | 小对象打包、清单分页与上传产物 | [snapshot_object_packer.dart](../lib/core/cloud_sync/snapshot_object_packer.dart)、[snapshot_manifest_encoder.dart](../lib/core/cloud_sync/snapshot_manifest_encoder.dart)、[snapshot_layout.dart](../lib/core/cloud_sync/snapshot_layout.dart)、[snapshot_upload_plan.dart](../lib/core/cloud_sync/snapshot_upload_plan.dart) |
 | 查找云端已有对象、核对凭据 | [cloud_object_locator.dart](../lib/core/cloud_sync/backend/cloud_object_locator.dart)、[cloud_object_inventory_verifier.dart](../lib/core/cloud_sync/backend/cloud_object_inventory_verifier.dart)、[verified_object_log.dart](../lib/core/cloud_sync/verified_object_log.dart) |
-| 有界调度 | [bounded_transfer_scheduler.dart](../lib/core/cloud_sync/bounded_transfer_scheduler.dart) |
+| 有界调度、分批与进度 | [bounded_transfer_scheduler.dart](../lib/core/cloud_sync/bounded_transfer_scheduler.dart)、[item_batches.dart](../lib/core/cloud_sync/item_batches.dart)、[step_progress.dart](../lib/core/cloud_sync/step_progress.dart) |
 | 后端契约与四种实现 | [backend/](../lib/core/cloud_sync/backend/) |
-| 本地准备与持久化 | [app_cloud_sync_data_source.dart](../lib/data/cloud_sync/app_cloud_sync_data_source.dart)、[verified_blob_store.dart](../lib/data/cloud_sync/verified_blob_store.dart) |
+| 本地准备与持久化 | [app_cloud_sync_data_source.dart](../lib/data/cloud_sync/app_cloud_sync_data_source.dart)、[verified_blob_store.dart](../lib/data/cloud_sync/verified_blob_store.dart)、[blob_file_worker.dart](../lib/data/cloud_sync/blob_file_worker.dart)、[tag_preview_exporter.dart](../lib/data/cloud_sync/tag_preview_exporter.dart) |
 | 拉取与恢复的逐条确认 | [change_review.dart](../lib/core/cloud_sync/change_review.dart)、[data/cloud_sync/review/](../lib/data/cloud_sync/review/)、[screens/cloud_sync/review/](../lib/presentation/screens/cloud_sync/review/) |
 | 内容类型与适配器 | [content_selection.dart](../lib/core/cloud_sync/content_selection.dart)、[app_cloud_sync_adapters.dart](../lib/data/cloud_sync/app_cloud_sync_adapters.dart) |
 | 业务入口与界面 | [providers/cloud_sync/](../lib/presentation/providers/cloud_sync/)、[screens/cloud_sync/](../lib/presentation/screens/cloud_sync/) |
@@ -35,6 +35,7 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 一次改动只应重传受影响的部分，因此新备份沿用上一份备份的划分（`SnapshotLayout`：分包、单独存放的对象、各清单页的起点）：
 
 - 成员未变的分包原样保留，不重新读取内容；不满一半的分包并入这次要传的其他小对象。清单页沿用原来的起点，增减少量记录只改变所在的一页。
+- 只增不改的记录单独分包、单独占清单页，改一个词条不会连带重传它们。适配器用 `CloudSyncAppendOnlyAdapter` 声明，目前只有固定词使用记录。这些记录在清单页里按分包的先后排列，新增的只改变最后一页，因此分包的顺序也要保存；按记录 ID 排列会让它们散落到每一页。旧版本把两类记录混在同一个包里：成员都没变时原样保留，有成员改了才拆开，否则升级后的第一次推送就要整份重传。
 - 4.4.2 及更早版本把小图逐个存放。合计达到 512 KiB 时保持原样，因为打包会把云端已有的内容全部重传一次；云端没有备份时直接打包。只有旧版单独存放的图这样处理；新版推送时落单的小图，之后照常与其他小图合并打包。旧版能读取含图片的分包，但由它们推送时图片会重新逐个上传。
 - 划分在上传开始前写入本地 `snapshot-layout.json`，中断后重新开始的上传因此得到同样的分包；拉取后随远端清单更新，缺失时从远端 HEAD 指向的清单读出。它只影响流量：本地文件或远端旧清单损坏、丢失都不得阻止备份，这时按本机的核对凭据推断哪些图片是逐个存放的；断网、限流、登录失效与 503 是暂时故障，直接报错，不能据此改变划分。分包 ID 与成员的对应关系必须正确，所以文件带校验和，校验不符按缺失处理。
 
@@ -56,6 +57,12 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 
 - 来源写入先经过临时文件、大小与 SHA-256 校验，再发布可引用对象；半成品不能标为 READY。
 - 进程内可复用已验证句柄；跨进程重建引用后在实际读取时验证内容。文件大小、mtime、provider eTag 或 MD5 不能代替协议 SHA-256。
+- 每条记录是一个小文件，由 `BlobFileWorker` 在后台 isolate 里成批读写和核对：Android 上每次异步文件调用要几毫秒，上万条逐个处理要十几分钟。写入者始终只有一个，因为 Windows 上多个写入者跨目录改名会互相等待，比逐个写还慢。每批最多 512 条，桌面 4 MiB、Android 1 MiB；读取来源文件时同时打开的不超过 16 个。多条记录引用同一个数据块时，只读取、核对一次。
+- 一次暂存写出的几份 descriptor 内容大多相同，写第一份之前统一核对一遍数据块（`writeSnapshots`），任何一块缺失或损坏时一份都不发布。同一次操作读过的 descriptor 不再重读，但不能留到下一次操作。
+- 整理本机内容时按类型依次导出，通过 `StepProgress` 累计已处理条数，压缩预览图也计入。后面的类型有多少条，要轮到时才知道，因此只显示条数，不显示总数和比例；各段各算各的总数，会让数字和进度条来回倒退。
+- 导出、压缩预览图、读写分包时，每批之间响应暂停和取消，暂停后也不再发起下载。解析记录、核对数据块和补存合并基准不响应取消：它们很快，中途停下只会多留一个待收尾的操作。
+- 词库预览图不重复压缩（`TagPreviewExporter`）。已是备份格式的图原样使用：再压一次画质会下降，字节也会变，拉取后没改过的图就要全部重传。备份格式指 512 像素、256 KiB 以内，并且能完整解码的 8 位灰度或三通道基线 JPEG：解不开的图传出去会让其他设备报错，12 位、CMYK 等要先统一格式。每张图的结果都记住，原图的大小和时间没变就不再读取、解码和压缩。结果的内容存放在 blob store，`compressed-previews.json` 只记录它属于哪张原图；两者损坏、丢失或被回收都只是重新压缩一次，压缩参数变化时提高文件里的版本号。
+- 首次压缩预览图时桌面最多同时 3 张，Android 一张一张来，以免多占内存；取消或强制关闭后，下次从已压好的继续。轮到某张图时它可能已经不在，因为条目换图时应用会先删掉旧图，这时按没有预览图处理，不能让整次备份失败；读取期间被换掉的图，结果不能记在原来那张名下。
 - 确认前复核远端 HEAD，变化时报告预览过期，不能用旧结果覆盖新数据。本地数据变化时，合并预览同样过期；拉取与恢复则保留改过的条目，见下一节。
 - 应用前完成 preflight、恢复数据与 journal 的持久化；中断后按实际 journal 收尾，不能把异常吞掉后继续宣布成功。
 - journal 只记录阶段，不列出已完成对象；已传对象由后端 inventory 和已保存的核对凭据认出，不重复上传。已发布版本中断后可能留下带对象列表的 journal，读取端必须接受。
@@ -82,7 +89,7 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 | 使用次数、最近使用时间 | 保留本机的 |
 | 插入新条目造成的序号顺延 | 本机没有调整过顺序时采用云端的；真正调过顺序则列为一条“排列顺序” |
 | 固定词使用记录、数据包安装意图、旧版固定词分类 | 两边取并集，不覆盖也不删除 |
-| 预览图在其他设备上又压缩过一次，或 Skill 归档由其他应用版本压缩 | 内容视为相同，保留本机文件（`CloudSyncReencodingAdapter`）。预览图比较画面而不是字节：换了图片库后，同一张图再压一次的字节就不同，而每压一次颜色都会偏一点（`TagLibraryThumbnailCompressor.isRecompressed`）。说明文件格式的字段（`RecordResource.describedBy`）跟着文件走 |
+| 预览图在旧版本的设备上又压缩过，或 Skill 归档由其他应用版本压缩 | 内容视为相同，保留本机文件（`CloudSyncReencodingAdapter`）。4.4.2 及更早版本每次推送都会把收到的预览图再压一次。预览图比较画面而不是字节：换了图片库后，同一张图再压一次的字节就不同，而每压一次颜色都会偏一点（`TagLibraryThumbnailCompressor.isRecompressed`）；有一张解不开时按不同的图列出来。说明文件格式的字段（`RecordResource.describedBy`）跟着文件走 |
 | 内置的默认随机预设 | 各设备自行生成，忽略 |
 
 部分勾选的结果仍须是一份完整有效的数据。保留的条目所在分类被删除时移到顶层，词库、相簿、Vibe 与固定词都一样，不能指望本地存储自己移动，否则发布的内容会指向不存在的上级；云端条目的上级不存在，或两边移动后互为上级时，也移到顶层。自相矛盾的备份因此在拉取和恢复时会被理顺，合并则仍然拒绝它。
@@ -91,7 +98,7 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 
 写入前的最后一刻，数据源重新导出将要写入的类型，与比较时逐条核对，使用次数变了也算不一致（`CloudSyncLocalDataChangedException`）。重新压缩过的同一张预览图、顺序不同的相簿成员不算，否则重启后续做的拉取永远对不上。一条记录可能装着许多条目，例如固定词整表，不核对就会把没有勾选的编辑也一起撤销。固定词使用记录这类只增不改的数据不核对，否则边生成图边拉取时会反复重来。
 
-核对本身不能太慢：词库每次导出都要重新压缩全部预览图，数百张需要几分钟。这类适配器实现 `CloudSyncChangeStampAdapter`，词库用自身数据和预览图文件的大小、修改时间判断没有变过，就沿用比较时读到的内容，变了才重新导出。
+核对本身不能太慢：词库第一次导出要压缩全部预览图，数百张需要几分钟。这类适配器实现 `CloudSyncChangeStampAdapter`，词库用自身数据和预览图文件的大小、修改时间判断没有变过，就沿用比较时读到的内容，变了才重新导出。
 
 不一致时不写任何数据，由协调器重新读取本机、重新计算，最多三次。改过的条目保留本机版本，并在结果提示里说明，不会让整张表作废。恢复历史在上传期间遇到编辑时，已发布的快照不变，再按同样的规则写入其余条目，编辑算作尚未推送的本机改动。待确认的拉取只保存在内存里，重启后需要重新拉取。
 
@@ -122,6 +129,7 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 
 - `applyStarted` 只能在全部校验通过、紧接着写本地数据时落盘，写完立即记为 `savingBase`，再核对 HEAD。提前记录或推迟确认，都会让收尾覆盖用户后来的编辑。
 - 收尾时的回滚用同一套核对：一条记录里有写入前后两份快照都没有的内容，说明重启后又改过，保留现状。崩溃会留下新旧混合或缺少文件的记录，因此按字段核对，这些不算编辑。文件缺失时有的适配器会跳过整条记录，分不清是用户删除还是文件没换完，有文件的条目一律放回去。本机数据读不出来时无从判断，整体回滚。写入失败时当场进行的回滚不核对。
+- 回滚不响应取消和暂停（`OperationToken.runUninterrupted`）。导出本机数据可以中途取消，而回滚前的核对也要导出：把取消当成“读不出来”会整体回滚，盖掉用户后来的编辑。
 - 恢复历史与合并在上传之前先校验一次，不通过就作废，不能让其他设备收到本机拒绝的快照。上传期间本地数据可能又变了，写入前还要再校验一次；这时被拒绝的合并已经发布，按下文保存合并基准。
 - 已发布版本在校验不通过、还没写本地数据时也会记下 `rollbackStarted`，并因回滚被同一项校验拒绝而停在这里。堆栈表明错误来自 `AppCloudSyncDataSource.apply` 的校验时，按未写本地数据收尾，保留之后的编辑；其余情况无法排除已经写过，完成回滚。
 - 在写本地数据之前失败的操作当场清理；只有 HEAD 是否已提交无法确定时才留下 journal。

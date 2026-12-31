@@ -25,6 +25,8 @@ import '../../../data/cloud_sync/app_cloud_sync_adapters.dart';
 import '../../../data/cloud_sync/app_cloud_sync_data_source.dart';
 import '../../../data/cloud_sync/agent_cloud_sync_adapters.dart';
 import '../../../data/cloud_sync/cloud_sync_data_adapter_registry.dart';
+import '../../../data/cloud_sync/compressed_preview_cache.dart';
+import '../../../data/cloud_sync/verified_blob_store.dart';
 import '../../../data/services/precise_ref_library_storage_service.dart';
 import '../../../data/services/tag_library_io_service.dart';
 import '../../../data/services/vibe_library_storage_service.dart';
@@ -120,6 +122,9 @@ final cloudSyncApplicationServiceProvider =
         },
         coordinatorFactory:
             (backend, scope, contentSelection, connection) async {
+              final support = await getApplicationSupportDirectory();
+              final root = _cloudSyncLocalRoot(support, connection);
+              final blobs = VerifiedBlobStore(root);
               final agentSkills = AgentSkillsCloudSyncAdapter(
                 roots: await ref
                     .read(agentSettingsProvider.notifier)
@@ -136,6 +141,7 @@ final cloudSyncApplicationServiceProvider =
                   onlineGalleryLocalFavoritesRepositoryProvider,
                 ),
                 tagLibraryIO: TagLibraryIOService(),
+                tagPreviewCache: CompressedPreviewCache(root, blobs),
                 isFfdkjInstalled: () =>
                     ref.read(zhDictionaryServiceProvider).state.isInstalled,
                 recordPendingFfdkjInstallIntent: () => local.setSetting(
@@ -178,13 +184,12 @@ final cloudSyncApplicationServiceProvider =
                 afterApply: (adapterIds) =>
                     refreshCloudSyncRuntime(ref, adapterIds),
               );
-              final support = await getApplicationSupportDirectory();
-              final root = _cloudSyncLocalRoot(support, connection);
               return SyncCoordinator(
                 backend: backend,
                 dataSource: AppCloudSyncDataSource(
                   registry: registry,
                   root: root,
+                  blobs: blobs,
                 ),
                 journalStore: JournalStore(File('${root.path}/journal.json')),
               );

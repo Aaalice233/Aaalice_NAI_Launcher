@@ -184,6 +184,13 @@ class CloudSyncProgressView {
   final int totalObjects;
   final int reusedObjects;
 
+  /// 没有总数时只有已处理的条数。
+  String? get objectCount => switch ((completedObjects, totalObjects)) {
+    (0, 0) => null,
+    (final completed, 0) => '$completed',
+    (final completed, final total) => '$completed / $total',
+  };
+
   double? get fraction {
     if (stage == 'preparing') return null;
     if (totalBytes > 0) return completedBytes / totalBytes;

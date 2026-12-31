@@ -26,23 +26,16 @@ class CloudSyncPreviewStorage implements CloudSyncPreviewStore {
     final root = _syncPreview;
     final metadata = File('${root.path}/preview.json');
     if (await metadata.exists()) await metadata.delete();
-    await _operations.writeSnapshot(
-      Directory('${root.path}/local'),
-      preview.local,
-    );
-    await _operations.writeSnapshot(
-      Directory('${root.path}/base'),
-      preview.base,
-    );
     final remote = preview.remote;
-    if (remote != null) {
-      await _operations.writeSnapshot(Directory('${root.path}/remote'), remote);
-    } else {
-      final remoteDirectory = Directory('${root.path}/remote');
-      if (await remoteDirectory.exists()) {
-        await remoteDirectory.delete(recursive: true);
-      }
+    final remoteDirectory = Directory('${root.path}/remote');
+    if (remote == null && await remoteDirectory.exists()) {
+      await remoteDirectory.delete(recursive: true);
     }
+    await _operations.writeSnapshots([
+      (Directory('${root.path}/local'), (id: null, data: preview.local)),
+      (Directory('${root.path}/base'), (id: null, data: preview.base)),
+      if (remote != null) (remoteDirectory, (id: null, data: remote)),
+    ]);
     await _writePreviewMetadata(metadata, {
       'version': 1,
       'remoteRevision': preview.remoteRevision,
@@ -124,14 +117,10 @@ class CloudSyncPreviewStorage implements CloudSyncPreviewStore {
     final root = _restorePreview(snapshotId);
     final metadata = File('${root.path}/preview.json');
     if (await metadata.exists()) await metadata.delete();
-    await _operations.writeSnapshot(
-      Directory('${root.path}/local'),
-      preview.local,
-    );
-    await _operations.writeSnapshot(
-      Directory('${root.path}/target'),
-      preview.target,
-    );
+    await _operations.writeSnapshots([
+      (Directory('${root.path}/local'), (id: null, data: preview.local)),
+      (Directory('${root.path}/target'), (id: null, data: preview.target)),
+    ]);
     await _writePreviewMetadata(metadata, {
       'version': 2,
       'snapshotId': snapshotId,

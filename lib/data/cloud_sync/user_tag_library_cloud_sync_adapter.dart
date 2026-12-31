@@ -5,16 +5,19 @@ import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 
 import '../../core/cloud_sync/change_review.dart';
+import '../../core/cloud_sync/data_source.dart';
 import '../../core/storage/local_storage_service.dart';
 import '../../core/utils/byte_content.dart';
 import '../services/tag_library_io_service.dart';
 import '../services/tag_library_portable_thumbnail_store.dart';
 import 'cloud_sync_data_adapter.dart';
+import 'compressed_preview_cache.dart';
 import 'portable_sync_record.dart';
 import 'review/record_review_section.dart';
 import 'review/record_shape.dart';
 import 'review/review_section.dart';
 import 'tag_library_thumbnail_compressor.dart';
+import 'tag_preview_exporter.dart';
 
 class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     implements
@@ -25,15 +28,18 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   UserTagLibraryCloudSyncAdapter(
     this._storage,
     this._io, {
+    required CompressedPreviewCache previewCache,
     this.includeThumbnails = true,
     TagLibraryThumbnailCompressor thumbnailCompressor =
         const TagLibraryThumbnailCompressor(),
-  }) : _thumbnailCompressor = thumbnailCompressor;
+  }) : _thumbnailCompressor = thumbnailCompressor,
+       _previews = TagPreviewExporter(_io, thumbnailCompressor, previewCache);
 
   final LocalStorageService _storage;
   final TagLibraryIOService _io;
   final bool includeThumbnails;
   final TagLibraryThumbnailCompressor _thumbnailCompressor;
+  final TagPreviewExporter _previews;
 
   static const adapterId = 'user-tag-library';
 
@@ -119,19 +125,14 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   /// and further compressed if other devices have pushed ours again.
   Future<bool> _isSamePreview(String? path, BinaryCopies copies) async {
     final backup = await _readAll(copies.backup.openRead());
-    if (path != null &&
-        await _io.thumbnailLength(path) == backup.length &&
-        ByteContent.equals(await _readAll(_io.openThumbnail(path)), backup)) {
-      return true;
+    if (path != null && await _io.thumbnailLength(path) == backup.length) {
+      final shown = await _io.readThumbnail(path);
+      if (shown != null && ByteContent.equals(shown, backup)) return true;
     }
-    try {
-      return await _thumbnailCompressor.isRecompressed(
-        exported: await _readAll(copies.exported.openRead()),
-        backup: backup,
-      );
-    } on FormatException {
-      return false;
-    }
+    return _thumbnailCompressor.isRecompressed(
+      exported: await _readAll(copies.exported.openRead()),
+      backup: backup,
+    );
   }
 
   static Future<Uint8List> _readAll(Stream<List<int>> content) async {
@@ -140,7 +141,7 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     return builder.takeBytes();
   }
 
-  /// Compressing hundreds of previews takes minutes.
+  /// Compressing hundreds of previews for the first time takes minutes.
   @override
   Future<String> changeStamp() async {
     final entries = _storage.getTagLibraryEntriesJson();
@@ -156,28 +157,32 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
-    for (final original in _decodeList(_storage.getTagLibraryEntriesJson())) {
-      final entry = Map<String, dynamic>.from(original);
-      final thumbnailPath = entry.remove('thumbnail') as String?;
-      final compressed = includeThumbnails && thumbnailPath?.isNotEmpty == true
-          ? await _compressThumbnail(thumbnailPath!)
-          : null;
+    final entries = _decodeList(_storage.getTagLibraryEntriesJson());
+    final previews = includeThumbnails
+        ? await _previews.export({
+            for (final entry in entries) ?entry['thumbnail'] as String?,
+          })
+        : const <String, CloudSyncPayload>{};
+    for (final entry in entries) {
+      final preview = previews[entry.remove('thumbnail')];
       yield PortableSyncRecord(
         adapterId: id,
         id: 'entry:${entry['id']}',
         kind: 'entry',
         data: {
           'entry': entry,
-          if (compressed != null) 'thumbnailExtension': compressed.extension,
+          if (preview != null)
+            'thumbnailExtension': CompressedTagThumbnail.extension,
         },
-        resource: compressed == null
+        resource: preview == null
             ? null
             : PortableSyncResource(
                 relativePath:
-                    'tag-library/${entry['id']}/thumbnail${compressed.extension}',
-                length: compressed.bytes.length,
-                mediaType: compressed.mediaType,
-                openRead: () => Stream.value(compressed.bytes),
+                    'tag-library/${entry['id']}/thumbnail'
+                    '${CompressedTagThumbnail.extension}',
+                length: preview.length,
+                mediaType: CompressedTagThumbnail.mediaType,
+                openRead: preview.openRead,
               ),
       );
     }
@@ -319,12 +324,6 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   Future<void> _restoreJson(String? entries, String? categories) async {
     await _storage.setTagLibraryEntriesJson(entries ?? '[]');
     await _storage.setTagLibraryCategoriesJson(categories ?? '[]');
-  }
-
-  Future<CompressedTagThumbnail?> _compressThumbnail(String path) async {
-    final length = await _io.thumbnailLength(path);
-    if (length == null) return null;
-    return _thumbnailCompressor.compress(_io.openThumbnail(path));
   }
 
   List<Map<String, dynamic>> _decodeList(String? raw) {

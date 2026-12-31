@@ -104,7 +104,7 @@ void main() {
     final mounted = await ImageMetadataService().getMetadataFromBytes(bytes);
     expect(mounted?.fixedTagUsageData, isNotNull);
 
-    await FixedTagUsageRecordStore().removeUsage(hash);
+    await FixedTagUsageRecordStore().removeUsage([hash]);
     final cached = await ImageMetadataService().getMetadataFromBytes(bytes);
 
     expect(cached, isNotNull);

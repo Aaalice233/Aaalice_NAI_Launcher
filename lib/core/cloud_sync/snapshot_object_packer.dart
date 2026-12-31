@@ -1,6 +1,7 @@
 import 'package:crypto/crypto.dart' as hashes;
 
 import 'data_source.dart';
+import 'item_batches.dart';
 import 'models.dart';
 import 'operation.dart';
 import 'snapshot_layout.dart';
@@ -34,22 +35,34 @@ class SnapshotObjectPacker {
       ref.size! <= smallResourceBytes;
 
   /// Replaces small objects in [payloads] with packs and returns their members.
+  /// Packs of the [previous] backup come first and in their order.
+  ///
+  /// Records in [appendOnly] are never edited. Their documents get packs of
+  /// their own, so that an edit elsewhere does not make them travel again.
   static Future<Map<String, List<String>>> pack(
     List<SnapshotRecordRef> refs,
     Map<String, CloudSyncPayload> payloads,
     OperationToken token, {
     SnapshotLayout previous = const SnapshotLayout(),
+    Set<String> appendOnly = const {},
   }) async {
     final packer = SnapshotObjectPacker._(payloads, token);
-    final documents = {
-      for (final ref in refs)
-        if (_isSmallDocument(ref)) ref.objectId!,
-    };
+    final documents = <String>{};
+    final additions = <String>{};
+    for (final ref in refs) {
+      if (!_isSmallDocument(ref)) continue;
+      (appendOnly.contains(ref.recordId) ? additions : documents).add(
+        ref.objectId!,
+      );
+    }
+    additions.removeAll(documents);
     // Resources change far less often than documents. Apart from each other,
     // an edited document never makes images travel again.
     final resources = {
       for (final ref in refs)
-        if (_isSmallResource(ref) && !documents.contains(ref.objectId))
+        if (_isSmallResource(ref) &&
+            !documents.contains(ref.objectId) &&
+            !additions.contains(ref.objectId))
           ref.objectId!,
     };
     // Packing what the cloud already holds would upload all of it again.
@@ -57,12 +70,34 @@ class SnapshotObjectPacker {
     if (packer._bytesOf(singles) >= targetBytes ~/ 2) {
       resources.removeAll(singles);
     }
+    packer._keepMixedPacks(documents, additions, previous.packs);
     await packer._pack(documents, previous.packs);
     await packer._pack(resources, previous.packs);
+    await packer._pack(additions, previous.packs);
     return {
-      for (final id in packer._packs.keys.toList()..sort())
-        id: packer._packs[id]!,
+      for (final id in previous.packs.keys) id: ?packer._packs.remove(id),
+      ...packer._packs,
     };
+  }
+
+  /// Earlier releases packed all documents together. Such a pack stays until
+  /// one of its members changes, because dividing it uploads all of it again.
+  void _keepMixedPacks(
+    Set<String> documents,
+    Set<String> additions,
+    Map<String, List<String>> previous,
+  ) {
+    final remaining = {...documents, ...additions};
+    _keepPacks(
+      remaining,
+      previous,
+      (members) =>
+          _isHalfFull(members) &&
+          members.any(documents.contains) &&
+          members.any(additions.contains),
+    );
+    documents.retainAll(remaining);
+    additions.retainAll(remaining);
   }
 
   Future<void> _pack(
@@ -70,22 +105,13 @@ class SnapshotObjectPacker {
     Map<String, List<String>> previous,
   ) async {
     final remaining = {...objects};
-    // Known packs keep their id. Reading them again only to name them would
-    // touch every file of the library.
-    void keepWhere(bool Function(List<String> members) isWanted) {
-      for (final MapEntry(key: id, value: members) in previous.entries) {
-        if (remaining.containsAll(members) &&
-            _fits(members) &&
-            isWanted(members) &&
-            _add(id, members)) {
-          remaining.removeAll(members);
-        }
-      }
-    }
-
-    keepWhere(_isHalfFull);
+    _keepPacks(remaining, previous, _isHalfFull);
     // Smaller packs are merged with whatever else has to travel this time.
-    keepWhere((members) => members.length == remaining.length);
+    _keepPacks(
+      remaining,
+      previous,
+      (members) => members.length == remaining.length,
+    );
 
     var group = <String>[];
     var length = 0;
@@ -101,6 +127,24 @@ class SnapshotObjectPacker {
       length += size;
     }
     await _packGroup(group);
+  }
+
+  /// Takes over the wanted packs whose members are all among [remaining], and
+  /// removes those. Known packs keep their id: reading them again only to name
+  /// them would touch every file of the library.
+  void _keepPacks(
+    Set<String> remaining,
+    Map<String, List<String>> previous,
+    bool Function(List<String> members) isWanted,
+  ) {
+    for (final MapEntry(key: id, value: members) in previous.entries) {
+      if (remaining.containsAll(members) &&
+          _fits(members) &&
+          isWanted(members) &&
+          _add(id, members)) {
+        remaining.removeAll(members);
+      }
+    }
   }
 
   bool _fits(List<String> members) =>
@@ -139,10 +183,11 @@ class SnapshotObjectPacker {
   static Stream<List<int>> _readMembers(
     List<CloudSyncPayload> members, [
     OperationToken? token,
-  ]) async* {
-    for (final member in members) {
-      await (token ?? OperationToken.current)?.checkpoint();
-      yield await member.readBytes();
-    }
-  }
+  ]) => Stream.fromFuture(
+    mapInBatches(
+      members,
+      (member) => member.readBytes(),
+      token: token ?? OperationToken.current,
+    ),
+  ).expand((contents) => contents);
 }

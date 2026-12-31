@@ -326,6 +326,40 @@ void main() {
     },
   );
 
+  test('every read of local data tells how far it is', () async {
+    final fixture = await _Fixture.create();
+    addTearDown(fixture.dispose);
+    final _Fixture(:coordinator, :source) = fixture;
+    final counts = <int>[];
+    void onProgress(SyncProgress progress) {
+      if (progress.phase == SyncPhase.hashing) {
+        counts.add(progress.objectsCompleted);
+      }
+    }
+
+    final original = await coordinator.uploadLocal(onProgress: onProgress);
+    await coordinator.preview(onProgress: onProgress);
+    await coordinator.synchronize(onProgress: onProgress);
+    source.local = CloudSyncSnapshotData([
+      _record('note', [9]),
+    ]);
+    final review = await coordinator.previewRestore(
+      original.snapshotId,
+      onProgress: onProgress,
+    );
+    await coordinator.restore(
+      original.snapshotId,
+      accepted: review.everyId,
+      onProgress: onProgress,
+    );
+    await coordinator.pull(onProgress: onProgress);
+
+    expect(source.captureCount, 6);
+    expect(counts, [
+      for (var read = 0; read < 6; read++) ...[0, 1],
+    ]);
+  });
+
   test('cancellation rolls back staging and leaves HEAD uncommitted', () async {
     final fixture = await _Fixture.create();
     addTearDown(fixture.dispose);

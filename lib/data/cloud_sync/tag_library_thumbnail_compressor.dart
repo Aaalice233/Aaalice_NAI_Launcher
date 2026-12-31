@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import '../../core/utils/decoded_image_size.dart';
+import '../../core/utils/exif_container.dart';
 import '../../core/utils/exif_orientation.dart';
 import '../../core/utils/isolate_pool.dart';
 import '../../core/utils/pica_lanczos_resizer.dart';
@@ -10,9 +12,10 @@ import '../../core/utils/pica_lanczos_resizer.dart';
 class CompressedTagThumbnail {
   const CompressedTagThumbnail(this.bytes);
 
+  static const extension = '.jpg';
+  static const mediaType = 'image/jpeg';
+
   final Uint8List bytes;
-  String get extension => '.jpg';
-  String get mediaType => 'image/jpeg';
 }
 
 typedef _RgbPixels = ({int width, int height, Uint8List bytes});
@@ -28,18 +31,40 @@ class TagLibraryThumbnailCompressor {
   /// 每压一次，整块颜色朝同一方向偏约 1 级；肉眼可辨的改动在 4 级以上。
   static const int _blockTolerance = 3;
 
-  /// 读完源图后在后台 isolate 解码、缩放并编码。
-  Future<CompressedTagThumbnail> compress(Stream<List<int>> source) async {
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in source) {
-      builder.add(chunk);
+  /// 比较时最多再压几次。每压一次抵消掉一次偏移，经多台设备转手的图也认得出。
+  static const int _maximumRepeats = 2;
+
+  /// 已是备份格式的图原样返回，其余解码、缩放并编码，都在后台 isolate 进行。
+  Future<CompressedTagThumbnail> compress(Uint8List original) =>
+      ComputeGate().runIsolate(
+        () => isBackupFormat(original)
+            ? CompressedTagThumbnail(original)
+            : compressBytes(original),
+      );
+
+  /// 再压一次会降低画质，字节也会变，没改过的图就要重传。损坏的图只看文件头认不出，
+  /// 传出去会让其他设备报错，所以要完整解码一遍。
+  static bool isBackupFormat(Uint8List bytes) {
+    if (bytes.length > targetBytes || !ExifContainer.isCompleteJpeg(bytes)) {
+      return false;
     }
-    return _compressInBackground(builder.takeBytes());
+    final size = DecodedImageSize.readHeader(bytes);
+    return size != null &&
+        math.max(size.$1, size.$2) <= maximumEdge &&
+        _hasPlainFrame(bytes) &&
+        !ExifOrientation.transformsPixels(bytes) &&
+        _tryDecode(bytes) != null;
   }
 
-  static Future<CompressedTagThumbnail> _compressInBackground(
-    Uint8List bytes,
-  ) => ComputeGate().runIsolate(() => compressBytes(bytes));
+  /// 只认 8 位灰度或三通道的基线图，帧头依次是位深、高、宽、通道数。image 包不看位深，
+  /// 会把 12 位图解成乱码；CMYK 在各平台上颜色不一。
+  static bool _hasPlainFrame(Uint8List bytes) =>
+      ExifContainer.jpegHeaderSegments(bytes).any(
+        (segment) => switch (segment) {
+          (marker: 0xC0, payload: [8, _, _, _, _, 1 || 3, ...]) => true,
+          _ => false,
+        },
+      );
 
   /// 同步压缩，供后台 isolate 调用；源图无法解码时抛出 [FormatException]。
   static CompressedTagThumbnail compressBytes(Uint8List bytes) {
@@ -91,7 +116,8 @@ class TagLibraryThumbnailCompressor {
     }
   }
 
-  /// [backup] 是否由 [exported] 反复压缩而来。各版本图片库编码的字节不同，只能比较画面。
+  /// [backup] 是否由 [exported] 反复压缩而来。各版本图片库编码的字节不同，只能比较画面；
+  /// 有一张无法解码就不算。
   Future<bool> isRecompressed({
     required Uint8List exported,
     required Uint8List backup,
@@ -100,23 +126,32 @@ class TagLibraryThumbnailCompressor {
   static bool isRecompressedBytes(Uint8List exported, Uint8List backup) {
     final there = _decodeRgb(backup);
     if (there == null) return false;
-    bool matches(Uint8List candidate) {
+    var candidate = exported;
+    for (var repeats = 0; ; repeats++) {
       final here = _decodeRgb(candidate);
-      return here != null && _looksSame(here, there);
+      if (here == null) return false;
+      if (_looksSame(here, there)) return true;
+      if (repeats == _maximumRepeats) return false;
+      candidate = compressBytes(candidate).bytes;
     }
-
-    // 再压一次可以抵消掉一次偏移，经多台设备转手的图也认得出。
-    return matches(exported) || matches(compressBytes(exported).bytes);
   }
 
   static _RgbPixels? _decodeRgb(Uint8List bytes) {
-    final decoded = ExifOrientation.decodeUpright(bytes);
+    final decoded = _tryDecode(bytes);
     if (decoded == null) return null;
     return (
       width: decoded.width,
       height: decoded.height,
       bytes: decoded.getBytes(order: img.ChannelOrder.rgb),
     );
+  }
+
+  static img.Image? _tryDecode(Uint8List bytes) {
+    try {
+      return ExifOrientation.decodeUpright(bytes);
+    } on img.ImageException {
+      return null;
+    }
   }
 
   static bool _looksSame(_RgbPixels one, _RgbPixels other) {

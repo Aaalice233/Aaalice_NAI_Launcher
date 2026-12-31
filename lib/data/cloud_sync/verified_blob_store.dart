@@ -1,7 +1,4 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -9,36 +6,33 @@ import 'package:crypto/crypto.dart';
 import '../../core/cloud_sync/data_source.dart';
 import '../../core/cloud_sync/models.dart';
 import '../../core/cloud_sync/telemetry.dart';
+import 'blob_file_worker.dart';
 
 /// A payload handle whose backing blob was verified by [VerifiedBlobStore].
 final class VerifiedBlobPayload extends CloudSyncPayload
     implements VerifiedCloudSyncPayload {
-  VerifiedBlobPayload._({
+  VerifiedBlobPayload._(
+    this._store, {
     required super.length,
     required super.sha256,
-    required CloudPayloadReader verifiedRead,
-    required this.storeRoot,
-  }) : super(openRead: verifiedRead);
+  }) : super(
+         openRead: () =>
+             Stream.fromFuture(_store._read((length: length, sha256: sha256))),
+       );
 
-  final String storeRoot;
+  final VerifiedBlobStore _store;
 
+  /// The store has verified the content, which is not hashed again.
   @override
   Future<Uint8List> readBytes() async {
-    final builder = BytesBuilder(copy: false);
-    var read = 0;
-    await for (final chunk in readStream()) {
-      read += chunk.length;
-      if (read > length) {
-        throw const CloudFormatException('record payload length mismatch');
-      }
-      builder.add(chunk);
-    }
-    if (read != length) {
-      throw const CloudFormatException('record payload length mismatch');
-    }
-    return builder.takeBytes();
+    CloudSyncTelemetry.recordPayloadOpen();
+    final content = await _store._read((length: length, sha256: this.sha256));
+    CloudSyncTelemetry.recordLocalRead(content.length);
+    return content;
   }
 }
+
+typedef BlobIdentity = ({int length, String sha256});
 
 /// Process-local content-addressed storage for verified cloud payloads.
 ///
@@ -51,126 +45,70 @@ final class VerifiedBlobStore {
 
   final Directory root;
   final Directory _temporary;
-  final Map<String, _VerifiedFileState> _verified = {};
-  final Random _random = Random.secure();
+  late final BlobFileWorker _files = BlobFileWorker(root, _temporary);
+  late final String _path = root.absolute.path;
+  final Map<String, BlobFileState> _verified = {};
 
-  Future<VerifiedBlobPayload> putBytes(List<int> bytes) async {
+  /// Fails without storing anything if [bytes] are not what [expectedSha256]
+  /// says.
+  Future<VerifiedBlobPayload> putBytes(
+    List<int> bytes, {
+    String? expectedSha256,
+  }) async {
     if (bytes.length > maxCloudRecordPayloadBytes) {
       throw const CloudFormatException('record is too large');
     }
     CloudSyncTelemetry.recordHashPass();
     final digest = sha256.convert(bytes).toString();
-    // Most of a library is stored already and needs no file written.
-    final stored = await tryOpen(length: bytes.length, sha256: digest);
-    if (stored != null) return stored;
-    final temporary = await _temporaryFile();
-    try {
-      await temporary.writeAsBytes(bytes);
-      CloudSyncTelemetry.recordLocalWrite(bytes.length, flushed: true);
-    } catch (_) {
-      if (await temporary.exists()) await temporary.delete();
-      rethrow;
-    }
-    return _publish(temporary, bytes.length, digest);
-  }
-
-  Future<VerifiedBlobPayload> putStream(
-    CloudPayloadReader openRead, {
-    int? expectedLength,
-    String? expectedSha256,
-  }) async {
-    if (expectedLength != null &&
-        (expectedLength < 0 || expectedLength > maxCloudRecordPayloadBytes)) {
-      throw const CloudFormatException('record is too large');
-    }
-    if (expectedSha256 != null &&
-        !RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedSha256)) {
-      throw const CloudFormatException('invalid payload checksum');
-    }
-    final temporary = await _temporaryFile();
-    final sink = temporary.openWrite(mode: FileMode.writeOnly);
-    Digest? computedDigest;
-    CloudSyncTelemetry.recordHashPass();
-    final hashing = sha256.startChunkedConversion(
-      ChunkedConversionSink.withCallback((digests) {
-        computedDigest = digests.single;
-      }),
-    );
-    var length = 0;
-    try {
-      await for (final chunk in openRead()) {
-        length += chunk.length;
-        if (length > maxCloudRecordPayloadBytes ||
-            (expectedLength != null && length > expectedLength)) {
-          throw const CloudFormatException('record payload length mismatch');
-        }
-        hashing.add(chunk);
-        sink.add(chunk);
-      }
-      hashing.close();
-      await sink.flush();
-      await sink.close();
-      CloudSyncTelemetry.recordLocalWrite(length, flushed: true);
-    } catch (_) {
-      await sink.close().catchError((_) {});
-      if (await temporary.exists()) await temporary.delete();
-      rethrow;
-    }
-    final digest = computedDigest.toString();
-    if ((expectedLength != null && length != expectedLength) ||
-        (expectedSha256 != null && digest != expectedSha256)) {
-      await temporary.delete();
+    if (expectedSha256 != null && digest != expectedSha256) {
       throw const CloudFormatException('record payload verification failed');
     }
-    return _publish(temporary, length, digest);
+    final [result] = await _run([
+      BlobFileRequest.store(
+        bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+        digest,
+        known: _verified[digest],
+      ),
+    ]);
+    if (result.isWritten) {
+      CloudSyncTelemetry.recordLocalWrite(bytes.length, flushed: true);
+    }
+    return _handle((length: bytes.length, sha256: digest));
   }
 
-  Future<File> _temporaryFile() async {
-    await _temporary.create(recursive: true);
-    return File(
-      '${_temporary.path}/${DateTime.now().microsecondsSinceEpoch}-'
-      '${_random.nextInt(1 << 32).toRadixString(16)}',
-    );
+  Future<VerifiedBlobPayload> open(BlobIdentity blob) async {
+    await _requireAll([blob]);
+    return _handle(blob);
   }
 
-  Future<VerifiedBlobPayload> _publish(
-    File temporary,
-    int length,
-    String digest,
+  /// Null if there is no such blob. A damaged one is an error.
+  Future<VerifiedBlobPayload?> tryOpen(BlobIdentity blob) async {
+    final [result] = await _run([_check(blob)]);
+    return result.isMissing ? null : _handle(blob);
+  }
+
+  /// Handles by SHA-256.
+  Future<Map<String, VerifiedBlobPayload>> openAll(
+    Iterable<BlobIdentity> blobs,
   ) async {
-    await root.create(recursive: true);
-    final target = _file(digest);
-    if (await target.exists()) {
-      await temporary.delete();
-      await _verify(target, length, digest);
-    } else {
-      try {
-        await temporary.rename(target.path);
-      } on FileSystemException {
-        if (!await target.exists()) rethrow;
-        if (await temporary.exists()) await temporary.delete();
-        await _verify(target, length, digest);
+    await _requireAll(blobs);
+    return {for (final blob in blobs) blob.sha256: _handle(blob)};
+  }
+
+  /// Checks that [payloads] come from this store and are still intact.
+  Future<void> assertVerifiedHandles(
+    Iterable<VerifiedBlobPayload> payloads,
+  ) async {
+    for (final payload in payloads) {
+      if (payload._store._path != _path ||
+          !_verified.containsKey(payload.sha256)) {
+        throw const CloudFormatException('payload handle is not verified');
       }
     }
-    _verified[digest] = _VerifiedFileState.fromStat(await target.stat());
-    return _handle(length, digest);
-  }
-
-  Future<VerifiedBlobPayload> open({
-    required int length,
-    required String sha256,
-  }) async {
-    final file = _file(sha256);
-    await _verify(file, length, sha256);
-    return _handle(length, sha256);
-  }
-
-  Future<VerifiedBlobPayload?> tryOpen({
-    required int length,
-    required String sha256,
-  }) async {
-    if (!await _file(sha256).exists()) return null;
-    return open(length: length, sha256: sha256);
+    await _requireAll([
+      for (final payload in payloads)
+        (length: payload.length, sha256: payload.sha256),
+    ]);
   }
 
   Future<int> sweep(
@@ -214,136 +152,49 @@ final class VerifiedBlobStore {
     }
   }
 
-  Future<void> assertVerifiedHandle(VerifiedBlobPayload payload) async {
-    if (payload.storeRoot != root.absolute.path ||
-        !_verified.containsKey(payload.sha256)) {
-      throw const CloudFormatException('payload handle is not verified');
-    }
-    await _verify(_file(payload.sha256), payload.length, payload.sha256);
+  VerifiedBlobPayload _handle(BlobIdentity blob) =>
+      VerifiedBlobPayload._(this, length: blob.length, sha256: blob.sha256);
+
+  Future<Uint8List> _read(BlobIdentity blob) async {
+    final [result] = await _run([_check(blob, wantsContent: true)]);
+    return result.content ??
+        (throw const CloudFormatException('verified blob is missing'));
   }
 
-  VerifiedBlobPayload _handle(int length, String digest) =>
-      VerifiedBlobPayload._(
-        length: length,
-        sha256: digest,
-        storeRoot: root.absolute.path,
-        verifiedRead: () async* {
-          final file = _file(digest);
-          final beforeOpen = _VerifiedFileState.fromStat(await file.stat());
-          if (beforeOpen.size != length) {
-            throw const CloudFormatException(
-              'verified blob is missing or truncated',
-            );
-          }
-          final reader = await file.open();
-          try {
-            final afterOpen = _VerifiedFileState.fromStat(await file.stat());
-            if (beforeOpen != afterOpen) {
-              throw const CloudFormatException(
-                'verified blob changed while opening',
-              );
-            }
-            if (_verified[digest] != afterOpen) {
-              CloudSyncTelemetry.recordHashPass();
-              final actual =
-                  (await sha256.bind(_trackedReader(reader, length)).first)
-                      .toString();
-              if (actual != digest) {
-                _verified.remove(digest);
-                throw const CloudFormatException(
-                  'verified blob checksum mismatch',
-                );
-              }
-              _verified[digest] = afterOpen;
-              await reader.setPosition(0);
-            }
-            var remaining = length;
-            while (remaining > 0) {
-              final chunk = await reader.read(min(64 * 1024, remaining));
-              if (chunk.isEmpty) {
-                throw const CloudFormatException(
-                  'verified blob is missing or truncated',
-                );
-              }
-              remaining -= chunk.length;
-              yield chunk;
-            }
-            if (await reader.readByte() != -1) {
-              throw const CloudFormatException(
-                'verified blob length changed while reading',
-              );
-            }
-          } finally {
-            await reader.close();
-          }
-        },
+  Future<void> _requireAll(Iterable<BlobIdentity> blobs) async {
+    // Entries that share a preview share its blob.
+    final results = await _run([
+      for (final blob in blobs.toSet()) _check(blob),
+    ]);
+    if (results.any((result) => result.isMissing)) {
+      throw const CloudFormatException('verified blob is missing');
+    }
+  }
+
+  BlobFileRequest _check(BlobIdentity blob, {bool wantsContent = false}) =>
+      BlobFileRequest.check(
+        length: blob.length,
+        sha256: blob.sha256,
+        known: _verified[blob.sha256],
+        wantsContent: wantsContent,
       );
 
-  Future<void> _verify(File file, int length, String digest) async {
-    final stat = await file.stat();
-    if (stat.type != FileSystemEntityType.file || stat.size != length) {
-      throw const CloudFormatException('verified blob is missing or truncated');
-    }
-    final state = _VerifiedFileState.fromStat(stat);
-    if (_verified[digest] == state) return;
-    CloudSyncTelemetry.recordHashPass();
-    final actual = (await sha256.bind(_trackedRead(file)).first).toString();
-    if (actual != digest) {
-      _verified.remove(digest);
-      throw const CloudFormatException('verified blob checksum mismatch');
-    }
-    _verified[digest] = state;
-  }
-
-  Stream<List<int>> _trackedRead(File file) async* {
-    await for (final chunk in file.openRead()) {
-      CloudSyncTelemetry.recordLocalRead(chunk.length);
-      yield chunk;
-    }
-  }
-
-  Stream<List<int>> _trackedReader(RandomAccessFile reader, int length) async* {
-    var remaining = length;
-    while (remaining > 0) {
-      final chunk = await reader.read(min(64 * 1024, remaining));
-      if (chunk.isEmpty) {
-        throw const CloudFormatException(
-          'verified blob is missing or truncated',
-        );
+  /// Remembers which blobs are intact and fails if one is damaged.
+  Future<List<BlobFileResult>> _run(List<BlobFileRequest> requests) async {
+    final results = await _files.run(requests);
+    for (final (index, request) in requests.indexed) {
+      final BlobFileResult(:state, :failure, :isHashed) = results[index];
+      if (isHashed) {
+        CloudSyncTelemetry.recordHashPass();
+        CloudSyncTelemetry.recordLocalRead(request.length);
       }
-      remaining -= chunk.length;
-      CloudSyncTelemetry.recordLocalRead(chunk.length);
-      yield chunk;
+      if (state == null) {
+        _verified.remove(request.sha256);
+      } else {
+        _verified[request.sha256] = state;
+      }
+      if (failure != null) throw CloudFormatException(failure);
     }
+    return results;
   }
-
-  File _file(String digest) => File('${root.path}/$digest');
-}
-
-final class _VerifiedFileState {
-  const _VerifiedFileState({
-    required this.size,
-    required this.modified,
-    required this.changed,
-  });
-
-  factory _VerifiedFileState.fromStat(FileStat stat) => _VerifiedFileState(
-    size: stat.size,
-    modified: stat.modified.toUtc(),
-    changed: stat.changed.toUtc(),
-  );
-
-  final int size;
-  final DateTime modified;
-  final DateTime changed;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _VerifiedFileState &&
-      other.size == size &&
-      other.modified == modified &&
-      other.changed == changed;
-
-  @override
-  int get hashCode => Object.hash(size, modified, changed);
 }

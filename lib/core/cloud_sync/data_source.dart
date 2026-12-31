@@ -258,6 +258,12 @@ abstract interface class CloudSyncLayoutStore {
   Future<void> writeLayout(SnapshotLayout layout);
 }
 
+/// Optional knowledge of records that are only ever added. Stored apart from
+/// the others, they do not travel again with every edit.
+abstract interface class CloudSyncAppendOnlyRecords {
+  Future<Set<String>> appendOnlyRecordIds(CloudSyncSnapshotData snapshot);
+}
+
 /// Optional hook for data sources that must augment a captured local recovery
 /// point with allowlisted tombstones for records introduced by [target].
 abstract interface class CloudSyncRecoveryPointBuilder {
