@@ -91,7 +91,7 @@ class MemorySyncSource
   @override
   Future<CloudSyncSnapshotData> captureLocal() async {
     captureCount++;
-    StepProgress.report(1, 2);
+    StepProgress.add(1);
     return local;
   }
 

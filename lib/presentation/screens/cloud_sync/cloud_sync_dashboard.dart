@@ -268,11 +268,10 @@ class CloudSyncDashboard extends ConsumerWidget {
               label: context.l10n.cloudSync_stage,
               value: _stageName(context, progress.stage),
             ),
-            if (progress.totalObjects > 0)
+            if (progress.objectCount case final count?)
               CloudSyncMetadata(
                 label: context.l10n.cloudSync_objects,
-                value:
-                    '${progress.completedObjects} / ${progress.totalObjects}',
+                value: count,
               ),
             if (progress.reusedObjects > 0)
               CloudSyncMetadata(

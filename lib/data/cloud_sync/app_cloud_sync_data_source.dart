@@ -187,7 +187,6 @@ class AppCloudSyncDataSource
     };
     final records = <CloudSyncRecord>[];
     final documents = <String, Object?>{};
-    var completed = 0;
     for (final CloudSyncDataAdapter(:id) in _registry.adapters) {
       if (!ids.contains(id) || unchanged.contains(id)) continue;
       // One type at a time: a file listed now may be gone a while later.
@@ -201,11 +200,9 @@ class AppCloudSyncDataSource
           final resource => max(resource.length, maxBatchBytes ~/ 16),
         },
         token: OperationToken.current,
-        onProgress: (count) =>
-            StepProgress.report(completed + count, completed + exported.length),
+        onBatch: StepProgress.add,
       );
       encoded.forEach(records.addAll);
-      completed += exported.length;
     }
     if (unchanged.isNotEmpty) {
       records.addAll(await _liveRecords(earlier!, unchanged));

@@ -145,13 +145,18 @@ class SyncProgress {
     this.bytesCompleted = 0,
     this.bytesTotal = 0,
     this.objectsReused = 0,
-  }) : assert(objectsCompleted >= 0 && objectsCompleted <= objectsTotal),
+  }) : assert(
+         objectsCompleted >= 0 &&
+             (objectsTotal == 0 || objectsCompleted <= objectsTotal),
+       ),
        assert(bytesCompleted >= 0 && bytesCompleted <= bytesTotal),
        assert(objectsReused >= 0);
 
   final SyncPhase phase;
   final String? objectId;
   final int objectsCompleted;
+
+  /// Zero as long as it is not known.
   final int objectsTotal;
   final int bytesCompleted;
   final int bytesTotal;

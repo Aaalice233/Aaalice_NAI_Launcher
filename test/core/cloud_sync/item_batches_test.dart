@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/item_batches.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
@@ -12,7 +13,6 @@ void main() {
   }) async {
     final sizes = <int>[];
     var started = 0;
-    var completed = 0;
     final results = await mapInBatches(
       items,
       (item) async {
@@ -21,10 +21,9 @@ void main() {
         return item * 2;
       },
       bytesOf: bytesOf,
-      onProgress: (count) {
-        expect(count, started);
-        sizes.add(count - completed);
-        completed = count;
+      onBatch: (count) {
+        sizes.add(count);
+        expect(started, sizes.sum);
       },
     );
     expect(results, [for (final item in items) item * 2]);
@@ -70,7 +69,7 @@ void main() {
         List.generate(maxBatchItems * 3, (index) => index),
         (item) async => started.add(item),
         token: token,
-        onProgress: (_) => token.cancel(),
+        onBatch: (_) => token.cancel(),
       ),
       throwsA(isA<OperationCancelledException>()),
     );
@@ -87,7 +86,7 @@ void main() {
       List.generate(maxBatchItems + 1, (index) => index),
       (item) async => started.add(item),
       token: token,
-      onProgress: (completed) {
+      onBatch: (_) {
         if (paused.isCompleted) return;
         token.pause();
         paused.complete();
@@ -109,7 +108,7 @@ void main() {
       () => mapInBatches(
         List.generate(maxBatchItems + 1, (index) => index),
         (item) async => item,
-        onProgress: (_) => operation.cancel(),
+        onBatch: (_) => operation.cancel(),
       ),
     );
 

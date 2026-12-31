@@ -374,8 +374,7 @@ void main() {
     final token = OperationToken();
     await expectLater(
       token.runInScope(
-        () =>
-            StepProgress.listen((_, _) => token.cancel(), open().captureLocal),
+        () => StepProgress.listen((_) => token.cancel(), open().captureLocal),
       ),
       throwsA(isA<OperationCancelledException>()),
     );
@@ -431,7 +430,7 @@ void main() {
     expect(mostOpen, inInclusiveRange(2, 16));
   });
 
-  test('progress counts on from one type to the next', () async {
+  test('the count goes on from one type to the next', () async {
     final small = _Adapter('small')
       ..exported = [
         _portable('small', 'one', [1]),
@@ -442,14 +441,11 @@ void main() {
       registry: CloudSyncDataAdapterRegistry([small, large]),
       root: root,
     );
-    final counts = <(int, int)>[];
+    final counts = <int>[];
 
-    await StepProgress.listen(
-      (completed, total) => counts.add((completed, total)),
-      source.captureLocal,
-    );
+    await StepProgress.listen(counts.add, source.captureLocal);
 
-    expect(counts, [(maxBatchItems + 2, maxBatchItems + 5)]);
+    expect(counts, [2, maxBatchItems + 2, maxBatchItems + 5]);
   });
 
   test('metadata that is no JSON counts as a damaged backup', () async {

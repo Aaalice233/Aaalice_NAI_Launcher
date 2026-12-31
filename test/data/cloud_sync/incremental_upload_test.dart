@@ -1,16 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
-import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_prompt_type.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_usage_snapshot.dart';
 import 'package:nai_launcher/data/services/fixed_tag/fixed_tag_usage_record_store.dart';
 
 import '../../core/cloud_sync/coordinator_test_backend.dart';
 import '../../core/cloud_sync/record_review.dart';
 import 'review/review_test_device.dart';
+import 'saved_image.dart';
 
 const _usage = '"adapterId":"fixed-tag-usage"';
 const _entry = '"kind":"entry"';
@@ -100,31 +98,13 @@ class _UsageRecords extends Fake implements FixedTagUsageRecordStore {
   final Map<String, FixedTagUsageRecord> _records = {};
   final Map<String, Map<String, dynamic>> _snapshots = {};
 
-  /// Saves so many images, two with every combination of fixed tags.
+  /// Saves so many images.
   void add(int count) {
     final first = _records.length;
     for (var index = first; index < first + count; index++) {
-      final snapshot = FixedTagUsageSnapshot(
-        entries: [
-          FixedTagUsageEntry(
-            fixedTagId: 'fixed-${index ~/ 2}',
-            name: 'Fixed tag',
-            content: 'content',
-            weight: 1,
-            renderedContent: 'content',
-            position: FixedTagPosition.prefix,
-            promptType: FixedTagPromptType.positive,
-            order: 0,
-          ),
-        ],
-      );
-      final hash = '${sha256.convert(utf8.encode('image $index'))}';
+      final (:record, :snapshot) = savedImage(index);
       _snapshots[snapshot.fingerprint] = snapshot.toJson();
-      _records[hash] = FixedTagUsageRecord(
-        contentHash: hash,
-        fingerprint: snapshot.fingerprint,
-        recordedAt: DateTime.utc(2026, 1, 1, 0, index),
-      );
+      _records[record.contentHash] = record;
     }
   }
 

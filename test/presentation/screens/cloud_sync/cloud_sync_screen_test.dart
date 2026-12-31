@@ -598,7 +598,7 @@ void main() {
     await tester.binding.setSurfaceSize(null);
   });
 
-  testWidgets('整理本地内容时显示已处理条数，没有总数时不显示', (tester) async {
+  testWidgets('显示已处理条数，总数未知时不显示比例', (tester) async {
     Future<void> show({
       String stage = 'hashing',
       int completed = 0,
@@ -629,10 +629,14 @@ void main() {
     expect(find.text('已传输'), findsNothing);
     expect(fraction(), isNull);
 
-    await show(completed: 512, total: 2048);
+    await show(completed: 512);
     expect(find.text('已处理'), findsOneWidget);
-    expect(find.text('512 / 2048'), findsOneWidget);
+    expect(find.text('512'), findsOneWidget);
     expect(find.text('已传输'), findsNothing);
+    expect(fraction(), isNull);
+
+    await show(stage: 'downloading', completed: 1, total: 4);
+    expect(find.text('1 / 4'), findsOneWidget);
     expect(fraction(), 0.25);
 
     await show(stage: 'uploading', completed: 0, total: 3, bytes: 4096);

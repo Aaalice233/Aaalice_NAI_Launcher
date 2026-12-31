@@ -626,12 +626,8 @@ class SyncCoordinator {
     onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
     onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
     return StepProgress.listen(
-      (completed, total) => onProgress?.call(
-        SyncProgress(
-          phase: SyncPhase.hashing,
-          objectsCompleted: completed,
-          objectsTotal: total,
-        ),
+      (completed) => onProgress?.call(
+        SyncProgress(phase: SyncPhase.hashing, objectsCompleted: completed),
       ),
       read,
     );

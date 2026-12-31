@@ -330,10 +330,10 @@ void main() {
     final fixture = await _Fixture.create();
     addTearDown(fixture.dispose);
     final _Fixture(:coordinator, :source) = fixture;
-    final counts = <(int, int)>[];
+    final counts = <int>[];
     void onProgress(SyncProgress progress) {
-      if (progress.phase == SyncPhase.hashing && progress.objectsTotal > 0) {
-        counts.add((progress.objectsCompleted, progress.objectsTotal));
+      if (progress.phase == SyncPhase.hashing) {
+        counts.add(progress.objectsCompleted);
       }
     }
 
@@ -355,7 +355,9 @@ void main() {
     await coordinator.pull(onProgress: onProgress);
 
     expect(source.captureCount, 6);
-    expect(counts, List.filled(6, (1, 2)));
+    expect(counts, [
+      for (var read = 0; read < 6; read++) ...[0, 1],
+    ]);
   });
 
   test('cancellation rolls back staging and leaves HEAD uncommitted', () async {

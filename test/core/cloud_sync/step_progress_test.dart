@@ -2,27 +2,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/step_progress.dart';
 
 void main() {
-  test('reports reach the listener of their own operation', () async {
-    final first = <(int, int)>[];
-    final second = <(int, int)>[];
-    Future<void> work(int total) async {
-      for (var completed = 1; completed <= total; completed++) {
+  test('steps add up for the listener of their own operation', () async {
+    final first = <int>[];
+    final second = <int>[];
+    Future<void> work(List<int> counts) async {
+      for (final count in counts) {
         await Future<void>.delayed(Duration.zero);
-        StepProgress.report(completed, total);
+        StepProgress.add(count);
       }
     }
 
     await Future.wait([
-      StepProgress.listen((completed, total) {
-        first.add((completed, total));
-      }, () => work(3)),
-      StepProgress.listen((completed, total) {
-        second.add((completed, total));
-      }, () => work(2)),
-      work(5),
+      StepProgress.listen(first.add, () async {
+        await work([1, 1]);
+        await work([16, 2]);
+      }),
+      StepProgress.listen(second.add, () => work([3, 4])),
+      work([5]),
     ]);
 
-    expect(first, [(1, 3), (2, 3)]);
-    expect(second, [(1, 2)]);
+    expect(first, [1, 2, 18, 20]);
+    expect(second, [3, 7]);
   });
 }

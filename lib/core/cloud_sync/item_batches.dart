@@ -8,19 +8,20 @@ const maxBatchItems = 512;
 final maxBatchBytes = (Platform.isAndroid ? 1 : 4) * 1024 * 1024;
 
 /// Runs [action] for a batch of [items] at a time and returns the results in
-/// order. [token] can pause or cancel this between two batches.
+/// order. [token] can pause or cancel this between two batches, and [onBatch]
+/// learns how many items each of them had.
 Future<List<R>> mapInBatches<T, R>(
   Iterable<T> items,
   Future<R> Function(T item) action, {
   int Function(T item)? bytesOf,
   OperationToken? token,
-  void Function(int completed)? onProgress,
+  void Function(int count)? onBatch,
 }) async {
   final results = <R>[];
   for (final batch in _batchesOf(items, bytesOf)) {
     await token?.checkpoint();
     results.addAll(await Future.wait(batch.map(action)));
-    onProgress?.call(results.length);
+    onBatch?.call(batch.length);
   }
   return results;
 }

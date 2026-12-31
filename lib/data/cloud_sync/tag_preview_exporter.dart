@@ -37,7 +37,6 @@ class TagPreviewExporter {
 
     await mapInBatches(paths, lookUp, token: OperationToken.current);
     await _cache.retain(paths);
-    var completed = 0;
     try {
       await BoundedTransferScheduler(maxConcurrentItems: _concurrency).run(
         items: [
@@ -51,7 +50,7 @@ class TagPreviewExporter {
             _io.openThumbnail(path),
           );
           previews[path] = await _cache.add(path, stamp, bytes);
-          StepProgress.report(++completed, changed.length);
+          StepProgress.add(1);
         },
       );
     } finally {
