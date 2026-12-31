@@ -612,7 +612,7 @@ void main() {
     final container = await _pumpMobilePromptHarness(tester);
     final canvasSubscription = container.listen<bool>(
       characterPositionCanvasProvider,
-      (_, __) {},
+      (_, _) {},
       fireImmediately: true,
     );
     addTearDown(canvasSubscription.close);

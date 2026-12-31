@@ -229,7 +229,7 @@ class BundleGalleryStrip extends StatelessWidget {
                     filterQuality: FilterQuality.medium,
                     maxLogicalWidth: _selectedItemExtent,
                     maxLogicalHeight: _selectedItemExtent,
-                    errorBuilder: (_, __, ___) =>
+                    errorBuilder: (_, _, _) =>
                         _buildItemPlaceholder(theme, index),
                   )
                 : _buildItemPlaceholder(theme, index),

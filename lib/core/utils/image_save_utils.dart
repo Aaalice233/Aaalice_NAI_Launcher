@@ -86,8 +86,8 @@ class ImageSaveUtils {
       'model': request.model,
       'quality_toggle': request.qualityToggle,
       'uc_preset': request.ucPreset,
-      if (qualityTagHint != null) 'tag_hint_qt': qualityTagHint,
-      if (ucPresetTagHint != null) 'tag_hint_uc_preset': ucPresetTagHint,
+      'tag_hint_qt': ?qualityTagHint,
+      'tag_hint_uc_preset': ?ucPresetTagHint,
       // NAI官方格式字段
       'version': request.isV4Model ? 1 : 'v3',
       'legacy_v3_extend': false,

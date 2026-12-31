@@ -206,7 +206,7 @@ class GalleryDetailMediaViewer extends StatelessWidget {
             availableWidth,
           ),
           fit: BoxFit.contain,
-          placeholder: (_, __) => const SizedBox(
+          placeholder: (_, _) => const SizedBox(
             width: 36,
             height: 36,
             child: CircularProgressIndicator(
@@ -214,7 +214,7 @@ class GalleryDetailMediaViewer extends StatelessWidget {
               color: Colors.white,
             ),
           ),
-          errorWidget: (_, __, ___) => _imageError(theme, media),
+          errorWidget: (_, _, _) => _imageError(theme, media),
         ),
       ),
     );
@@ -334,7 +334,7 @@ class GalleryDetailMediaViewer extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
           scrollDirection: Axis.horizontal,
           itemCount: viewModel.media.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
           itemBuilder: (context, index) {
             final media = viewModel.media[index];
             final capability = media.capability;
@@ -386,14 +386,14 @@ class GalleryDetailMediaViewer extends StatelessWidget {
                             ),
                           ),
                           fit: BoxFit.cover,
-                          placeholder: (_, __) => const Center(
+                          placeholder: (_, _) => const Center(
                             child: SizedBox(
                               width: 18,
                               height: 18,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             ),
                           ),
-                          errorWidget: (_, __, ___) =>
+                          errorWidget: (_, _, _) =>
                               const Icon(Icons.broken_image_outlined),
                         ),
                 ),

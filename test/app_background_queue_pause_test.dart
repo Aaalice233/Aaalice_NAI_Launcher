@@ -236,7 +236,7 @@ void main() {
         child: MaterialApp(
           home: ValueListenableBuilder<bool>(
             valueListenable: showEffects,
-            builder: (_, show, __) => show
+            builder: (_, show, _) => show
                 ? AppBootstrapEffects(
                     anlasWatcher: inert,
                     kritaBridge: inert,

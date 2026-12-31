@@ -1,12 +1,12 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 // Import for locale-aware string comparison
 
+import '../../../../core/platform/import_file_picker.dart';
 import '../../../../core/utils/app_logger.dart';
 import '../../../../core/utils/localization_extension.dart';
 import '../../../../core/utils/vibe_file_parser.dart';
@@ -17,6 +17,7 @@ import '../../../../data/services/vibe_file_storage_service.dart';
 import '../../../../data/services/vibe_library_storage_service.dart';
 import '../../../adaptive/adaptive_presenter.dart';
 import '../../../utils/card_drop_reader.dart';
+import '../../../utils/import_file_selection.dart';
 import '../../../providers/image_generation_provider.dart';
 import '../../../providers/vibe_library_provider.dart';
 import '../../../widgets/common/app_toast.dart';
@@ -38,6 +39,14 @@ class VibeImportHandler {
   final BuildContext context;
 
   static const String _tag = 'VibeImportHandler';
+  static const _importExtensions = [
+    'png',
+    'jpg',
+    'jpeg',
+    'webp',
+    'naiv4vibe',
+    'naiv4vibebundle',
+  ];
 
   /// 从文件系统选择并导入 Vibe 文件
   ///
@@ -52,61 +61,52 @@ class VibeImportHandler {
     var parsedVibes = 0;
     var addedVibes = 0;
     try {
-      // 使用 withData: false 提高文件选择器打开速度
       // 通过路径异步读取文件内容，避免阻塞 UI
       // lockParentWindow: true 在 Windows 上可提高对话框打开性能
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: [
-          'png',
-          'jpg',
-          'jpeg',
-          'webp',
-          'naiv4vibe',
-          'naiv4vibebundle',
-        ],
-        allowMultiple: true,
-        withData: false,
+      final picked = await pickImportFiles(
+        extensions: _importExtensions,
         lockParentWindow: true,
       );
+      if (picked == null || !context.mounted) return;
 
-      if (result != null && result.files.isNotEmpty) {
-        pickedFiles = result.files.length;
-        final notifier = ref.read(generationParamsNotifierProvider.notifier);
+      pickedFiles = picked.length;
+      final files = await takeSupportedImportFiles(
+        context,
+        picked,
+        extensions: _importExtensions,
+      );
+      if (files.isEmpty || !context.mounted) return;
 
-        for (final file in result.files) {
-          Uint8List? bytes;
-          final String fileName = file.name;
+      final notifier = ref.read(generationParamsNotifierProvider.notifier);
+      for (final file in files) {
+        Uint8List? bytes;
+        final String fileName = file.name;
 
-          // 优先使用已加载的字节（如果有），否则通过路径读取
-          if (file.bytes != null) {
-            bytes = file.bytes;
-          } else if (file.path != null) {
-            bytes = await File(file.path!).readAsBytes();
-          }
+        // 优先使用已加载的字节（如果有），否则通过路径读取
+        if (file.bytes != null) {
+          bytes = file.bytes;
+        } else if (file.path != null) {
+          bytes = await File(file.path!).readAsBytes();
+        }
 
-          if (bytes != null) {
-            try {
-              final vibes = await VibeFileParser.parseFile(fileName, bytes);
-              parsedFiles++;
-              parsedVibes += vibes.length;
+        if (bytes != null) {
+          try {
+            final vibes = await VibeFileParser.parseFile(fileName, bytes);
+            parsedFiles++;
+            parsedVibes += vibes.length;
 
-              notifier.addVibeReferences(vibes);
-              addedVibes += vibes.length;
-            } catch (e) {
-              if (context.mounted) {
-                AppLogger.e('Failed to parse file: $fileName', e, null, _tag);
-                AppToast.error(
-                  context,
-                  context.l10n.vibe_import_fileParseFailed,
-                );
-              }
+            notifier.addVibeReferences(vibes);
+            addedVibes += vibes.length;
+          } catch (e) {
+            if (context.mounted) {
+              AppLogger.e('Failed to parse file: $fileName', e, null, _tag);
+              AppToast.error(context, context.l10n.vibe_import_fileParseFailed);
             }
           }
         }
-        // 保存生成状态
-        await notifier.saveGenerationState();
       }
+      // 保存生成状态
+      await notifier.saveGenerationState();
     } catch (e) {
       AppLogger.e('File selection failed', e, null, _tag);
       if (context.mounted) {

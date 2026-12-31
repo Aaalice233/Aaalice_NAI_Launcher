@@ -21,7 +21,7 @@ class GenerationImageCardSelection extends Notifier<SelectionModeState>
     ref.listen(
       imageGenerationNotifierProvider.select(selectGenerationPanelImages),
       (_, next) {
-        final available = next.selectableMergedImages
+        final available = next.bulkSelectableImages
             .map((image) => image.id)
             .toSet();
         removeDeleted(state.selectedIds.difference(available));

@@ -32,10 +32,12 @@ class WatermarkSourceAnalysis {
   final Float64List _lightness;
   final Float64List _detailSquared;
 
-  static Future<WatermarkSourceAnalysis> fromEncoded(Uint8List bytes) async =>
-      WatermarkSourceAnalysis.fromRaster(
-        await WatermarkAnalysisRaster.decode(bytes),
-      );
+  static Future<WatermarkSourceAnalysis> fromEncoded(
+    Uint8List bytes, {
+    WatermarkAnalysisComposer? compose,
+  }) async => WatermarkSourceAnalysis.fromRaster(
+    await WatermarkAnalysisRaster.decode(bytes, compose: compose),
+  );
 
   factory WatermarkSourceAnalysis.fromRaster(WatermarkAnalysisRaster raster) {
     final width = raster.width;

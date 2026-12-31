@@ -15,6 +15,7 @@ import 'package:nai_launcher/core/network/nai_api_endpoint_service.dart';
 import 'package:nai_launcher/data/models/director/director_tool_output.dart';
 
 import '../../../helpers/browser_multipart_reader.dart';
+import '../../../helpers/damaged_zip.dart';
 import '../../../helpers/exif_orientation_fixture.dart';
 
 class _MockDio extends Mock implements Dio {}
@@ -78,6 +79,55 @@ void main() {
       ).upscaleImage(_buildPng(width: 48, height: 32));
 
       expect(result, orderedEquals(upscaled));
+    });
+
+    test('upscale accepts a bare image response', () async {
+      final upscaled = _buildPng(width: 96, height: 64);
+
+      final result = await NAIImageEnhancementApiService(
+        _upscaleDioAnswering(upscaled),
+      ).upscaleImage(_buildPng(width: 48, height: 32));
+
+      expect(result, orderedEquals(upscaled));
+    });
+
+    test('an unusable upscale response fails without a resend', () async {
+      final readme = ('readme.txt', Uint8List.fromList([1]));
+      final image = ('result.png', _buildPng(width: 96, height: 64));
+      final responses = {
+        // 首个成员的文件头就是响应开头，损坏后不再以 PK 开头
+        'damaged first member': zipWithBrokenLocalHeader(
+          _buildZip([image]),
+          'result.png',
+        ),
+        'damaged later member': zipWithBrokenLocalHeader(
+          _buildZip([readme, image]),
+          'result.png',
+        ),
+        'no image': _buildZip([readme]),
+        'not an image': utf8.encode('{"message":"unavailable"}'),
+        'empty': Uint8List(0),
+      };
+
+      for (final MapEntry(key: name, value: body) in responses.entries) {
+        final dio = _upscaleDioAnswering(body);
+
+        await expectLater(
+          NAIImageEnhancementApiService(
+            dio,
+          ).upscaleImage(_buildPng(width: 48, height: 32)),
+          throwsA(isA<Exception>()),
+          reason: name,
+        );
+        verify(
+          () => dio.post<dynamic>(
+            any(),
+            data: any(named: 'data'),
+            options: any(named: 'options'),
+            onReceiveProgress: any(named: 'onReceiveProgress'),
+          ),
+        ).called(1);
+      }
     });
 
     test('upscaleImage should send the v2 body to the image host', () async {
@@ -650,6 +700,23 @@ void main() {
         expect(extra.images.last.fileNameSuffix, isEmpty);
       });
 
+      test('a damaged zip fails instead of returning partial images', () async {
+        final service = _serviceAnswering(
+          zipWithBrokenLocalHeader(
+            _buildZip([
+              for (var index = 0; index < 3; index++)
+                ('image_$index.png', _buildPng(width: 4 + index, height: 4)),
+            ]),
+            'image_2.png',
+          ),
+        );
+
+        await expectLater(
+          service.removeBackground(_buildPng(width: 8, height: 8)),
+          throwsFormatException,
+        );
+      });
+
       test('single-result tools stay unnamed', () async {
         final source = _buildPng(width: 8, height: 8);
         final service = _serviceAnswering(
@@ -694,18 +761,35 @@ void main() {
     });
 
     test('director lease releases when local validation fails', () async {
-      final activity = CriticalNetworkActivityCoordinator();
-      final service = NAIImageEnhancementApiService(
-        _MockDio(),
-        NaiApiEndpointService(),
-        activity,
-      );
+      final invalidSources = {
+        'empty': Uint8List(0),
+        'short text': utf8.encode('not an image'),
+        'long text': utf8.encode('not an image ' * 20),
+      };
 
-      await expectLater(
-        service.augmentImage(Uint8List(0), reqType: 'bg-removal'),
-        throwsA(isA<RangeError>()),
-      );
-      expect(activity.isActive, isFalse);
+      for (final MapEntry(key: name, value: source) in invalidSources.entries) {
+        final dio = _MockDio();
+        final activity = CriticalNetworkActivityCoordinator();
+        final service = NAIImageEnhancementApiService(
+          dio,
+          NaiApiEndpointService(),
+          activity,
+        );
+
+        await expectLater(
+          service.augmentImage(source, reqType: 'bg-removal'),
+          throwsA(
+            isA<Exception>().having(
+              (error) => '$error',
+              'message',
+              contains('无法解析图像尺寸'),
+            ),
+          ),
+          reason: name,
+        );
+        expect(activity.isActive, isFalse, reason: name);
+        verifyZeroInteractions(dio);
+      }
     });
   });
 }
@@ -829,7 +913,25 @@ Uint8List _buildZip(List<(String, Uint8List)> entries) {
   for (final (name, bytes) in entries) {
     archive.addFile(ArchiveFile(name, bytes.length, bytes));
   }
-  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  return Uint8List.fromList(ZipEncoder().encode(archive));
+}
+
+_MockDio _upscaleDioAnswering(Uint8List body) {
+  final dio = _MockDio();
+  when(
+    () => dio.post<dynamic>(
+      any(),
+      data: any(named: 'data'),
+      options: any(named: 'options'),
+      onReceiveProgress: any(named: 'onReceiveProgress'),
+    ),
+  ).thenAnswer(
+    (_) async => Response<dynamic>(
+      data: body,
+      requestOptions: RequestOptions(path: '/ai/upscale'),
+    ),
+  );
+  return dio;
 }
 
 NAIImageEnhancementApiService _serviceAnswering(Uint8List zipBytes) {
@@ -853,7 +955,7 @@ Uint8List _buildZipWithSingleImage(Uint8List imageBytes) {
   final archive = Archive()
     ..addFile(ArchiveFile('result.png', imageBytes.length, imageBytes));
   final encoded = ZipEncoder().encode(archive);
-  return Uint8List.fromList(encoded!);
+  return Uint8List.fromList(encoded);
 }
 
 /// 收集一次 `dio.post` 调用的 multipart 请求体与 Options。

@@ -2,18 +2,15 @@ import 'dart:io';
 
 import 'package:hive_ce/hive.dart' show HiveError;
 
-import '../../../core/mosaic/mosaic_derivative_registry.dart';
+import '../../../core/derivatives/derivative_registry.dart';
 import '../../../core/storage/local_storage_service.dart';
-import '../../../core/watermark/watermark_derivative_registry.dart';
 
 /// 永久删除图库中的图片文件，并清理以该路径登记的水印/打码衍生关系。
 class GalleryImageFileDeleter {
   GalleryImageFileDeleter(LocalStorageService storage)
-    : _watermarks = WatermarkDerivativeRegistry(storage),
-      _mosaics = MosaicDerivativeRegistry(storage);
+    : _derivatives = DerivativeLinks(storage);
 
-  final WatermarkDerivativeRegistry _watermarks;
-  final MosaicDerivativeRegistry _mosaics;
+  final DerivativeLinks _derivatives;
 
   Future<bool> delete(String path) async {
     final file = File(path);
@@ -24,7 +21,7 @@ class GalleryImageFileDeleter {
       rethrow;
     }
     try {
-      await Future.wait([_watermarks.remove(path), _mosaics.remove(path)]);
+      await _derivatives.remove(path);
     } on FileSystemException catch (error) {
       throw GalleryImageCleanupException(error);
     } on HiveError catch (error) {

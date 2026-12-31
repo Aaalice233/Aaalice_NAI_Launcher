@@ -204,7 +204,7 @@ class AgentChatMessages extends StatelessWidget {
                   width: 64,
                   height: 64,
                   filterQuality: FilterQuality.medium,
-                  errorBuilder: (_, __, ___) => Container(
+                  errorBuilder: (_, _, _) => Container(
                     width: 64,
                     height: 64,
                     decoration: BoxDecoration(
@@ -727,7 +727,7 @@ class AgentChatMessages extends StatelessWidget {
         fit: BoxFit.contain,
         gaplessPlayback: true,
         filterQuality: FilterQuality.medium,
-        errorBuilder: (_, __, ___) => _brokenImage(theme),
+        errorBuilder: (_, _, _) => _brokenImage(theme),
       );
     } else if (source.url case final url?) {
       size = const Size(180, 140);
@@ -738,7 +738,7 @@ class AgentChatMessages extends StatelessWidget {
         fit: BoxFit.contain,
         gaplessPlayback: true,
         filterQuality: FilterQuality.medium,
-        errorBuilder: (_, __, ___) => _brokenImage(theme),
+        errorBuilder: (_, _, _) => _brokenImage(theme),
       );
     } else {
       size = const Size(160, 120);

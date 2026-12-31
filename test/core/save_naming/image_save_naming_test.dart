@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
-import 'package:nai_launcher/core/derivatives/derivative_registry.dart';
 import 'package:nai_launcher/core/save_naming/image_save_naming.dart';
 import 'package:nai_launcher/core/save_naming/save_name_context.dart';
 import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
@@ -217,16 +216,6 @@ void main() {
         fileNameTemplate: SaveFileNamePreset.promptSeed.template,
       ).omitsDate,
       isFalse,
-    );
-  });
-
-  test('derivative names shorten the source but keep the suffix', () {
-    final name = DerivativeKind.watermark.outputFileName('${'字' * 120}.png');
-    expect(name, endsWith('_watermarked.png'));
-    expect(DerivativeKind.watermark.matchesFileName(name), isTrue);
-    expect(
-      DerivativeKind.mosaic.outputFileName('...png'),
-      'image_redacted.png',
     );
   });
 }

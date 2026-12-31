@@ -2,7 +2,7 @@
 // ignore_for_file: avoid_print
 
 /// 本地画廊元数据提取检查脚本
-library check_metadata_extraction;
+library;
 /// 
 /// 用途：验证本地画廊中 PNG 图片的元数据提取情况
 /// 功能：

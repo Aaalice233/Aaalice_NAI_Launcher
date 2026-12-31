@@ -1,6 +1,18 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'derivative_kind.dart';
+
+class DerivativeRenderException implements Exception {
+  const DerivativeRenderException(this.message, [this.cause]);
+
+  final String message;
+  final Object? cause;
+
+  @override
+  String toString() => message;
+}
+
 class DerivativeRenderCancelledException implements Exception {
   const DerivativeRenderCancelledException();
 
@@ -40,7 +52,30 @@ class DerivativeRenderCancellationToken {
 }
 
 /// 写入图库前的最终副本。
-abstract interface class DerivativeRenderedCopy {
-  Uint8List get bytes;
-  String get fileName;
+class DerivativeRenderedCopy {
+  const DerivativeRenderedCopy({
+    required this.bytes,
+    required this.fileName,
+    required this.kinds,
+    required this.width,
+    required this.height,
+    required this.metadataPreserved,
+    this.processing = '',
+  });
+
+  final Uint8List bytes;
+  final String fileName;
+
+  /// 副本上的全部处理，含来源副本此前已带的。
+  final Set<DerivativeKind> kinds;
+  final int width;
+  final int height;
+  final bool metadataPreserved;
+
+  /// 放大、增强这类处理的文件名后缀；水印与打码由 [kinds] 表示。
+  final String processing;
+
+  /// 文件名截短时必须保留的结尾。
+  String get fileNameSuffix =>
+      DerivativeFileName.suffixOf(kinds, processing: processing);
 }

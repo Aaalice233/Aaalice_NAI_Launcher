@@ -63,9 +63,16 @@ final class ImageUpscaleRejected extends ImageUpscaleResult {
 
 /// 一次放大的输入：原图与这次使用的后端设置。
 final class ImageUpscaleRequest {
-  const ImageUpscaleRequest({required this.source, required this.settings});
+  const ImageUpscaleRequest({
+    required this.source,
+    required this.settings,
+    this.announces = true,
+  });
   final Uint8List source;
   final UpscaleWorkflowSettings settings;
+
+  /// 由生成页提示结果；批量任务自己汇报进度，不逐张提示。
+  final bool announces;
 }
 
 /// 后端产出的放大结果，由调用方决定如何登记。
@@ -113,16 +120,18 @@ base class ImageUpscaleCoordinator {
     ImageUpscaleRequest request, {
     required ImageUpscaleAdopter adopt,
   }) async {
-    // 两个 ComfyUI provider 是 autoDispose，生成页未挂载时得自己订阅住整次执行。
+    final settings = request.settings;
+    // 两个 ComfyUI provider 是 autoDispose，生成页未挂载时得自己订阅住整次执行；
+    // 清单一订阅就会去拉，用不上时不碰它。
     final keepAlive = [
       ref.listen(comfyUITaskProvider, (_, _) {}),
-      ref.listen(comfyUISeedvr2ModelsProvider, (_, _) {}),
+      if (settings.needsComfyModelList)
+        ref.listen(comfyUISeedvr2ModelsProvider, (_, _) {}),
     ];
     try {
-      final settings = request.settings;
       AppLogger.i('Execute: ${_settingsSummary(settings)}', _logTag);
       if (settings.backend == UpscaleBackend.novelai) {
-        return await _runNovelAi(request.source, adopt);
+        return await _runNovelAi(request, adopt);
       }
       return await switch (settings.comfyModule) {
         ComfyUpscaleModule.regular => _runRegular(request, adopt),
@@ -137,7 +146,7 @@ base class ImageUpscaleCoordinator {
   }
 
   Future<ImageUpscaleResult> _runNovelAi(
-    Uint8List source,
+    ImageUpscaleRequest request,
     ImageUpscaleAdopter adopt,
   ) async {
     int? width;
@@ -145,7 +154,8 @@ base class ImageUpscaleCoordinator {
     final outcome = await ref
         .read(novelAiUpscaleTaskProvider.notifier)
         .execute(
-          sourceImage: source,
+          sourceImage: request.source,
+          announces: request.announces,
           adopt: (bytes) {
             final size = NaiResolutionAdapter.readImageSize(bytes);
             width = size?.$1;

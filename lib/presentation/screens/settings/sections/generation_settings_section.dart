@@ -14,6 +14,7 @@ import '../../../providers/generation/generation_cancel_setting_provider.dart';
 import '../../../providers/generation/generation_params_notifier.dart';
 import '../../../providers/generation/generation_settings_notifiers.dart';
 import '../../../providers/notification_settings_provider.dart';
+import '../../../providers/queue_execution_provider.dart';
 import '../../../utils/single_line_text_width.dart';
 import '../../../widgets/common/app_toast.dart';
 import '../../../widgets/common/labeled_control_rows.dart';
@@ -425,6 +426,9 @@ class _GenerationSettingsSectionState
               label: l10n.settings_queueRetryInterval,
               valueText: (value) => l10n.settings_queueRetryIntervalValue(
                 value.toStringAsFixed(1),
+                QueueSettings(
+                  retryIntervalSeconds: value,
+                ).longestRetrySeconds.toStringAsFixed(1),
               ),
               value: retryInterval,
               min: 0.5,

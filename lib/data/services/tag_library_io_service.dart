@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
 
 import '../../core/utils/isolate_pool.dart';
+import '../../core/utils/verified_zip_decoder.dart';
 import '../../core/utils/zip_archive_entry.dart';
 import '../models/tag_library/import_models.dart';
 import '../models/tag_library/import_plan.dart';
@@ -138,9 +139,6 @@ class TagLibraryIOService {
     // 压缩并保存
     final zipEncoder = ZipEncoder();
     final zipData = zipEncoder.encode(archive);
-    if (zipData == null) {
-      throw Exception('压缩失败');
-    }
 
     final outputFile = File(outputPath);
     await outputFile.writeAsBytes(zipData);
@@ -160,7 +158,7 @@ class TagLibraryIOService {
         throw Exception('词库文件为空');
       }
 
-      archive = ZipDecoder().decodeBytes(bytes);
+      archive = decodeVerifiedZip(bytes);
     } catch (e) {
       throw Exception('无法解压词库文件：${e.toString()}');
     }
@@ -202,9 +200,11 @@ class TagLibraryIOService {
     final entries = <TagLibraryEntry>[];
     for (final file in archive.files) {
       if (file.name.startsWith('entries/') && file.name.endsWith('.json')) {
+        // 放在 try 之外：成员损坏须让整次导入失败，不能当成无法识别的条目跳过
+        final bytes = file.content;
         try {
-          final entryJson = utf8.decode(file.content as List<int>);
-          final entryData = jsonDecode(entryJson) as Map<String, dynamic>;
+          final entryData =
+              jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
           entries.add(TagLibraryEntry.fromJson(entryData));
         } catch (e) {
           // 记录解析失败的条目，但继续处理其他条目
@@ -287,7 +287,7 @@ class TagLibraryIOService {
     void Function(double progress, String message)? onProgress,
   }) async {
     final bytes = await zipFile.readAsBytes();
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final archive = decodeVerifiedZip(bytes);
 
     // 归档与计划都由调用方提供，落盘前必须重新校验而不是沿用解析阶段的结论
     final thumbnailMembers = _preflightArchive(archive);
@@ -303,6 +303,7 @@ class TagLibraryIOService {
       await thumbnailsDir.create(recursive: true);
     }
 
+    // 覆盖不可回滚，须在改动任何已有预览图之前读完并校验全部成员
     final thumbnailBytes = await _readMembersInBackground(bytes, {
       for (final item in plan.entries)
         if (item.thumbnailEntryId != null && item.source.hasThumbnail)
@@ -391,11 +392,10 @@ class TagLibraryIOService {
     Uint8List zipBytes,
     Set<String> memberNames,
   ) {
-    final archive = ZipDecoder().decodeBytes(zipBytes);
     return {
-      for (final file in archive.files)
+      for (final file in decodeVerifiedZip(zipBytes).files)
         if (memberNames.contains(file.name))
-          file.name: Uint8List.fromList(file.content as List<int>),
+          file.name: Uint8List.fromList(file.content),
     };
   }
 
@@ -433,6 +433,8 @@ class TagLibraryIOService {
       if (thumbnails.containsKey(entryId)) {
         throw FormatException('词库文件为同一条目包含多张预览图：${_excerpt(name)}');
       }
+      // 空文件按未携带预览图处理，否则会盖掉本地已有的
+      if (file.size == 0) continue;
       thumbnails[entryId] = file;
     }
 

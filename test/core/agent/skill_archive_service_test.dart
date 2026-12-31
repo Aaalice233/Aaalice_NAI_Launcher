@@ -703,7 +703,7 @@ Uint8List _zip(List<ArchiveFile> files) {
   for (final file in files) {
     archive.addFile(file);
   }
-  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
 
 ArchiveFile _directory(String name) =>

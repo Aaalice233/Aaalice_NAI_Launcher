@@ -153,7 +153,7 @@ class SkillArchiveService {
       archive.addFile(entry);
     }
     final encoded = ZipEncoder().encode(archive);
-    if (encoded == null || encoded.isEmpty) {
+    if (encoded.isEmpty) {
       throw const FormatException('Could not encode Skill archive.');
     }
     if (encoded.length > archiveBytesLimit) {

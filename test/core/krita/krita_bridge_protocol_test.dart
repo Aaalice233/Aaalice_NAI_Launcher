@@ -43,7 +43,7 @@ void main() {
             jsonEncode({
               'type': 'ping',
               'version': 1,
-              if (presented != null) 'secret': presented,
+              'secret': ?presented,
             }),
             sessionSecret: sessionSecret,
             authenticated: false,

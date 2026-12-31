@@ -2,8 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/storage_keys.dart';
 import '../storage/local_storage_service.dart';
+import '../utils/wait_jitter.dart';
 
-/// 两次生图请求之间的最短间隔，对所有生图请求生效，不受保护模式开关影响。
+/// 两次生图请求之间的最短间隔，实际等待会随机加长；对所有生图请求生效，不受保护模式开关影响。
 class GenerationRateLimit {
   const GenerationRateLimit({this.enabled = false, this.intervalSeconds = 5});
 
@@ -16,6 +17,11 @@ class GenerationRateLimit {
   /// 实际生效的间隔，未开启时为零。
   Duration get interval =>
       enabled ? Duration(seconds: intervalSeconds) : Duration.zero;
+
+  /// 随机加长后最长要等的秒数。
+  double get longestIntervalSeconds =>
+      WaitJitter.longest(Duration(seconds: intervalSeconds)).inMilliseconds /
+      Duration.millisecondsPerSecond;
 
   GenerationRateLimit copyWith({bool? enabled, int? intervalSeconds}) =>
       GenerationRateLimit(

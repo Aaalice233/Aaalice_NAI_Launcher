@@ -65,7 +65,7 @@ class AgentQuestionNotificationService {
     if (!_supported || _disposed) return Future.value();
     final result = _pending.then((_) => operation());
     // Keep cleanup possible after a failed show, while reporting to its caller.
-    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return result;
   }
 

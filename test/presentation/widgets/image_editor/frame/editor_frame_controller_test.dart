@@ -314,6 +314,27 @@ void main() {
     });
   });
 
+  testWidgets('cropping inside the source leaves nothing to extend', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final h = await _Harness.create();
+      addTearDown(h.dispose);
+      h.frames.applyFrameDelta(
+        const OutpaintFrameDelta(right: -64),
+        horizontalSnapTarget: OutpaintHorizontalSnapTarget.right,
+        verticalSnapTarget: OutpaintVerticalSnapTarget.bottom,
+      );
+
+      await h.frames.cropToFrame();
+
+      // 仍按扩图提交，但底图不透明、蒙版只有用户笔画
+      expect(h.source.baseImage!.width, 192);
+      expect(h.frames.hasOutpaintChanges, isTrue);
+      expect(h.frames.outpaintMaskRects, isEmpty);
+    });
+  });
+
   testWidgets('crop is dropped when the document changes while preparing', (
     tester,
   ) async {

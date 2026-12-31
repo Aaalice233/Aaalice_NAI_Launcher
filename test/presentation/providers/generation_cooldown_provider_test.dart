@@ -17,7 +17,12 @@ import '../../helpers/memory_local_storage.dart';
 void main() {
   late MemoryLocalStorage storage;
 
-  setUp(() => storage = MemoryLocalStorage());
+  late double jitter;
+
+  setUp(() {
+    storage = MemoryLocalStorage();
+    jitter = 0;
+  });
 
   void setLimit({required bool enabled, int seconds = 10}) {
     storage.values[StorageKeys.protectionLimitGenerationInterval] = enabled;
@@ -33,6 +38,7 @@ void main() {
           naiGenerationPacerClockProvider.overrideWithValue(
             () => DateTime.utc(2026, 7, 27, 12).add(async.elapsed),
           ),
+          naiGenerationPacerJitterProvider.overrideWithValue(() => jitter),
         ],
       );
       try {
@@ -83,6 +89,35 @@ void main() {
       async.elapse(const Duration(milliseconds: 500));
       expect(cooldownOf(container).isActive, isFalse);
       expect(canStart(container), isTrue);
+    });
+  });
+
+  test('倒计时包含随机加长的部分，归零的同一刻放行等待的请求', () {
+    setLimit(enabled: true);
+    jitter = 0.5;
+    drive((async, container) {
+      final countdown = <int>[];
+      container.listen(
+        generationCooldownProvider.select((state) => state.remainingSeconds),
+        (_, seconds) => countdown.add(seconds),
+      );
+      endRequest(container, startRequest(container));
+      var hasTurn = false;
+      container
+          .read(naiGenerationPacerProvider)
+          .takeTurn(Object(), CancelToken())
+          .then((_) => hasTurn = true);
+
+      async.elapse(const Duration(milliseconds: 10999));
+      expect(hasTurn, isFalse);
+      expect(canStart(container), isFalse);
+
+      async.elapse(const Duration(milliseconds: 1));
+      expect(hasTurn, isTrue);
+      expect(canStart(container), isTrue);
+      expect(countdown, [
+        for (var seconds = 11; seconds >= 0; seconds--) seconds,
+      ]);
     });
   });
 

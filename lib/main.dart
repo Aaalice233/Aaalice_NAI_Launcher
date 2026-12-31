@@ -32,6 +32,7 @@ import 'core/utils/hive_storage_helper.dart';
 import 'core/utils/share_temp_directories.dart';
 import 'core/utils/window_focus_tracker.dart';
 import 'core/utils/windows_clipboard_history_key_fix.dart';
+import 'core/utils/windows_focus_loss_key_release.dart';
 import 'core/utils/window_state_persistence.dart';
 import 'core/windowing/desktop_window_state_controller.dart';
 import 'core/windowing/desktop_window_state_observer.dart';
@@ -567,6 +568,7 @@ Future<void> _bootstrapApplication() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows) LauncherWindowsSecureStorage.register();
   WindowsClipboardHistoryKeyFix.instance.install();
+  WindowsFocusLossKeyRelease.instance.install();
   AppErrorReporter.installGlobalHandlers();
 
   // 先初始化控制台日志；文件日志稍后读取设置后按需开启，默认关闭。

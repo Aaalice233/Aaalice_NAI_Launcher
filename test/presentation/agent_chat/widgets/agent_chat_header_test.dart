@@ -426,7 +426,7 @@ Widget _app({
     resolveApproval: (_, _) => false,
     useSuggestion: (_) {},
     copyUserMessage: (_) async {},
-    editUserMessage: (_, __) async {},
+    editUserMessage: (_, _) async {},
     cancelUserMessageEdit: () {},
     copyAssistantMessage: (_) async {},
     editQueuedMessage: (_) async {},

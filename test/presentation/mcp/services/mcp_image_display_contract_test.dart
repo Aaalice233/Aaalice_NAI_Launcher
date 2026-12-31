@@ -339,8 +339,8 @@ AgentToolResult _result(
           'source': 'generation_history',
           'resourceId': id,
         },
-        if (savedPath != null) 'saved_path': savedPath,
-        if (savedPathSource != null) 'saved_path_source': savedPathSource,
+        'saved_path': ?savedPath,
+        'saved_path_source': ?savedPathSource,
       },
   ],
 });

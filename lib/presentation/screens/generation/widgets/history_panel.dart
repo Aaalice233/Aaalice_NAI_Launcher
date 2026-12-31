@@ -165,18 +165,27 @@ class _HistoryPanelState extends ConsumerState<HistoryPanel> {
     );
 
     final allSelectableImages = state.selectableMergedImages;
-    final selectedImages = allSelectableImages
+    final selectedImages = state.panelImages.bulkSelectableImages
         .where((image) => selection.isSelected(image.id))
         .toList();
     final hasItems = state.history.isNotEmpty || state.currentImages.isNotEmpty;
     final allSelected =
         hasItems && _selectedIds.length == allSelectableImages.length;
+    final content = state.history.isEmpty && !hasCurrentHistoryGeneration(state)
+        ? const HistoryPanelEmptyState()
+        : _buildHistoryList(
+            state,
+            stripMetadata: stripMetadata,
+            clickBehavior: clickBehavior,
+            selectedPreviewId: selectedPreviewId,
+          );
 
     return ImageCardBatchScope(
       runner: _selection.actionRunner,
       targetIds: selection.selectedIds,
       actions: GenerationImageBatchActions(
         context: context,
+        ref: ref,
         images: selectedImages,
         selection: _selection,
         deletion: _deletion,
@@ -217,17 +226,22 @@ class _HistoryPanelState extends ConsumerState<HistoryPanel> {
                 isCloseButton: widget.onClose != null,
               ),
               Expanded(
-                child:
-                    state.history.isEmpty && !hasCurrentHistoryGeneration(state)
-                    ? const HistoryPanelEmptyState()
-                    : _buildHistoryList(
-                        state,
-                        stripMetadata: stripMetadata,
-                        clickBehavior: clickBehavior,
-                        selectedPreviewId: selectedPreviewId,
-                      ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Column(
+                    children: [
+                      Expanded(child: content),
+                      if (_selectedIds.isNotEmpty)
+                        // 横屏手机或压矮的面板放不下全部按钮：底栏自己滚动，列表也留一截
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: constraints.maxHeight * 2 / 3,
+                          ),
+                          child: const HistoryPanelBottomActions(),
+                        ),
+                    ],
+                  ),
+                ),
               ),
-              if (_selectedIds.isNotEmpty) const HistoryPanelBottomActions(),
             ],
           ),
         ),

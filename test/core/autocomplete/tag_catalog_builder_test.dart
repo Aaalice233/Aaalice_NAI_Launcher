@@ -132,7 +132,7 @@ void main() {
           hash.toString(),
         );
       } finally {
-        db.dispose();
+        db.close();
       }
 
       final firstOutputHash = await sha256.bind(File(output).openRead()).first;

@@ -141,7 +141,7 @@ void main() {
                 Expanded(
                   child: Navigator(
                     onGenerateRoute: (_) =>
-                        PageRouteBuilder(pageBuilder: (_, __, ___) => child),
+                        PageRouteBuilder(pageBuilder: (_, _, _) => child),
                   ),
                 ),
               ],

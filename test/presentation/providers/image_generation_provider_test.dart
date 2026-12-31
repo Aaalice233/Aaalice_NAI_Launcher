@@ -847,6 +847,27 @@ void main() {
       },
     );
 
+    test('an external result leaves the shown error in place', () async {
+      final notifier = container.read(imageGenerationNotifierProvider.notifier);
+      final params = container.read(generationParamsNotifierProvider);
+      await notifier.generate(params.copyWith(width: 1080, height: 1920));
+      final error = container
+          .read(imageGenerationNotifierProvider)
+          .errorMessage;
+      expect(error, isNotNull);
+
+      final image = await notifier.registerExternalImageEntry(
+        _validImageBytes(width: 64, height: 64),
+        params: params,
+        filePath: 'gallery/result.png',
+      );
+
+      final state = container.read(imageGenerationNotifierProvider);
+      expect(state.history.single, same(image));
+      expect(image?.filePath, 'gallery/result.png');
+      expect(state.errorMessage, error);
+    });
+
     test(
       'registerExternalImage should attach comparison source to transforms',
       () async {

@@ -309,7 +309,7 @@ class _ThumbnailCropDialogState extends State<ThumbnailCropDialog> {
                     fit: BoxFit.contain,
                     width: displayedSize.width,
                     height: displayedSize.height,
-                    errorBuilder: (_, __, ___) => Container(
+                    errorBuilder: (_, _, _) => Container(
                       width: displayedSize.width,
                       height: displayedSize.height,
                       color: ImageViewportSurface.background,
@@ -515,7 +515,7 @@ Future<void> showThumbnailCropDialog({
       ],
     ),
     dialogWidth: 720,
-    builder: (_, __) => ThumbnailCropDialog(
+    builder: (_, _) => ThumbnailCropDialog(
       imagePath: imagePath,
       initialOffsetX: initialOffsetX,
       initialOffsetY: initialOffsetY,

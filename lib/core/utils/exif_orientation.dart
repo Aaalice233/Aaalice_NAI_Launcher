@@ -4,6 +4,7 @@ import 'package:image/image.dart' as img;
 
 import 'color_channel_normalizer.dart';
 import 'exif_container.dart';
+import 'image_bytes_decoder.dart';
 import 'isolate_pool.dart';
 
 /// JPEG 与 WebP 的 EXIF 方向：Flutter 引擎显示时会把它转进像素，PNG 的 eXIf 不处理。
@@ -39,7 +40,7 @@ abstract final class ExifOrientation {
   /// 解码出与 Flutter 显示一致的像素：JPEG 解码器已按方向转正，WebP 在这里补转，
   /// 并规范成像素 getter 可靠的颜色布局。
   static img.Image? decodeUpright(Uint8List bytes) {
-    final decoded = img.decodeImage(bytes);
+    final decoded = decodeImageBytes(bytes);
     if (decoded == null) return null;
     final color = ColorChannelNormalizer.normalize(decoded);
     if (!ExifContainer.isWebp(bytes)) return color;

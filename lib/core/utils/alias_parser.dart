@@ -60,7 +60,7 @@ class AliasReference {
 /// 负责从文本中识别别名语法并提取引用信息
 /// 支持嵌套的NAI语法，不会误识别括号内的 < > 符号
 class AliasParser {
-  /// 正则表达式: 匹配别名语法 <xxx>
+  /// 正则表达式: 匹配别名语法 `<xxx>`
   /// 不匹配空内容或只有空格的情况
   static final RegExp _aliasPattern = RegExp(
     r'<([^<>]+?)>',

@@ -100,9 +100,9 @@ class WebDavCollectionEnsurer {
     try {
       return XmlDocument.parse(
         BackendHttp.rawTextOf(response),
-      ).findAllElements('response', namespace: 'DAV:').any((item) {
+      ).findAllElements('response', namespaceUri: 'DAV:').any((item) {
         final href = item
-            .getElement('href', namespace: 'DAV:')
+            .getElement('href', namespaceUri: 'DAV:')
             ?.innerText
             .trim();
         if (href == null ||
@@ -111,19 +111,19 @@ class WebDavCollectionEnsurer {
         }
         for (final propstat in item.findElements(
           'propstat',
-          namespace: 'DAV:',
+          namespaceUri: 'DAV:',
         )) {
           final status = propstat
-              .getElement('status', namespace: 'DAV:')
+              .getElement('status', namespaceUri: 'DAV:')
               ?.innerText;
           if (status == null ||
               !RegExp(r'HTTP/\S+\s+200(?:\s|$)').hasMatch(status)) {
             continue;
           }
           final type = propstat
-              .getElement('prop', namespace: 'DAV:')
-              ?.getElement('resourcetype', namespace: 'DAV:');
-          if (type?.findElements('collection', namespace: 'DAV:').isNotEmpty ??
+              .getElement('prop', namespaceUri: 'DAV:')
+              ?.getElement('resourcetype', namespaceUri: 'DAV:');
+          if (type?.findElements('collection', namespaceUri: 'DAV:').isNotEmpty ??
               false) {
             return true;
           }

@@ -30,7 +30,7 @@ void main() {
         item,
         format: Formats.png,
         prepare: () async => (await pending.future).bytes,
-        reportFailure: (_, __) {},
+        reportFailure: (_, _) {},
       );
       final representations = (await item.data.single).representations;
       final virtual =
@@ -68,7 +68,7 @@ void main() {
         item,
         format: Formats.png,
         prepare: () async => (await pending.future).bytes,
-        reportFailure: (_, __) {},
+        reportFailure: (_, _) {},
       );
       final virtual =
           (await item.data.single).representations.single
@@ -102,7 +102,7 @@ void main() {
         item,
         format: Formats.png,
         prepare: () async => (await pending.future).bytes,
-        reportFailure: (_, __) {},
+        reportFailure: (_, _) {},
       );
       final virtual =
           (await item.data.single).representations.single

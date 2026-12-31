@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 
+import '../utils/verified_zip_decoder.dart';
 import '../utils/zip_archive_entry.dart';
 import 'private_data_guard.dart';
 
@@ -45,7 +46,7 @@ class SkillArchiveExtractor {
     _preflightZipHeaders(bytes);
     late Archive archive;
     try {
-      archive = ZipDecoder().decodeBuffer(InputStream(bytes));
+      archive = decodeVerifiedZip(bytes);
     } catch (error) {
       throw FormatException('Invalid Skill ZIP: $error');
     }
@@ -115,9 +116,9 @@ class SkillArchiveExtractor {
           },
         );
         try {
-          entry.clear();
           entry.decompress(sink);
           await sink.close();
+          entry.clear();
         } on FormatException {
           await sink.close();
           rethrow;
@@ -322,23 +323,24 @@ void validateSkillArchiveName(String name) {
   }
 }
 
-class _BoundedArchiveOutput extends OutputStreamBase {
+class _BoundedArchiveOutput extends OutputStream {
   _BoundedArchiveOutput(
     String path, {
     required this.fileLimit,
     required this.reserveBytes,
-  }) : _output = OutputFileStream(path, bufferSize: 64 * 1024);
+  }) : _output = OutputFileStream(path, bufferSize: 64 * 1024),
+       super(byteOrder: ByteOrder.littleEndian);
 
   final int fileLimit;
   final void Function(int count) reserveBytes;
   final OutputFileStream _output;
-  final Crc32 _crc = Crc32();
+  var _crc32 = 0;
   final Uint8List _history = Uint8List(32 * 1024);
   var _historyCursor = 0;
   var _historyLength = 0;
   var _length = 0;
 
-  int get crc32 => _crc.hash;
+  int get crc32 => _crc32;
 
   @override
   int get length => _length;
@@ -350,7 +352,7 @@ class _BoundedArchiveOutput extends OutputStreamBase {
     }
     reserveBytes(count);
     final data = count == bytes.length ? bytes : bytes.sublist(0, count);
-    _crc.add(data);
+    _crc32 = getCrc32(data, _crc32);
     _output.writeBytes(data);
     for (final byte in data) {
       _history[_historyCursor] = byte;
@@ -360,7 +362,8 @@ class _BoundedArchiveOutput extends OutputStreamBase {
     _length += count;
   }
 
-  List<int> subset(int start, [int? end]) {
+  @override
+  Uint8List subset(int start, [int? end]) {
     final absoluteStart = start < 0 ? _length + start : start;
     final absoluteEnd = end == null
         ? _length
@@ -373,14 +376,29 @@ class _BoundedArchiveOutput extends OutputStreamBase {
         absoluteEnd > _length) {
       throw const FormatException('Invalid ZIP back-reference.');
     }
-    return [
-      for (var index = absoluteStart; index < absoluteEnd; index++)
-        _history[(_historyCursor - _historyLength + index - historyStart) %
-            _history.length],
-    ];
+    final result = Uint8List(absoluteEnd - absoluteStart);
+    for (var index = absoluteStart; index < absoluteEnd; index++) {
+      result[index - absoluteStart] =
+          _history[(_historyCursor - _historyLength + index - historyStart) %
+              _history.length];
+    }
+    return result;
   }
 
+  @override
   Future<void> close() => _output.close();
+
+  @override
+  void closeSync() => _output.closeSync();
+
+  @override
+  void clear() {
+    _crc32 = 0;
+    _historyCursor = 0;
+    _historyLength = 0;
+    _length = 0;
+    _output.closeSync();
+  }
 
   @override
   void flush() => _output.flush();
@@ -389,13 +407,20 @@ class _BoundedArchiveOutput extends OutputStreamBase {
   void writeByte(int value) => _write([value]);
 
   @override
-  void writeBytes(List<int> bytes, [int? len]) => _write(bytes, len);
+  void writeBytes(List<int> bytes, {int? length}) => _write(bytes, length);
 
   @override
-  void writeInputStream(InputStreamBase stream) {
-    while (!stream.isEOS) {
-      final chunk = stream.readBytes(stream.length.clamp(1, 64 * 1024));
-      _write(chunk.toUint8List());
+  void writeStream(InputStream stream) {
+    final held = stream.position;
+    try {
+      final chunk = Uint8List(64 * 1024);
+      while (!stream.isEOS) {
+        final got = stream.readInto(chunk, 0, chunk.length);
+        if (got <= 0) break;
+        _write(chunk, got);
+      }
+    } finally {
+      stream.setPosition(held);
     }
   }
 

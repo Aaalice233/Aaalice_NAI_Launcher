@@ -75,7 +75,7 @@ class _PostProcessRulePanelState extends State<PostProcessRulePanel>
     if (resolver == null) return const [];
     return [
       for (final key in keys)
-        if (resolver.resolve(key)?.id case final id?) id,
+        ?resolver.resolve(key)?.id,
     ];
   }
 

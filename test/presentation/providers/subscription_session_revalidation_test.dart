@@ -119,7 +119,7 @@ void main() {
         ),
       ],
     );
-    container.listen(anlasBalanceWatcherProvider, (_, __) {});
+    container.listen(anlasBalanceWatcherProvider, (_, _) {});
     container.listen<int?>(
       anlasBalanceProvider,
       (_, next) => balances.add(next),
@@ -471,7 +471,7 @@ void main() {
       ],
     );
     try {
-      unhydrated.listen(subscriptionNotifierProvider, (_, __) {});
+      unhydrated.listen(subscriptionNotifierProvider, (_, _) {});
       await tester.pump(Duration.zero);
       unhydrated
           .read(subscriptionNotifierProvider.notifier)
@@ -503,7 +503,7 @@ void main() {
       ],
     );
     try {
-      startup.listen(subscriptionNotifierProvider, (_, __) {});
+      startup.listen(subscriptionNotifierProvider, (_, _) {});
       await tester.pump(Duration.zero);
       expect(startup.read(subscriptionNotifierProvider).balance, isNull);
 

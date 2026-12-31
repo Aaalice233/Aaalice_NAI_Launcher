@@ -26,6 +26,20 @@ void main() {
     expect(limit.interval, Duration.zero);
   });
 
+  test('随机加长后最长是设置值的 1.2 倍', () {
+    for (final (seconds, longest) in [
+      (1, 1.2),
+      (5, 6),
+      (7, 8.4),
+      (3600, 4320),
+    ]) {
+      expect(
+        GenerationRateLimit(intervalSeconds: seconds).longestIntervalSeconds,
+        longest,
+      );
+    }
+  });
+
   test('沿用以前随保护模式保存的开关与秒数', () {
     final limit = limitOf(
       launch(

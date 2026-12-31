@@ -38,7 +38,7 @@ Future<void> submitGenerationWithProtection(
   var accountChanged = false;
   final account = container.listen(
     authNotifierProvider.select((auth) => auth.accountId),
-    (_, __) => accountChanged = true,
+    (_, _) => accountChanged = true,
   );
   try {
     if (closePromptEditor != null) {

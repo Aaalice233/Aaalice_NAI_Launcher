@@ -6,10 +6,13 @@ import 'package:mocktail/mocktail.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/data/services/account_manager_provider.dart';
+import 'package:nai_launcher/presentation/image_batch/image_batch_notifier.dart';
+import 'package:nai_launcher/presentation/image_batch/widgets/image_batch_progress_panel.dart';
 import 'package:nai_launcher/presentation/providers/theme_provider.dart';
 import 'package:nai_launcher/presentation/router/mobile_more_panel.dart';
 
 import '../../helpers/memory_local_storage.dart';
+import '../../helpers/scripted_batch_operation.dart';
 
 class _MockNavigationShell extends Mock implements StatefulNavigationShell {
   @override
@@ -113,6 +116,68 @@ void main() {
       expect(find.byKey(entryKey), findsNothing);
     },
   );
+
+  testWidgets('a running image batch can be reopened from the more panel', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 800);
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer(
+      overrides: [
+        localStorageServiceProvider.overrideWithValue(MemoryLocalStorage()),
+        accountManagerNotifierProvider.overrideWith(
+          _EmptyAccountManagerNotifier.new,
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Consumer(
+            builder: (context, ref, child) => Scaffold(
+              body: TextButton(
+                onPressed: () => showMobileMorePanel(
+                  context: context,
+                  ref: ref,
+                  navigationShell: _MockNavigationShell(),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final entry = find.byKey(const ValueKey('mobile-more-image-batch'));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(entry, findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    container
+        .read(imageBatchProvider.notifier)
+        .start((_) => ScriptedBatchOperation(4));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: entry, matching: find.text('4')),
+      findsOneWidget,
+    );
+    await tester.tap(entry);
+    for (var round = 0; round < 8; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(ImageBatchProgressPanel), findsOneWidget);
+    expect(entry, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'mobile more panel exposes instant light/dark theme mode toggle',

@@ -639,6 +639,7 @@ class NAIImageRequestBuilder {
             targetHeight: params.height,
             closingIterations: params.inpaintMaskClosingIterations,
             expansionIterations: params.inpaintMaskExpansionIterations,
+            fullyReplaceMaskedPixels: params.isOutpaint,
           );
       final normalizedSourceFuture = _normalizeRequestSourceImage(
         params.sourceImage!,

@@ -567,7 +567,7 @@ class _VibeBundleImportDialogState extends State<VibeBundleImportDialog> {
       shrinkWrap: true,
       physics: const ClampingScrollPhysics(),
       itemCount: widget.vibeCount,
-      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
         final vibeName = widget.vibeNames[index];
         final thumbnail =
@@ -752,7 +752,7 @@ class _VibeBundleImportDialogState extends State<VibeBundleImportDialog> {
           ? Image.memory(
               thumbnail,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _buildItemPlaceholder(theme, index),
+              errorBuilder: (_, _, _) => _buildItemPlaceholder(theme, index),
             )
           : _buildItemPlaceholder(theme, index),
     );

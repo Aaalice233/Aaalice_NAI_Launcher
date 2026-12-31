@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive_ce.dart';
@@ -11,6 +12,7 @@ import 'package:nai_launcher/core/services/danbooru_tags_lazy_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/providers/share_image_settings_provider.dart';
 import 'package:nai_launcher/presentation/screens/settings/sections/privacy_settings_section.dart';
+import 'package:nai_launcher/presentation/screens/settings/widgets/derivative_tools_settings_card.dart';
 import 'package:nai_launcher/presentation/screens/settings/widgets/settings_card.dart';
 import 'package:nai_launcher/presentation/widgets/online_gallery/blacklist_settings_panel.dart';
 
@@ -79,7 +81,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('包含保护模式、打码、水印与在线画廊黑名单', (tester) async {
+  testWidgets('包含保护模式、水印与打码、在线画廊黑名单', (tester) async {
     await pumpSection(tester);
 
     expect(find.text('保护模式'), findsOneWidget);
@@ -90,11 +92,7 @@ void main() {
     expect(find.text('生图频率'), findsOneWidget);
     expect(find.text('限制生图频率'), findsOneWidget);
     expect(find.text('生图间隔'), findsOneWidget);
-    expect(find.text('打码与隐私遮挡'), findsOneWidget);
-    expect(find.text('启用打码功能'), findsOneWidget);
-    expect(find.text('水印'), findsOneWidget);
-    expect(find.text('启用水印工具'), findsOneWidget);
-    expect(find.text('水印副本保留元数据'), findsOneWidget);
+    expect(find.byType(DerivativeToolsSettingsCard), findsOneWidget);
     expect(find.byType(OnlineGalleryBlacklistSettingsPanel), findsOneWidget);
   });
 
@@ -216,9 +214,44 @@ void main() {
     await tester.enterText(editor, '30');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
-    expect(find.text('30 秒'), findsOneWidget);
+    expect(find.text('随机 30–36 秒'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (size, textScale) in [
+    (const Size(1000, 2000), 1.0),
+    (const Size(320, 568), 3.0),
+  ]) {
+    testWidgets('${size.width.toInt()} 宽、${textScale}x 文本下数字编辑器的说明不截断', (
+      tester,
+    ) async {
+      await pumpSection(tester, size: size, textScale: textScale);
+      final l10n = lookupAppLocalizations(const Locale('zh'));
+      for (final (toggle, entry, helper) in [
+        ('保护模式', 'Anlas 警告阈值', l10n.settings_highAnlasCostThresholdHelper),
+        ('限制生图频率', '生图间隔', l10n.settings_generationIntervalHelper),
+      ]) {
+        for (final target in [toggle, entry]) {
+          await tester.ensureVisible(find.text(target));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(target));
+          await tester.pumpAndSettle();
+        }
+
+        expect(
+          tester
+              .renderObject<RenderParagraph>(find.text(helper))
+              .didExceedMaxLines,
+          isFalse,
+          reason: entry,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.ensureVisible(find.text('取消'));
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+      }
+    });
+  }
 
   testWidgets('保护模式卡片保留整卡点击并控制子设置', (tester) async {
     await pumpSection(tester);
@@ -305,7 +338,7 @@ void main() {
       of: blacklistPanel,
       matching: find.byType(Card),
     );
-    expect(settingsCards, findsNWidgets(6));
+    expect(settingsCards, findsNWidgets(5));
     expect(blacklistCard, findsOneWidget);
     expect(
       find.descendant(of: blacklistPanel, matching: find.byType(Card)),

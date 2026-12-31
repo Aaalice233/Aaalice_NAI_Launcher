@@ -1208,8 +1208,9 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
   /// Same as [registerExternalImage], but returns the registered history entry
   /// so callers can address the result by its stable id.
   ///
-  /// Returns null when the generation lifecycle ended or the entry was deleted
-  /// before registration finished.
+  /// Pass [filePath] when the bytes are already saved there, so the entry is
+  /// persisted once with its path. Returns null when the generation lifecycle
+  /// ended or the entry was deleted before registration finished.
   Future<GeneratedImage?> registerExternalImageEntry(
     Uint8List imageBytes, {
     required ImageParams params,
@@ -1224,8 +1225,10 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
     bool embedNaiMetadata = true,
     String fileNameSuffix = '',
     DateTime? createdAt,
+    String? filePath,
   }) async {
     assert(!addToDisplay || !replaceCurrentDisplay);
+    assert(filePath == null || !saveToLocal);
     if (_isDisposed) return null;
     final epoch = _lifecycleEpoch;
     final lifecycle = _lifecycle();
@@ -1247,7 +1250,9 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
       createdAt: createdAt,
     );
     if (!_isCurrentLifecycle(epoch)) return null;
-    var image = prepared.image;
+    var image = filePath == null
+        ? prepared.image
+        : prepared.image.copyWithFilePath(filePath);
     final shouldDisplay = addToDisplay || replaceCurrentDisplay;
     state = state.copyWith(
       currentImages: replaceCurrentDisplay
@@ -1266,6 +1271,7 @@ class ImageGenerationNotifier extends _$ImageGenerationNotifier {
           : state.displayImages,
       displayWidth: shouldDisplay ? image.width : state.displayWidth,
       displayHeight: shouldDisplay ? image.height : state.displayHeight,
+      errorMessage: state.errorMessage,
     );
     _retainHistoryCaches();
     if (saveToLocal) {

@@ -251,7 +251,9 @@ class AgentQueuedMessage {
 }
 
 bool canManageAgentChatSessions(AgentChatState state) =>
-    state.status == AgentChatRunStatus.idle && !state.sessionTransitioning;
+    state.status == AgentChatRunStatus.idle &&
+    !state.compacting &&
+    !state.sessionTransitioning;
 
 Usage calculateAgentChatSessionUsage(
   Iterable<session_types.SessionEntry> entries,

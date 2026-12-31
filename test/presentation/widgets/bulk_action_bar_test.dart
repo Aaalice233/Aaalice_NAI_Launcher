@@ -9,6 +9,8 @@ void main() {
     required bool pageSelected,
     required bool allSelected,
     double width = 1400,
+    double textScale = 1,
+    List<BulkActionItem>? actions,
   }) async {
     await tester.binding.setSurfaceSize(Size(width, 180));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -16,6 +18,12 @@ void main() {
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
         home: Scaffold(
           body: Align(
             alignment: Alignment.topCenter,
@@ -30,19 +38,21 @@ void main() {
               deselectAllLabel: 'Deselect page',
               selectAllAvailableLabel: 'Select all results',
               deselectAllAvailableLabel: 'Deselect all results',
-              actions: [
-                BulkActionItem(
-                  icon: Icons.archive_outlined,
-                  label: 'Pack',
-                  onPressed: () {},
-                ),
-                BulkActionItem(
-                  icon: Icons.delete_outline,
-                  label: 'Delete',
-                  onPressed: () {},
-                  isDanger: true,
-                ),
-              ],
+              actions:
+                  actions ??
+                  [
+                    BulkActionItem(
+                      icon: Icons.archive_outlined,
+                      label: 'Pack',
+                      onPressed: () {},
+                    ),
+                    BulkActionItem(
+                      icon: Icons.delete_outline,
+                      label: 'Delete',
+                      onPressed: () {},
+                      isDanger: true,
+                    ),
+                  ],
             ),
           ),
         ),
@@ -86,5 +96,79 @@ void main() {
 
     expect(find.byIcon(Icons.archive_outlined), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  group('many actions', () {
+    const labels = [
+      'Upscale',
+      'DLSSNR Image Enhancement…',
+      'Watermark & redact…',
+      'Edit metadata',
+      'Move to category',
+      'Pack selected',
+      'Add to album',
+      'Remove from album',
+      'Delete',
+    ];
+    final actions = [
+      for (final label in labels)
+        BulkActionItem(
+          icon: Icons.photo_outlined,
+          label: label,
+          onPressed: () {},
+          isDanger: label == 'Delete',
+          showDividerBefore: label == 'Delete',
+        ),
+    ];
+
+    testWidgets('labels give way before the row overflows', (tester) async {
+      for (final (width, labelled) in [
+        (900.0, false),
+        (1180.0, false),
+        (1400.0, false),
+        (3200.0, true),
+      ]) {
+        await pumpBar(
+          tester,
+          pageSelected: false,
+          allSelected: false,
+          width: width,
+          actions: actions,
+        );
+        expect(
+          find.text('Watermark & redact…'),
+          labelled ? findsOneWidget : findsNothing,
+          reason: '$width',
+        );
+        expect(find.byTooltip('Watermark & redact…'), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: '$width');
+      }
+    });
+
+    testWidgets('large text collapses into the menu when icons do not fit', (
+      tester,
+    ) async {
+      for (final width in [320.0, 700.0, 840.0]) {
+        await pumpBar(
+          tester,
+          pageSelected: false,
+          allSelected: false,
+          width: width,
+          textScale: 3,
+          actions: actions,
+        );
+        expect(tester.takeException(), isNull, reason: '$width');
+      }
+      await pumpBar(
+        tester,
+        pageSelected: false,
+        allSelected: false,
+        width: 320,
+        actions: actions,
+      );
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      expect(find.text('Watermark & redact…'), findsOneWidget);
+    });
   });
 }
