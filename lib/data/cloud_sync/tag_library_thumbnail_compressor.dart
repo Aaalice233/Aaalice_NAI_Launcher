@@ -15,11 +15,18 @@ class CompressedTagThumbnail {
   String get mediaType => 'image/jpeg';
 }
 
+typedef _RgbPixels = ({int width, int height, Uint8List bytes});
+
 class TagLibraryThumbnailCompressor {
   const TagLibraryThumbnailCompressor();
 
   static const int maximumEdge = 512;
   static const int targetBytes = 256 * 1024;
+
+  static const int _blockEdge = 16;
+
+  /// 每压一次，整块颜色朝同一方向偏约 1 级；肉眼可辨的改动在 4 级以上。
+  static const int _blockTolerance = 3;
 
   /// 读完源图后在后台 isolate 解码、缩放并编码。
   Future<CompressedTagThumbnail> compress(Stream<List<int>> source) async {
@@ -82,6 +89,64 @@ class TagLibraryThumbnailCompressor {
         height: math.max(1, (image.height * scale).round()),
       );
     }
+  }
+
+  /// [backup] 是否由 [exported] 反复压缩而来。各版本图片库编码的字节不同，只能比较画面。
+  Future<bool> isRecompressed({
+    required Uint8List exported,
+    required Uint8List backup,
+  }) => ComputeGate().runIsolate(() => isRecompressedBytes(exported, backup));
+
+  static bool isRecompressedBytes(Uint8List exported, Uint8List backup) {
+    final there = _decodeRgb(backup);
+    if (there == null) return false;
+    bool matches(Uint8List candidate) {
+      final here = _decodeRgb(candidate);
+      return here != null && _looksSame(here, there);
+    }
+
+    // 再压一次可以抵消掉一次偏移，经多台设备转手的图也认得出。
+    return matches(exported) || matches(compressBytes(exported).bytes);
+  }
+
+  static _RgbPixels? _decodeRgb(Uint8List bytes) {
+    final decoded = ExifOrientation.decodeUpright(bytes);
+    if (decoded == null) return null;
+    return (
+      width: decoded.width,
+      height: decoded.height,
+      bytes: decoded.getBytes(order: img.ChannelOrder.rgb),
+    );
+  }
+
+  static bool _looksSame(_RgbPixels one, _RgbPixels other) {
+    if (one.width != other.width || one.height != other.height) return false;
+    final blockWidth = math.min(_blockEdge, one.width);
+    final blockHeight = math.min(_blockEdge, one.height);
+    final limit = _blockTolerance * blockWidth * blockHeight;
+    for (final top in _blockStarts(one.height)) {
+      for (final left in _blockStarts(one.width)) {
+        for (var channel = 0; channel < 3; channel++) {
+          var difference = 0;
+          for (var y = top; y < top + blockHeight; y++) {
+            final row = (y * one.width + left) * 3 + channel;
+            for (var at = row; at < row + blockWidth * 3; at += 3) {
+              difference += one.bytes[at] - other.bytes[at];
+            }
+          }
+          if (difference.abs() > limit) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /// 最后一块与前一块重叠，边缘不足一块的部分也比较到。
+  static Iterable<int> _blockStarts(int length) sync* {
+    for (var start = 0; start + _blockEdge < length; start += _blockEdge) {
+      yield start;
+    }
+    yield math.max(0, length - _blockEdge);
   }
 
   static img.Image _flattenAlpha(img.Image source) {

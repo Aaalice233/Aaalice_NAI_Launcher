@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:nai_launcher/core/cloud_sync/change_review.dart';
 import 'package:nai_launcher/core/cloud_sync/coordinator.dart';
 import 'package:nai_launcher/core/cloud_sync/journal.dart';
@@ -247,6 +249,15 @@ class _MarkingCompressor extends TagLibraryThumbnailCompressor {
   const _MarkingCompressor(this.onCompress);
 
   final void Function() onCompress;
+
+  @override
+  Future<bool> isRecompressed({
+    required Uint8List exported,
+    required Uint8List backup,
+  }) async {
+    final again = await compress(Stream.value(exported));
+    return listEquals(again.bytes, backup);
+  }
 
   /// Like the real one, this changes its own output once more.
   @override

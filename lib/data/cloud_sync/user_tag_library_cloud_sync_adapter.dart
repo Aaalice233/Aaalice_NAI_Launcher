@@ -116,7 +116,7 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   }
 
   /// A backup holds the preview as it is here if it came from another device,
-  /// and one compression further if another device has pushed ours again.
+  /// and further compressed if other devices have pushed ours again.
   Future<bool> _isSamePreview(String? path, BinaryCopies copies) async {
     final backup = await _readAll(copies.backup.openRead());
     if (path != null &&
@@ -125,10 +125,10 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       return true;
     }
     try {
-      final again = await _thumbnailCompressor.compress(
-        copies.exported.openRead(),
+      return await _thumbnailCompressor.isRecompressed(
+        exported: await _readAll(copies.exported.openRead()),
+        backup: backup,
       );
-      return ByteContent.equals(again.bytes, backup);
     } on FormatException {
       return false;
     }

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -39,6 +40,93 @@ void main() {
     );
 
     expectUniformGray(img.decodeJpg(thumbnail.bytes)!, 32);
+  });
+
+  group('recognizes', () {
+    final exported = File(
+      'test/fixtures/tag_previews/exported.jpg',
+    ).readAsBytesSync();
+
+    Uint8List edited(void Function(img.Image picture) edit) {
+      final picture = img.decodeJpg(exported)!;
+      edit(picture);
+      return TagLibraryThumbnailCompressor.compressBytes(
+        img.encodePng(picture),
+      ).bytes;
+    }
+
+    test('what app version 4.4.2 compressed twice more', () async {
+      final backup = File(
+        'test/fixtures/tag_previews/recompressed_twice_by_4_4_2.jpg',
+      ).readAsBytesSync();
+
+      expect(
+        await compressor.isRecompressed(exported: exported, backup: backup),
+        isTrue,
+      );
+    });
+
+    test('no picture that was edited, down to its last pixels', () {
+      final edits = {
+        'tint': edited((picture) => img.colorOffset(picture, red: 5, blue: -5)),
+        'corner': edited(
+          (picture) => img.fillRect(
+            picture,
+            x1: picture.width - 8,
+            y1: picture.height - 8,
+            x2: picture.width - 1,
+            y2: picture.height - 1,
+            color: img.ColorRgb8(255, 0, 255),
+          ),
+        ),
+        'size': TagLibraryThumbnailCompressor.compressBytes(
+          img.encodePng(
+            img.copyCrop(
+              img.decodeJpg(exported)!,
+              x: 0,
+              y: 0,
+              width: 127,
+              height: 128,
+            ),
+          ),
+        ).bytes,
+      };
+
+      for (final MapEntry(key: name, value: backup) in edits.entries) {
+        expect(
+          TagLibraryThumbnailCompressor.isRecompressedBytes(exported, backup),
+          isFalse,
+          reason: name,
+        );
+      }
+    });
+
+    test('pictures smaller than one block', () {
+      Uint8List tiny(int red) {
+        final picture = img.Image(width: 5, height: 3);
+        img.fill(picture, color: img.ColorRgb8(red, 80, 40));
+        return TagLibraryThumbnailCompressor.compressBytes(
+          img.encodePng(picture),
+        ).bytes;
+      }
+
+      bool matches(int red) =>
+          TagLibraryThumbnailCompressor.isRecompressedBytes(
+            tiny(120),
+            tiny(red),
+          );
+      expect((matches(120), matches(200)), (true, false));
+    });
+
+    test('nothing in a damaged backup', () async {
+      expect(
+        await compressor.isRecompressed(
+          exported: exported,
+          backup: Uint8List(64),
+        ),
+        isFalse,
+      );
+    });
   });
 
   test('rejects undecodable sources from the isolate', () async {
