@@ -6,9 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_ce/hive.dart' show HiveError;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../core/constants/storage_keys.dart';
 import '../../core/platform/platform_capabilities.dart';
-import '../../core/storage/local_storage_service.dart';
 import '../../core/storage/queue_state_storage.dart';
 import '../../core/storage/replication_queue_blob_store.dart';
 import '../../core/storage/replication_queue_blob_store_provider.dart';
@@ -25,6 +23,7 @@ import '../../data/services/auth_provider.dart';
 import 'krita/krita_bridge_notifier.dart';
 import 'notification_settings_provider.dart';
 import 'queue_page_input.dart';
+import 'queue_retry_settings_provider.dart';
 import 'queued_generation_request.dart';
 import 'replication_queue_provider.dart';
 import '../../core/services/notification_service.dart';
@@ -319,22 +318,10 @@ class QueueExecutionNotifier extends _$QueueExecutionNotifier {
 
   /// 获取队列设置
   QueueSettings _getSettings() {
-    final storage = ref.read(localStorageServiceProvider);
-    final retryCount =
-        storage.getSetting<int>(
-          StorageKeys.queueRetryCount,
-          defaultValue: 10,
-        ) ??
-        10;
-    final retryInterval =
-        storage.getSetting<double>(
-          StorageKeys.queueRetryInterval,
-          defaultValue: 1.0,
-        ) ??
-        1.0;
+    final retry = ref.read(queueRetrySettingsProvider);
     return QueueSettings(
-      retryCount: retryCount,
-      retryIntervalSeconds: retryInterval,
+      retryCount: retry.count,
+      retryIntervalSeconds: retry.intervalSeconds,
       autoExecuteEnabled: state.autoExecuteEnabled,
       taskIntervalSeconds: state.taskIntervalSeconds,
       failureStrategy: state.failureStrategy,
@@ -1370,25 +1357,15 @@ typedef _QueuedSubmission = ({
   bool preserveCharacterSnapshot,
 });
 
-/// 队列设置 Provider（从本地存储读取）
+/// 队列设置 Provider
 @riverpod
 QueueSettings queueSettings(Ref ref) {
-  final storage = ref.watch(localStorageServiceProvider);
+  final retry = ref.watch(queueRetrySettingsProvider);
   final executionState = ref.watch(queueExecutionNotifierProvider);
 
   return QueueSettings(
-    retryCount:
-        storage.getSetting<int>(
-          StorageKeys.queueRetryCount,
-          defaultValue: 10,
-        ) ??
-        10,
-    retryIntervalSeconds:
-        storage.getSetting<double>(
-          StorageKeys.queueRetryInterval,
-          defaultValue: 1.0,
-        ) ??
-        1.0,
+    retryCount: retry.count,
+    retryIntervalSeconds: retry.intervalSeconds,
     autoExecuteEnabled: executionState.autoExecuteEnabled,
     taskIntervalSeconds: executionState.taskIntervalSeconds,
     failureStrategy: executionState.failureStrategy,

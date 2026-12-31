@@ -5,8 +5,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/constants/storage_keys.dart';
-import '../../../../core/storage/local_storage_service.dart';
 import '../../../../core/utils/app_logger.dart';
 import '../../../../core/utils/localization_extension.dart';
 import '../../../providers/generation/generation_auto_continue_setting_provider.dart';
@@ -15,6 +13,7 @@ import '../../../providers/generation/generation_params_notifier.dart';
 import '../../../providers/generation/generation_settings_notifiers.dart';
 import '../../../providers/notification_settings_provider.dart';
 import '../../../providers/queue_execution_provider.dart';
+import '../../../providers/queue_retry_settings_provider.dart';
 import '../../../utils/single_line_text_width.dart';
 import '../../../widgets/common/app_toast.dart';
 import '../../../widgets/common/labeled_control_rows.dart';
@@ -76,18 +75,37 @@ class _GenerationSettingsSectionState
     super.dispose();
   }
 
-  void _updateRetryCount(int value) async {
-    final storage = ref.read(localStorageServiceProvider);
-    final clampedValue = value.clamp(1, 30);
-    await storage.setSetting(StorageKeys.queueRetryCount, clampedValue);
-    ref.invalidate(localStorageServiceProvider);
+  Future<void> _updateRetryCount(int value) => _saveRetrySettings(
+    ref.read(queueRetrySettingsProvider.notifier).setCount(value),
+  );
+
+  Future<void> _updateRetryInterval(double value) => _saveRetrySettings(
+    ref.read(queueRetrySettingsProvider.notifier).setIntervalSeconds(value),
+  );
+
+  Future<void> _saveRetrySettings(Future<void> saving) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final l10n = context.l10n;
+    // 超出范围的输入收回到原值时状态没有变化，页面不会重建
+    _showRetrySettings(ref.read(queueRetrySettingsProvider));
+    try {
+      await saving;
+    } catch (error) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text(l10n.globalSettings_saveFailed('$error'))),
+      );
+    }
   }
 
-  void _updateRetryInterval(double value) async {
-    final storage = ref.read(localStorageServiceProvider);
-    final clampedValue = value.clamp(0.5, 10.0);
-    await storage.setSetting(StorageKeys.queueRetryInterval, clampedValue);
-    ref.invalidate(localStorageServiceProvider);
+  void _showRetrySettings(QueueRetrySettings retry) {
+    final count = '${retry.count}';
+    if (_retryCountController.text != count) {
+      _retryCountController.text = count;
+    }
+    final interval = retry.intervalSeconds.toStringAsFixed(1);
+    if (_retryIntervalController.text != interval) {
+      _retryIntervalController.text = interval;
+    }
   }
 
   Future<void> _setAutoContinueAllowed(bool value) async {
@@ -147,7 +165,7 @@ class _GenerationSettingsSectionState
     final streamPreviewEnabled = ref.watch(
       generationStreamPreviewSettingsProvider,
     );
-    final storage = ref.watch(localStorageServiceProvider);
+    final retry = ref.watch(queueRetrySettingsProvider);
     final notificationSettings = ref.watch(
       notificationSettingsNotifierProvider,
     );
@@ -155,25 +173,7 @@ class _GenerationSettingsSectionState
       notificationSettingsNotifierProvider.notifier,
     );
 
-    final retryCount =
-        storage.getSetting<int>(
-          StorageKeys.queueRetryCount,
-          defaultValue: 10,
-        ) ??
-        10;
-    final retryInterval =
-        storage.getSetting<double>(
-          StorageKeys.queueRetryInterval,
-          defaultValue: 1.0,
-        ) ??
-        1.0;
-
-    if (_retryCountController.text != '$retryCount') {
-      _retryCountController.text = '$retryCount';
-    }
-    if (_retryIntervalController.text != retryInterval.toStringAsFixed(1)) {
-      _retryIntervalController.text = retryInterval.toStringAsFixed(1);
-    }
+    _showRetrySettings(retry);
 
     return SettingsPageLayout(
       title: l10n.settings_generation,
@@ -321,8 +321,8 @@ class _GenerationSettingsSectionState
         ),
         _buildContinuousGenerationCard(
           theme,
-          retryCount: retryCount,
-          retryInterval: retryInterval,
+          retryCount: retry.count,
+          retryInterval: retry.intervalSeconds,
         ),
         SettingsCard(
           title: l10n.settings_generationFeedbackSection,
@@ -400,16 +400,18 @@ class _GenerationSettingsSectionState
               valueText: (value) =>
                   l10n.settings_queueRetryCountMax('${value.round()}'),
               value: retryCount.toDouble(),
-              min: 1,
-              max: 30,
-              divisions: 29,
+              min: QueueRetrySettingsNotifier.minCount.toDouble(),
+              max: QueueRetrySettingsNotifier.maxCount.toDouble(),
+              divisions:
+                  QueueRetrySettingsNotifier.maxCount -
+                  QueueRetrySettingsNotifier.minCount,
               unit: l10n.unit_times,
               inputText: (value) => '${value.round()}',
               controller: _retryCountController,
-              onDecrease: retryCount > 1
+              onDecrease: retryCount > QueueRetrySettingsNotifier.minCount
                   ? () => _updateRetryCount(retryCount - 1)
                   : null,
-              onIncrease: retryCount < 30
+              onIncrease: retryCount < QueueRetrySettingsNotifier.maxCount
                   ? () => _updateRetryCount(retryCount + 1)
                   : null,
               onSliderChanged: (value) => _updateRetryCount(value.round()),
@@ -431,8 +433,8 @@ class _GenerationSettingsSectionState
                 ).longestRetrySeconds.toStringAsFixed(1),
               ),
               value: retryInterval,
-              min: 0.5,
-              max: 10.0,
+              min: QueueRetrySettingsNotifier.minIntervalSeconds,
+              max: QueueRetrySettingsNotifier.maxIntervalSeconds,
               divisions: 19,
               unit: l10n.unit_seconds,
               inputText: (value) => value.toStringAsFixed(1),
@@ -440,10 +442,12 @@ class _GenerationSettingsSectionState
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              onDecrease: retryInterval > 0.5
+              onDecrease:
+                  retryInterval > QueueRetrySettingsNotifier.minIntervalSeconds
                   ? () => _updateRetryInterval(retryInterval - 0.5)
                   : null,
-              onIncrease: retryInterval < 10.0
+              onIncrease:
+                  retryInterval < QueueRetrySettingsNotifier.maxIntervalSeconds
                   ? () => _updateRetryInterval(retryInterval + 0.5)
                   : null,
               onSliderChanged: (value) =>
