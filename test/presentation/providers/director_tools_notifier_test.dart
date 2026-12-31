@@ -519,17 +519,23 @@ void main() {
         ..updatePrompt('tears')
         ..selectEmotion(DirectorEmotion.sad);
       await notifier.runTool(container.read(directorToolsNotifierProvider));
-      await notifier.registerResult();
+      await notifier.registerResult(
+        container.read(directorToolsNotifierProvider),
+      );
 
       notifier.selectTool(DirectorToolType.colorize);
       await notifier.runTool(container.read(directorToolsNotifierProvider));
-      await notifier.registerResult();
+      await notifier.registerResult(
+        container.read(directorToolsNotifierProvider),
+      );
 
       notifier
         ..selectTool(DirectorToolType.fixEmotion)
         ..updatePrompt('');
       await notifier.runTool(container.read(directorToolsNotifierProvider));
-      await notifier.registerResult();
+      await notifier.registerResult(
+        container.read(directorToolsNotifierProvider),
+      );
 
       expect(
         registrar.registrations.map((_Registration r) => r.prompt).toList(),
@@ -623,7 +629,7 @@ void main() {
       );
 
       final DirectorResultRegistration registration = await notifier
-          .registerResult();
+          .registerResult(container.read(directorToolsNotifierProvider));
 
       expect(
         registrar.registrations.map((_Registration r) => r.bytes).toList(),
@@ -671,7 +677,9 @@ void main() {
       );
 
       notifier.selectResult(1);
-      await notifier.registerResult();
+      await notifier.registerResult(
+        container.read(directorToolsNotifierProvider),
+      );
 
       expect(
         registrar.registrations
@@ -695,7 +703,7 @@ void main() {
       );
 
       final DirectorResultRegistration registration = await notifier
-          .registerResult();
+          .registerResult(container.read(directorToolsNotifierProvider));
 
       expect(
         registrar.registrations.map((_Registration r) => r.bytes).toList(),
@@ -717,7 +725,7 @@ void main() {
       );
 
       final DirectorResultRegistration registration = await notifier
-          .registerResult();
+          .registerResult(container.read(directorToolsNotifierProvider));
 
       expect(registration.failedIndices, <int>{1});
       expect(registration.selectedFailed, isFalse);
@@ -733,7 +741,7 @@ void main() {
 
       notifier.selectResult(1);
       final DirectorResultRegistration registration = await notifier
-          .registerResult();
+          .registerResult(container.read(directorToolsNotifierProvider));
 
       expect(registration.failedIndices, <int>{1});
       expect(registration.selectedFailed, isTrue);
@@ -752,7 +760,7 @@ void main() {
       );
 
       final DirectorResultRegistration registration = await notifier
-          .registerResult();
+          .registerResult(container.read(directorToolsNotifierProvider));
 
       expect(registration.failedIndices, <int>{0, 1, 2});
       expect(registration.allFailed, isTrue);
@@ -777,7 +785,7 @@ void main() {
 
       final DirectorResultRegistration outcome = await _seededNotifier(
         container,
-      ).registerResult();
+      ).registerResult(container.read(directorToolsNotifierProvider));
 
       final _Registration registration = registrar.registrations.single;
       expect(registration.bytes, same(_resultBytes));
@@ -803,7 +811,7 @@ void main() {
 
       final DirectorResultRegistration outcome = await _seededNotifier(
         container,
-      ).registerResult();
+      ).registerResult(container.read(directorToolsNotifierProvider));
 
       expect(outcome.total, 1);
       expect(outcome.allFailed, isTrue);
@@ -821,7 +829,7 @@ void main() {
 
       final DirectorResultRegistration outcome = await container
           .read(directorToolsNotifierProvider.notifier)
-          .registerResult();
+          .registerResult(container.read(directorToolsNotifierProvider));
 
       expect(registrar.registrations, isEmpty);
       expect(outcome.total, 0);
