@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -142,6 +143,54 @@ void main() {
     }, onComplete: (value) => metrics = value);
 
     expect(metrics!.hashPasses, 1);
+  });
+
+  test('content that many records share is read and hashed once', () async {
+    final content = Uint8List(1000);
+    Future<CloudSyncTelemetrySnapshot> measure(
+      Future<Object?> Function() action,
+    ) async {
+      late CloudSyncTelemetrySnapshot metrics;
+      await CloudSyncTelemetry.trace(
+        'shared-content',
+        action,
+        onComplete: (value) => metrics = value,
+      );
+      return metrics;
+    }
+
+    final store = VerifiedBlobStore(root);
+    final stored = await measure(
+      () => Future.wait([
+        for (var index = 0; index < 3; index++) store.putBytes(content),
+      ]),
+    );
+    expect(stored.localBytesWritten, content.length);
+    expect(stored.localBytesRead, 0);
+
+    final blob = (length: 1000, sha256: '${sha256.convert(content)}');
+    for (final open in <Future<Object?> Function(VerifiedBlobStore)>[
+      (store) => store.openAll(List.filled(50, blob)),
+      (store) => Future.wait([
+        for (var index = 0; index < 50; index++) store.open(blob),
+      ]),
+    ]) {
+      final opened = await measure(() => open(VerifiedBlobStore(root)));
+      expect(opened.hashPasses, 1);
+      expect(opened.localBytesRead, content.length);
+    }
+  });
+
+  test('nothing to open does not take a trip to the background', () async {
+    var isDone = false;
+    final opened = VerifiedBlobStore(
+      root,
+    ).openAll(const []).whenComplete(() => isDone = true);
+
+    await Future<void>.delayed(Duration.zero);
+
+    expect(isDone, isTrue);
+    expect(await opened, isEmpty);
   });
 
   test('existing corrupted blob is rejected and never overwritten', () async {

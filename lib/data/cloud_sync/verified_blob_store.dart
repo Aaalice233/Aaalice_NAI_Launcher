@@ -162,7 +162,10 @@ final class VerifiedBlobStore {
   }
 
   Future<void> _requireAll(Iterable<BlobIdentity> blobs) async {
-    final results = await _run([for (final blob in blobs) _check(blob)]);
+    // Entries that share a preview share its blob.
+    final results = await _run([
+      for (final blob in blobs.toSet()) _check(blob),
+    ]);
     if (results.any((result) => result.isMissing)) {
       throw const CloudFormatException('verified blob is missing');
     }

@@ -76,6 +76,7 @@ class BlobFileWorker {
 
   /// Does [requests] and returns their results in the same order.
   Future<List<BlobFileResult>> run(List<BlobFileRequest> requests) {
+    if (requests.isEmpty) return Future.value(const []);
     final results = Completer<List<BlobFileResult>>();
     _waiting.add((requests: requests, results: results));
     if (!_isRunning) {
@@ -131,47 +132,58 @@ class BlobFileWorker {
       Directory(temporary).createSync(recursive: true);
     }
     final random = Random.secure();
-    return [
-      for (final request in requests)
-        if (request.content case final content?)
-          _store(
-            File('$directory/${request.sha256}'),
-            request,
-            content,
-            File(
-              '$temporary/${DateTime.now().microsecondsSinceEpoch}-'
-              '${random.nextInt(1 << 32).toRadixString(16)}',
-            ),
-          )
-        else
-          _check(File('$directory/${request.sha256}'), request),
-    ];
+    // Requests for the same blob often come together, before the first of them
+    // has told whether it is intact.
+    final verified = <String, BlobFileState>{};
+    BlobFileResult work(BlobFileRequest request) {
+      final file = File('$directory/${request.sha256}');
+      final known = verified[request.sha256] ?? request.known;
+      final result = request.content == null
+          ? _check(file, request, known)
+          : _store(
+              file,
+              request,
+              known,
+              File(
+                '$temporary/${DateTime.now().microsecondsSinceEpoch}-'
+                '${random.nextInt(1 << 32).toRadixString(16)}',
+              ),
+            );
+      if (result.state case final state?) verified[request.sha256] = state;
+      return result;
+    }
+
+    return requests.map(work).toList();
   });
 
   static BlobFileResult _store(
     File target,
     BlobFileRequest request,
-    Uint8List content,
+    BlobFileState? known,
     File temporary,
   ) {
     // Most of a library is stored already and needs no file written.
-    final existing = _check(target, request);
+    final existing = _check(target, request, known);
     if (!existing.isMissing) return existing;
     try {
       temporary
-        ..writeAsBytesSync(content)
+        ..writeAsBytesSync(request.content!)
         ..renameSync(target.path);
     } on FileSystemException {
       if (temporary.existsSync()) temporary.deleteSync();
       // Another process may have stored the same content meanwhile.
-      final stored = _check(target, request);
+      final stored = _check(target, request, known);
       if (stored.isMissing) rethrow;
       return stored;
     }
     return BlobFileResult(state: _stateOf(target.statSync()), isWritten: true);
   }
 
-  static BlobFileResult _check(File file, BlobFileRequest request) {
+  static BlobFileResult _check(
+    File file,
+    BlobFileRequest request,
+    BlobFileState? known,
+  ) {
     final stat = file.statSync();
     if (stat.type == FileSystemEntityType.notFound) {
       return const BlobFileResult();
@@ -180,7 +192,7 @@ class BlobFileWorker {
       return const BlobFileResult(failure: 'verified blob is truncated');
     }
     final state = _stateOf(stat);
-    final isVerified = state == request.known;
+    final isVerified = state == known;
     if (isVerified && !request.wantsContent) {
       return BlobFileResult(state: state);
     }
