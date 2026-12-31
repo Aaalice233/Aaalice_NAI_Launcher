@@ -66,7 +66,8 @@ class DirectorToolsState {
   /// 原始异常对象。UI 靠它把已知失败翻成本地化文案，[error] 只是兜底文本。
   final Object? errorCause;
 
-  /// 最近一次运行的登记结局。放在状态里，由当时打开着的页面提示用户。
+  /// 最近一次运行的登记结局。打开着的页面监听它，
+  /// 用 [DirectorToolsNotifier.takeRegistration] 取到的那个负责提示。
   final DirectorResultRegistration? registration;
 
   /// 当前工具自己的提示词与 defry；不接受这两项的工具为 null。
@@ -462,6 +463,15 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
       state = state.copyWith(registration: registration);
     }
     return registration;
+  }
+
+  DirectorResultRegistration? _takenRegistration;
+
+  /// 取走还没提示过的登记结局。可能同时开着几个页面，只有第一个取的拿得到。
+  DirectorResultRegistration? takeRegistration() {
+    final registration = state.registration;
+    if (identical(registration, _takenRegistration)) return null;
+    return _takenRegistration = registration;
   }
 
   /// 每张结果都进历史和图库，与官网开自动下载时逐张保存一致；

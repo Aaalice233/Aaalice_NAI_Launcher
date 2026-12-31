@@ -76,8 +76,11 @@ class _DirectorToolsScreenState extends ConsumerState<DirectorToolsScreen> {
     );
     ref.listen(
       directorToolsNotifierProvider.select((state) => state.registration),
-      (_, next) {
-        if (next != null && _isFrontmost) _showRegistrationOutcome(next);
+      (_, _) {
+        final registration = ref
+            .read(directorToolsNotifierProvider.notifier)
+            .takeRegistration();
+        if (registration != null) _showRegistrationOutcome(registration);
       },
     );
 
@@ -141,11 +144,6 @@ class _DirectorToolsScreenState extends ConsumerState<DirectorToolsScreen> {
       },
     );
   }
-
-  /// 导演工具页面可能叠着几个，只由最上面那个提示。
-  /// 自己弹出的消耗确认框盖在上面时，路由也不算当前，要另外放行。
-  bool get _isFrontmost =>
-      _isConfirmingCost || (ModalRoute.of(context)?.isCurrent ?? true);
 
   static String _activePromptText(DirectorToolsState state) =>
       state.activePromptParams?.prompt ?? '';

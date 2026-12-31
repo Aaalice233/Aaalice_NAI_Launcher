@@ -32,10 +32,21 @@ void main() {
   }
 
   // 假对象要在用例里创建，否则它们的 Future 不归 pump 推进
-  Future<void> pumpApp(WidgetTester tester, {bool canSave = true}) async {
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    bool canSave = true,
+    bool nestedNavigator = false,
+  }) async {
     api = _PendingApi();
     billing = _Billing();
     registrar = RecordingImageRegistrar(canSave: canSave);
+    final home = Builder(
+      builder: (context) => TextButton(
+        onPressed: () =>
+            unawaited(DirectorToolsScreen.show(context, sourceImage: _source)),
+        child: const Text('open'),
+      ),
+    );
     await tester.binding.setSurfaceSize(const Size(1400, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -53,14 +64,12 @@ void main() {
           locale: const Locale('en'),
           supportedLocales: AppLocalizations.supportedLocales,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => unawaited(
-                DirectorToolsScreen.show(context, sourceImage: _source),
-              ),
-              child: const Text('open'),
-            ),
-          ),
+          home: nestedNavigator
+              ? Navigator(
+                  onGenerateRoute: (_) =>
+                      MaterialPageRoute<void>(builder: (_) => home),
+                )
+              : home,
         ),
       ),
     );
@@ -212,6 +221,79 @@ void main() {
     expect(find.text('Remove Background completed'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('生成页分支和根导航各有一个页面时，也只提示一次', (tester) async {
+    await pumpApp(tester, nestedNavigator: true);
+    final root = tester.state<NavigatorState>(find.byType(Navigator).first);
+    unawaited(DirectorToolsScreen.show(root.context, sourceImage: _source));
+    await tester.pumpAndSettle();
+    final pages = find.byType(DirectorToolsScreen, skipOffstage: false);
+    expect(pages, findsNWidgets(2));
+    expect(tester.elementList(pages).map(Navigator.of).toSet(), hasLength(2));
+
+    billing.result.complete(SubscriptionBillingView.unverified);
+    await tester.tap(runButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    api.requests.single.complete(
+      DirectorToolOutput.single(Uint8List.fromList(_source)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Remove Background completed'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  for (final (name, cover) in <(String, void Function(BuildContext))>[
+    (
+      '对话框',
+      (context) => unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (_) => const AlertDialog(content: Text('covering')),
+        ),
+      ),
+    ),
+    (
+      '底部面板',
+      (context) => unawaited(
+        showModalBottomSheet<void>(
+          context: context,
+          builder: (_) => const Text('covering'),
+        ),
+      ),
+    ),
+  ]) {
+    for (final (canSave, message) in [
+      (true, 'Remove Background completed'),
+      (false, 'Remove Background completed, but the result could not be saved'),
+    ]) {
+      testWidgets('页面被$name盖住时仍提示“$message”', (tester) async {
+        await pumpApp(tester, canSave: canSave);
+        billing.result.complete(SubscriptionBillingView.unverified);
+        await tester.tap(runButton);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Confirm'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        cover(tester.element(find.byType(DirectorToolsScreen)));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('covering'), findsOneWidget);
+
+        api.requests.single.complete(
+          DirectorToolOutput.single(Uint8List.fromList(_source)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('covering'), findsOneWidget);
+        expect(find.text(message), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+      });
+    }
+  }
 
   testWidgets('写盘期间再点运行，确认框盖着页面时仍提示保存失败', (tester) async {
     await pumpApp(tester, canSave: false);
