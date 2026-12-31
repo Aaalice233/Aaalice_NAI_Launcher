@@ -268,20 +268,23 @@ class CloudSyncDashboard extends ConsumerWidget {
               label: context.l10n.cloudSync_stage,
               value: _stageName(context, progress.stage),
             ),
-            CloudSyncMetadata(
-              label: context.l10n.cloudSync_objects,
-              value: '${progress.completedObjects} / ${progress.totalObjects}',
-            ),
+            if (progress.totalObjects > 0)
+              CloudSyncMetadata(
+                label: context.l10n.cloudSync_objects,
+                value:
+                    '${progress.completedObjects} / ${progress.totalObjects}',
+              ),
             if (progress.reusedObjects > 0)
               CloudSyncMetadata(
                 label: context.l10n.cloudSync_reusedObjects,
                 value: '${progress.reusedObjects}',
               ),
-            CloudSyncMetadata(
-              label: context.l10n.cloudSync_bytes,
-              value:
-                  '${formatCloudBytes(progress.completedBytes)} / ${formatCloudBytes(progress.totalBytes)}',
-            ),
+            if (progress.totalBytes > 0)
+              CloudSyncMetadata(
+                label: context.l10n.cloudSync_bytes,
+                value:
+                    '${formatCloudBytes(progress.completedBytes)} / ${formatCloudBytes(progress.totalBytes)}',
+              ),
           ],
         ),
       ],

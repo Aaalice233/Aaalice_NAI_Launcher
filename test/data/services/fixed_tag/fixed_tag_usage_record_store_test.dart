@@ -87,10 +87,7 @@ void main() {
     );
     final source = image(3);
     final output = image(5);
-    await store.record(
-      contentHash: contentHashOf(source),
-      snapshot: _snapshot,
-    );
+    await store.record(contentHash: contentHashOf(source), snapshot: _snapshot);
 
     await expectQueuedBehindSharedComputeGate(
       () => store.copyForDerivative(sourceBytes: source, outputBytes: output),
@@ -166,13 +163,62 @@ void main() {
       expect(snapshots, hasLength(1));
       expect(snapshots.keys.single, _snapshot.fingerprint);
 
-      await store.removeUsage(_hashA);
+      await store.removeUsage([_hashA]);
       expect(store.lookup(_hashA), isNull);
 
       await store.applySync(snapshots: snapshots, usage: usage);
       expect(store.lookup(_hashA)?.entries.single.fixedTagId, 'fixed-a');
     },
   );
+
+  test('applySync keeps everything when it takes several writes', () async {
+    const count = 600;
+    final snapshots = [
+      for (var index = 0; index < count; index++)
+        FixedTagUsageSnapshot(
+          entries: [
+            FixedTagUsageEntry(
+              fixedTagId: 'fixed-$index',
+              name: 'A',
+              content: 'masterpiece',
+              weight: 1,
+              renderedContent: 'masterpiece',
+              position: FixedTagPosition.prefix,
+              promptType: FixedTagPromptType.positive,
+              order: 0,
+            ),
+          ],
+        ),
+    ];
+    String hashOf(int index) => index.toRadixString(16).padLeft(64, '0');
+
+    await store.applySync(
+      snapshots: {
+        for (final snapshot in snapshots)
+          snapshot.fingerprint: snapshot.toJson(),
+      },
+      usage: [
+        for (final (index, snapshot) in snapshots.indexed)
+          FixedTagUsageRecord(
+            contentHash: hashOf(index),
+            fingerprint: snapshot.fingerprint,
+            recordedAt: DateTime.utc(2026),
+          ),
+      ],
+    );
+    await store.removeUsage([hashOf(1), hashOf(count - 1)]);
+    await Hive.close();
+    await store.initialize();
+
+    expect(store.exportUsage(), hasLength(count - 2));
+    expect(store.lookup(hashOf(1)), isNull);
+    for (final index in [0, 255, 256, count - 2]) {
+      expect(
+        store.lookup(hashOf(index))?.entries.single.fixedTagId,
+        'fixed-$index',
+      );
+    }
+  });
 
   test('applySync overwrites a newer local record', () async {
     const older = FixedTagUsageSnapshot();

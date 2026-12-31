@@ -10,6 +10,7 @@ import 'models.dart';
 import 'operation.dart';
 import 'record_merge.dart';
 import 'snapshot_transfer.dart';
+import 'step_progress.dart';
 import 'sync_operation_runner.dart';
 import 'sync_types.dart';
 
@@ -61,9 +62,7 @@ class SyncCoordinator {
         ),
       );
     }
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
     final base =
         await dataSource.readBase() ?? const CloudSyncSnapshotData.empty();
     final remoteHead = await backend.readHead();
@@ -176,9 +175,7 @@ class SyncCoordinator {
       await _deleteSyncPreview();
       throw const CloudPreviewStaleException();
     }
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
     await token.checkpoint();
     if (!_sameSnapshot(local, cached.local)) {
       _pendingSyncPreview = null;
@@ -312,9 +309,7 @@ class SyncCoordinator {
       cancellation,
       onProgress,
     );
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
     final review = await _review(local: local, target: target);
     await _deleteRestorePreviews();
     final preview = _PendingRestorePreview(
@@ -353,12 +348,13 @@ class SyncCoordinator {
       await _deleteRestorePreviews();
       throw const CloudPreviewStaleException();
     }
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final selection = await dataSource.selectChanges(
-      preview.review,
-      accepted: accepted,
-      reread: true,
+    final selection = await _readLocal(
+      onProgress,
+      () => dataSource.selectChanges(
+        preview.review,
+        accepted: accepted,
+        reread: true,
+      ),
     );
     final newId = _newId('snapshot');
     final journal = await _runner.prepare(
@@ -446,9 +442,7 @@ class SyncCoordinator {
     await recoverPending(token: cancellation, onProgress: onProgress);
     onProgress?.call(const SyncProgress(phase: SyncPhase.preparing));
     final head = await backend.readHead();
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
     final snapshotId = _newId('snapshot');
     final journal = await _runner.prepare(
       operationId: _newId('upload'),
@@ -501,9 +495,7 @@ class SyncCoordinator {
         'Remote HEAD advanced while downloading the snapshot.',
       );
     }
-    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
-    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
-    final local = await dataSource.captureLocal();
+    final local = await _readLocal(onProgress, dataSource.captureLocal);
     onProgress?.call(const SyncProgress(phase: SyncPhase.merging));
     final pending = _PendingPull(
       review: await _review(local: local, target: snapshot),
@@ -591,11 +583,14 @@ class SyncCoordinator {
     required OperationToken token,
     required SyncProgressCallback? onProgress,
   }) async {
-    final selection = await dataSource.selectChanges(
+    Future<CloudSyncChangeSelection> select() => dataSource.selectChanges(
       pending.review,
       accepted: accepted,
       reread: reread,
     );
+    final selection = await (reread
+        ? _readLocal(onProgress, select)
+        : select());
     final journal = await _runner.prepare(
       operationId: _newId('download'),
       operation: JournalOperation.downloadRemote,
@@ -620,6 +615,25 @@ class SyncCoordinator {
       uploaded: false,
       snapshot: target,
       keptIds: selection.keptIds,
+    );
+  }
+
+  /// Passes on how far [read] is, because a large library takes a while.
+  Future<T> _readLocal<T>(
+    SyncProgressCallback? onProgress,
+    Future<T> Function() read,
+  ) {
+    onProgress?.call(const SyncProgress(phase: SyncPhase.scanning));
+    onProgress?.call(const SyncProgress(phase: SyncPhase.hashing));
+    return StepProgress.listen(
+      (completed, total) => onProgress?.call(
+        SyncProgress(
+          phase: SyncPhase.hashing,
+          objectsCompleted: completed,
+          objectsTotal: total,
+        ),
+      ),
+      read,
     );
   }
 

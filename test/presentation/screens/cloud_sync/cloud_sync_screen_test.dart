@@ -598,6 +598,48 @@ void main() {
     await tester.binding.setSurfaceSize(null);
   });
 
+  testWidgets('整理本地内容时显示已处理条数，没有总数时不显示', (tester) async {
+    Future<void> show({
+      String stage = 'hashing',
+      int completed = 0,
+      int total = 0,
+      int bytes = 0,
+    }) => tester.pumpWidget(
+      _subject(
+        state: _connectedState().copyWith(
+          progress: CloudSyncProgressView(
+            stage: stage,
+            objectName: '',
+            completedBytes: 0,
+            totalBytes: bytes,
+            completedObjects: completed,
+            totalObjects: total,
+          ),
+        ),
+        port: _FakePort(),
+      ),
+    );
+    double? fraction() => tester
+        .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+        .value;
+
+    await show();
+    expect(find.text('正在校验本地内容'), findsOneWidget);
+    expect(find.text('已处理'), findsNothing);
+    expect(find.text('已传输'), findsNothing);
+    expect(fraction(), isNull);
+
+    await show(completed: 512, total: 2048);
+    expect(find.text('已处理'), findsOneWidget);
+    expect(find.text('512 / 2048'), findsOneWidget);
+    expect(find.text('已传输'), findsNothing);
+    expect(fraction(), 0.25);
+
+    await show(stage: 'uploading', completed: 0, total: 3, bytes: 4096);
+    expect(find.text('0 / 3'), findsOneWidget);
+    expect(find.text('已传输'), findsOneWidget);
+  });
+
   testWidgets('重新建立备份失败时只显示可读提示', (tester) async {
     final port = _FakePort()
       ..syncError = const CloudBackendException(

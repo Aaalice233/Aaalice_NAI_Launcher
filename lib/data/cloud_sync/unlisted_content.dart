@@ -16,10 +16,7 @@ class UnlistedContent {
     Iterable<Map<String, Object?>> known,
   })
   decode;
-  final Future<CloudSyncRecord> Function(
-    PortableSyncRecord record,
-    List<CloudSyncRecord> output,
-  )
+  final Future<List<CloudSyncRecord>> Function(PortableSyncRecord record)
   encode;
 
   final Expando<bool> _complete = Expando<bool>();
@@ -54,9 +51,7 @@ class UnlistedContent {
       final found = await (adapter as CloudSyncUnlistedContentAdapter)
           .readUnlisted(missing);
       for (final portable in found) {
-        final chunks = <CloudSyncRecord>[];
-        final metadata = await encode(portable, chunks);
-        for (final record in [metadata, ...chunks]) {
+        for (final record in await encode(portable)) {
           records[record.id] = record;
         }
       }

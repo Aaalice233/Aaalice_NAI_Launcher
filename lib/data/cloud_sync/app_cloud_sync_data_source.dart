@@ -1,15 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
 import '../../core/cloud_sync/change_review.dart';
 import '../../core/cloud_sync/data_source.dart';
+import '../../core/cloud_sync/item_batches.dart';
 import '../../core/cloud_sync/models.dart';
 import '../../core/cloud_sync/operation.dart';
 import '../../core/cloud_sync/record_merge.dart';
 import '../../core/cloud_sync/snapshot_layout.dart';
+import '../../core/cloud_sync/step_progress.dart';
 import '../../core/cloud_sync/telemetry_log.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'cloud_sync_data_adapter_registry.dart';
@@ -160,9 +163,7 @@ class AppCloudSyncDataSource
           }
           continue;
         }
-        records.add(
-          await _encodePortable(_tombstoneFor(portable), records, documents),
-        );
+        records.add(_encodeTombstone(_tombstoneFor(portable)));
       }
     }
     final snapshot = CloudSyncSnapshotData(records);
@@ -186,10 +187,25 @@ class AppCloudSyncDataSource
     };
     final records = <CloudSyncRecord>[];
     final documents = <String, Object?>{};
-    await for (final portable in _registry.exportRecords(
-      adapterIds: ids.difference(unchanged),
-    )) {
-      records.add(await _encodePortable(portable, records, documents));
+    var completed = 0;
+    for (final CloudSyncDataAdapter(:id) in _registry.adapters) {
+      if (!ids.contains(id) || unchanged.contains(id)) continue;
+      // One type at a time: a file listed now may be gone a while later.
+      final exported = await _registry.exportRecords(adapterIds: {id}).toList();
+      final encoded = await mapInBatches(
+        exported,
+        (portable) => _encodePortable(portable, documents),
+        // Weighing small files more heavily limits how many are open at once.
+        bytesOf: (portable) => switch (portable.resource) {
+          null => 0,
+          final resource => max(resource.length, maxBatchBytes ~/ 16),
+        },
+        token: OperationToken.current,
+        onProgress: (count) =>
+            StepProgress.report(completed + count, completed + exported.length),
+      );
+      encoded.forEach(records.addAll);
+      completed += exported.length;
     }
     if (unchanged.isNotEmpty) {
       records.addAll(await _liveRecords(earlier!, unchanged));
@@ -303,41 +319,42 @@ class AppCloudSyncDataSource
     final decodedLocal = await _decodeSnapshot(local);
     final decodedTarget = await _decodeSnapshot(target);
     final documents = <String, Object?>{};
-    final assembled = <CloudSyncRecord>[];
-    for (final record in [
-      ...records,
-      for (final MapEntry(key: id, value: portable)
-          in decodedTarget.records.entries)
-        if (!_registry.adapterIds.contains(portable.adapterId))
-          ReviewedRecord.remote(id),
-    ]) {
+    Future<List<CloudSyncRecord>> assemble(ReviewedRecord record) async {
       final id = record.cloudId;
       final takesContent = record.fromRemote && !record.keepsLocalResource;
       final portable =
           (record.fromRemote ? decodedTarget : decodedLocal).records[id]!;
       final content = takesContent ? decodedTarget : decodedLocal;
       final chunkIds = content.metadataChunks[id]!;
-      assembled
-        ..add(
-          record.data == null && !record.keepsLocalResource
-              ? (record.fromRemote ? target : local).records[id]!
-              : await _encodeMetadata(
-                  PortableSyncRecord(
-                    adapterId: portable.adapterId,
-                    id: portable.id,
-                    kind: portable.kind,
-                    data: record.data ?? portable.data,
-                    resource: content.records[id]!.resource,
-                  ),
-                  chunkIds,
-                  documents,
+      return [
+        record.data == null && !record.keepsLocalResource
+            ? (record.fromRemote ? target : local).records[id]!
+            : await _encodeMetadata(
+                PortableSyncRecord(
+                  adapterId: portable.adapterId,
+                  id: portable.id,
+                  kind: portable.kind,
+                  data: record.data ?? portable.data,
+                  resource: content.records[id]!.resource,
                 ),
-        )
-        ..addAll(
-          chunkIds.map((id) => (takesContent ? target : local).records[id]!),
-        );
+                chunkIds,
+                documents,
+              ),
+        for (final chunkId in chunkIds)
+          (takesContent ? target : local).records[chunkId]!,
+      ];
     }
-    final snapshot = CloudSyncSnapshotData(assembled);
+
+    final assembled = await mapInBatches([
+      ...records,
+      for (final MapEntry(key: id, value: portable)
+          in decodedTarget.records.entries)
+        if (!_registry.adapterIds.contains(portable.adapterId))
+          ReviewedRecord.remote(id),
+    ], assemble);
+    final snapshot = CloudSyncSnapshotData([
+      for (final group in assembled) ...group,
+    ]);
     await _decodeSnapshot(
       snapshot,
       known: [documents, decodedLocal.documents, decodedTarget.documents],
@@ -346,64 +363,63 @@ class AppCloudSyncDataSource
     return snapshot;
   }
 
-  Future<CloudSyncRecord> _encodePortable(
-    PortableSyncRecord record,
-    List<CloudSyncRecord> output, [
+  /// The metadata of [record], followed by the chunks of its resource.
+  Future<List<CloudSyncRecord>> _encodePortable(
+    PortableSyncRecord record, [
     Map<String, Object?>? documents,
   ]) async {
-    final stableId = _stableId(record.adapterId, record.id);
-    final chunkIds = <String>[];
-    var length = 0;
-    if (record.resource != null && !record.deleted) {
-      var pending = BytesBuilder(copy: false);
-      var index = 0;
-      await for (final input in record.resource!.openRead()) {
-        var offset = 0;
-        while (offset < input.length) {
-          final take = (chunkSize - pending.length).clamp(
-            0,
-            input.length - offset,
-          );
-          pending.add(input.sublist(offset, offset + take));
-          offset += take;
-          length += take;
-          if (pending.length == chunkSize) {
-            chunkIds.add(
-              await _writeCaptureChunk(
-                stableId,
-                index++,
-                pending.takeBytes(),
-                output,
-              ),
-            );
-            pending = BytesBuilder(copy: false);
-          }
-        }
-      }
-      if (pending.length != 0) {
-        chunkIds.add(
-          await _writeCaptureChunk(
-            stableId,
-            index,
-            pending.takeBytes(),
-            output,
-          ),
-        );
-      }
-      if (length != record.resource!.length) {
-        throw const CloudFormatException('portable resource length mismatch');
-      }
-    }
-    if (record.deleted) {
-      return CloudSyncRecord(
-        id: stableId,
+    if (record.deleted) return [_encodeTombstone(record)];
+    final chunks = await _encodeResource(record);
+    return [
+      await _encodeMetadata(record, [
+        for (final chunk in chunks) chunk.id,
+      ], documents),
+      ...chunks,
+    ];
+  }
+
+  CloudSyncRecord _encodeTombstone(PortableSyncRecord record) =>
+      CloudSyncRecord(
+        id: _stableId(record.adapterId, record.id),
         kind: 'metadata',
         binary: false,
         deleted: true,
         tombstoneIdentity: PortableRecordCodec.tombstoneIdentity(record),
       );
+
+  Future<List<CloudSyncRecord>> _encodeResource(
+    PortableSyncRecord record,
+  ) async {
+    final resource = record.resource;
+    if (resource == null) return const [];
+    final stableId = _stableId(record.adapterId, record.id);
+    final chunks = <CloudSyncRecord>[];
+    Future<void> store(Uint8List bytes) async => chunks.add(
+      CloudSyncRecord(
+        id: '$stableId.c${chunks.length}',
+        kind: 'resource',
+        binary: true,
+        deleted: false,
+        payload: await _blobs.putBytes(bytes),
+      ),
+    );
+    final pending = BytesBuilder(copy: false);
+    var length = 0;
+    await for (final input in resource.openRead()) {
+      var offset = 0;
+      while (offset < input.length) {
+        final take = min(chunkSize - pending.length, input.length - offset);
+        pending.add(input.sublist(offset, offset + take));
+        offset += take;
+        length += take;
+        if (pending.length == chunkSize) await store(pending.takeBytes());
+      }
     }
-    return _encodeMetadata(record, chunkIds, documents);
+    if (pending.isNotEmpty) await store(pending.takeBytes());
+    if (length != resource.length) {
+      throw const CloudFormatException('portable resource length mismatch');
+    }
+    return chunks;
   }
 
   Future<CloudSyncRecord> _encodeMetadata(
@@ -438,25 +454,6 @@ class AppCloudSyncDataSource
     );
   }
 
-  Future<String> _writeCaptureChunk(
-    String stableId,
-    int index,
-    Uint8List bytes,
-    List<CloudSyncRecord> output,
-  ) async {
-    final id = '$stableId.c$index';
-    output.add(
-      CloudSyncRecord(
-        id: id,
-        kind: 'resource',
-        binary: true,
-        deleted: false,
-        payload: await _blobs.putBytes(bytes),
-      ),
-    );
-    return id;
-  }
-
   @override
   Future<CloudSyncSnapshotData?> readBase() => _operations.readSnapshot(_base);
 
@@ -465,11 +462,12 @@ class AppCloudSyncDataSource
     List<int> bytes, {
     required int expectedLength,
     required String expectedSha256,
-  }) => _blobs.putStream(
-    () => Stream<List<int>>.value(bytes),
-    expectedLength: expectedLength,
-    expectedSha256: expectedSha256,
-  );
+  }) async {
+    if (bytes.length != expectedLength) {
+      throw const CloudFormatException('record payload length mismatch');
+    }
+    return _blobs.putBytes(bytes, expectedSha256: expectedSha256);
+  }
 
   @override
   Future<CloudSyncPayload?> resolveLocalPayload({
@@ -478,7 +476,7 @@ class AppCloudSyncDataSource
   }) async {
     // Cleanup must not run between reusing an expired blob and staging it.
     await _ensureStartupMaintenance();
-    return _blobs.tryOpen(length: expectedLength, sha256: expectedSha256);
+    return _blobs.tryOpen((length: expectedLength, sha256: expectedSha256));
   }
 
   @override
@@ -499,7 +497,7 @@ class AppCloudSyncDataSource
       // Unknown/opaque adapters are preserved in merged snapshots but must
       // never be interpreted as locally owned records during rollback.
       if (!_registry.adapterIds.contains(portable.adapterId)) continue;
-      recovery.add(await _encodePortable(_tombstoneFor(portable), recovery));
+      recovery.add(_encodeTombstone(_tombstoneFor(portable)));
     }
     final snapshot = CloudSyncSnapshotData(recovery);
     await _decodeSnapshot(snapshot, known: [documents]);
@@ -523,29 +521,21 @@ class AppCloudSyncDataSource
     await _decodeSnapshot(snapshot);
     if (recoveryPoint != null) await _decodeSnapshot(recoveryPoint);
     try {
-      final previousBase = await readBase();
+      final previousBase = await _operations.readStoredSnapshot(_base);
       if (previousBase == null) {
         await _operations.writeArtifact(operationId, 'base-absent', const [1]);
-      } else {
-        final baseSnapshotId = await _operations.readSnapshotId(_base);
-        if (baseSnapshotId == null) {
-          throw const CloudFormatException('base snapshot id is missing');
-        }
-        await _operations.writeSnapshot(
-          _baseRecovery(operationId),
-          previousBase,
-          snapshotId: baseSnapshotId,
-        );
+      } else if (previousBase.id == null) {
+        throw const CloudFormatException('base snapshot id is missing');
       }
-      if (base != null) {
-        await _operations.writeSnapshot(_nextBase(operationId), base);
-      }
-      if (recoveryPoint != null) {
-        await _operations.writeSnapshot(_recovery(operationId), recoveryPoint);
-      }
-      // The target ref is the operation's final publication point. A failed
-      // recovery descriptor can therefore never make staging appear READY.
-      await _operations.writeSnapshot(_stage(operationId), snapshot);
+      await _operations.writeSnapshots([
+        if (previousBase != null) (_baseRecovery(operationId), previousBase),
+        if (base != null) (_nextBase(operationId), (id: null, data: base)),
+        if (recoveryPoint != null)
+          (_recovery(operationId), (id: null, data: recoveryPoint)),
+        // The target ref is the operation's final publication point. A failed
+        // recovery descriptor can therefore never make staging appear READY.
+        (_stage(operationId), (id: null, data: snapshot)),
+      ]);
       _stagedSnapshots[operationId] = snapshot;
       _stagedBases[operationId] = base ?? snapshot;
       if (recoveryPoint != null) {
@@ -770,9 +760,7 @@ class AppCloudSyncDataSource
       portable,
       newPortableId: '$prefix-copy-$suffix',
     );
-    final output = <CloudSyncRecord>[];
-    output.add(await _encodePortable(copy, output));
-    return output;
+    return _encodePortable(copy);
   }
 
   @override
@@ -784,7 +772,7 @@ class AppCloudSyncDataSource
     for (final entry in decoded.records.entries) {
       final portable = entry.value;
       if (portable.deleted) {
-        final encoded = await _encodePortable(portable, const []);
+        final encoded = _encodeTombstone(portable);
         records[encoded.id] = encoded;
         continue;
       }
@@ -880,17 +868,17 @@ class AppCloudSyncDataSource
 
   @override
   Future<void> restoreBaseForRecovery(String operationId) async {
-    final previous = await _operations.readSnapshot(_baseRecovery(operationId));
+    final previous = await _operations.readStoredSnapshot(
+      _baseRecovery(operationId),
+    );
     if (previous != null) {
-      final snapshotId = await _operations.readSnapshotId(
-        _baseRecovery(operationId),
-      );
+      final snapshotId = previous.id;
       if (snapshotId == null) {
         throw const CloudFormatException(
           'base recovery snapshot id is missing',
         );
       }
-      await saveBase(previous, snapshotId);
+      await saveBase(previous.data, snapshotId);
       return;
     }
     final absentMarker = await _operations.readArtifact(

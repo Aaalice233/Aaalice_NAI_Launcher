@@ -1,14 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crypto/crypto.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/cloud_sync.dart';
+import 'package:nai_launcher/core/cloud_sync/item_batches.dart';
 import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_uploader.dart';
+import 'package:nai_launcher/core/cloud_sync/step_progress.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 
 import '../../core/cloud_sync/coordinator_test_backend.dart';
@@ -350,6 +353,123 @@ void main() {
       }
     },
   );
+
+  List<PortableSyncRecord> records(int count) => [
+    for (var index = 0; index < count; index++)
+      PortableSyncRecord(
+        adapterId: 'test-adapter',
+        id: 'record-$index',
+        kind: 'item',
+        data: {'value': index},
+      ),
+  ];
+
+  test('a capture that was stopped halfway can be started over', () async {
+    final adapter = _Adapter()..exported = records(maxBatchItems * 2);
+    AppCloudSyncDataSource open() => AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final blobs = Directory('${root.path}/blobs');
+    final token = OperationToken();
+    await expectLater(
+      token.runInScope(
+        () =>
+            StepProgress.listen((_, _) => token.cancel(), open().captureLocal),
+      ),
+      throwsA(isA<OperationCancelledException>()),
+    );
+    expect(blobs.listSync(), hasLength(maxBatchItems));
+    // A killed process also leaves the file it was writing.
+    File(
+      '${root.path}/blob-temporary/unfinished',
+    ).writeAsBytesSync(const [123]);
+
+    final snapshot = await open().captureLocal();
+
+    expect(blobs.listSync(), hasLength(maxBatchItems * 2));
+    final values = await Future.wait([
+      for (final record in snapshot.records.values)
+        record.readBytes().then(
+          (bytes) => (jsonDecode(utf8.decode(bytes!)) as Map)['data'],
+        ),
+    ]);
+    expect(values, [for (final record in adapter.exported) record.data]);
+  });
+
+  test('few files of a library are open at the same time', () async {
+    var open = 0;
+    var mostOpen = 0;
+    Stream<List<int>> read(int index) async* {
+      mostOpen = max(mostOpen, ++open);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      yield [index];
+      open--;
+    }
+
+    final adapter = _Adapter()
+      ..exported = [
+        for (var index = 0; index < 100; index++)
+          PortableSyncRecord(
+            adapterId: 'test-adapter',
+            id: 'file-$index',
+            kind: 'item',
+            resource: PortableSyncResource(
+              relativePath: '$index.bin',
+              length: 1,
+              openRead: () => read(index),
+            ),
+          ),
+      ];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+
+    await source.captureLocal();
+
+    expect(mostOpen, inInclusiveRange(2, 16));
+  });
+
+  test('progress counts on from one type to the next', () async {
+    final small = _Adapter('small')
+      ..exported = [
+        _portable('small', 'one', [1]),
+        _portable('small', 'two', [2]),
+      ];
+    final large = _Adapter()..exported = records(maxBatchItems + 3);
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([small, large]),
+      root: root,
+    );
+    final counts = <(int, int)>[];
+
+    await StepProgress.listen(
+      (completed, total) => counts.add((completed, total)),
+      source.captureLocal,
+    );
+
+    expect(counts, [(maxBatchItems + 2, maxBatchItems + 5)]);
+  });
+
+  test('metadata that is no JSON counts as a damaged backup', () async {
+    final codec = PortableRecordCodec(stableId: (_, _) => 'record');
+
+    await expectLater(
+      codec.decode(
+        CloudSyncSnapshotData([
+          CloudSyncRecord(
+            id: 'record',
+            kind: 'metadata',
+            binary: false,
+            deleted: false,
+            bytes: utf8.encode('{"version":2'),
+          ),
+        ]),
+      ),
+      throwsA(isA<CloudFormatException>()),
+    );
+  });
 
   test('failed blob validation cannot publish a READY descriptor', () async {
     final adapter = _Adapter()

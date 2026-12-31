@@ -10,9 +10,9 @@
 | 同步协调、上传与下载 | [coordinator.dart](../lib/core/cloud_sync/coordinator.dart)、[snapshot_uploader.dart](../lib/core/cloud_sync/snapshot_uploader.dart)、[snapshot_transfer.dart](../lib/core/cloud_sync/snapshot_transfer.dart) |
 | 小对象打包、清单分页与上传产物 | [snapshot_object_packer.dart](../lib/core/cloud_sync/snapshot_object_packer.dart)、[snapshot_manifest_encoder.dart](../lib/core/cloud_sync/snapshot_manifest_encoder.dart)、[snapshot_layout.dart](../lib/core/cloud_sync/snapshot_layout.dart)、[snapshot_upload_plan.dart](../lib/core/cloud_sync/snapshot_upload_plan.dart) |
 | 查找云端已有对象、核对凭据 | [cloud_object_locator.dart](../lib/core/cloud_sync/backend/cloud_object_locator.dart)、[cloud_object_inventory_verifier.dart](../lib/core/cloud_sync/backend/cloud_object_inventory_verifier.dart)、[verified_object_log.dart](../lib/core/cloud_sync/verified_object_log.dart) |
-| 有界调度 | [bounded_transfer_scheduler.dart](../lib/core/cloud_sync/bounded_transfer_scheduler.dart) |
+| 有界调度、分批与进度 | [bounded_transfer_scheduler.dart](../lib/core/cloud_sync/bounded_transfer_scheduler.dart)、[item_batches.dart](../lib/core/cloud_sync/item_batches.dart)、[step_progress.dart](../lib/core/cloud_sync/step_progress.dart) |
 | 后端契约与四种实现 | [backend/](../lib/core/cloud_sync/backend/) |
-| 本地准备与持久化 | [app_cloud_sync_data_source.dart](../lib/data/cloud_sync/app_cloud_sync_data_source.dart)、[verified_blob_store.dart](../lib/data/cloud_sync/verified_blob_store.dart)、[tag_preview_exporter.dart](../lib/data/cloud_sync/tag_preview_exporter.dart) |
+| 本地准备与持久化 | [app_cloud_sync_data_source.dart](../lib/data/cloud_sync/app_cloud_sync_data_source.dart)、[verified_blob_store.dart](../lib/data/cloud_sync/verified_blob_store.dart)、[blob_file_worker.dart](../lib/data/cloud_sync/blob_file_worker.dart)、[tag_preview_exporter.dart](../lib/data/cloud_sync/tag_preview_exporter.dart) |
 | 拉取与恢复的逐条确认 | [change_review.dart](../lib/core/cloud_sync/change_review.dart)、[data/cloud_sync/review/](../lib/data/cloud_sync/review/)、[screens/cloud_sync/review/](../lib/presentation/screens/cloud_sync/review/) |
 | 内容类型与适配器 | [content_selection.dart](../lib/core/cloud_sync/content_selection.dart)、[app_cloud_sync_adapters.dart](../lib/data/cloud_sync/app_cloud_sync_adapters.dart) |
 | 业务入口与界面 | [providers/cloud_sync/](../lib/presentation/providers/cloud_sync/)、[screens/cloud_sync/](../lib/presentation/screens/cloud_sync/) |
@@ -57,6 +57,9 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 
 - 来源写入先经过临时文件、大小与 SHA-256 校验，再发布可引用对象；半成品不能标为 READY。
 - 进程内可复用已验证句柄；跨进程重建引用后在实际读取时验证内容。文件大小、mtime、provider eTag 或 MD5 不能代替协议 SHA-256。
+- 每条记录是一个小文件，由 `BlobFileWorker` 在后台 isolate 里成批读写和核对：Android 上每次异步文件调用要几毫秒，上万条逐个处理要十几分钟。写入者始终只有一个，因为 Windows 上多个写入者跨目录改名会互相等待，比逐个写还慢。每批最多 512 条，桌面 4 MiB、Android 1 MiB；读取来源文件时同时打开的不超过 16 个。
+- 一次暂存写出的几份 descriptor 内容大多相同，写第一份之前统一核对一遍数据块（`writeSnapshots`），任何一块缺失或损坏时一份都不发布。同一次操作读过的 descriptor 不再重读，但不能留到下一次操作。
+- 整理本机内容时按类型依次导出，通过 `StepProgress` 上报已处理条数，每批之间响应暂停和取消。解析记录、核对数据块和补存合并基准不响应取消：它们很快，中途停下只会多留一个待收尾的操作。
 - 词库预览图不重复压缩（`TagPreviewExporter`）。已是备份格式的图原样使用：再压一次画质会下降，字节也会变，拉取后没改过的图就要全部重传。其余的记住压缩结果，原图的大小和修改时间没变就不再读取和压缩。结果的内容存放在 blob store，`compressed-previews.json` 只记录它属于哪张原图；两者损坏、丢失或被回收都只是重新压缩一次，压缩参数变化时提高文件里的版本号。首次压缩时桌面最多同时 3 张，Android 一张一张来，以免多占内存；取消或强制关闭后，下次从已压好的继续。
 - 确认前复核远端 HEAD，变化时报告预览过期，不能用旧结果覆盖新数据。本地数据变化时，合并预览同样过期；拉取与恢复则保留改过的条目，见下一节。
 - 应用前完成 preflight、恢复数据与 journal 的持久化；中断后按实际 journal 收尾，不能把异常吞掉后继续宣布成功。

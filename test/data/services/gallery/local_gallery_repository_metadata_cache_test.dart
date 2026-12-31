@@ -122,7 +122,7 @@ void main() {
       'from-cloud',
     );
 
-    await store.removeUsage(hash);
+    await store.removeUsage([hash]);
 
     expect(
       (await ImageMetadataService().getMetadataImmediate(

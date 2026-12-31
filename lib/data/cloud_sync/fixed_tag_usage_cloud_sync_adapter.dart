@@ -129,9 +129,7 @@ class FixedTagUsageCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     }
 
     await _store.applySync(snapshots: snapshots, usage: usage);
-    for (final contentHash in removedHashes) {
-      await _store.removeUsage(contentHash);
-    }
+    await _store.removeUsage(removedHashes);
   }
 
   void _validateSnapshot(PortableSyncRecord record) {

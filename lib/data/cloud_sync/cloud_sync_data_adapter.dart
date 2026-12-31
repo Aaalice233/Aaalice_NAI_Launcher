@@ -98,7 +98,7 @@ abstract class ValidatingCloudSyncDataAdapter implements CloudSyncDataAdapter {
     if (value is Map) {
       for (final entry in value.entries) {
         final key = entry.key.toString();
-        if (_secretKey.hasMatch(key)) {
+        if (_looksSecret(key)) {
           throw CloudSyncPreflightException('Secret-like field at $path.$key');
         }
         _rejectSecrets(entry.value, '$path.$key');
@@ -115,4 +115,13 @@ abstract class ValidatingCloudSyncDataAdapter implements CloudSyncDataAdapter {
     r'(token|password|passwd|api.?key|access.?key|secret|credential|authorization|cookie)',
     caseSensitive: false,
   );
+
+  // Records repeat the same few names, but maps can also have user text as keys.
+  static const _maxKnownKeys = 4096;
+  static final Map<String, bool> _knownKeys = {};
+
+  static bool _looksSecret(String key) {
+    if (_knownKeys.length >= _maxKnownKeys) _knownKeys.clear();
+    return _knownKeys[key] ??= _secretKey.hasMatch(key);
+  }
 }

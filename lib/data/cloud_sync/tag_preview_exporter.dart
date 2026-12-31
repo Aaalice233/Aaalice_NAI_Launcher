@@ -1,10 +1,10 @@
 import 'dart:io';
 
-import 'package:collection/collection.dart';
-
 import '../../core/cloud_sync/bounded_transfer_scheduler.dart';
 import '../../core/cloud_sync/data_source.dart';
+import '../../core/cloud_sync/item_batches.dart';
 import '../../core/cloud_sync/operation.dart';
+import '../../core/cloud_sync/step_progress.dart';
 import '../../core/utils/isolate_pool.dart';
 import '../services/tag_library_io_service.dart';
 import 'compressed_preview_cache.dart';
@@ -17,8 +17,6 @@ class TagPreviewExporter {
   final TagLibraryIOService _io;
   final TagLibraryThumbnailCompressor _compressor;
   final CompressedPreviewCache _cache;
-
-  static const _lookUpsAtOnce = 32;
 
   /// 每张图解码后占几十 MiB，手机上一张一张来。
   static int get _concurrency =>
@@ -37,10 +35,9 @@ class TagPreviewExporter {
           : previews[path] = known;
     }
 
-    for (final batch in paths.slices(_lookUpsAtOnce)) {
-      await Future.wait(batch.map(lookUp));
-    }
+    await mapInBatches(paths, lookUp, token: OperationToken.current);
     await _cache.retain(paths);
+    var completed = 0;
     try {
       await BoundedTransferScheduler(maxConcurrentItems: _concurrency).run(
         items: [
@@ -54,6 +51,7 @@ class TagPreviewExporter {
             _io.openThumbnail(path),
           );
           previews[path] = await _cache.add(path, stamp, bytes);
+          StepProgress.report(++completed, changed.length);
         },
       );
     } finally {

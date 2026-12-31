@@ -1,5 +1,6 @@
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_layout.dart';
+import 'package:nai_launcher/core/cloud_sync/step_progress.dart';
 
 import 'record_review.dart';
 
@@ -90,6 +91,7 @@ class MemorySyncSource
   @override
   Future<CloudSyncSnapshotData> captureLocal() async {
     captureCount++;
+    StepProgress.report(1, 2);
     return local;
   }
 

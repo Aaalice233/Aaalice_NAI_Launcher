@@ -1,6 +1,7 @@
 import 'package:crypto/crypto.dart' as hashes;
 
 import 'data_source.dart';
+import 'item_batches.dart';
 import 'models.dart';
 import 'operation.dart';
 import 'snapshot_layout.dart';
@@ -159,9 +160,7 @@ class SnapshotObjectPacker {
   Future<void> _packGroup(List<String> group) async {
     if (group.length < 2) return;
     final members = [for (final id in group) _payloads[id]!];
-    final digest = await hashes.sha256
-        .bind(_readMembers(members, _token))
-        .single;
+    final digest = await hashes.sha256.bind(_readMembers(members)).single;
     _add(digest.toString(), group);
   }
 
@@ -179,13 +178,8 @@ class SnapshotObjectPacker {
     return true;
   }
 
-  static Stream<List<int>> _readMembers(
-    List<CloudSyncPayload> members, [
-    OperationToken? token,
-  ]) async* {
-    for (final member in members) {
-      await (token ?? OperationToken.current)?.checkpoint();
-      yield await member.readBytes();
-    }
-  }
+  static Stream<List<int>> _readMembers(List<CloudSyncPayload> members) =>
+      Stream.fromFuture(
+        mapInBatches(members, (member) => member.readBytes()),
+      ).expand((contents) => contents);
 }

@@ -33,7 +33,10 @@ class CompressedPreviewCache {
     final preview = (await _previews)[path];
     if (preview == null || preview.stamp != stamp) return null;
     try {
-      return await _blobs.open(length: preview.length, sha256: preview.sha256);
+      return await _blobs.open((
+        length: preview.length,
+        sha256: preview.sha256,
+      ));
     } on CloudFormatException {
       return null;
     }

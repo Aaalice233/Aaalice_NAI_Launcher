@@ -15,6 +15,7 @@ import 'package:nai_launcher/data/cloud_sync/compressed_preview_cache.dart';
 import 'package:nai_launcher/data/cloud_sync/tag_library_thumbnail_compressor.dart';
 import 'package:nai_launcher/data/cloud_sync/verified_blob_store.dart';
 import 'package:nai_launcher/data/repositories/online_gallery_blacklist_repository.dart';
+import 'package:nai_launcher/data/services/fixed_tag/fixed_tag_usage_record_store.dart';
 import 'package:nai_launcher/data/services/tag_library_io_service.dart';
 import 'package:nai_launcher/data/services/tag_library_portable_thumbnail_store.dart';
 
@@ -34,6 +35,7 @@ class ReviewTestDevice {
     this.appSettings = true,
     this.prompts = true,
     this.previews = true,
+    this.usageRecords,
   }) {
     restart();
   }
@@ -43,6 +45,7 @@ class ReviewTestDevice {
   bool appSettings;
   bool prompts;
   bool previews;
+  final FixedTagUsageRecordStore? usageRecords;
 
   /// Whether a push compresses previews that already are, as in app version
   /// 4.4.2.
@@ -86,6 +89,8 @@ class ReviewTestDevice {
           OnlineGalleryBlacklistRepository(settings),
         ),
         AgentSystemPromptCloudSyncAdapter(settings),
+        if (usageRecords case final usageRecords?)
+          FixedTagUsageCloudSyncAdapter(usageRecords),
       ]),
       root: root,
       blobs: blobs,
