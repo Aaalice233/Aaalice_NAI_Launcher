@@ -206,6 +206,28 @@ void main() {
     });
   });
 
+  test('records that are only ever added stay known once removed', () async {
+    PortableSyncRecord record(String adapterId, String id) =>
+        PortableSyncRecord(adapterId: adapterId, id: id, kind: 'item');
+    final usage = _AppendOnlyAdapter('usage')
+      ..exported = [record('usage', 'kept'), record('usage', 'removed')];
+    final notes = _Adapter('notes')..exported = [record('notes', 'note')];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([usage, notes]),
+      root: root,
+    );
+    await source.saveBase(await source.captureLocal(), 'base');
+    usage.exported = [record('usage', 'kept')];
+
+    final snapshot = await source.captureLocal();
+
+    expect(snapshot.records, hasLength(3));
+    expect(await source.appendOnlyRecordIds(snapshot), {
+      _stableId('usage', 'kept'),
+      _stableId('usage', 'removed'),
+    });
+  });
+
   test(
     'capture externalizes every resource chunk instead of retaining library',
     () async {
@@ -1398,6 +1420,11 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
             openRead: source.resource!.openRead,
           ),
   );
+}
+
+class _AppendOnlyAdapter extends _Adapter
+    implements CloudSyncAppendOnlyAdapter {
+  _AppendOnlyAdapter(super.id);
 }
 
 /// Needs only a few deletions to overflow one manifest document.

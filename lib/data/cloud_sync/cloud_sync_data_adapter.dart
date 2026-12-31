@@ -53,6 +53,10 @@ abstract interface class CloudSyncConflictCopyAdapter {
 /// which would replace an original with its compressed backup.
 abstract interface class CloudSyncOptionalResourceAdapter {}
 
+/// Implemented by adapters whose records are added but never edited. Apart from
+/// the others, they do not travel again with every edit.
+abstract interface class CloudSyncAppendOnlyAdapter {}
+
 /// Implemented by adapters that take long to export, so that data nobody
 /// touched is not exported a second time.
 abstract interface class CloudSyncChangeStampAdapter

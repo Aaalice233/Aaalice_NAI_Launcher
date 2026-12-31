@@ -37,6 +37,7 @@ class AppCloudSyncDataSource
         CloudSyncPreviewStore,
         CloudObjectVerificationDataSource,
         CloudSyncLayoutStore,
+        CloudSyncAppendOnlyRecords,
         CloudSyncRecoveryPointBuilder,
         CloudSyncConflictRecordCopier {
   AppCloudSyncDataSource({
@@ -905,6 +906,18 @@ class AppCloudSyncDataSource
   @override
   Future<void> writeVerifiedCloudObjects(Map<String, String> revisions) =>
       _verifiedObjects.replace(revisions);
+
+  @override
+  Future<Set<String>> appendOnlyRecordIds(
+    CloudSyncSnapshotData snapshot,
+  ) async {
+    final DecodedPortableSnapshot(:records) = await _decodeSnapshot(snapshot);
+    return {
+      for (final MapEntry(key: id, value: portable) in records.entries)
+        if (_registry.adapter(portable.adapterId) is CloudSyncAppendOnlyAdapter)
+          id,
+    };
+  }
 
   @override
   Future<SnapshotLayout?> readLayout() => _layout.read();

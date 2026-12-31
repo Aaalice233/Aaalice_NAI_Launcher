@@ -8,7 +8,8 @@ class MemorySyncSource
     implements
         CloudSyncPreviewStore,
         CloudObjectVerificationDataSource,
-        CloudSyncLayoutStore {
+        CloudSyncLayoutStore,
+        CloudSyncAppendOnlyRecords {
   MemorySyncSource(this.local);
   CloudSyncSnapshotData local;
   CloudSyncSnapshotData? base;
@@ -28,6 +29,14 @@ class MemorySyncSource
   final Map<String, CloudSyncPreparedRestore> restorePreviews = {};
   Map<String, String> verifiedObjects = {};
   SnapshotLayout? layout;
+
+  /// Picks the records that are added but never edited.
+  bool Function(String recordId) isAppendOnly = (_) => false;
+
+  @override
+  Future<Set<String>> appendOnlyRecordIds(
+    CloudSyncSnapshotData snapshot,
+  ) async => snapshot.records.keys.where(isAppendOnly).toSet();
 
   @override
   Future<Map<String, String>> readVerifiedCloudObjects() async =>
