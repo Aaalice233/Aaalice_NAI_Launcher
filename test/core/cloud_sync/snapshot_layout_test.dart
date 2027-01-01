@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hashes;
@@ -21,19 +20,16 @@ const _imageCount = 100;
 const _imageBytes = 30 * 1024;
 
 void main() {
-  late Directory root;
   late _DisconnectingBackend backend;
   late MemorySyncDevice desktop;
   late MemorySyncDevice phone;
 
-  setUp(() async {
-    root = await Directory.systemTemp.createTemp('cloud-sync-layout-');
+  setUp(() {
     backend = _DisconnectingBackend();
-    desktop = MemorySyncDevice(root, 'desktop', () async => backend)
+    desktop = MemorySyncDevice(() async => backend)
       ..put([configRecord('setting', 0), ..._images()]);
-    phone = MemorySyncDevice(root, 'phone', () async => backend);
+    phone = MemorySyncDevice(() async => backend);
   });
-  tearDown(() => root.delete(recursive: true));
 
   Future<List<int>> uploadedSizes(Future<void> Function() push) async {
     final before = backend.objects.keys.toSet();

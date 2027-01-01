@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -11,13 +10,6 @@ import '../packed_snapshot_contract.dart';
 import 'fake_cloud_providers.dart';
 
 void main() {
-  late Directory root;
-
-  setUp(() async {
-    root = await Directory.systemTemp.createTemp('cloud-sync-refused-');
-  });
-  tearDown(() => root.delete(recursive: true));
-
   final failures = <(String, CloudBackendErrorKind, _Failure)>[
     (
       'is refused',
@@ -42,7 +34,7 @@ void main() {
           Future<CloudSyncBackend> connect() =>
               provider.connect(Dio()..httpClientAdapter = api);
 
-          final desktop = MemorySyncDevice(root, 'desktop', connect)
+          final desktop = MemorySyncDevice(connect)
             ..put([configRecord('setting', 0), largeResource('large', 1)]);
           await expectLater(
             desktop.push(),
@@ -60,7 +52,7 @@ void main() {
             ..put([configRecord('setting', 1)]);
           await desktop.push();
 
-          final phone = MemorySyncDevice(root, 'phone', connect);
+          final phone = MemorySyncDevice(connect);
           await phone.pull();
           expect(phone.records, desktop.records);
         },

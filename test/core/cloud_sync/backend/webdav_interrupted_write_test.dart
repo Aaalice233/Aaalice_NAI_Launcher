@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -14,13 +13,6 @@ import 'webdav_fake_api.dart';
 /// Some servers store a file while it arrives, so an interrupted upload leaves
 /// its beginning behind.
 void main() {
-  late Directory root;
-
-  setUp(() async {
-    root = await Directory.systemTemp.createTemp('cloud-sync-webdav-');
-  });
-  tearDown(() => root.delete(recursive: true));
-
   for (final (name, start, testsServer)
       in <(String, FakeWebDavApi Function(), bool)>[
         ('with conditional writes', FakeWebDavApi.new, true),
@@ -47,9 +39,8 @@ void main() {
           return backend;
         }
 
-        desktop = MemorySyncDevice(root, 'desktop', connect)
-          ..put([configRecord('setting', 0)]);
-        phone = MemorySyncDevice(root, 'phone', connect);
+        desktop = MemorySyncDevice(connect)..put([configRecord('setting', 0)]);
+        phone = MemorySyncDevice(connect);
         await desktop.push();
         desktop.put([largeResource('image', 7)]);
       });

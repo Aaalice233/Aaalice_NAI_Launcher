@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -41,7 +40,6 @@ const _imagesPerManifestPage = 2000;
 /// Pushes and pulls a backup whose folder mostly holds files of older ones.
 void runLargeFolderSyncContract(FakeCloudProvider provider) {
   group('large folder', () {
-    late Directory root;
     late Map<String, Uint8List> leftovers;
 
     setUpAll(() {
@@ -51,10 +49,6 @@ void runLargeFolderSyncContract(FakeCloudProvider provider) {
             '${sha256.convert(bytes)}': bytes,
       };
     });
-    setUp(() async {
-      root = await Directory.systemTemp.createTemp('cloud-sync-large-');
-    });
-    tearDown(() => root.delete(recursive: true));
 
     test('${provider.name} syncs beside $_leftoverFiles other files', () async {
       final connection = InterruptedConnection(
@@ -72,8 +66,8 @@ void runLargeFolderSyncContract(FakeCloudProvider provider) {
         return backend;
       }
 
-      final desktop = MemorySyncDevice(root, 'desktop', connect);
-      final phone = MemorySyncDevice(root, 'phone', connect);
+      final desktop = MemorySyncDevice(connect);
+      final phone = MemorySyncDevice(connect);
 
       desktop.put([configRecord('setting', 0)]);
       await desktop.push();

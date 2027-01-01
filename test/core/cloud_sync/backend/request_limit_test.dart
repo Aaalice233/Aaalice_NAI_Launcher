@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -15,13 +14,6 @@ const _refusalsPerPush = 12;
 
 /// Services answer only so many requests in a while and refuse the others.
 void main() {
-  late Directory root;
-
-  setUp(() async {
-    root = await Directory.systemTemp.createTemp('cloud-sync-limit-');
-  });
-  tearDown(() => root.delete(recursive: true));
-
   for (final provider in fakeCloudProviders) {
     late _LimitedService service;
     late MemorySyncDevice desktop;
@@ -31,8 +23,8 @@ void main() {
       service = _LimitedService(provider.open(const {}), provider.refusal);
       Future<CloudSyncBackend> connect() =>
           provider.connect(Dio()..httpClientAdapter = service);
-      desktop = MemorySyncDevice(root, 'desktop', connect);
-      phone = MemorySyncDevice(root, 'phone', connect);
+      desktop = MemorySyncDevice(connect);
+      phone = MemorySyncDevice(connect);
     });
 
     /// Returns whether the push got through with this many [requests].
