@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 import '../operation.dart';
+import '../outage_wait.dart';
 import '../telemetry.dart';
 import 'backend_http.dart';
 import 'cloud_namespace.dart';
@@ -31,6 +32,7 @@ class WebDavCloudSyncBackend
     required String username,
     required String password,
     Dio? dio,
+    BackendHttpSleeper? sleeper,
   }) => WebDavCloudSyncBackend(
     baseUri: config.baseUri,
     username: username,
@@ -38,6 +40,7 @@ class WebDavCloudSyncBackend
     dio: dio,
     namespace: config.namespace,
     allowInsecureHttp: config.allowInsecureHttp,
+    sleeper: sleeper,
   );
 
   WebDavCloudSyncBackend({
@@ -47,6 +50,7 @@ class WebDavCloudSyncBackend
     Dio? dio,
     this.namespace = defaultCloudSyncV3Namespace,
     bool allowInsecureHttp = false,
+    BackendHttpSleeper? sleeper,
   }) : _baseUri = _directoryUri(
          WebDavBackendConfig(
            baseUri: baseUri,
@@ -56,13 +60,15 @@ class WebDavCloudSyncBackend
        ),
        _authorization =
            'Basic ${base64Encode(utf8.encode('$username:$password'))}',
-       _http = BackendHttp(dio: _withTelemetry(dio)) {
+       _http = BackendHttp(dio: _withTelemetry(dio), sleeper: sleeper) {
     _collections = WebDavCollectionEnsurer(
       http: _http,
       headers: _headers,
       baseUri: _baseUri,
     );
   }
+
+  static const _maxPutAttempts = 3;
 
   final Uri _baseUri;
   final String _authorization;
@@ -255,19 +261,23 @@ class WebDavCloudSyncBackend
   }
 
   /// An object is named after its content. Anything else under that name is what
-  /// an interrupted upload left behind and gets replaced.
+  /// an interrupted upload left behind and gets replaced. Nobody else uses the
+  /// name of a snapshot, so the same holds for a manifest that is sent again.
   Future<CloudCommitResult> _putImmutable(
     Uri uri,
     Uint8List bytes, {
     required String sha256,
     required int maxBytes,
     String? proofObjectId,
-  }) => (_isManual ? _putAndReadBack : _putConditionally)(
-    uri,
-    bytes,
-    sha256: sha256,
-    maxBytes: maxBytes,
-    proofObjectId: proofObjectId,
+  }) => OutageWait.retry(
+    (isRepeat) => (_isManual ? _putAndReadBack : _putConditionally)(
+      uri,
+      bytes,
+      sha256: sha256,
+      maxBytes: maxBytes,
+      proofObjectId: proofObjectId,
+      isRepeat: isRepeat,
+    ),
   );
 
   Future<CloudCommitResult> _putAndReadBack(
@@ -276,14 +286,13 @@ class WebDavCloudSyncBackend
     required String sha256,
     required int maxBytes,
     required String? proofObjectId,
+    required bool isRepeat,
   }) async {
     final existing = await _get(uri, maxBytes: maxBytes);
     if (existing != null) {
-      if (_sha256(existing.bytes) == sha256) {
-        _rememberProof(proofObjectId, existing.entityTag);
-        return CloudCommitResult(revision: existing.revision);
-      }
-      if (proofObjectId != sha256) {
+      final adopted = _adopt(existing, sha256, proofObjectId);
+      if (adopted != null) return adopted;
+      if (proofObjectId != sha256 && !isRepeat) {
         throw const CloudBackendException(
           CloudBackendErrorKind.conflict,
           '手动备份目标已存在同名但内容不同的数据。',
@@ -295,21 +304,22 @@ class WebDavCloudSyncBackend
       uri,
       headers: _headers,
       data: bytes,
-      // The path is the verified SHA-256 of these immutable bytes, so
-      // replaying the same PUT after a transient failure cannot change valid
+      // Replaying the same PUT after a transient failure cannot change valid
       // content. The post-write GET remains the final integrity check.
       retryable: true,
     );
     _expect(response, const {200, 201, 204}, action: '上传手动备份对象');
     final stored = await _get(uri, maxBytes: maxBytes);
-    if (stored == null || _sha256(stored.bytes) != sha256) {
+    final written = stored == null
+        ? null
+        : _adopt(stored, sha256, proofObjectId);
+    if (written == null) {
       throw const CloudBackendException(
         CloudBackendErrorKind.invalidResponse,
         '手动备份对象写入后无法验证。',
       );
     }
-    _rememberProof(proofObjectId, stored.entityTag);
-    return CloudCommitResult(revision: stored.revision);
+    return written;
   }
 
   Future<CloudCommitResult> _putConditionally(
@@ -318,34 +328,48 @@ class WebDavCloudSyncBackend
     required String sha256,
     required int maxBytes,
     required String? proofObjectId,
+    required bool isRepeat,
   }) async {
-    Future<Response<Uint8List>> put(Map<String, String> condition) =>
-        _http.request(
-          'PUT',
-          uri,
-          headers: {..._headers, ...condition},
-          data: bytes,
-          retryable: true,
+    var mayReplace = proofObjectId == sha256 || isRepeat;
+    var existing = isRepeat ? await _get(uri, maxBytes: maxBytes) : null;
+    for (var attempt = 0; ; attempt++) {
+      if (existing != null) {
+        final adopted = _adopt(existing, sha256, proofObjectId);
+        if (adopted != null) return adopted;
+      }
+      if (attempt == _maxPutAttempts || (existing != null && !mayReplace)) {
+        throw const CloudBackendException(
+          CloudBackendErrorKind.conflict,
+          '远端已存在同名但内容不同的不可变数据。',
+          statusCode: 412,
         );
-
-    var response = await put(const {'If-None-Match': '*'});
-    if (response.statusCode == 412) {
-      final existing = await _get(uri, maxBytes: maxBytes);
-      if (existing != null && _sha256(existing.bytes) == sha256) {
-        _rememberProof(proofObjectId, existing.entityTag);
-        return CloudCommitResult(revision: existing.revision);
       }
-      if (existing != null && proofObjectId == sha256) {
-        response = await put({'If-Match': existing.revision});
-      }
-    }
-    if (response.statusCode == 412) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.conflict,
-        '远端已存在同名但内容不同的不可变数据。',
-        statusCode: 412,
+      final response = await _http.request(
+        'PUT',
+        uri,
+        headers: {
+          ..._headers,
+          if (existing == null)
+            'If-None-Match': '*'
+          else
+            'If-Match': existing.revision,
+        },
+        data: bytes,
+        retryable: true,
+        onRetry: () => mayReplace = true,
       );
+      if (response.statusCode != 412) {
+        return _finishPut(uri, response, proofObjectId);
+      }
+      existing = await _get(uri, maxBytes: maxBytes);
     }
+  }
+
+  Future<CloudCommitResult> _finishPut(
+    Uri uri,
+    Response<Uint8List> response,
+    String? proofObjectId,
+  ) async {
     _expect(response, const {200, 201, 204}, action: '上传对象');
     // Only the PUT response pins our bytes; a later PROPFIND ETag cannot.
     final writtenEtag = strongEntityTag(response.headers.value('etag'));
@@ -358,6 +382,17 @@ class WebDavCloudSyncBackend
       );
     }
     return CloudCommitResult(revision: revision);
+  }
+
+  /// Null unless [stored] is exactly what was to be uploaded.
+  CloudCommitResult? _adopt(
+    _StoredFile stored,
+    String sha256,
+    String? proofObjectId,
+  ) {
+    if (_sha256(stored.bytes) != sha256) return null;
+    _rememberProof(proofObjectId, stored.entityTag);
+    return CloudCommitResult(revision: stored.revision);
   }
 
   @override

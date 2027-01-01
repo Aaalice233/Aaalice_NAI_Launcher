@@ -14,6 +14,8 @@ import 'cloud_sync_backend_contract.dart';
 import 'fake_cloud_providers.dart';
 import 'large_folder_sync_contract.dart';
 import 'onedrive_fake_api.dart';
+import 'transfer_outage_contract.dart';
+import 'upload_outage_contract.dart';
 import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
 
@@ -96,6 +98,8 @@ void main() {
   );
 
   runLargeFolderSyncContract(fakeOneDrive);
+  runUploadOutageContract(fakeOneDrive);
+  runTransferOutageContract(fakeOneDrive);
 
   test('cancellation interrupts the private access-token wait', () async {
     final tokenResult = Completer<String>();
@@ -418,6 +422,22 @@ void main() {
 
   test('an account without a backup has no history', () async {
     expect(await _backend(FakeOneDriveApi()).listSnapshotIds(), isEmpty);
+  });
+
+  test('a manifest that is already stored is not sent again', () async {
+    final api = FakeOneDriveApi();
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    Future<CloudCommitResult> put() => _backend(api).putSnapshotManifest(
+      'snapshot-1',
+      bytes,
+      sha256: sha256.convert(bytes).toString(),
+    );
+    final first = await put();
+    api.requests.clear();
+
+    expect((await put()).revision, first.revision);
+
+    expect(api.requests.map((request) => request.method), everyElement('GET'));
   });
 
   test('HEAD uses upload-session If-Match CAS', () async {

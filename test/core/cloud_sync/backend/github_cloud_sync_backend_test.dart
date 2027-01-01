@@ -10,13 +10,18 @@ import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/github_api_client.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/github_backend_support.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/github_cloud_sync_backend.dart';
+import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 
+import '../virtual_clock.dart';
 import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
 import 'fake_cloud_providers.dart';
 import 'github_fake_api.dart';
 import 'large_folder_sync_contract.dart';
+import 'lossy_connection.dart';
+import 'transfer_outage_contract.dart';
+import 'upload_outage_contract.dart';
 
 void main() {
   test('malformed Git blob SHA never bypasses content validation', () {
@@ -49,6 +54,34 @@ void main() {
   );
 
   runLargeFolderSyncContract(fakeGitHub);
+  runUploadOutageContract(fakeGitHub);
+  runTransferOutageContract(
+    fakeGitHub,
+    openUntouched: () =>
+        FakeGitHubApi(emptyRepository: true, defaultBranch: 'main'),
+  );
+
+  test('files are looked up one by one if no listing gets through', () async {
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final objectId = sha256.convert(bytes).toString();
+    final clock = VirtualClock();
+    final connection = LossyConnection(
+      fakeGitHub.open({objectId: bytes}),
+      clock,
+    );
+    final backend = _backend(connection, sleeper: clock.sleep);
+    connection.cutsOff = (request) => request.uri.path.contains('/git/trees/');
+
+    await OperationToken().runInScope(
+      () => clock.outageWait().run(() async {
+        await backend.findExistingObjects({objectId: bytes.length});
+        await backend.putObject(objectId, bytes, sha256: objectId);
+      }),
+    );
+
+    expect(connection.requests.where(fakeGitHub.isUpload), isEmpty);
+    expect(clock.now, lessThan(const Duration(seconds: 3)));
+  });
 
   test('default backend writes only the isolated v3 namespace', () async {
     final api = FakeGitHubApi();

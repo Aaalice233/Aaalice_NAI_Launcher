@@ -1,5 +1,8 @@
 import 'package:dio/dio.dart';
 
+import '../backend/connection_failure.dart';
+import 'cloud_drive_oauth_client.dart';
+
 final class OAuthHttpException implements Exception {
   const OAuthHttpException({
     required this.statusCode,
@@ -50,14 +53,16 @@ final class DioOAuthHttpTransport implements OAuthHttpTransport {
     Map<String, String> fields, {
     Map<String, String> headers = const {},
   }) async {
-    final response = await _dio.post<Object?>(
-      uri.toString(),
-      data: fields,
-      options: Options(
-        contentType: Headers.formUrlEncodedContentType,
-        headers: headers,
-        responseType: ResponseType.json,
-        validateStatus: (status) => status != null && status < 500,
+    final response = await _send(
+      () => _dio.post<Object?>(
+        uri.toString(),
+        data: fields,
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          headers: headers,
+          responseType: ResponseType.json,
+          validateStatus: (status) => status != null && status < 500,
+        ),
       ),
     );
     final body = _requireJsonObject(response.data);
@@ -76,10 +81,12 @@ final class DioOAuthHttpTransport implements OAuthHttpTransport {
 
   @override
   Future<void> postFormNoContent(Uri uri, Map<String, String> fields) async {
-    await _dio.post<void>(
-      uri.toString(),
-      data: fields,
-      options: Options(contentType: Headers.formUrlEncodedContentType),
+    await _send(
+      () => _dio.post<void>(
+        uri.toString(),
+        data: fields,
+        options: Options(contentType: Headers.formUrlEncodedContentType),
+      ),
     );
   }
 
@@ -88,11 +95,25 @@ final class DioOAuthHttpTransport implements OAuthHttpTransport {
     Uri uri, {
     Map<String, String> headers = const {},
   }) async {
-    final response = await _dio.get<Object?>(
-      uri.toString(),
-      options: Options(headers: headers, responseType: ResponseType.json),
+    final response = await _send(
+      () => _dio.get<Object?>(
+        uri.toString(),
+        options: Options(headers: headers, responseType: ResponseType.json),
+      ),
     );
     return _requireJsonObject(response.data);
+  }
+
+  Future<T> _send<T>(Future<T> Function() request) async {
+    try {
+      return await request();
+    } on DioException catch (error) {
+      if (!isConnectionLost(error)) rethrow;
+      throw CloudDriveOAuthException(
+        CloudDriveOAuthFailureCode.networkUnavailable,
+        'OAuth endpoint could not be reached (${error.type.name})',
+      );
+    }
   }
 
   Map<String, dynamic> _requireJsonObject(Object? value) {

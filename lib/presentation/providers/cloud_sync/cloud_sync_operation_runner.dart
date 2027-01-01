@@ -2,6 +2,7 @@ import '../../../core/cloud_sync/change_review.dart';
 import '../../../core/cloud_sync/coordinator.dart';
 import '../../../core/cloud_sync/merge.dart';
 import '../../../core/cloud_sync/operation.dart';
+import '../../../core/cloud_sync/outage_wait.dart';
 import '../../../core/cloud_sync/telemetry.dart';
 import 'cloud_sync_conflict_mapper.dart';
 import 'cloud_sync_progress_mapper.dart';
@@ -11,6 +12,15 @@ typedef CloudSyncStateReader = CloudSyncUiState Function();
 typedef CloudSyncStateWriter = void Function(CloudSyncUiState state);
 typedef CloudSyncErrorRecorder =
     void Function(Object error, {bool resetActivity});
+
+/// Keeps the system from suspending the app during a transfer.
+typedef CloudSyncForegroundRunner =
+    Future<T> Function<T>(Future<T> Function() transfer);
+
+Future<T> runCloudSyncTransfer<T>(Future<T> Function() transfer) => transfer();
+
+typedef OutageWaitFactory =
+    OutageWait Function({void Function(bool isWaiting)? onChanged});
 
 /// Executes coordinator-backed preview, transfer, merge, and restore flows.
 /// Connection setup, credentials, and lifecycle remain owned by the
@@ -23,6 +33,8 @@ class CloudSyncOperationRunner {
     required this.recordError,
     required this.readPendingFfdkjIntent,
     required this.persistSyncState,
+    this.runInForeground = runCloudSyncTransfer,
+    this.createOutageWait = OutageWait.new,
   });
 
   final SyncCoordinator? Function() coordinator;
@@ -32,6 +44,8 @@ class CloudSyncOperationRunner {
   final bool Function() readPendingFfdkjIntent;
   final Future<void> Function(String revision, DateTime lastSync)
   persistSyncState;
+  final CloudSyncForegroundRunner runInForeground;
+  final OutageWaitFactory createOutageWait;
 
   Future<void> previewInitial() async {
     readState().ensureNoPendingPreview();
@@ -56,28 +70,28 @@ class CloudSyncOperationRunner {
     final coordinator = _requireCoordinator();
     _start();
     try {
-      final outcome = await _trace(
+      final outcome = await _transfer(
         'sync',
-        () async => switch (direction) {
+        (onProgress) async => switch (direction) {
           CloudSyncInitialAction.upload => await coordinator.uploadLocal(
             token: operation,
-            onProgress: _updateProgress,
+            onProgress: onProgress,
           ),
           _ when readState().remoteExists != true =>
             await coordinator.uploadLocal(
               token: operation,
-              onProgress: _updateProgress,
+              onProgress: onProgress,
             ),
           _
               when readState().capabilityMode ==
                   CloudSyncCapabilityMode.manualBackupOnly =>
             await coordinator.uploadLocal(
               token: operation,
-              onProgress: _updateProgress,
+              onProgress: onProgress,
             ),
           _ => await coordinator.synchronize(
             token: operation,
-            onProgress: _updateProgress,
+            onProgress: onProgress,
           ),
         },
       );
@@ -149,11 +163,11 @@ class CloudSyncOperationRunner {
     final coordinator = _requireCoordinator();
     _start();
     try {
-      final outcome = await _trace(
+      final outcome = await _transfer(
         'resolvedMerge',
-        () => coordinator.synchronize(
+        (onProgress) => coordinator.synchronize(
           token: operation,
-          onProgress: _updateProgress,
+          onProgress: onProgress,
           resolve: (conflict) => switch (choices[conflict.id]) {
             CloudSyncConflictChoice.local => ConflictChoice.local,
             CloudSyncConflictChoice.remote => ConflictChoice.remote,
@@ -189,9 +203,10 @@ class CloudSyncOperationRunner {
     final coordinator = _requireCoordinator();
     _start();
     try {
-      final result = await _trace(
+      final result = await _transfer(
         'pull',
-        () => coordinator.pull(token: operation, onProgress: _updateProgress),
+        (onProgress) =>
+            coordinator.pull(token: operation, onProgress: onProgress),
       );
       final outcome = result.outcome;
       if (outcome == null) {
@@ -217,12 +232,12 @@ class CloudSyncOperationRunner {
     final coordinator = _requireCoordinator();
     _start(clearError: false);
     try {
-      final CloudSyncChangeReview(:changes, :isBaseLost) = await _trace(
+      final CloudSyncChangeReview(:changes, :isBaseLost) = await _transfer(
         'previewRestore',
-        () => coordinator.previewRestore(
+        (onProgress) => coordinator.previewRestore(
           snapshotId,
           token: operation,
-          onProgress: _updateProgress,
+          onProgress: onProgress,
         ),
       );
       if (changes.isEmpty) {
@@ -252,19 +267,19 @@ class CloudSyncOperationRunner {
     _start();
     try {
       final snapshotId = preview.snapshotId;
-      final outcome = await _trace(
+      final outcome = await _transfer(
         snapshotId == null ? 'confirmPull' : 'restore',
-        () => snapshotId == null
+        (onProgress) => snapshotId == null
             ? coordinator.confirmPull(
                 accepted,
                 token: operation,
-                onProgress: _updateProgress,
+                onProgress: onProgress,
               )
             : coordinator.restore(
                 snapshotId,
                 accepted: accepted,
                 token: operation,
-                onProgress: _updateProgress,
+                onProgress: onProgress,
               ),
       );
       return await _finishPull(outcome, accepted);
@@ -347,6 +362,24 @@ class CloudSyncOperationRunner {
     );
   }
 
+  /// Runs an operation that sits out lost connections.
+  Future<T> _transfer<T>(
+    String operation,
+    Future<T> Function(SyncProgressCallback onProgress) action,
+  ) => runInForeground(() async {
+    final progress = _TransferProgress(_updateProgress);
+    try {
+      return await _trace(
+        operation,
+        () => createOutageWait(
+          onChanged: progress.setWaiting,
+        ).run(() => action(progress.update)),
+      );
+    } finally {
+      progress.close();
+    }
+  });
+
   Future<T> _trace<T>(String operation, Future<T> Function() action) =>
       CloudSyncTelemetry.trace(
         operation,
@@ -381,5 +414,34 @@ class CloudSyncOperationRunner {
     CloudSyncTelemetry.enterStage(progress.phase.name);
     final state = readState();
     writeState(state.copyWith(progress: mapCloudSyncProgress(progress)));
+  }
+}
+
+/// Shows that a transfer waits for the network in place of its last progress,
+/// which returns with the network.
+class _TransferProgress {
+  _TransferProgress(this._publish);
+
+  final SyncProgressCallback _publish;
+  SyncProgress _latest = const SyncProgress(phase: SyncPhase.preparing);
+  bool _isWaiting = false;
+  bool _isClosed = false;
+
+  void update(SyncProgress progress) {
+    _latest = progress;
+    _show();
+  }
+
+  void setWaiting(bool isWaiting) {
+    _isWaiting = isWaiting;
+    _show();
+  }
+
+  /// Requests that were on their way can still end after a cancelled transfer.
+  void close() => _isClosed = true;
+
+  void _show() {
+    if (_isClosed) return;
+    _publish(_isWaiting ? _latest.inPhase(SyncPhase.retryWaiting) : _latest);
   }
 }

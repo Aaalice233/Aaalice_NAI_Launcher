@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Aaalice NAI Launcher</string>
-    <string name="generation_notification_channel">AI 任務</string>
-    <string name="generation_notification_channel_description">讓進行中的圖像生成與 Agent 任務可在背景繼續執行</string>
+    <string name="generation_notification_channel">背景任務</string>
+    <string name="generation_notification_channel_description">讓進行中的圖像生成、Agent 任務與雲端備份可在背景繼續執行</string>
     <string name="generation_notification_title">AI 任務進行中</string>
     <string name="generation_notification_text">圖像生成或 Agent 任務正在進行，點按可返回應用程式。</string>
+    <string name="cloud_backup_notification_title">雲端備份進行中</string>
+    <string name="cloud_backup_notification_text">備份或還原正在進行，點按可返回應用程式。</string>
+    <string name="combined_notification_title">背景任務進行中</string>
+    <string name="combined_notification_text">AI 任務與雲端備份正在進行，點按可返回應用程式。</string>
 </resources>

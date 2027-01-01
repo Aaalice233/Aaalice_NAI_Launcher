@@ -126,6 +126,7 @@ class WebDavPropfind {
       ),
       bodyReader: BackendHttpBodyReader(
         maxBytes: maxBytes,
+        canAskForLess: depth > 0,
         read: (body) async {
           value = start();
           isComplete = true;

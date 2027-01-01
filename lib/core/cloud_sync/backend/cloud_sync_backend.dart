@@ -127,6 +127,20 @@ class CloudUnreadableResponseException extends CloudBackendException {
   });
 }
 
+/// The connection failed, broke off or timed out, so nobody knows what became of
+/// the request. The same one may succeed once the network is back.
+class CloudConnectionLostException extends CloudBackendException {
+  const CloudConnectionLostException(
+    String message, {
+    super.cause,
+    this.isFinal = false,
+  }) : super(CloudBackendErrorKind.network, message);
+
+  /// Whether the operation has given up on the request, so that nothing which
+  /// depends on it may start over either.
+  final bool isFinal;
+}
+
 /// Optional backend hint for immutable object uploads. Implementations must
 /// only opt in when parallel requests preserve their provider transaction.
 abstract interface class ConcurrentCloudObjectUploadBackend {
@@ -218,6 +232,10 @@ abstract interface class CloudSyncBackend {
 
   Future<CloudObjectRead?> readSnapshotManifest(String snapshotId);
 
+  /// Uploads an object once. When the connection is lost and the operation may
+  /// wait for it, implementations find out whether the object arrived before
+  /// they send it again. They must never leave two files with the same name.
+  ///
   /// [payloadVerified] means the caller already validated [bytes] against
   /// [sha256]; providers must reuse that proof instead of hashing the payload
   /// again. Direct callers leave it false and receive backend validation.
@@ -229,8 +247,9 @@ abstract interface class CloudSyncBackend {
   });
 
   /// Creates a manifest once; implementations must not replace different
-  /// bytes at the same snapshot id. [payloadVerified] has the same proof
-  /// semantics as [putObject].
+  /// bytes at the same snapshot id, except for what an interrupted attempt of
+  /// the same upload has left there. A lost connection and [payloadVerified] are
+  /// handled as in [putObject].
   Future<CloudCommitResult> putSnapshotManifest(
     String snapshotId,
     Uint8List bytes, {
@@ -238,6 +257,8 @@ abstract interface class CloudSyncBackend {
     bool payloadVerified = false,
   });
 
+  /// Writes HEAD at most once: after a lost connection only reading it again
+  /// tells whether the snapshot was published.
   Future<CloudCommitResult> commitHead(
     Uint8List bytes, {
     required String? expectedRevision,

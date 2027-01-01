@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../operation.dart';
+import '../outage_wait.dart';
 import 'backend_http.dart';
 import 'cloud_sync_backend.dart';
 import 'github_backend_support.dart';
@@ -45,7 +46,7 @@ class GitHubApiClient {
     Uri? apiBaseUri,
     BackendHttpSleeper? sleeper,
   }) : _authorization = 'Bearer $token',
-       sleeper = sleeper ?? Future<void>.delayed,
+       sleeper = sleeper ?? OperationToken.sleep,
        _http = BackendHttp(dio: dio, sleeper: sleeper),
        _apiBase = apiBaseUri ?? Uri.parse('https://api.github.com/');
 
@@ -78,7 +79,11 @@ class GitHubApiClient {
   Future<Map<String, dynamic>> repositoryInfo() =>
       jsonRequest('GET', repo, action: '检查仓库');
 
-  Future<String> ensureBranch(
+  Future<String> ensureBranch(Map<String, dynamic> repository, String root) =>
+      // Looks up first what an attempt with an unknown outcome has created.
+      OutageWait.retry((_) => _ensureBranch(repository, root));
+
+  Future<String> _ensureBranch(
     Map<String, dynamic> repository,
     String root,
   ) async {
@@ -244,6 +249,7 @@ class GitHubApiClient {
       action: '读取仓库目录',
       bodyReader: BackendHttpBodyReader(
         maxBytes: maxCloudStreamedListingBytes,
+        canAskForLess: true,
         read: (body) async {
           try {
             listing = await decoder.bind(body).single;
@@ -342,30 +348,48 @@ class GitHubApiClient {
     return CloudObjectRead(bytes: bytes, revision: blobSha);
   }
 
-  Future<String> createBlob(Uint8List bytes, {required String action}) async {
-    final blob = await jsonRequest(
-      'POST',
-      '$repo/git/blobs',
-      action: action,
-      accepted: const {201},
-      data: {'content': base64Encode(bytes), 'encoding': 'base64'},
+  Future<String> createBlob(Uint8List bytes, {required String action}) =>
+      OutageWait.retry((isRepeat) async {
+        if (isRepeat) {
+          final sha = GitHubBackendSupport.gitBlobSha(bytes);
+          if (await _hasBlob(sha)) return sha;
+        }
+        final blob = await jsonRequest(
+          'POST',
+          '$repo/git/blobs',
+          action: action,
+          accepted: const {201},
+          data: {'content': base64Encode(bytes), 'encoding': 'base64'},
+        );
+        return requiredSha(blob, 'GitHub 未返回 blob SHA。');
+      });
+
+  /// Any other answer than yes only means another upload, which yields the same
+  /// SHA.
+  Future<bool> _hasBlob(String sha) async {
+    final response = await _http.request(
+      'HEAD',
+      _apiBase.resolve('$repo/git/blobs/${segment(sha)}'),
+      headers: _headers,
     );
-    return requiredSha(blob, 'GitHub 未返回 blob SHA。');
+    return response.statusCode == 200;
   }
 
   /// Applies [entries] to [baseTree] without publishing anything.
   Future<String> createTree({
     required String baseTree,
     required List<Map<String, Object?>> entries,
-  }) async => requiredSha(
-    await jsonRequest(
-      'POST',
-      '$repo/git/trees',
-      action: '创建原子同步 tree',
-      accepted: const {201},
-      data: {'base_tree': baseTree, 'tree': entries},
+  }) => OutageWait.retry(
+    (_) async => requiredSha(
+      await jsonRequest(
+        'POST',
+        '$repo/git/trees',
+        action: '创建原子同步 tree',
+        accepted: const {201},
+        data: {'base_tree': baseTree, 'tree': entries},
+      ),
+      'GitHub 未返回 tree SHA。',
     ),
-    'GitHub 未返回 tree SHA。',
   );
 
   /// Publishes [tree] as the successor of [parent].
@@ -374,16 +398,19 @@ class GitHubApiClient {
     required String tree,
     required String message,
   }) async {
-    final commit = await jsonRequest(
-      'POST',
-      '$repo/git/commits',
-      action: '创建原子同步 commit',
-      accepted: const {201},
-      data: {
-        'message': message,
-        'tree': tree,
-        'parents': [parent],
-      },
+    // Nobody sees a commit until the branch points to it.
+    final commit = await OutageWait.retry(
+      (_) => jsonRequest(
+        'POST',
+        '$repo/git/commits',
+        action: '创建原子同步 commit',
+        accepted: const {201},
+        data: {
+          'message': message,
+          'tree': tree,
+          'parents': [parent],
+        },
+      ),
     );
     final commitSha = requiredSha(commit, 'GitHub 未返回 commit SHA。');
     await jsonRequest(

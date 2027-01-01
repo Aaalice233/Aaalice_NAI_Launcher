@@ -1,6 +1,9 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_namespace.dart';
 import 'package:nai_launcher/core/cloud_sync/content_selection.dart';
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_provider_wiring.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_ui_provider.dart';
 
@@ -114,5 +117,41 @@ void main() {
       }, const CloudSyncContentSelection()),
       isFalse,
     );
+  });
+
+  test('Android is told that a cloud backup needs the foreground', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('test/foreground');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <(String, Object?)>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final arguments = call.arguments as Map<Object?, Object?>?;
+      calls.add((call.method, (arguments?['tasks'] as List<Object?>?)?.single));
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final container = ProviderContainer(
+      overrides: [
+        androidForegroundTaskServiceProvider.overrideWithValue(
+          AndroidForegroundTaskService(
+            supported: true,
+            channel: channel,
+            requestNotificationPermission: () async {},
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await expectLater(
+      container
+          .read(cloudSyncApplicationServiceProvider)
+          .rebuildCompactBackup(),
+      throwsStateError,
+      reason: 'there is no connection yet',
+    );
+
+    expect(calls, [('start', 'cloudBackup'), ('stop', null)]);
   });
 }
