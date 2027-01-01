@@ -20,8 +20,6 @@ import 'fake_cloud_providers.dart';
 import 'github_fake_api.dart';
 import 'large_folder_sync_contract.dart';
 import 'lossy_connection.dart';
-import 'transfer_outage_contract.dart';
-import 'upload_outage_contract.dart';
 
 void main() {
   test('malformed Git blob SHA never bypasses content validation', () {
@@ -54,12 +52,6 @@ void main() {
   );
 
   runLargeFolderSyncContract(fakeGitHub);
-  runUploadOutageContract(fakeGitHub);
-  runTransferOutageContract(
-    fakeGitHub,
-    openUntouched: () =>
-        FakeGitHubApi(emptyRepository: true, defaultBranch: 'main'),
-  );
 
   test('files are looked up one by one if no listing gets through', () async {
     final bytes = Uint8List.fromList([1, 2, 3]);

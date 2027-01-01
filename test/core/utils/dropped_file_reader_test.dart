@@ -106,7 +106,7 @@ void main() {
     });
 
     test(
-      'does not await Discord CDN when real image bytes are available',
+      'does not contact Discord CDN when real image bytes are available',
       () async {
         final directBytes = Uint8List.fromList([9, 8, 7]);
         final proxyUri = Uri.parse(
@@ -119,15 +119,20 @@ void main() {
           synthesizedImage: false,
         );
 
-        final stopwatch = Stopwatch()..start();
-        final result = await DroppedFileReader.read(reader);
-        stopwatch.stop();
+        var usesNetwork = false;
+        final result = await HttpOverrides.runZoned(
+          () => DroppedFileReader.read(reader),
+          createHttpClient: (_) {
+            usesNetwork = true;
+            throw const SocketException('offline');
+          },
+        );
 
         expect(result, isNotNull);
         expect(result!.bytes, directBytes);
         expect(result.metadataBytes, isNull);
         expect(result.sourceUri?.host, 'cdn.discordapp.com');
-        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+        expect(usesNetwork, isFalse);
       },
     );
 

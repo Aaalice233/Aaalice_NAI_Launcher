@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_launcher/core/database/datasources/gallery_data_source.dart';
+import 'package:nai_launcher/core/database/datasources/gallery_fts_index.dart';
 import 'package:nai_launcher/data/models/gallery/nai_image_metadata.dart';
 
 import '../../../helpers/gallery_database_sandbox.dart';
 
-// 撞上一次跨消息写锁就要卡满 busy_timeout 的 5 秒
-const _stallBudget = Duration(seconds: 2);
 const _rounds = 3;
 const _imagesPerRound = 20;
 const _singleWrites = 24;
@@ -12,7 +12,37 @@ const _singleWrites = 24;
 void main() {
   final sandbox = useGalleryDatabaseSandbox('gallery_write_contention_');
 
-  Future<int> addImage(String name) => sandbox.dataSource.upsertImage(
+  late GalleryImageRepository images;
+  late GalleryMetadataRepository metadata;
+  late GalleryAlbumRepository albums;
+  late GalleryFavoriteTagRepository favoriteTags;
+  late GalleryQuery query;
+
+  setUp(() async {
+    await sandbox.failFastOnWriteLock();
+    final gateway = PoolGalleryGateway();
+    final context = GalleryStoreContext();
+    final ftsIndex = GalleryFtsIndex(gateway: gateway, context: context);
+    images = SqliteGalleryImageRepository(gateway: gateway, context: context);
+    metadata = SqliteGalleryMetadataRepository(
+      gateway: gateway,
+      context: context,
+      images: images,
+      ftsIndex: ftsIndex,
+    );
+    albums = SqliteGalleryAlbumRepository(gateway: gateway, context: context);
+    favoriteTags = SqliteGalleryFavoriteTagRepository(
+      gateway: gateway,
+      context: context,
+    );
+    query = SqliteGalleryQuery(
+      gateway: gateway,
+      context: context,
+      ftsIndex: ftsIndex,
+    );
+  });
+
+  Future<int> addImage(String name) => images.upsertImage(
     filePath: 'G:/gallery/$name.png',
     fileName: '$name.png',
     fileSize: 1,
@@ -28,52 +58,46 @@ void main() {
   List<T> roundSlice<T>(List<T> values, int round) =>
       values.sublist(round * _imagesPerRound, (round + 1) * _imagesPerRound);
 
-  /// 批量操作与另一条连接上连续的单条写入并发。
-  Future<void> expectNoLockStall(
+  /// 批量操作与另一条连接上连续的单条写入并发，撞上写锁的一方立刻抛错。
+  Future<void> runBesideSingleWrites(
     Future<void> Function(int round) batchOperation,
-  ) async {
-    final stopwatch = Stopwatch()..start();
-    await Future.wait([
-      () async {
-        for (var round = 0; round < _rounds; round++) {
-          await batchOperation(round);
-        }
-      }(),
-      () async {
-        for (var i = 0; i < _singleWrites; i++) {
-          await addImage('single_$i');
-        }
-      }(),
-    ]);
-    stopwatch.stop();
-
-    expect(stopwatch.elapsed, lessThan(_stallBudget));
-  }
+  ) => Future.wait([
+    () async {
+      for (var round = 0; round < _rounds; round++) {
+        await batchOperation(round);
+      }
+    }(),
+    () async {
+      for (var i = 0; i < _singleWrites; i++) {
+        await addImage('single_$i');
+      }
+    }(),
+  ]);
 
   test('批量标记删除不卡住并发的单条写入', () async {
     await seedImages('deleted');
 
-    await expectNoLockStall(
-      (round) => sandbox.dataSource.batchMarkAsDeleted([
+    await runBesideSingleWrites(
+      (round) => images.batchMarkAsDeleted([
         for (var i = 0; i < _imagesPerRound; i++)
           'G:/gallery/deleted_${round * _imagesPerRound + i}.png',
       ]),
     );
 
-    expect(await sandbox.dataSource.countImages(), _singleWrites);
+    expect(await images.countImages(), _singleWrites);
   });
 
   test('批量写元数据不卡住并发的单条写入', () async {
     final imageIds = await seedImages('meta');
 
-    await expectNoLockStall(
-      (round) => sandbox.dataSource.batchUpsertMetadata([
+    await runBesideSingleWrites(
+      (round) => metadata.batchUpsertMetadata([
         for (final imageId in roundSlice(imageIds, round))
           MapEntry(imageId, NaiImageMetadata(prompt: 'prompt $imageId')),
       ]),
     );
 
-    final stored = await sandbox.dataSource.getMetadataByImageIds(imageIds);
+    final stored = await metadata.getMetadataByImageIds(imageIds);
     expect(stored.values.map((record) => record?.prompt), [
       for (final imageId in imageIds) 'prompt $imageId',
     ]);
@@ -81,17 +105,14 @@ void main() {
 
   test('批量加入相簿不卡住并发的单条写入', () async {
     final imageIds = await seedImages('album');
-    final albumId = await sandbox.dataSource.albums.createAlbum(name: '收录');
+    final albumId = await albums.createAlbum(name: '收录');
 
-    await expectNoLockStall(
-      (round) => sandbox.dataSource.albums.addImagesToAlbum(
-        albumId,
-        roundSlice(imageIds, round),
-      ),
+    await runBesideSingleWrites(
+      (round) => albums.addImagesToAlbum(albumId, roundSlice(imageIds, round)),
     );
 
     expect(
-      await sandbox.dataSource.albums.getAlbumImageIdsWithDescendants(albumId),
+      await albums.getAlbumImageIdsWithDescendants(albumId),
       imageIds.toSet(),
     );
   });
@@ -99,13 +120,13 @@ void main() {
   test('整体替换图片标签不卡住并发的单条写入', () async {
     final imageIds = await seedImages('tagged');
 
-    await expectNoLockStall((round) async {
+    await runBesideSingleWrites((round) async {
       for (final imageId in roundSlice(imageIds, round)) {
-        await sandbox.dataSource.setImageTags(imageId, ['shared', 'r$round']);
+        await favoriteTags.setImageTags(imageId, ['shared', 'r$round']);
       }
     });
 
-    expect(await sandbox.dataSource.getImageTags(imageIds.last), [
+    expect(await favoriteTags.getImageTags(imageIds.last), [
       'r${_rounds - 1}',
       'shared',
     ]);
@@ -114,9 +135,9 @@ void main() {
   test('统计面板的只读聚合不卡住并发的单条写入', () async {
     await seedImages('stats');
 
-    await expectNoLockStall((_) => sandbox.dataSource.getDashboardStatistics());
+    await runBesideSingleWrites((_) => query.getDashboardStatistics());
 
-    final snapshot = await sandbox.dataSource.getDashboardStatistics();
+    final snapshot = await query.getDashboardStatistics();
     expect(snapshot.totalImages, _rounds * _imagesPerRound + _singleWrites);
   });
 }
