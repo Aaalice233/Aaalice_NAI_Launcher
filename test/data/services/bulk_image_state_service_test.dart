@@ -3,11 +3,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:nai_launcher/core/utils/app_logger.dart';
-import 'package:nai_launcher/data/services/bulk_gallery_store.dart';
 import 'package:nai_launcher/data/services/bulk_image_state_service.dart';
 import 'package:nai_launcher/data/services/bulk_operation_types.dart';
 
 import '../../helpers/gallery_statistics_probe.dart';
+import '../../helpers/recording_bulk_gallery_store.dart';
 
 void main() {
   setUp(() => AppLogger.debugSetMinimumLevelForTesting(Level.off));
@@ -18,7 +18,7 @@ void main() {
   group('editTags', () {
     test('已索引图片的读取次数随批次增长而不是随图片数增长', () async {
       const count = batchSize * 2 + 1;
-      final store = _CountingBulkGalleryStore()..indexImages(_paths(count));
+      final store = RecordingBulkGalleryStore()..indexImages(_paths(count));
       final service = BulkImageStateService(store);
 
       final outcome = await service.editTags(
@@ -42,7 +42,7 @@ void main() {
     });
 
     test('原标签一次读回后既作为写入输入也作为撤销快照', () async {
-      final store = _CountingBulkGalleryStore()
+      final store = RecordingBulkGalleryStore()
         ..indexImages(['/a.png', '/b.png'])
         ..setTags('/a.png', ['keep', 'drop'])
         ..setTags('/b.png', ['drop']);
@@ -69,7 +69,7 @@ void main() {
     test('读取失败只让该批次内的图片失败', () async {
       const count = batchSize + 2;
       final paths = _paths(count);
-      final store = _CountingBulkGalleryStore()..indexImages(paths);
+      final store = RecordingBulkGalleryStore()..indexImages(paths);
       store.failingTagReadIds.add(store.idOf(paths.last));
       final service = BulkImageStateService(store);
 
@@ -87,7 +87,7 @@ void main() {
     });
 
     test('写入失败的图片不进入撤销快照', () async {
-      final store = _CountingBulkGalleryStore()
+      final store = RecordingBulkGalleryStore()
         ..indexImages(['/a.png', '/b.png', '/c.png'])
         ..setTags('/b.png', ['original']);
       store.failingTagWriteIds.add(store.idOf('/b.png'));
@@ -108,7 +108,7 @@ void main() {
     });
 
     test('进度按顺序上报并以完成态收尾', () async {
-      final store = _CountingBulkGalleryStore()
+      final store = RecordingBulkGalleryStore()
         ..indexImages(['/a.png', '/b.png']);
       final service = BulkImageStateService(store);
       final events = <({int current, int total, String item, bool complete})>[];
@@ -156,7 +156,7 @@ void main() {
     test('先按文件属性建立记录，再参与批量读取与写入', () async {
       final file = File('${tempDir.path}${Platform.pathSeparator}new.png')
         ..writeAsBytesSync([1, 2, 3]);
-      final store = _CountingBulkGalleryStore()..indexImages(['/a.png']);
+      final store = RecordingBulkGalleryStore()..indexImages(['/a.png']);
       final service = BulkImageStateService(store);
 
       final outcome = await service.editTags(
@@ -176,7 +176,7 @@ void main() {
 
     test('文件缺失时按项失败，不影响其他图片', () async {
       final missing = '${tempDir.path}${Platform.pathSeparator}missing.png';
-      final store = _CountingBulkGalleryStore()..indexImages(['/a.png']);
+      final store = RecordingBulkGalleryStore()..indexImages(['/a.png']);
       final service = BulkImageStateService(store);
 
       final outcome = await service.editTags(
@@ -191,12 +191,34 @@ void main() {
       expect(store.upserts, isEmpty);
     });
 
+    test('回放时写不进去的图与已不在原处的图分开计数', () async {
+      final missing = '${tempDir.path}${Platform.pathSeparator}missing.png';
+      final store = RecordingBulkGalleryStore()
+        ..indexImages(['/a.png', '/b.png']);
+      store.failingTagWriteIds.add(store.idOf('/b.png'));
+      final service = BulkImageStateService(store);
+
+      final tags = await service.applyTagAssignments([
+        for (final path in ['/a.png', '/b.png', missing])
+          BulkTagAssignment(path: path, tags: const ['restored']),
+      ]);
+      final favorites = await service.applyFavoriteAssignments([
+        for (final path in ['/a.png', missing])
+          BulkFavoriteAssignment(path: path, isFavorite: true),
+      ]);
+
+      expect(tags, (failed: 1, missing: 1));
+      expect(store.tagsOf('/a.png'), ['restored']);
+      expect(favorites, (failed: 0, missing: 1));
+      expect(store.isFavorite('/a.png'), isTrue);
+    });
+
     test('一批新建记录只让缓存统计失效一次，未建记录时不失效', () async {
       final first = File('${tempDir.path}${Platform.pathSeparator}first.png')
         ..writeAsBytesSync([1]);
       final second = File('${tempDir.path}${Platform.pathSeparator}second.png')
         ..writeAsBytesSync([2]);
-      final store = _CountingBulkGalleryStore()..indexImages(['/a.png']);
+      final store = RecordingBulkGalleryStore()..indexImages(['/a.png']);
       final service = BulkImageStateService(store);
 
       await service.editTags(
@@ -219,7 +241,7 @@ void main() {
     test('重新建立记录的图片仍读回真实收藏状态', () async {
       final file = File('${tempDir.path}${Platform.pathSeparator}known.png')
         ..writeAsBytesSync([1]);
-      final store = _CountingBulkGalleryStore();
+      final store = RecordingBulkGalleryStore();
       store.favoritesForNextUpsert.add(file.path);
       final service = BulkImageStateService(store);
 
@@ -235,7 +257,7 @@ void main() {
     test('只在状态需要改变时切换，并批量读取原状态', () async {
       const count = batchSize + 1;
       final paths = _paths(count);
-      final store = _CountingBulkGalleryStore()..indexImages(paths);
+      final store = RecordingBulkGalleryStore()..indexImages(paths);
       store.markFavorite(paths.first);
       final service = BulkImageStateService(store);
 
@@ -253,7 +275,7 @@ void main() {
 
   group('按显式目标回放', () {
     test('applyTagAssignments 不再读取当前标签', () async {
-      final store = _CountingBulkGalleryStore()
+      final store = RecordingBulkGalleryStore()
         ..indexImages(['/a.png'])
         ..setTags('/a.png', ['current']);
       final service = BulkImageStateService(store);
@@ -262,14 +284,14 @@ void main() {
         BulkTagAssignment(path: '/a.png', tags: ['restored']),
       ]);
 
-      expect(result.success, 1);
+      expect(result, (failed: 0, missing: 0));
       expect(store.tagReadBatchSizes, isEmpty);
       expect(store.idLookupBatchSizes, hasLength(1));
       expect(store.tagsOf('/a.png'), ['restored']);
     });
 
     test('applyFavoriteAssignments 按目标恢复收藏状态', () async {
-      final store = _CountingBulkGalleryStore()
+      final store = RecordingBulkGalleryStore()
         ..indexImages(['/a.png', '/b.png'])
         ..markFavorite('/a.png');
       final service = BulkImageStateService(store);
@@ -279,7 +301,7 @@ void main() {
         BulkFavoriteAssignment(path: '/b.png', isFavorite: true),
       ]);
 
-      expect(result.success, 2);
+      expect(result, (failed: 0, missing: 0));
       expect(store.isFavorite('/a.png'), isFalse);
       expect(store.isFavorite('/b.png'), isTrue);
       expect(store.favoriteToggles, hasLength(2));
@@ -293,104 +315,4 @@ List<String> _paths(int count) => [
 
 Map<String, List<String>> _assignmentTags(List<BulkTagAssignment> assignments) {
   return {for (final item in assignments) item.path: item.tags};
-}
-
-class _CountingBulkGalleryStore implements BulkGalleryStore {
-  final Map<String, int> _idsByPath = {};
-  final Map<int, List<String>> _tagsById = {};
-  final Set<int> _favoriteIds = {};
-  var _nextId = 1;
-
-  final List<int> idLookupBatchSizes = [];
-  final List<int> tagReadBatchSizes = [];
-  final List<int> favoriteReadBatchSizes = [];
-  final List<int> tagReadIds = [];
-  final List<({String filePath, String fileName, int fileSize})> upserts = [];
-  final List<({int imageId, List<String> tags})> tagWrites = [];
-  final List<int> favoriteToggles = [];
-
-  final Set<int> failingTagReadIds = {};
-  final Set<int> failingTagWriteIds = {};
-
-  /// 模拟“记录被重新建立但收藏行仍在”的历史数据
-  final Set<String> favoritesForNextUpsert = {};
-
-  void indexImages(List<String> paths) {
-    for (final path in paths) {
-      final id = _nextId++;
-      _idsByPath[path] = id;
-    }
-  }
-
-  void setTags(String path, List<String> tags) {
-    _tagsById[idOf(path)] = List<String>.from(tags);
-  }
-
-  void markFavorite(String path) => _favoriteIds.add(idOf(path));
-
-  int idOf(String path) => _idsByPath[path]!;
-
-  List<String> tagsOf(String path) => _tagsById[idOf(path)] ?? const [];
-
-  bool isFavorite(String path) => _favoriteIds.contains(idOf(path));
-
-  @override
-  Future<Map<String, int?>> getImageIdsByPaths(List<String> filePaths) async {
-    idLookupBatchSizes.add(filePaths.length);
-    return {for (final path in filePaths) path: _idsByPath[path]};
-  }
-
-  @override
-  Future<Map<int, List<String>>> getTagsByImageIds(List<int> imageIds) async {
-    tagReadBatchSizes.add(imageIds.length);
-    tagReadIds.addAll(imageIds);
-    if (imageIds.any(failingTagReadIds.contains)) {
-      throw StateError('tag read failed');
-    }
-    return {
-      for (final id in imageIds)
-        id: List<String>.from(_tagsById[id] ?? const []),
-    };
-  }
-
-  @override
-  Future<Map<int, bool>> getFavoritesByImageIds(List<int> imageIds) async {
-    favoriteReadBatchSizes.add(imageIds.length);
-    return {for (final id in imageIds) id: _favoriteIds.contains(id)};
-  }
-
-  @override
-  Future<int> upsertImage({
-    required String filePath,
-    required String fileName,
-    required int fileSize,
-    required DateTime createdAt,
-    required DateTime modifiedAt,
-  }) async {
-    upserts.add((filePath: filePath, fileName: fileName, fileSize: fileSize));
-
-    final id = _idsByPath[filePath] ?? _nextId++;
-    _idsByPath[filePath] = id;
-    if (favoritesForNextUpsert.remove(filePath)) {
-      _favoriteIds.add(id);
-    }
-    return id;
-  }
-
-  @override
-  Future<void> setImageTags(int imageId, List<String> tags) async {
-    if (failingTagWriteIds.contains(imageId)) {
-      throw StateError('tag write failed');
-    }
-    tagWrites.add((imageId: imageId, tags: List<String>.from(tags)));
-    _tagsById[imageId] = List<String>.from(tags);
-  }
-
-  @override
-  Future<bool> toggleFavorite(int imageId) async {
-    favoriteToggles.add(imageId);
-    if (_favoriteIds.remove(imageId)) return false;
-    _favoriteIds.add(imageId);
-    return true;
-  }
 }

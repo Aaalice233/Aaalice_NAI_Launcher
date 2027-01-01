@@ -187,19 +187,36 @@ class LocalGalleryActionCoordinator {
     return [for (final id in selectedIds) byPath[id]!];
   }
 
-  Future<void> undo() async {
-    await _ref.read(bulkOperationNotifierProvider.notifier).undo();
-    await _ref.read(localGalleryNotifierProvider.notifier).refresh();
-    if (_mounted()) {
-      AppToast.info(_context(), _context().l10n.localGallery_undone);
-    }
-  }
+  Future<void> undo() => _replayBulkEdit(
+    (history) => history.undo(),
+    describe: (missing) => missing == 0
+        ? _context().l10n.localGallery_undone
+        : _context().l10n.localGallery_undoneWithMissing(missing),
+  );
 
-  Future<void> redo() async {
-    await _ref.read(bulkOperationNotifierProvider.notifier).redo();
-    await _ref.read(localGalleryNotifierProvider.notifier).refresh();
-    if (_mounted()) {
-      AppToast.info(_context(), _context().l10n.localGallery_redone);
+  Future<void> redo() => _replayBulkEdit(
+    (history) => history.redo(),
+    describe: (missing) => missing == 0
+        ? _context().l10n.localGallery_redone
+        : _context().l10n.localGallery_redoneWithMissing(missing),
+  );
+
+  Future<void> _replayBulkEdit(
+    Future<BulkHistoryResult> Function(BulkOperationNotifier history) replay, {
+    required String Function(int missing) describe,
+  }) async {
+    final gallery = _ref.read(localGalleryNotifierProvider.notifier);
+    final (:error, :missing) = await replay(
+      _ref.read(bulkOperationNotifierProvider.notifier),
+    );
+    await gallery.refresh(scan: false);
+    if (!_mounted()) return;
+    if (error != null) {
+      AppToast.error(_context(), error.localized(_context().l10n));
+    } else if (missing > 0) {
+      AppToast.warning(_context(), describe(missing));
+    } else {
+      AppToast.info(_context(), describe(missing));
     }
   }
 

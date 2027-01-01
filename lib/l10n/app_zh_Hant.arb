@@ -3131,6 +3131,18 @@
   "localGallery_gotIt": "知道了",
   "localGallery_undone": "已撤銷",
   "localGallery_redone": "已重做",
+  "localGallery_undoneWithMissing": "已撤銷，但有 {count} 張圖片已移動或刪除，沒有還原",
+  "@localGallery_undoneWithMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localGallery_redoneWithMissing": "已重做，但有 {count} 張圖片已移動或刪除，沒有變更",
+  "@localGallery_redoneWithMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "localGallery_confirmBulkDelete": "確認批次刪除",
   "localGallery_confirmBulkDeleteContent": "確定要刪除選中的 {count} 張圖片嗎？\n\n此操作將從檔案系統中永久刪除這些圖片，無法恢復。",
   "@localGallery_confirmBulkDeleteContent": {
@@ -3307,6 +3319,12 @@
       "error": {
         "type": "String"
       }
+    }
+  },
+  "bulkProgress_replayIncomplete": "{count} 張圖片沒有處理成功，可以再試一次",
+  "@bulkProgress_replayIncomplete": {
+    "placeholders": {
+      "count": {"type": "int"}
     }
   },
   "collectionSelect_filterHint": "搜尋集合...",

@@ -515,3 +515,26 @@ class GalleryQueryCacheKey {
     return Object.hashAll(map.entries.map((e) => Object.hash(e.key, e.value)));
   }
 }
+
+/// 整个图库的列表只需要这些列：不带体积巨大的元数据，文件大小和修改时间以磁盘为准。
+class GalleryImageSummary {
+  const GalleryImageSummary({
+    required this.filePath,
+    required this.width,
+    required this.height,
+    required this.isFavorite,
+  });
+
+  factory GalleryImageSummary.fromMap(Map<String, dynamic> map) =>
+      GalleryImageSummary(
+        filePath: map['file_path'] as String,
+        width: (map['width'] as num?)?.toInt(),
+        height: (map['height'] as num?)?.toInt(),
+        isFavorite: map['is_favorite'] == 1,
+      );
+
+  final String filePath;
+  final int? width;
+  final int? height;
+  final bool isFavorite;
+}

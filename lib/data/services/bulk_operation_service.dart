@@ -319,11 +319,11 @@ class BulkOperationService {
   }
 
   /// 按显式目标回放标签，供撤销/重做复用同一条写入路径
-  Future<BulkOperationResult> applyTagAssignments(
+  Future<BulkReplayResult> applyTagAssignments(
     List<BulkTagAssignment> assignments, {
     BulkProgressCallback? onProgress,
   }) async {
-    if (assignments.isEmpty) return emptyBulkOperationResult;
+    if (assignments.isEmpty) return (failed: 0, missing: 0);
 
     final stateService = await _stateService();
     return stateService.applyTagAssignments(
@@ -361,11 +361,11 @@ class BulkOperationService {
   }
 
   /// 按显式目标回放收藏状态，供撤销/重做复用同一条写入路径
-  Future<BulkOperationResult> applyFavoriteAssignments(
+  Future<BulkReplayResult> applyFavoriteAssignments(
     List<BulkFavoriteAssignment> assignments, {
     BulkProgressCallback? onProgress,
   }) async {
-    if (assignments.isEmpty) return emptyBulkOperationResult;
+    if (assignments.isEmpty) return (failed: 0, missing: 0);
 
     final stateService = await _stateService();
     return stateService.applyFavoriteAssignments(

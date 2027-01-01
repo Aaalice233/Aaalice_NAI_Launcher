@@ -47,6 +47,13 @@ final class GalleryDatabaseSandbox {
   Future<void> allowMetadataWrites() =>
       _execute('DROP TRIGGER IF EXISTS $_rejectMetadataTrigger');
 
+  /// 之后读写 [table] 都在 SQLite 层报错，直到 [restoreTable]。
+  Future<void> breakTable(String table) =>
+      _execute('ALTER TABLE $table RENAME TO ${table}_broken');
+
+  Future<void> restoreTable(String table) =>
+      _execute('ALTER TABLE ${table}_broken RENAME TO $table');
+
   /// 撞上别的连接持有的写锁立刻报 SQLITE_BUSY，不等满连接池配置的 5 秒。
   Future<void> failFastOnWriteLock() async {
     final pool = ConnectionPoolHolder.instance;

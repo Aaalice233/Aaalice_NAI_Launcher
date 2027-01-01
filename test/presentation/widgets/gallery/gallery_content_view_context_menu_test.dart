@@ -198,6 +198,7 @@ void main() {
               state: _GroupedGalleryState(record),
               selectionState: const _InactiveSelectionState(),
               idExtractor: (item) => item.path,
+              loadGroupedRecords: (_) async => const [],
               onContextMenu: (item, position) {
                 selectedRecord = item;
                 selectedPosition = position;
@@ -236,6 +237,7 @@ void main() {
                 state: _GroupedGalleryState(record),
                 selectionState: const _InactiveSelectionState(),
                 idExtractor: (item) => item.path,
+                loadGroupedRecords: (_) async => const [],
               ),
             ),
           ),
@@ -459,6 +461,7 @@ void main() {
                         state: _GroupedGalleryState(record, grouped: grouped),
                         selectionState: const _InactiveSelectionState(),
                         idExtractor: (item) => item.path,
+                        loadGroupedRecords: (_) async => const [],
                         onSendAction: (_, _) async {},
                         inAlbum: inAlbum,
                       ),
@@ -524,6 +527,7 @@ void main() {
                   state: _GroupedGalleryState(record),
                   selectionState: const _InactiveSelectionState(),
                   idExtractor: (item) => item.path,
+                  loadGroupedRecords: (_) async => const [],
                   onSendAction: (item, action) async {
                     selectedRecord = item;
                     selectedAction = action;

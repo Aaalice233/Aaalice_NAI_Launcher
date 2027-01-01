@@ -12033,6 +12033,18 @@ abstract class AppLocalizations {
   /// **'Redone'**
   String get localGallery_redone;
 
+  /// No description provided for @localGallery_undoneWithMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Undone, except for {count} images that were moved or deleted'**
+  String localGallery_undoneWithMissing(int count);
+
+  /// No description provided for @localGallery_redoneWithMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Redone, except for {count} images that were moved or deleted'**
+  String localGallery_redoneWithMissing(int count);
+
   /// No description provided for @localGallery_confirmBulkDelete.
   ///
   /// In en, this message translates to:
@@ -12428,6 +12440,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Redo failed: {error}'**
   String bulkProgress_errorRedoFailed(String error);
+
+  /// No description provided for @bulkProgress_replayIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} images were not updated. You can try again.'**
+  String bulkProgress_replayIncomplete(int count);
 
   /// No description provided for @collectionSelect_filterHint.
   ///

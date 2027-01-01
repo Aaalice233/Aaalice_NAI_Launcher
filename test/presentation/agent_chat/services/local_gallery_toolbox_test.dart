@@ -19,11 +19,18 @@ class _Files extends Fake implements LocalGalleryRepository {
   @override
   Future<List<LocalImageRecord>> loadRecords(
     List<File> files, {
-    bool includeErrorPlaceholders = true,
+    bool includeMissing = true,
+    bool failOnError = false,
   }) async => [
     for (final f in files)
       LocalImageRecord(path: f.path, size: 1, modifiedAt: DateTime(2026)),
   ];
+
+  @override
+  Future<List<LocalImageRecord>> loadSummaries(
+    List<File> files, {
+    Map<String, GalleryFileEntry> listed = const {},
+  }) => loadRecords(files);
 }
 
 class _Filters extends Fake implements GalleryFilterService {
@@ -84,6 +91,9 @@ class _Service extends Fake implements LocalGalleryService {
   Future<List<LocalImageRecord>> getPage(int page, {int? pageSize}) =>
       query.getPage(page, pageSize: pageSize);
   @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() =>
+      query.getFilteredSummaries();
+  @override
   Future<LocalGalleryQueryPage> queryPage({
     required int page,
     int pageSize = 50,
@@ -101,9 +111,10 @@ class _Service extends Fake implements LocalGalleryService {
 
 class _Ids extends Fake implements GalleryDataSource {
   @override
-  Future<Map<String, int>> getImageIdsByPaths(List<String> paths) async => {
-    for (final (i, p) in paths.indexed) p: i + 1,
-  };
+  Future<Map<String, int>> getImageIdsByPaths(
+    List<String> paths, {
+    bool failOnError = false,
+  }) async => {for (final (i, p) in paths.indexed) p: i + 1};
 }
 
 class _Database extends Fake implements DatabaseManager {

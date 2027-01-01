@@ -6658,6 +6658,16 @@ class AppLocalizationsJa extends AppLocalizations {
   String get localGallery_redone => 'やり直し';
 
   @override
+  String localGallery_undoneWithMissing(int count) {
+    return '元に戻しましたが、移動または削除された $count 枚は対象外です';
+  }
+
+  @override
+  String localGallery_redoneWithMissing(int count) {
+    return 'やり直しましたが、移動または削除された $count 枚は対象外です';
+  }
+
+  @override
   String get localGallery_confirmBulkDelete => '一括削除の確認';
 
   @override
@@ -6893,6 +6903,11 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String bulkProgress_errorRedoFailed(String error) {
     return 'やり直せませんでした: $error';
+  }
+
+  @override
+  String bulkProgress_replayIncomplete(int count) {
+    return '$count 枚の画像を更新できませんでした。もう一度お試しください';
   }
 
   @override

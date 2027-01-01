@@ -11,6 +11,7 @@ import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/core/cache/gallery_aspect_ratio_cache.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/gallery_content_view.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/grouped_gallery_card.dart';
+import 'package:nai_launcher/presentation/widgets/gallery/grouped_record_details.dart';
 import 'package:nai_launcher/presentation/widgets/gallery/local_image_card_3d.dart';
 
 void main() {
@@ -80,6 +81,77 @@ void main() {
     await tester.tap(_cardFor('G:/gallery/select-2.png'));
     await tester.pump(kDoubleTapTimeout);
     expect(toggled, ['G:/gallery/select-2.png']);
+  });
+
+  testWidgets('leaving the grouped view releases the loaded records', (
+    tester,
+  ) async {
+    final record = LocalImageRecord(
+      path: 'G:/gallery/released.png',
+      size: 1,
+      modifiedAt: DateTime(2026, 7, 1),
+      metadata: const NaiImageMetadata(width: 160, height: 160),
+    );
+    final reads = <List<String>>[];
+    Future<void> pumpView({required bool grouped}) => _pumpGroupedView(
+      tester,
+      records: [record],
+      grouped: grouped,
+      loadRecords: (paths) async {
+        reads.add(paths);
+        return [record];
+      },
+    );
+
+    await pumpView(grouped: true);
+    expect(reads, hasLength(1));
+
+    await pumpView(grouped: false);
+    await pumpView(grouped: true);
+    expect(reads, hasLength(2));
+  });
+
+  testWidgets('a card whose record failed to load reads it when shown again', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(600, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final records = List.generate(
+      60,
+      (index) => LocalImageRecord(
+        path: 'G:/gallery/retry-$index.png',
+        size: index + 1,
+        modifiedAt: DateTime(2026, 7, 1),
+        metadata: const NaiImageMetadata(width: 160, height: 200),
+      ),
+    );
+    final first = records.first.path;
+    var databaseBusy = true;
+    await _pumpGroupedView(
+      tester,
+      records: records,
+      loadRecords: (paths) async {
+        if (databaseBusy) throw StateError('database busy');
+        return [
+          for (final record in records)
+            if (paths.contains(record.path))
+              record.copyWith(metadata: const NaiImageMetadata(seed: 7)),
+        ];
+      },
+    );
+    expect(_mountedCardsByPath(tester)[first]!.record.metadata?.seed, isNull);
+    databaseBusy = false;
+
+    Future<void> scrollBy(double offset) async {
+      await tester.drag(find.byType(CustomScrollView), Offset(0, offset));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+
+    await scrollBy(-1500);
+    expect(_mountedCardsByPath(tester)[first], isNull);
+    await scrollBy(1500);
+    expect(_mountedCardsByPath(tester)[first]!.record.metadata?.seed, 7);
   });
 
   group('GroupedGalleryCard', () {
@@ -210,7 +282,9 @@ Finder _cardFor(String path) => find.byWidgetPredicate(
 Future<void> _pumpGroupedView(
   WidgetTester tester, {
   required List<LocalImageRecord> records,
+  bool grouped = true,
   SelectionState selection = const _SelectionState(),
+  GroupedRecordLoader? loadRecords,
   void Function(LocalImageRecord record)? onSelectionToggle,
 }) async {
   await tester.pumpWidget(
@@ -223,9 +297,10 @@ Future<void> _pumpGroupedView(
           body: GenericGalleryContentView<LocalImageRecord>(
             columns: 3,
             itemWidth: 160,
-            state: _GroupedState(records),
+            state: _GroupedState(records, isGroupedView: grouped),
             selectionState: selection,
             idExtractor: (item) => item.path,
+            loadGroupedRecords: loadRecords ?? (_) async => const [],
             onSelectionToggle: onSelectionToggle,
           ),
         ),
@@ -250,7 +325,8 @@ Future<void> _pumpCards(
               key: ValueKey(record.path),
               record: record,
               aspectRatios: cache,
-              builder: (context, aspectRatio) => _AspectRatioProbe(
+              details: GroupedRecordDetails(load: (_) async => const []),
+              builder: (context, record, aspectRatio) => _AspectRatioProbe(
                 path: record.path,
                 aspectRatio: aspectRatio,
               ),
@@ -279,9 +355,12 @@ class _AspectRatioProbe extends StatelessWidget {
 }
 
 class _GroupedState implements GalleryState<LocalImageRecord> {
-  const _GroupedState(this.records);
+  const _GroupedState(this.records, {required this.isGroupedView});
 
   final List<LocalImageRecord> records;
+
+  @override
+  final bool isGroupedView;
 
   // 与 freezed 的列表 getter 一致：每次读取都是新视图
   @override
@@ -289,9 +368,6 @@ class _GroupedState implements GalleryState<LocalImageRecord> {
 
   @override
   List<LocalImageRecord> get currentImages => records;
-
-  @override
-  bool get isGroupedView => true;
 
   @override
   bool get isPageLoading => false;

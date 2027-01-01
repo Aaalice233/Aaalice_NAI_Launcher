@@ -6831,6 +6831,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localGallery_redone => 'Redone';
 
   @override
+  String localGallery_undoneWithMissing(int count) {
+    return 'Undone, except for $count images that were moved or deleted';
+  }
+
+  @override
+  String localGallery_redoneWithMissing(int count) {
+    return 'Redone, except for $count images that were moved or deleted';
+  }
+
+  @override
   String get localGallery_confirmBulkDelete => 'Confirm Bulk Delete';
 
   @override
@@ -7072,6 +7082,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String bulkProgress_errorRedoFailed(String error) {
     return 'Redo failed: $error';
+  }
+
+  @override
+  String bulkProgress_replayIncomplete(int count) {
+    return '$count images were not updated. You can try again.';
   }
 
   @override

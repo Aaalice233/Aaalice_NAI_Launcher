@@ -313,13 +313,18 @@ class _LocalGalleryShell extends ConsumerWidget {
         error: error?.localized(context.l10n),
         onRetry: () {
           final notifier = ref.read(localGalleryNotifierProvider.notifier);
-          if (!gallery.isGroupedView &&
-              (error == null ||
-                  (error.code == LocalGalleryErrorCode.databaseFailed &&
-                      gallery.isInitialized))) {
-            notifier.loadPage(gallery.currentPage);
-          } else {
+          final onlyReadFailed =
+              error == null ||
+              (error.code == LocalGalleryErrorCode.databaseFailed &&
+                  gallery.isInitialized);
+          if (!onlyReadFailed) {
             notifier.refresh();
+          } else if (gallery.isGroupedView) {
+            notifier
+              ..clearError()
+              ..loadGroupedImages();
+          } else {
+            notifier.loadPage(gallery.currentPage);
           }
         },
       );
@@ -327,9 +332,9 @@ class _LocalGalleryShell extends ConsumerWidget {
     final images = gallery.isGroupedView
         ? gallery.groupedImages
         : gallery.currentImages;
-    final loading = gallery.isGroupedView
-        ? gallery.isGroupedLoading
-        : gallery.isLoading;
+    final loading =
+        gallery.isLoading ||
+        (gallery.isGroupedView && gallery.isGroupedLoading);
     if (loading && images.isEmpty) {
       return const GalleryLoadingView();
     }

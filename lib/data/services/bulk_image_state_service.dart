@@ -74,7 +74,7 @@ class BulkImageStateService {
   }
 
   /// 按显式目标写入标签，供撤销/重做回放，不再读取当前标签
-  Future<BulkOperationResult> applyTagAssignments(
+  Future<BulkReplayResult> applyTagAssignments(
     List<BulkTagAssignment> assignments, {
     BulkProgressCallback? onProgress,
   }) async {
@@ -88,7 +88,7 @@ class BulkImageStateService {
           _PlannedItem<List<String>>.target(imageId, targets[path]!),
     );
 
-    return _writePlanned<List<String>>(
+    final result = await _writePlanned<List<String>>(
       orderedPaths: orderedPaths,
       planned: planned,
       write: _store.setImageTags,
@@ -96,6 +96,7 @@ class BulkImageStateService {
       logLabel: 'Metadata edit',
       onProgress: onProgress,
     );
+    return resolved.replayResultOf(result);
   }
 
   /// 批量设置收藏，读回的原状态同时作为撤销快照与切换依据
@@ -103,22 +104,34 @@ class BulkImageStateService {
     List<String> imagePaths, {
     required bool isFavorite,
     BulkProgressCallback? onProgress,
-  }) => _applyFavorites([
-    for (final path in imagePaths)
-      BulkFavoriteAssignment(path: path, isFavorite: isFavorite),
-  ], onProgress: onProgress);
+  }) async => _applyFavorites(
+    [
+      for (final path in imagePaths)
+        BulkFavoriteAssignment(path: path, isFavorite: isFavorite),
+    ],
+    await _resolveImageIds(imagePaths),
+    onProgress: onProgress,
+  );
 
   /// 按显式目标写入收藏状态，供撤销/重做回放
-  Future<BulkOperationResult> applyFavoriteAssignments(
+  Future<BulkReplayResult> applyFavoriteAssignments(
     List<BulkFavoriteAssignment> assignments, {
     BulkProgressCallback? onProgress,
   }) async {
-    final outcome = await _applyFavorites(assignments, onProgress: onProgress);
-    return outcome.result;
+    final resolved = await _resolveImageIds([
+      for (final item in assignments) item.path,
+    ]);
+    final outcome = await _applyFavorites(
+      assignments,
+      resolved,
+      onProgress: onProgress,
+    );
+    return resolved.replayResultOf(outcome.result);
   }
 
   Future<BulkFavoriteOutcome> _applyFavorites(
-    List<BulkFavoriteAssignment> assignments, {
+    List<BulkFavoriteAssignment> assignments,
+    _ResolvedPaths resolved, {
     BulkProgressCallback? onProgress,
   }) async {
     final orderedPaths = [for (final item in assignments) item.path];
@@ -126,7 +139,6 @@ class BulkImageStateService {
       for (final item in assignments) item.path: item.isFavorite,
     };
 
-    final resolved = await _resolveImageIds(orderedPaths);
     final currentFavorites = await _readInBatches(
       resolved.idsByPath.values.toList(),
       _store.getFavoritesByImageIds,
@@ -210,7 +222,7 @@ class BulkImageStateService {
   Future<int> _indexImage(String path) async {
     final file = File(path);
     if (!await file.exists()) {
-      throw Exception('File not found');
+      throw const _ImageMissingException();
     }
 
     final stat = await file.stat();
@@ -337,6 +349,18 @@ class _ResolvedPaths {
 
   final Map<String, int> idsByPath;
   final Map<String, Object> failures;
+
+  BulkReplayResult replayResultOf(BulkOperationResult result) {
+    final missing = failures.values.whereType<_ImageMissingException>().length;
+    return (failed: result.failed - missing, missing: missing);
+  }
+}
+
+class _ImageMissingException implements Exception {
+  const _ImageMissingException();
+
+  @override
+  String toString() => 'File not found';
 }
 
 /// 分批读取结果：单个批次失败只影响该批次内的图片

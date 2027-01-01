@@ -3106,6 +3106,18 @@
   "localGallery_gotIt": "Got it",
   "localGallery_undone": "Undone",
   "localGallery_redone": "Redone",
+  "localGallery_undoneWithMissing": "Undone, except for {count} images that were moved or deleted",
+  "@localGallery_undoneWithMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "localGallery_redoneWithMissing": "Redone, except for {count} images that were moved or deleted",
+  "@localGallery_redoneWithMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "localGallery_confirmBulkDelete": "Confirm Bulk Delete",
   "localGallery_confirmBulkDeleteContent": "Are you sure you want to delete {count} selected images?\n\nThis will permanently remove them from the file system and cannot be undone.",
   "@localGallery_confirmBulkDeleteContent": {
@@ -3270,6 +3282,12 @@
   "@bulkProgress_errorRedoFailed": {
     "placeholders": {
       "error": {"type": "String"}
+    }
+  },
+  "bulkProgress_replayIncomplete": "{count} images were not updated. You can try again.",
+  "@bulkProgress_replayIncomplete": {
+    "placeholders": {
+      "count": {"type": "int"}
     }
   },
   "collectionSelect_filterHint": "Search collections...",
