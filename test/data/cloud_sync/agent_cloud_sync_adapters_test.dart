@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/agent/harness/harness_types.dart';
+import 'package:nai_launcher/core/agent/skill_archive_service.dart';
 import 'package:nai_launcher/core/agent/skill_catalog.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
@@ -273,7 +274,7 @@ void main() {
           selectedSkillIds: {remoteEntry.backupId},
         ).exportRecords().toList();
         final marker = File(
-          '${restoreRoot.path}/.skill-import-pending/marker.txt',
+          '${restoreRoot.path}/.skill-import-pending/transaction.json',
         );
         await marker.parent.create(recursive: true);
         await marker.writeAsString('untouched');
@@ -370,7 +371,7 @@ void main() {
 
         await adapter.preflight(incoming);
         await adapter.apply(incoming);
-        await adapter.rollback(incoming);
+        await adapter.undo(incoming, null);
 
         expect(manifest.lastModifiedSync().toUtc(), DateTime.utc(2020));
         expect(restoreRoot.listSync(), hasLength(1));
@@ -392,18 +393,223 @@ void main() {
       await adapterFor(
         {SkillSource.workspace: restoreRoot},
         entries: [_skillEntry('restore', singleFile)],
-      ).rollback(backup.where((it) => !it.id.contains('elsewhere')).toList());
-      await adapterFor({SkillSource.piUser: restoreRoot}).rollback(backup);
+      ).undo(backup.where((it) => !it.id.contains('elsewhere')).toList(), null);
+      await adapterFor({SkillSource.piUser: restoreRoot}).undo(backup, null);
 
       expect(restoreRoot.listSync(), hasLength(2));
       expect(singleFile.readAsStringSync(), contains('Local'));
       expect(occupied.readAsStringSync(), 'Local');
     });
 
+    test('notes only Skills that are not installed yet', () async {
+      final incoming = await backupOf([
+        for (final name in ['new', 'same', 'changed'])
+          await _createSkill(sourceRoot, name, body: 'Backup'),
+      ]);
+      await _createSkill(restoreRoot, 'same', body: 'Backup');
+      await _createSkill(restoreRoot, 'changed', body: 'Local');
+      final adapter = adapterFor({SkillSource.workspace: restoreRoot});
+      await adapter.preflight(incoming);
+
+      final notes = await adapter.takeUndoNotes(incoming);
+
+      expect(notes.keys, ['workspace:new']);
+    });
+
+    group('undoing a pull', () {
+      late AgentSkillsCloudSyncAdapter adapter;
+      late CloudSyncUndoNotes notes;
+      late List<PortableSyncRecord> replaced;
+      late Directory installed;
+
+      setUp(() async {
+        final [selection, skill] = await backupOf([
+          await _createSkill(
+            sourceRoot,
+            'demo',
+            body: 'Backup',
+            resource: 'Backup',
+          ),
+        ]);
+        adapter = adapterFor({SkillSource.workspace: restoreRoot});
+        final incoming = [selection, skill];
+        await adapter.preflight(incoming);
+        notes = await adapter.takeUndoNotes(incoming);
+        await adapter.apply(incoming);
+        replaced = [
+          for (final record in incoming)
+            PortableSyncRecord(
+              adapterId: record.adapterId,
+              id: record.id,
+              kind: record.kind,
+              deleted: true,
+            ),
+        ];
+        installed = Directory(p.join(restoreRoot.path, 'demo'));
+      });
+
+      File helper() => File(p.join(installed.path, 'scripts', 'helper.txt'));
+
+      test('removes the Skill that it installed', () async {
+        await adapter.undo(replaced, notes);
+        await adapter.undo(replaced, notes);
+
+        expect(restoreRoot.listSync(), isEmpty);
+      });
+
+      for (final MapEntry(key: edit, value: change)
+          in <String, void Function()>{
+            'a file was edited': () => helper().writeAsStringSync('Local'),
+            'a file was edited and changed back': () =>
+                helper().writeAsStringSync('Backup'),
+            'a file was renamed': () =>
+                helper().renameSync(p.join(installed.path, 'renamed.txt')),
+            'a file was deleted': () => helper().deleteSync(),
+            'a file was added': () => File(
+              p.join(installed.path, 'scripts', 'added.txt'),
+            ).writeAsStringSync('Local'),
+            'a file that no backup may hold was added': () => File(
+              p.join(installed.path, '.env'),
+            ).writeAsStringSync('TOKEN=local'),
+            'it is no Skill anymore': () =>
+                File(p.join(installed.path, 'SKILL.md')).deleteSync(),
+          }.entries) {
+        test('leaves it installed if $edit since', () async {
+          change();
+          final files = {
+            for (final file
+                in installed.listSync(recursive: true).whereType<File>())
+              file.path: file.readAsStringSync(),
+          };
+
+          await adapter.undo(replaced, notes);
+
+          expect({
+            for (final file
+                in restoreRoot.listSync(recursive: true).whereType<File>())
+              file.path: file.readAsStringSync(),
+          }, files);
+        });
+      }
+
+      group('where files only keep every other second', () {
+        /// Does what FAT32 does to a time.
+        void roundTimes() {
+          for (final file
+              in installed.listSync(recursive: true).whereType<File>()) {
+            final time = file.lastModifiedSync().millisecondsSinceEpoch;
+            file.setLastModifiedSync(
+              DateTime.fromMillisecondsSinceEpoch(time ~/ 2000 * 2000),
+            );
+          }
+        }
+
+        test('removes the Skill that it installed', () async {
+          roundTimes();
+
+          await adapter.undo(replaced, notes);
+
+          expect(restoreRoot.listSync(), isEmpty);
+        });
+
+        test('leaves it installed if a file was changed back since', () async {
+          final written = helper().lastModifiedSync();
+          helper().writeAsStringSync('Backup');
+          final changed = helper().lastModifiedSync();
+          expect(
+            changed.difference(written),
+            greaterThan(const Duration(seconds: 2)),
+          );
+          roundTimes();
+
+          await adapter.undo(replaced, notes);
+
+          expect(helper().existsSync(), isTrue);
+        });
+      });
+
+      test('leaves it installed without the note about it', () async {
+        await adapter.undo(replaced, null);
+        await adapter.undo(replaced, const {});
+        await adapter.undo(const [], notes);
+
+        expect(helper().existsSync(), isTrue);
+      });
+
+      test('survives that its folder is not available anymore', () async {
+        await adapterFor({
+          SkillSource.piUser: restoreRoot,
+        }).undo(replaced, notes);
+
+        expect(helper().existsSync(), isTrue);
+      });
+    });
+
+    for (final source in [SkillSource.workspace, SkillSource.piUser]) {
+      test('a pull into ${source.name} is not stopped by folders that it '
+          'cannot delete', () async {
+        final mine = await _createSkill(
+          restoreRoot,
+          'changed',
+          body: 'Mine',
+          source: source,
+        );
+        final root = SkillRoot(source: source, path: restoreRoot.path);
+        final [_, before] = await AgentSkillsCloudSyncAdapter(
+          roots: [root],
+          selectedSkillIds: {mine.backupId},
+        ).exportRecords().toList();
+        final incoming = await backupOf([
+          for (final name in ['added', 'changed'])
+            await _createSkill(
+              sourceRoot,
+              name,
+              body: 'Theirs',
+              source: source,
+            ),
+        ]);
+        final added = incoming.firstWhere((it) => it.id.endsWith('added'));
+        final adapter = AgentSkillsCloudSyncAdapter(
+          roots: [root],
+          selectedSkillIds: const {},
+          archiveService: const _ArchiveServiceInUse(),
+        );
+        Map<String, String> installed() => {
+          for (final name in ['added', 'changed'])
+            if (File(p.join(restoreRoot.path, name, 'SKILL.md')) case final file
+                when file.existsSync())
+              name: file.readAsStringSync().split('\n').reversed.skip(1).first,
+        };
+
+        await adapter.preflight(incoming);
+        final notes = await adapter.takeUndoNotes(incoming);
+        await adapter.apply(incoming);
+        expect(installed(), {'added': 'Theirs', 'changed': 'Theirs'});
+
+        await adapter.undo([
+          PortableSyncRecord(
+            adapterId: added.adapterId,
+            id: added.id,
+            kind: added.kind,
+            deleted: true,
+          ),
+          before,
+        ], notes);
+        expect(installed(), {'changed': 'Mine'});
+
+        await adapter.preflight(incoming);
+      });
+    }
+
     test('leaves pending imports of the settings page alone', () async {
       final userRoot = Directory('${temp.path}/user')..createSync();
-      Directory pendingIn(Directory root) =>
-          Directory('${root.path}/.skill-import-1')..createSync();
+      Directory pendingIn(Directory root) {
+        final folder = Directory('${root.path}/.skill-import-1')..createSync();
+        File('${folder.path}/transaction.json').createSync();
+        Directory('${folder.path}/backups').createSync();
+        return folder;
+      }
+
       final interrupted = pendingIn(restoreRoot);
       final importing = pendingIn(userRoot);
       final adapter = adapterFor({
@@ -425,13 +631,13 @@ void main() {
         ),
       ]);
       await expectLater(
-        adapter.rollback(backup),
+        adapter.undo(backup, null),
         throwsA(isA<CloudSyncPreflightException>()),
       );
       expect(importing.existsSync(), isTrue);
 
-      importing.deleteSync();
-      await adapter.rollback(backup);
+      importing.deleteSync(recursive: true);
+      await adapter.undo(backup, null);
       expect(
         File('${userRoot.path}/user-skill/SKILL.md').readAsStringSync(),
         contains('Backup'),
@@ -498,6 +704,43 @@ Future<PortableSyncRecord> _reencoded(PortableSyncRecord skill) async {
       openRead: () => Stream.value(bytes),
     ),
   );
+}
+
+/// Cannot delete the folder of anything that it is done with.
+class _ArchiveServiceInUse extends SkillArchiveService {
+  const _ArchiveServiceInUse();
+
+  void _leaveFolder(Directory targetDirectory) => Directory(
+    p.join(targetDirectory.path, '.skill-import-1', 'backups'),
+  ).createSync(recursive: true);
+
+  @override
+  Future<void> recoverInterruptedInstalls(Directory targetDirectory) async {}
+
+  @override
+  Future<void> install({
+    required Uint8List bytes,
+    required Directory targetDirectory,
+    Set<String> replaceSkillNames = const {},
+    DateTime? installedAt,
+  }) async {
+    await super.install(
+      bytes: bytes,
+      targetDirectory: targetDirectory,
+      replaceSkillNames: replaceSkillNames,
+      installedAt: installedAt,
+    );
+    _leaveFolder(targetDirectory);
+  }
+
+  @override
+  Future<void> uninstall({
+    required Directory targetDirectory,
+    required String name,
+  }) async {
+    await super.uninstall(targetDirectory: targetDirectory, name: name);
+    _leaveFolder(targetDirectory);
+  }
 }
 
 class _MemoryStorage extends LocalStorageService {

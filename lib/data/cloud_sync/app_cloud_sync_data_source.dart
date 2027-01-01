@@ -19,6 +19,7 @@ import 'cloud_sync_data_adapter.dart';
 import 'cloud_sync_data_adapter_registry.dart';
 import 'cloud_sync_operation_storage.dart';
 import 'cloud_sync_preview_storage.dart';
+import 'cloud_sync_undo_storage.dart';
 import 'portable_record_codec.dart';
 import 'snapshot_layout_file.dart';
 import 'verified_blob_store.dart';
@@ -47,6 +48,7 @@ class AppCloudSyncDataSource
         CloudSyncLayoutStore,
         CloudSyncAppendOnlyRecords,
         CloudSyncStateRepairer,
+        CloudSyncLeftoverCleaner,
         CloudSyncRecoveryPointBuilder,
         CloudSyncConflictRecordCopier {
   /// [blobs] is shared with adapters that keep content there themselves.
@@ -75,6 +77,9 @@ class AppCloudSyncDataSource
   late final CloudSyncOperationStorage _operations;
   late final CloudSyncPreviewStorage _previews = CloudSyncPreviewStorage(
     _root,
+    _operations,
+  );
+  late final CloudSyncUndoStorage _undoNotes = CloudSyncUndoStorage(
     _operations,
   );
   late final SnapshotReviewer _reviewer = SnapshotReviewer(_registry);
@@ -761,10 +766,14 @@ class AppCloudSyncDataSource
     final incoming = await _incomingRecords(operationId);
     await _registry.apply(
       incoming,
-      beforeWriting: () async {
+      beforeWriting: (undoNotes) async {
+        // Taking and saving them leaves time for edits. If there are any, what
+        // an interrupted attempt noted is still needed.
+        final replaceNotes = await _undoNotes.prepare(operationId, undoNotes);
         await _requireUnchanged(operationId, {
           for (final record in incoming) record.adapterId,
         });
+        await replaceNotes();
         await beforeWriting?.call();
       },
     );
@@ -788,7 +797,7 @@ class AppCloudSyncDataSource
       adapterIds.removeAll(now.keys);
     }
     final edited = await _editedApartFrom(
-      [recovery],
+      recovery,
       adapterIds,
       filesMayBeLost: false,
     );
@@ -964,7 +973,8 @@ class AppCloudSyncDataSource
   }
 
   @override
-  Future<void> rollback(String operationId) => completeOperation(operationId);
+  Future<void> rollback(String operationId) =>
+      completeOperation(operationId, appliesLocally: true);
 
   @override
   Future<void> rollbackForRecovery(
@@ -996,8 +1006,9 @@ class AppCloudSyncDataSource
       if (keepEdits && failedTarget != null) {
         try {
           edited = await _editedApartFrom(
-            [recovery, failedTarget],
+            recovery,
             {for (final change in changes) change.after.adapterId},
+            target: failedTarget,
             filesMayBeLost: true,
           );
         } on PathAccessException {
@@ -1015,32 +1026,34 @@ class AppCloudSyncDataSource
           for (final change in changes)
             if (!edited.contains(change.recordId)) change,
         ], recovery),
+        undoNotes: await _undoNotes.read(operationId),
       );
     }
   }
 
-  /// Local records with something in them that no [versions] had.
+  /// Local records that are neither as they were [before] a write nor as
+  /// writing [target] leaves them.
   Future<Set<String>> _editedApartFrom(
-    List<CloudSyncSnapshotData> versions,
+    CloudSyncSnapshotData before,
     Set<String> adapterIds, {
+    CloudSyncSnapshotData? target,
     required bool filesMayBeLost,
   }) async {
     if (adapterIds.isEmpty) return const {};
     final export = await _export(adapterIds: adapterIds);
     final exported = CloudSyncSnapshotData(export.records);
     await _decodeSnapshot(exported, known: [export.documents]);
-    final current = await _unlisted.addTo(
-      exported,
-      versions,
-      adapterIds: adapterIds,
-    );
+    final current = await _unlisted.addTo(exported, [
+      before,
+      ?target,
+    ], adapterIds: adapterIds);
     _damagedRecords[current] = export.damaged;
     return _reviewer.editedApartFrom(
-      [
-        for (final version in versions)
-          await _reviewSide(version, like: [current]),
-      ],
+      await _reviewSide(before, like: [current]),
       await _reviewSide(current),
+      target: target == null
+          ? null
+          : await _reviewSide(target, like: [current]),
       adapterIds: adapterIds,
       filesMayBeLost: filesMayBeLost,
     );
@@ -1124,6 +1137,7 @@ class AppCloudSyncDataSource
 
   @override
   Future<void> discardOperations() async {
+    await _discardKept(_unknownOperation);
     await _operations.deleteOperations();
     _stagedSnapshots.clear();
     _stagedBases.clear();
@@ -1145,9 +1159,38 @@ class AppCloudSyncDataSource
   }
 
   @override
-  Future<void> completeOperation(String operationId) async {
+  Future<void> completeOperation(
+    String operationId, {
+    required bool appliesLocally,
+  }) async {
+    if (appliesLocally) await _discardKept(operationId);
     await _operations.deleteOperation(operationId);
     _forgetOperation(operationId);
+  }
+
+  /// App versions that know no undo notes leave them behind as well.
+  @override
+  Future<void> clearUp() async {
+    for (final id in await _operations.undoIds()) {
+      await _discardKept(id);
+    }
+  }
+
+  /// Stands for the operation whose journal was lost.
+  static const _unknownOperation = 'unknown';
+
+  /// Leaves the undo folder of the operation for [clearUp] if this fails.
+  Future<void> _discardKept(String operationId) async {
+    final folder = _operations.undo(operationId);
+    try {
+      if (!await _registry.discardKept(await _undoNotes.read(operationId))) {
+        await folder.create(recursive: true);
+      } else if (await folder.exists()) {
+        await folder.delete(recursive: true);
+      }
+    } on FileSystemException catch (error) {
+      logCloudSyncMetrics('Cloud sync cannot clear up yet: ${error.message}');
+    }
   }
 
   void _forgetOperation(String operationId) {

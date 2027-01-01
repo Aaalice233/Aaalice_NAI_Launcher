@@ -112,6 +112,17 @@ class SyncOperationRunner {
     required OperationToken token,
     SyncProgressCallback? onProgress,
   }) async {
+    final wasPending = await _settlePending(token, onProgress);
+    if (dataSource case final CloudSyncLeftoverCleaner cleaner) {
+      await cleaner.clearUp();
+    }
+    return wasPending;
+  }
+
+  Future<bool> _settlePending(
+    OperationToken token,
+    SyncProgressCallback? onProgress,
+  ) async {
     final SyncJournal? journal;
     try {
       journal = await journalStore.read();
@@ -311,11 +322,7 @@ class SyncOperationRunner {
   Future<void> discardPending() async {
     final journal = await journalStore.read();
     if (journal == null) return;
-    if (journal.phase == JournalPhase.completed) {
-      await dataSource.completeOperation(journal.operationId);
-      await journalStore.delete();
-      return;
-    }
+    if (journal.phase == JournalPhase.completed) return _close(journal);
     if (journal.appliesLocally &&
         journal.phase.index >= JournalPhase.applyStarted.index &&
         journal.phase.index <= JournalPhase.savingBase.index) {
@@ -341,7 +348,10 @@ class SyncOperationRunner {
     if (journal.phase != JournalPhase.completed) {
       await _advance(journal, JournalPhase.completed);
     }
-    await dataSource.completeOperation(journal.operationId);
+    await dataSource.completeOperation(
+      journal.operationId,
+      appliesLocally: journal.appliesLocally,
+    );
     await journalStore.delete();
   }
 

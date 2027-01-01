@@ -38,14 +38,31 @@ class AgentSystemPromptCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       RecordShape(
         CloudSyncItemType.agentPrompt,
         title: (_) => null,
+        // Writing a backup without a mode leaves the one here.
+        writtenOver: (chat, before) => {
+          ...chat,
+          _modeKey: chat[_modeKey] ?? before[_modeKey],
+        },
         fields: const {
           'customSystemPrompt': RecordField(CloudSyncDetailField.content),
+          _modeKey: RecordField(
+            CloudSyncDetailField.other,
+            compare: _unlessDefault,
+            show: unreadable,
+          ),
         },
         ignoredKeys: const {'version'},
         isBlank: (chat) => '${chat['customSystemPrompt'] ?? ''}'.trim().isEmpty,
       ),
     ),
   ];
+
+  static const _modeKey = 'systemPromptMode';
+
+  /// Settings from before there were modes have none until the app saves them
+  /// again, which makes it this one.
+  static Object? _unlessDefault(Object? mode) =>
+      mode == AgentSystemPromptMode.append.name ? '' : mode;
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
@@ -156,7 +173,7 @@ class AgentSystemPromptCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     implements
         CloudSyncSnapshotValidatingAdapter,
-        CloudSyncRollbackAdapter,
+        CloudSyncUndoNotesAdapter,
         CloudSyncReviewableAdapter,
         CloudSyncUnlistedContentAdapter,
         CloudSyncReencodingAdapter {
@@ -429,20 +446,88 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 
   @override
   Future<void> apply(List<PortableSyncRecord> records) async {
-    final plans = _restorePlans[records] ?? await _prepareRestorePlans(records);
-    for (final plan in plans) {
+    for (final plan in await _plansFor(records)) {
       await _install(plan);
     }
   }
 
   @override
-  Future<void> rollback(List<PortableSyncRecord> records) async {
+  Future<CloudSyncUndoNotes> takeUndoNotes(
+    List<PortableSyncRecord> records,
+  ) async => {
+    for (final plan in await _plansFor(records))
+      if (plan.isNew)
+        plan.backupId: {
+          _contentHashKey: plan.contentHash,
+          _installedAtKey: plan.installedAt.millisecondsSinceEpoch,
+        },
+  };
+
+  static const _contentHashKey = 'contentHash';
+  static const _installedAtKey = 'installedAt';
+
+  @override
+  Future<void> undo(
+    List<PortableSyncRecord> records,
+    CloudSyncUndoNotes? notes,
+  ) async {
     await _recoverInterruptedInstalls();
+    for (final PortableSyncRecord(:id) in records) {
+      final note = notes?[id];
+      if (note != null && _isValidBackupId(id)) await _undoInstall(id, note);
+    }
     final installed = await _installedSkills();
     for (final record in _liveSkills(records)) {
       await _requireNoInterruptedInstall(record);
       final plan = await _planRollback(record, installed);
       if (plan != null) await _install(plan);
+    }
+  }
+
+  /// Removes the Skill that a pull installed. Its [note] was taken before that,
+  /// so it may not have come to it, and the user may have installed one since.
+  /// Once a Skill is part of the backup, no export works without it.
+  Future<void> _undoInstall(String backupId, Map<String, Object?> note) async {
+    final (:source, :name) = parseSkillBackupId(backupId);
+    final target = _roots[source];
+    if (target == null) return;
+    final folder = Directory(p.join(target.path, name));
+    if (!await folder.exists()) return;
+    if (!_selectedSkillIds.contains(backupId) &&
+        await _isAsInstalled(folder, note)) {
+      await _archiveService.uninstall(targetDirectory: target, name: name);
+    } else {
+      logCloudSyncMetrics('A Skill changed since its pull stays installed');
+    }
+  }
+
+  Future<bool> _isAsInstalled(
+    Directory folder,
+    Map<String, Object?> note,
+  ) async {
+    await for (final entity in folder.list(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entity is! File) continue;
+      final modified = await entity.lastModified();
+      if (modified.millisecondsSinceEpoch != note[_installedAtKey]) {
+        return false;
+      }
+    }
+    try {
+      return await _installedContentHash(
+            File(p.join(folder.path, 'SKILL.md')),
+            name: p.basename(folder.path),
+            target: folder.parent,
+          ) ==
+          note[_contentHashKey];
+    } on Exception catch (error) {
+      if (error is! CloudSyncPreflightException && error is! FormatException) {
+        rethrow;
+      }
+      // Holds something that no installed Skill does, such as a link.
+      return false;
     }
   }
 
@@ -470,10 +555,15 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     bytes: plan.bytes,
     targetDirectory: plan.target,
     replaceSkillNames: plan.replace ? {plan.name} : const {},
+    installedAt: plan.installedAt,
   );
 
   Iterable<PortableSyncRecord> _liveSkills(List<PortableSyncRecord> records) =>
       records.where((record) => record.kind == 'skill' && !record.deleted);
+
+  Future<List<_SkillRestorePlan>> _plansFor(
+    List<PortableSyncRecord> records,
+  ) async => _restorePlans[records] ??= await _prepareRestorePlans(records);
 
   Future<List<_SkillRestorePlan>> _prepareRestorePlans(
     List<PortableSyncRecord> records,
@@ -514,15 +604,12 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
     }
     if (localMatches.length == 1) {
       final local = localMatches.single;
-      final localBytes = await _archiveService.exportSkills([
-        (name: local.id, manifest: File(local.skill.filePath)),
-      ]);
-      final installed = await _previewArchive(
-        localBytes,
+      final installed = await _installedContentHash(
+        File(local.skill.filePath),
         name: name,
         target: target,
       );
-      if (installed.contentHash == item.contentHash) return null;
+      if (installed == item.contentHash) return null;
       final normalizedTarget = p.normalize(
         p.join(target.path, name, 'SKILL.md'),
       );
@@ -542,11 +629,29 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       );
     }
     return _SkillRestorePlan(
+      backupId: record.id,
       name: name,
       target: target,
       bytes: bytes,
+      contentHash: item.contentHash,
       replace: item.conflicts,
+      isNew: localMatches.isEmpty,
     );
+  }
+
+  Future<String> _installedContentHash(
+    File manifest, {
+    required String name,
+    required Directory target,
+  }) async {
+    final bytes = await _archiveService.exportSkills([
+      (name: name, manifest: manifest),
+    ]);
+    return (await _previewArchive(
+      bytes,
+      name: name,
+      target: target,
+    )).contentHash;
   }
 
   Future<SkillArchiveItem> _previewArchive(
@@ -570,19 +675,11 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   Future<void> _requireNoInterruptedInstall(PortableSyncRecord record) async {
     final source = parseSkillBackupId(record.id).source;
     final target = _roots[source];
-    if (target != null && await _hasInterruptedInstall(target)) {
+    if (target != null && await _archiveService.hasUnfinishedInstall(target)) {
       throw CloudSyncLocalSkillException(
         'The ${source.name} Skill source requires recovery first',
       );
     }
-  }
-
-  Future<bool> _hasInterruptedInstall(Directory target) async {
-    if (!await target.exists()) return false;
-    await for (final entity in target.list(followLinks: false)) {
-      if (p.basename(entity.path).startsWith('.skill-import-')) return true;
-    }
-    return false;
   }
 
   Future<Uint8List> _readArchive(PortableSyncResource resource) async {
@@ -617,17 +714,32 @@ class AgentSkillsCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 }
 
 class _SkillRestorePlan {
-  const _SkillRestorePlan({
+  _SkillRestorePlan({
+    required this.backupId,
     required this.name,
     required this.target,
     required this.bytes,
+    required this.contentHash,
     required this.replace,
+    required this.isNew,
   });
 
+  final String backupId;
   final String name;
   final Directory target;
   final Uint8List bytes;
+  final String contentHash;
   final bool replace;
+
+  /// Whether there is no such Skill to put back later.
+  final bool isNew;
+
+  /// The modification time of its files, which tells it from the same Skill
+  /// installed by the user. Some file systems only keep every other second, so
+  /// anything written from now on needs a distance.
+  final DateTime installedAt = DateTime.fromMillisecondsSinceEpoch(
+    (DateTime.now().millisecondsSinceEpoch - 10000) ~/ 2000 * 2000,
+  );
 }
 
 Map<String, dynamic> _jsonMap(Object? value, String name) {

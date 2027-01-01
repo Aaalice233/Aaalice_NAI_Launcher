@@ -42,7 +42,10 @@ class PreciseRefCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         },
         usageKeys: const {'usedCount', 'lastUsedAt'},
         ignoredKeys: const {'createdAt'},
-        resource: const RecordResource(CloudSyncDetailField.file),
+        resource: const RecordResource(
+          CloudSyncDetailField.file,
+          storedApart: true,
+        ),
       ),
     ),
   ];

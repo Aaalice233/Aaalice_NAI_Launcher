@@ -144,12 +144,14 @@ class SnapshotReviewer {
     return SnapshotResolution(records, kept);
   }
 
-  /// The records of [now] with something in them that no [versions] had.
+  /// The records of [now] that are neither as they were [before] a write nor as
+  /// writing [target] leaves them.
   /// With [filesMayBeLost] a missing file does not count, because a write that
   /// was cut short can have moved it away.
   Future<Set<String>> editedApartFrom(
-    List<ReviewSide> versions,
+    ReviewSide before,
     ReviewSide now, {
+    ReviewSide? target,
     required Set<String> adapterIds,
     required bool filesMayBeLost,
   }) async {
@@ -159,7 +161,7 @@ class SnapshotReviewer {
       final sections = _allSectionsOf(adapter);
       final here = now.of(adapterId);
       final known = [
-        for (final version in versions)
+        for (final version in [before, ?target])
           await _recognizeContent(adapter, here, version.of(adapterId)),
       ];
       for (final id in {
@@ -167,24 +169,19 @@ class SnapshotReviewer {
         for (final version in known) ...version.keys,
       }) {
         final record = here[id];
-        final earlier = [for (final version in known) ?version[id]];
+        final versions = [for (final version in known) ?version[id]];
         final isKnown = record == null
-            ? earlier.length < known.length ||
+            ? versions.length < known.length ||
                   // Some adapters skip an item whose file is gone.
                   filesMayBeLost &&
-                      earlier.every((it) => it.resourceDigest != null)
-            : record.damagedResource != null
-            ? _isDamagedCopyOfAny(
-                earlier,
+                      versions.every((it) => it.resourceDigest != null)
+            : _isLeftOf(
+                versions,
                 record,
                 sections.ownerOf(record),
-                adapter as CloudSyncDamagedResourceAdapter,
-              )
-            : _isMadeOf(
-                earlier,
-                record,
-                sections.ownerOf(record),
-                lostFile: filesMayBeLost && record.resourceDigest == null,
+                adapter,
+                before: known.first[id],
+                filesMayBeLost: filesMayBeLost,
               );
         if (!isKnown) edited.add(id);
       }
@@ -192,47 +189,53 @@ class SnapshotReviewer {
     return edited;
   }
 
-  /// A write that was cut short can leave parts of several versions behind.
-  bool _isMadeOf(
-    List<ReviewRecord> versions,
-    ReviewRecord record,
-    ReviewSection section, {
-    required bool lostFile,
-  }) =>
-      versions.any(
-        (version) =>
-            lostFile || version.resourceDigest == record.resourceDigest,
-      ) &&
-      record.data.entries.every(
-        (part) => versions.any(
-          (version) => section.isSamePart(
-            record.portable,
-            part.key,
-            version.data[part.key],
-            part.value,
-          ),
-        ),
-      );
-
-  /// A version can have the file of a backup in place of the damaged one.
-  bool _isDamagedCopyOfAny(
+  /// Whether writing one of [versions], where [before] was, can leave [record]
+  /// behind. It may have been cut short.
+  bool _isLeftOf(
     List<ReviewRecord> versions,
     ReviewRecord record,
     ReviewSection section,
-    CloudSyncDamagedResourceAdapter adapter,
-  ) => versions.any((version) {
-    final data = version.portable.resource == null
-        ? record.data
-        : adapter.withResourceOf(record.portable, version.portable).data;
-    return data.entries.every(
-      (part) => section.isSamePart(
-        record.portable,
-        part.key,
-        version.data[part.key],
-        part.value,
-      ),
+    CloudSyncDataAdapter adapter, {
+    required ReviewRecord? before,
+    required bool filesMayBeLost,
+  }) {
+    bool saysTheSame(ReviewRecord version, [PortableSyncRecord? now]) =>
+        _sameFields(
+          section.fieldsOf(version.portable, before: before?.portable),
+          section.fieldsOf(now ?? record.portable),
+        );
+    // A version can have the file of a backup in place of the damaged one. How
+    // that one is shown does not count: writing a version leaves it alone, and
+    // nobody can edit it without changing the rest of the record as well.
+    if (record.damagedResource != null) {
+      return versions.any(
+        (version) => saysTheSame(
+          version,
+          (adapter as CloudSyncDamagedResourceAdapter).withResourceOf(
+            record.portable,
+            version.portable,
+          ),
+        ),
+      );
+    }
+    final withFile = filesMayBeLost && record.resourceDigest == null
+        ? versions
+        : versions.where((it) => it.resourceDigest == record.resourceDigest);
+    if (withFile.isEmpty) return false;
+    return (section.storesFileApart(record.portable) ? versions : withFile).any(
+      saysTheSame,
     );
-  });
+  }
+
+  /// Fields that only a [version] has do not count: the app drops those it does
+  /// not know when it writes the record.
+  static bool _sameFields(
+    Map<String, Object?> version,
+    Map<String, Object?> now,
+  ) => now.entries.every(
+    (field) =>
+        const DeepCollectionEquality().equals(version[field.key], field.value),
+  );
 
   /// The adapters among [ids] that hold more than bookkeeping.
   Set<String> withItems(Set<String> ids) => {

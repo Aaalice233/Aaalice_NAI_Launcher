@@ -1,5 +1,8 @@
+import 'package:collection/collection.dart';
+
 import '../../../core/cloud_sync/change_review.dart';
 import '../../../core/constants/storage_keys.dart';
+import '../../../core/shortcuts/shortcut_config.dart';
 import '../portable_sync_record.dart';
 import 'record_review_section.dart';
 import 'record_shape.dart';
@@ -259,10 +262,29 @@ List<ReviewSection> shortcutSections(String adapterId) => [
       CloudSyncItemType.shortcuts,
       body: 'value',
       title: _untitled,
+      fields: {
+        'bindings': RecordField(
+          CloudSyncDetailField.other,
+          compare: _adjustedBindings,
+          show: unreadable,
+        ),
+      },
       ignoredKeys: {'storage'},
     ),
   ),
 ];
+
+/// The app adds the bindings it comes with whenever it starts, so those that
+/// are still the same say nothing.
+Map<String, Object?> _adjustedBindings(Object? bindings) => {
+  for (final MapEntry(key: id, value: binding) in asModel(bindings).entries)
+    if (!const DeepCollectionEquality().equals(binding, _builtInBindings[id]))
+      id: binding,
+};
+
+final _builtInBindings = ShortcutConfig.createDefault().bindings.map(
+  (id, binding) => MapEntry(id, binding.toJson()),
+);
 
 /// For records that exist exactly once and are named by their type.
 ReviewSection singleRecordSection(

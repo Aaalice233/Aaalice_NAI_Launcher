@@ -110,7 +110,10 @@ Future<void> main(List<String> arguments) async {
     );
     await consumer.apply('production-download');
     await consumer.saveBase(target, head.snapshotId);
-    await consumer.completeOperation('production-download');
+    await consumer.completeOperation(
+      'production-download',
+      appliesLocally: true,
+    );
   }, onComplete: (value) => downloadMetrics = value);
   downloadWatch.stop();
 

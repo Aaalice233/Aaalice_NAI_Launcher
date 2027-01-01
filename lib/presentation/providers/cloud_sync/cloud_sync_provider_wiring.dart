@@ -18,7 +18,6 @@ import '../../../core/cloud_sync/content_selection.dart';
 import '../../../core/cloud_sync/journal.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_factory.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_models.dart';
-import '../../../core/constants/storage_keys.dart';
 import '../../../core/services/android_foreground_task_service.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/storage/secure_storage_service.dart';
@@ -149,10 +148,6 @@ final cloudSyncApplicationServiceProvider =
                 tagPreviewCache: CompressedPreviewCache(root, blobs),
                 isFfdkjInstalled: () =>
                     ref.read(zhDictionaryServiceProvider).state.isInstalled,
-                recordPendingFfdkjInstallIntent: () => local.setSetting(
-                  StorageKeys.cloudSyncPendingFfdkjInstall,
-                  true,
-                ),
                 contentSelection: contentSelection.copyWith(
                   includeSettings:
                       contentSelection.includeSettings &&

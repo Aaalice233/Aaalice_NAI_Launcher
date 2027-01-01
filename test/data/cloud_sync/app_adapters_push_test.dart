@@ -103,7 +103,6 @@ void main() {
       tagLibraryIO: originals,
       tagPreviewCache: CompressedPreviewCache(root, blobs),
       isFfdkjInstalled: () => false,
-      recordPendingFfdkjInstallIntent: () async {},
       contentSelection: const CloudSyncContentSelection(),
       agentSkills: AgentSkillsCloudSyncAdapter(
         roots: [

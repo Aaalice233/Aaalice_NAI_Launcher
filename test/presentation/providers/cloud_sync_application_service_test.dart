@@ -845,7 +845,10 @@ class _MemorySource with RecordReview {
   Future<void> saveBase(CloudSyncSnapshotData value, String snapshotId) async =>
       base = value;
   @override
-  Future<void> completeOperation(String operationId) async {
+  Future<void> completeOperation(
+    String operationId, {
+    required bool appliesLocally,
+  }) async {
     stages.remove(operationId);
     recoveryPoints.remove(operationId);
     baseRecoveryPoints.remove(operationId);

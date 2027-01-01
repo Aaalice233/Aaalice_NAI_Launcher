@@ -114,7 +114,7 @@ void main() {
     });
   }
 
-  for (final name in changes.keys.take(4)) {
+  for (final name in changes.keys.take(5)) {
     test('a pull is undone completely when only $name', () async {
       final change = changes[name]!;
       final (here, there) = await cloud.syncedDevices(change.fill);

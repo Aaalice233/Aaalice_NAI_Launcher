@@ -574,6 +574,21 @@ void main() {
       );
     });
 
+    test('entries that the app only saved again are no edits', () async {
+      await killPull(writes: 2);
+      here
+        ..put(libraryEntries, 'entry-b', {'useCount': 1})
+        ..saveAgain(libraryEntries);
+
+      await here.push();
+
+      expect(
+        here.field(libraryEntries, 'entry-a', 'content'),
+        'entry-a content',
+      );
+      expect(here.field(libraryEntries, 'entry-b', 'useCount'), 1);
+    });
+
     test('what was deleted since does not come back', () async {
       await killPull(writes: 2);
       here.remove(libraryEntries, 'entry-a');

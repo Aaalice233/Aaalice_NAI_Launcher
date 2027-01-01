@@ -42,6 +42,7 @@ void main() {
     late CloudSyncOperationRunner runner;
     late List<String> saved;
     late List<Object> errors;
+    late bool isAskingToInstall;
 
     setUp(() async {
       root = await Directory.systemTemp.createTemp('operation-runner-');
@@ -53,6 +54,7 @@ void main() {
       state = const CloudSyncUiState(remoteExists: true);
       saved = [];
       errors = [];
+      isAskingToInstall = false;
       runner = CloudSyncOperationRunner(
         coordinator: () => here.coordinator,
         readState: () => state,
@@ -66,7 +68,7 @@ void main() {
             );
           }
         },
-        readPendingFfdkjIntent: () => false,
+        readPendingFfdkjIntent: () => isAskingToInstall,
         persistSyncState: (revision, _) async => saved.add(revision),
       );
 
@@ -97,6 +99,25 @@ void main() {
       expectIdle();
 
       expect((await pull())!.applied, 0);
+    });
+
+    test('the dictionary question follows every outcome', () async {
+      isAskingToInstall = true;
+      await pull();
+      expect(state.pendingFfdkjInstall, isTrue);
+
+      // An interrupted pull was undone, but nothing else is finished yet.
+      isAskingToInstall = false;
+      there.put(fixedTags, 'a', {'content': 'new a'});
+      await there.push();
+      expect(await pull(), isNull);
+      expect(state.pendingFfdkjInstall, isFalse);
+      await runner.discardPreview();
+
+      state = state.copyWith(pendingFfdkjInstall: true);
+      here.backend.head = null;
+      await expectLater(pull(), throwsA(anything));
+      expect(state.pendingFfdkjInstall, isFalse);
     });
 
     test('additions wait as well once the sync record was lost', () async {

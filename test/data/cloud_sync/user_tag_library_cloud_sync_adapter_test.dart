@@ -200,6 +200,96 @@ void main() {
     },
   );
 
+  test('notes only previews that a write changes', () async {
+    PortableSyncRecord entry(String id, {bool preview = false}) =>
+        PortableSyncRecord(
+          adapterId: UserTagLibraryCloudSyncAdapter.adapterId,
+          id: 'entry:$id',
+          kind: 'entry',
+          data: {
+            'entry': {'id': id, 'name': id},
+            if (preview) 'thumbnailExtension': '.jpg',
+          },
+          resource: preview
+              ? PortableSyncResource(
+                  relativePath: 'tag-library/$id/thumbnail.jpg',
+                  length: 1,
+                  openRead: () => Stream.value(const [1]),
+                )
+              : null,
+        );
+    PortableSyncRecord deleted(String id) => PortableSyncRecord(
+      adapterId: UserTagLibraryCloudSyncAdapter.adapterId,
+      id: 'entry:$id',
+      kind: 'entry',
+      deleted: true,
+    );
+    final storage = _FailingStorage(
+      entries: jsonEncode([
+        for (final id in ['shown', 'renamed', 'deleted'])
+          {'id': id, 'name': id, 'thumbnail': '$id.png'},
+        for (final id in ['bare', 'gone']) {'id': id, 'name': id},
+      ]),
+      categories: '[]',
+    );
+    final incoming = [
+      entry('shown', preview: true),
+      entry('bare', preview: true),
+      entry('new', preview: true),
+      entry('renamed'),
+      deleted('deleted'),
+      deleted('gone'),
+      deleted('unknown'),
+    ];
+    Future<List<String>> noted({required bool includeThumbnails}) async {
+      final notes = await open(
+        storage,
+        _TrackingIo(_TrackingMutation()),
+        includeThumbnails: includeThumbnails,
+      ).takeUndoNotes(incoming);
+      return [for (final id in notes.keys) id.split(':').last];
+    }
+
+    expect(await noted(includeThumbnails: true), [
+      'shown',
+      'bare',
+      'new',
+      'deleted',
+    ]);
+    expect(await noted(includeThumbnails: false), ['bare', 'new', 'deleted']);
+  });
+
+  test('cleans up after all previews that its notes describe', () async {
+    final storage = _FailingStorage(
+      entries: jsonEncode([
+        {
+          'id': 'shown',
+          'name': 'shown',
+          'thumbnail': 'tag_library_thumbnails/shown.jpg',
+        },
+      ]),
+      categories: '[]',
+    )..failNextCategoryWrite = false;
+    final io = _TrackingIo(_TrackingMutation());
+    final adapter = open(storage, io, includeThumbnails: true);
+    const notes = {
+      'entry:replaced': {'path': 'replaced.png', 'hadFile': true},
+      'entry:bare': {'path': null, 'hadFile': false},
+      'entry:unreadable': {'path': 5},
+    };
+
+    await adapter.undo(const [], notes);
+    await adapter.discardKept(notes);
+
+    expect(io.cleanups, [
+      for (var i = 0; i < 2; i++)
+        {
+          'paths': ['replaced.png'],
+          'shown': ['tag_library_thumbnails/shown.jpg'],
+        },
+    ]);
+  });
+
   test('metadata failure rolls back a tombstoned thumbnail', () async {
     final storage = _FailingStorage(
       entries: jsonEncode([
@@ -261,6 +351,29 @@ class _TrackingIo extends TagLibraryIOService {
   String? existingPath;
   var stageCalls = 0;
   var thumbnailReads = 0;
+  final cleanups = <Map<String, List<String>>>[];
+
+  @override
+  Future<void> deleteInterruptedThumbnails(
+    Set<String> entryIds, {
+    required Iterable<String> paths,
+    required TagLibraryThumbnailLinks links,
+  }) async => _addCleanup(paths, links);
+
+  @override
+  Future<bool> discardKeptThumbnails(
+    Iterable<String> paths, {
+    required TagLibraryThumbnailLinks links,
+  }) async {
+    _addCleanup(paths, links);
+    return true;
+  }
+
+  void _addCleanup(Iterable<String> paths, TagLibraryThumbnailLinks links) =>
+      cleanups.add({
+        'paths': [...paths],
+        'shown': [...links.paths],
+      });
 
   @override
   Future<int?> thumbnailLength(String? filePath) async {
@@ -274,6 +387,8 @@ class _TrackingIo extends TagLibraryIOService {
     required String? extension,
     required Stream<List<int>>? bytes,
     String? existingPath,
+    bool keepsExisting = false,
+    TagLibraryThumbnailLinks? links,
   }) async {
     stageCalls++;
     this.existingPath = existingPath;

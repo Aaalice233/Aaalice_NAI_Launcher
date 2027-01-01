@@ -74,11 +74,44 @@ class TagLibraryIOService {
     required String? extension,
     required Stream<List<int>>? bytes,
     String? existingPath,
+    bool keepsExisting = false,
+    TagLibraryThumbnailLinks? links,
   }) => _portableThumbnails.stage(
     entryId,
     extension: extension,
     bytes: bytes,
     existingPath: existingPath,
+    keepsExisting: keepsExisting,
+    links: links,
+  );
+
+  Future<PortableThumbnailMutation?> restorePortableThumbnail(
+    String entryId, {
+    required String? path,
+    required bool hadFile,
+    String? existingPath,
+    TagLibraryThumbnailLinks? links,
+  }) => _portableThumbnails.restore(
+    entryId,
+    path: path,
+    hadFile: hadFile,
+    existingPath: existingPath,
+    links: links,
+  );
+
+  Future<bool> discardKeptThumbnails(
+    Iterable<String> paths, {
+    required TagLibraryThumbnailLinks links,
+  }) => _portableThumbnails.discardKept(paths, links: links);
+
+  Future<void> deleteInterruptedThumbnails(
+    Set<String> entryIds, {
+    required Iterable<String> paths,
+    required TagLibraryThumbnailLinks links,
+  }) => _portableThumbnails.deleteInterrupted(
+    entryIds,
+    paths: paths,
+    links: links,
   );
 
   /// 导出词库到 ZIP 文件

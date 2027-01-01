@@ -673,8 +673,10 @@ final class _BenchmarkDataSource
   Future<void> saveBase(CloudSyncSnapshotData snapshot, String snapshotId) =>
       throw UnsupportedError('benchmark');
   @override
-  Future<void> completeOperation(String operationId) =>
-      throw UnsupportedError('benchmark');
+  Future<void> completeOperation(
+    String operationId, {
+    required bool appliesLocally,
+  }) => throw UnsupportedError('benchmark');
 }
 
 String digest(List<int> bytes) => sha256.convert(bytes).toString();

@@ -1065,7 +1065,7 @@ void main() {
         await Directory('${root.path}/upload/durable-op').exists(),
         isTrue,
       );
-      await applying.completeOperation('durable-op');
+      await applying.completeOperation('durable-op', appliesLocally: true);
       expect(
         await Directory('${root.path}/staging/durable-op').exists(),
         isFalse,
@@ -1142,6 +1142,44 @@ void main() {
       expect(await rebuilt.readRestorePreview('snapshot-1'), isNull);
     },
   );
+
+  test('new previews replace damaged ones', () async {
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([_Adapter()]),
+      root: root,
+    );
+    final snapshot = await source.captureLocal();
+    Future<void> save(String revision) async {
+      await source.saveSyncPreview(
+        CloudSyncPreparedPreview(
+          local: snapshot,
+          base: snapshot,
+          remoteRevision: revision,
+          remoteHead: null,
+          remote: null,
+        ),
+      );
+      await source.saveRestorePreview(
+        'snapshot',
+        CloudSyncPreparedRestore(
+          local: snapshot,
+          target: snapshot,
+          remoteRevision: revision,
+        ),
+      );
+    }
+
+    await save('old');
+    for (final path in ['sync', 'restore/snapshot']) {
+      File('${root.path}/previews/$path/preview.json').writeAsStringSync('{');
+    }
+    await save('new');
+
+    final merge = await source.readSyncPreview();
+    final restore = await source.readRestorePreview('snapshot');
+    expect(merge!.remoteRevision, 'new');
+    expect(restore!.remoteRevision, 'new');
+  });
 
   test(
     'startup GC preserves blobs referenced only by a durable preview',
@@ -1237,7 +1275,10 @@ void main() {
         expect(restoredBase.records[entry.key], entry.value);
       }
       expect(await adapter.applied.last.resource!.openRead().single, [1]);
-      await rebuilt.completeOperation('base-publication-crash');
+      await rebuilt.completeOperation(
+        'base-publication-crash',
+        appliesLocally: true,
+      );
       expect(
         await Directory(
           '${root.path}/base-recovery/base-publication-crash',

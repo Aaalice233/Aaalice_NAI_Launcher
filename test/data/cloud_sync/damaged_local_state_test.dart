@@ -280,7 +280,11 @@ void main() {
 
       await here.coordinator.recoverPending();
 
-      expect(here.notes['same'], 'edited after the crash');
+      expect(here.notes, {
+        'same': 'edited after the crash',
+        'mine': 'edited here',
+        'theirs': 'v1',
+      });
       expect(await here.pendingPhase, isNull);
     });
 

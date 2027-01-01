@@ -240,14 +240,22 @@ class LibraryTestDevice {
       ),
   ];
 
-  /// Runs [operation] until its first local write and never lets it continue,
-  /// as if the process had been killed there.
-  Future<void> killWhileWriting(Future<Object?> Function() operation) =>
-      _killAt((hang) => onWritten = hang, operation);
+  /// Runs [operation] until its first local write, or the first after which it
+  /// [isDue], and never lets it continue, as if the process had been killed.
+  Future<void> killWhileWriting(
+    Future<Object?> Function() operation, {
+    bool Function()? isDue,
+  }) => killAt((hang) {
+    onWritten = hang == null
+        ? null
+        : () async {
+            if (isDue?.call() ?? true) await hang();
+          };
+  }, operation);
 
   /// Kills [operation] while its records are checked for the local write.
   Future<void> killWhileChecking(Future<Object?> Function() operation) =>
-      _killAt((hang) {
+      killAt((hang) {
         onChecking = hang == null
             ? null
             : () async {
@@ -255,7 +263,8 @@ class LibraryTestDevice {
               };
       }, operation);
 
-  Future<void> _killAt(
+  /// Kills [operation] where it calls the function that is passed to [install].
+  Future<void> killAt(
     void Function(Future<void> Function()? hang) install,
     Future<Object?> Function() operation,
   ) async {
@@ -331,12 +340,23 @@ class _ObservedInstaller extends SkillArchiveService {
     required Uint8List bytes,
     required Directory targetDirectory,
     Set<String> replaceSkillNames = const {},
+    DateTime? installedAt,
   }) async {
     await super.install(
       bytes: bytes,
       targetDirectory: targetDirectory,
       replaceSkillNames: replaceSkillNames,
+      installedAt: installedAt,
     );
+    await device.onWritten?.call();
+  }
+
+  @override
+  Future<void> uninstall({
+    required Directory targetDirectory,
+    required String name,
+  }) async {
+    await super.uninstall(targetDirectory: targetDirectory, name: name);
     await device.onWritten?.call();
   }
 }

@@ -177,7 +177,10 @@ class MemorySyncSource
   }
 
   @override
-  Future<void> completeOperation(String operationId) async {
+  Future<void> completeOperation(
+    String operationId, {
+    required bool appliesLocally,
+  }) async {
     if (failCompleteOnce) {
       failCompleteOnce = false;
       throw StateError('simulated operation cleanup failure');

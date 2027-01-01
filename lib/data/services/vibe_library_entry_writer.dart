@@ -133,10 +133,11 @@ class VibeLibraryEntryWriter {
   Future<bool> delete(String id) async {
     final entry = await _repository.readEntry(id);
     if (entry == null) return false;
-    final path = entry.filePath;
-    if (path?.isNotEmpty == true) await _files.deleteVibeFile(path!);
     await _repository.deleteEntry(id);
     await _displayCache.entryDeleted(id);
+    // An entry that is left without its file keeps the library from syncing.
+    final path = entry.filePath;
+    if (path?.isNotEmpty == true) await _files.deleteVibeFile(path!);
     return true;
   }
 

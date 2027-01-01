@@ -41,12 +41,16 @@ class RecordResource {
     this.field, {
     this.mayBeOmitted = false,
     this.compared = true,
+    this.storedApart = false,
     this.describedBy = const {},
   });
 
   final CloudSyncDetailField field;
   final bool mayBeOmitted;
   final bool compared;
+
+  /// Set when the file is not stored at once with the fields.
+  final bool storedApart;
 
   /// Keys of the data that say how the file is encoded.
   final Set<String> describedBy;
@@ -60,6 +64,7 @@ class RecordShape {
     required this.title,
     this.body,
     this.unify,
+    this.writtenOver,
     this.fields = const {},
     this.container,
     this.orderKey,
@@ -77,8 +82,17 @@ class RecordShape {
   /// Key below which the data keeps the model, unless it is the model itself.
   final String? body;
 
-  /// Turns parts that only mean something together into one before comparing.
+  /// Turns fields that only mean something together into what they stand for
+  /// before comparing.
   final Map<String, Object?> Function(Map<String, Object?> model)? unify;
+
+  /// What is there after writing a model where [before] was, if some of that
+  /// stays.
+  final Map<String, Object?> Function(
+    Map<String, Object?> model,
+    Map<String, Object?> before,
+  )?
+  writtenOver;
   final Map<String, RecordField> fields;
   final RecordContainer? container;
   final String? orderKey;
@@ -101,6 +115,9 @@ class RecordShape {
   Map<String, Object?> model(Map<String, Object?> data) =>
       body == null ? data : asModel(data[body]);
 
+  Map<String, Object?> _unified(Map<String, Object?> model) =>
+      unify?.call(model) ?? model;
+
   /// Null when the model has nothing in it.
   ReviewItem? read(
     String id,
@@ -108,8 +125,7 @@ class RecordShape {
     String? resourceDigest,
     String? damagedResource,
   }) {
-    final stored = this.model(data);
-    final model = unify?.call(stored) ?? stored;
+    final model = _unified(this.model(data));
     if (isBlank?.call(model) ?? false) return null;
     final values = <String, ReviewValue>{};
     void add(String key, Object? value) {
@@ -117,7 +133,7 @@ class RecordShape {
       final field = fields[key];
       values[key] = ReviewValue(
         field?.field ?? CloudSyncDetailField.other,
-        _withoutBlank(field?.compare?.call(value) ?? value),
+        comparable(key, value),
         shown: field == null
             ? const CloudSyncUnreadableValue()
             : field.show?.call(value) ?? value,
@@ -165,6 +181,42 @@ class RecordShape {
       orderGroup: orderGroupKey == null ? parent : model[orderGroupKey],
     );
   }
+
+  /// What [value] comes down to when this field is compared.
+  Object? comparable(String key, Object? value) => value == null
+      ? null
+      : _withoutBlank(fields[key]?.compare?.call(value) ?? value);
+
+  /// What [data] says once it has been written where [before] was. Leaves out
+  /// how the file is encoded, which changes together with it.
+  Map<String, Object?> fieldsOf(
+    Map<String, Object?> data, {
+    Map<String, Object?>? before,
+  }) {
+    final given = this.model(data);
+    final model = _unified(
+      before == null
+          ? given
+          : writtenOver?.call(given, this.model(before)) ?? given,
+    );
+    final encoding = resource?.describedBy ?? const <String>{};
+    return {
+      for (final key in {..._listedKeys, ...model.keys}.difference(encoding))
+        body == null ? key : '$body.$key': comparable(key, model[key]),
+      if (body != null)
+        for (final MapEntry(:key, :value) in data.entries)
+          if (key != body && !encoding.contains(key))
+            key: comparable(key, value),
+    };
+  }
+
+  Set<String> get _listedKeys => {
+    ...fields.keys,
+    ...usageKeys,
+    ...ignoredKeys,
+    ?container?.key,
+    ?orderKey,
+  };
 
   /// [data] with the given place in the list, and with everything of [local]
   /// that the review does not mention. Returns [data] itself when that changes
@@ -230,6 +282,9 @@ class RecordShape {
 Map<String, Object?> asModel(Object? value) => value is Map
     ? {for (final entry in value.entries) '${entry.key}': entry.value}
     : const {};
+
+/// Shown for fields that mean nothing to the user.
+Object unreadable(Object? _) => const CloudSyncUnreadableValue();
 
 String joinWords(Object? value) =>
     value is Iterable ? value.join(', ') : '${value ?? ''}';

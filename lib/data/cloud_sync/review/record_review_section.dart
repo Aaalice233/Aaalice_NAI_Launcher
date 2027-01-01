@@ -30,20 +30,14 @@ class RecordReviewSection extends ReviewSection {
       tracksDeletions && super.tracks(item, remote);
 
   @override
-  bool isSamePart(
-    PortableSyncRecord record,
-    String part,
-    Object? one,
-    Object? other,
-  ) {
-    final normalize = shapeOf(record).fields[part]?.compare;
-    return super.isSamePart(
-      record,
-      part,
-      normalize == null ? one : normalize(one),
-      normalize == null ? other : normalize(other),
-    );
-  }
+  Map<String, Object?> fieldsOf(
+    PortableSyncRecord record, {
+    PortableSyncRecord? before,
+  }) => shapeOf(record).fieldsOf(record.data, before: before?.data);
+
+  @override
+  bool storesFileApart(PortableSyncRecord record) =>
+      shapeOf(record).resource?.storedApart ?? false;
 
   @override
   Iterable<ReviewItem> items(Iterable<ReviewRecord> records) sync* {
