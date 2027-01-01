@@ -36,12 +36,12 @@ bool shouldRunRefreshIndexScan({
 class GalleryScanCoordinator {
   GalleryScanCoordinator({
     required GalleryDataSource dataSource,
-    required Future<List<File>> Function([String? rootPath]) loadFiles,
+    required Future<GalleryFileSnapshot> Function([String? rootPath]) loadFiles,
   }) : _dataSource = dataSource,
        _loadFiles = loadFiles;
 
   final GalleryDataSource _dataSource;
-  final Future<List<File>> Function([String? rootPath]) _loadFiles;
+  final Future<GalleryFileSnapshot> Function([String? rootPath]) _loadFiles;
   Future<List<File>>? _initializing;
   bool _isRefreshing = false;
   _QueuedRefresh? _queuedRefresh;
@@ -67,15 +67,18 @@ class GalleryScanCoordinator {
 
   Future<List<File>> _initialize() async {
     final rootPath = await GalleryFolderRepository.instance.getRootPath();
-    final files = await _loadFiles(rootPath);
+    final snapshot = await _loadFiles(rootPath);
     AppLogger.i(
-      'Found ${files.length} image files in file system',
+      'Found ${snapshot.files.length} image files in file system',
       'LocalGalleryService',
     );
     unawaited(
-      _initializeIndexInBackground(rootPath!, List<File>.unmodifiable(files)),
+      _initializeIndexInBackground(rootPath!, (
+        files: List<File>.unmodifiable(snapshot.files),
+        unreadDirectories: snapshot.unreadDirectories,
+      )),
     );
-    return files;
+    return snapshot.files;
   }
 
   Future<void> refresh({
@@ -111,7 +114,8 @@ class GalleryScanCoordinator {
 
   Future<void> _refresh(_RefreshRequest request) async {
     final _RefreshRequest(:scan, :previousCount) = request;
-    final files = await _loadFiles();
+    final snapshot = await _loadFiles();
+    final files = snapshot.files;
     await request.onFilesLoaded(files);
     if (shouldRunRefreshIndexScan(
       scanRequested: scan,
@@ -124,9 +128,9 @@ class GalleryScanCoordinator {
               '($previousCount -> ${files.length}), performing full scan',
           'LocalGalleryService',
         );
-        await _performScan(files, full: true);
+        await _performScan(snapshot, full: true);
       } else {
-        await _performScan(files, full: false);
+        await _performScan(snapshot, full: false);
       }
     } else {
       AppLogger.d(
@@ -178,7 +182,7 @@ class GalleryScanCoordinator {
 
   Future<void> _initializeIndexInBackground(
     String rootPath,
-    List<File> files,
+    GalleryFileSnapshot snapshot,
   ) async {
     if (_isBackgroundScanning) {
       AppLogger.d(
@@ -193,7 +197,8 @@ class GalleryScanCoordinator {
       'LocalGalleryService',
     );
     try {
-      final action = await startupIndexAction(rootPath, files.length);
+      final fileCount = snapshot.files.length;
+      final action = await startupIndexAction(rootPath, fileCount);
       if (action == GalleryStartupIndexAction.none) {
         AppLogger.i(
           'Skipping startup metadata scan: database and file system counts match',
@@ -201,10 +206,10 @@ class GalleryScanCoordinator {
         );
       } else {
         AppLogger.i(
-          'Performing startup file index scan (${files.length} files)',
+          'Performing startup file index scan ($fileCount files)',
           'LocalGalleryService',
         );
-        await _performScan(files, full: true, rootPath: rootPath);
+        await _performScan(snapshot, full: true, rootPath: rootPath);
       }
       AppLogger.i(
         'Background index initialization completed',
@@ -267,7 +272,7 @@ class GalleryScanCoordinator {
   }
 
   Future<void> _performScan(
-    List<File> files, {
+    GalleryFileSnapshot snapshot, {
     required bool full,
     String? rootPath,
   }) async {
@@ -293,7 +298,8 @@ class GalleryScanCoordinator {
     await GalleryStreamScanner.instance(dataSource: _dataSource).startScanning(
       Directory(rootPath),
       retryMissingMetadata: true,
-      fileSnapshot: files,
+      fileSnapshot: snapshot.files,
+      unreadDirectories: snapshot.unreadDirectories,
     );
     AppLogger.i('[UGS] ${full ? '全量' : ''}流式扫描完成', 'LocalGalleryService');
   }

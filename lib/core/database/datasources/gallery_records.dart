@@ -152,6 +152,9 @@ class GalleryImageRecord {
   }
 }
 
+/// 一张图片在磁盘上的新位置。
+typedef GalleryImageRelocation = ({int imageId, String filePath});
+
 /// 画廊元数据记录
 class GalleryMetadataRecord {
   final int imageId;

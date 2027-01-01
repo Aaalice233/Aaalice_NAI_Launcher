@@ -138,11 +138,8 @@ class GalleryDataSource extends EnhancedBaseDataSource {
 
   Future<int?> getImageIdByPath(String filePath) =>
       _images.getImageIdByPath(filePath);
-  Future<void> updateFilePath(
-    int imageId,
-    String newPath, {
-    String? newFileName,
-  }) => _images.updateFilePath(imageId, newPath, newFileName: newFileName);
+  Future<void> relocateImages(List<GalleryImageRelocation> relocations) =>
+      _images.relocateImages(relocations);
   Future<Map<String, int?>> getImageIdsByPaths(
     List<String> filePaths, {
     bool failOnError = false,

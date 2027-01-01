@@ -523,11 +523,7 @@ class GalleryCategoryRepository {
       final dataSource = GalleryDataSource();
       final imageId = await dataSource.getImageIdByPath(oldPath);
       if (imageId == null) return;
-      await dataSource.updateFilePath(
-        imageId,
-        newPath,
-        newFileName: p.basename(newPath),
-      );
+      await dataSource.relocateImages([(imageId: imageId, filePath: newPath)]);
     } catch (e) {
       // 同步失败不阻断移动本身；下次全量扫描会按新路径重新入库
       AppLogger.w('移动后同步数据库路径失败: $oldPath -> $newPath ($e)');

@@ -162,7 +162,7 @@ class _FlakyRepository extends LocalGalleryRepository {
   final admittedPaths = <String>[];
 
   @override
-  Future<List<GalleryFileEntry>> findGalleryFiles([String? rootPath]) {
+  Future<GalleryListing> findGalleryFiles([String? rootPath]) {
     enumerations++;
     return super.findGalleryFiles(rootPath);
   }

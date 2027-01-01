@@ -6,6 +6,7 @@ import '../../../core/exceptions/gallery_exceptions.dart';
 import '../../models/gallery/local_image_record.dart';
 import 'gallery_filter_service.dart';
 import 'gallery_folder_counts.dart';
+import 'gallery_image_files.dart';
 import 'gallery_path_utils.dart';
 import 'local_gallery_repository.dart';
 import 'local_gallery_service.dart';
@@ -56,11 +57,13 @@ class LocalGalleryQuery {
   /// Bumped whenever the membership or ordering of [allFiles] changes.
   int get fileListGeneration => _fileListGeneration;
 
-  Future<List<File>> reloadFiles([String? rootPath]) async {
+  Future<GalleryFileSnapshot> reloadFiles([String? rootPath]) async {
     final excluded = <String>{};
     _listingExclusions.add(excluded);
     try {
-      final entries = await _repository.findGalleryFiles(rootPath);
+      final (:entries, :unreadDirectories) = await _repository.findGalleryFiles(
+        rootPath,
+      );
       final kept = excluded.isEmpty
           ? entries
           : [
@@ -70,7 +73,7 @@ class LocalGalleryQuery {
             ];
       replaceAll([for (final entry in kept) entry.file]);
       _listed = {for (final entry in kept) entry.file.path: entry};
-      return _allFiles;
+      return (files: _allFiles, unreadDirectories: unreadDirectories);
     } finally {
       _listingExclusions.remove(excluded);
     }

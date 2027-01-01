@@ -15,15 +15,25 @@ import 'gallery_image_files.dart';
 /// 图库里的一个图片文件，连同读到它时磁盘上的大小和修改时间。
 typedef GalleryFileEntry = ({File file, int size, DateTime modifiedAt});
 
+/// 一次枚举的结果；[unreadDirectories] 没能读全，其中的图可能没列出来。
+typedef GalleryListing = ({
+  List<GalleryFileEntry> entries,
+  List<Directory> unreadDirectories,
+});
+
 /// File-system and persistence boundary for the local gallery.
 class LocalGalleryRepository {
-  LocalGalleryRepository({required GalleryDataSource dataSource})
-    : _dataSource = dataSource;
+  LocalGalleryRepository({
+    required GalleryDataSource dataSource,
+    GalleryImageFiles images = const GalleryImageFiles(),
+  }) : _dataSource = dataSource,
+       _images = images;
 
   final GalleryDataSource _dataSource;
+  final GalleryImageFiles _images;
 
   /// 按修改时间从新到旧列出图库里的全部图片。
-  Future<List<GalleryFileEntry>> findGalleryFiles([String? rootPath]) async {
+  Future<GalleryListing> findGalleryFiles([String? rootPath]) async {
     rootPath ??= await GalleryFolderRepository.instance.getRootPath();
     if (rootPath == null || rootPath.isEmpty) {
       throw GalleryPermissionDeniedException(
@@ -41,10 +51,15 @@ class LocalGalleryRepository {
     }
 
     try {
+      final unreadDirectories = <Directory>[];
       final entries = await _readEntries(
-        await const GalleryImageFiles().list(rootDir),
+        await _images.list(
+          rootDir,
+          onIncompleteDirectory: unreadDirectories.add,
+        ),
       );
-      return entries..sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
+      entries.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
+      return (entries: entries, unreadDirectories: unreadDirectories);
     } on FileSystemException catch (error) {
       AppLogger.e(
         'Failed to get image files',
