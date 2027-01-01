@@ -240,6 +240,29 @@ void main() {
       });
     }
 
+    for (final (state, stored) in const [
+      ('missing', <String, Object?>{}),
+      ('a whole number', {crop: 1, 'thumbnailScale': 2}),
+    ]) {
+      test('is no edit if it was $state until the app saved it', () async {
+        for (final id in ['a', 'b']) {
+          here.put(libraryEntries, id, stored);
+        }
+        await syncAndDamage();
+        damage('b.png');
+        there.remove(libraryEntries, 'b');
+        await there.push();
+        final ids = {for (final change in await here.review()) change.id};
+        here.saveAgain(libraryEntries);
+
+        final outcome = await here.coordinator.confirmPull(ids);
+
+        expect(outcome.keptIds, isEmpty);
+        expect(here.models(libraryEntries).keys, ['a']);
+        expect(here.previewFiles, {'synced/a.jpg': 'small photo a'});
+      });
+    }
+
     for (final (reason, content) in [
       ('it is damaged', 'broken'),
       ('memory ran out', 'huge'),
@@ -260,6 +283,81 @@ void main() {
         expect(await uploads(here.push), isEmpty);
       });
     }
+
+    test('stays when a killed merge is undone', () async {
+      await replaceUnreadably();
+      await here.push();
+      await there.pullDefaults();
+      there.put(libraryEntries, 'a', {'content': 'there'});
+      await there.push();
+      final before = here.models(libraryEntries);
+      await here.crashWhileWriting(here.coordinator.synchronize, writes: 1);
+      expect(here.models(libraryEntries), isNot(before));
+      await there.pullDefaults();
+      there.put(libraryEntries, 'b', {'content': 'later'});
+      await there.push();
+
+      await here.coordinator.recoverPending();
+
+      expect(await here.journal.read(), isNull);
+      expect(here.models(libraryEntries), before);
+      expect(here.previewFiles['new.png'], 'broken');
+    });
+
+    group('after a killed pull of new text', () {
+      late Map<String, Map<String, Object?>> before;
+
+      setUp(() async {
+        damage();
+        await here.push();
+        await there.pullDefaults();
+        for (final id in ['a', 'b']) {
+          there.put(libraryEntries, id, {'content': 'there'});
+        }
+        await there.push();
+        here.put(libraryEntries, 'a', {crop: 0.75});
+        before = here.models(libraryEntries);
+        await here.crashWhileWriting(
+          here.coordinator.pullEverything,
+          writes: 1,
+        );
+        expect(here.field(libraryEntries, 'a', 'content'), 'there');
+      });
+
+      /// Settles the pull after a later backup, so that it is not tried again.
+      Future<void> undo() async {
+        there.put(libraryEntries, 'later');
+        await there.push();
+        await here.coordinator.recoverPending();
+        expect(await here.journal.read(), isNull);
+      }
+
+      test('does not keep it from going on', () async {
+        final pulled = here.models(libraryEntries);
+
+        await here.coordinator.recoverPending();
+
+        expect(await here.journal.read(), isNull);
+        expect(here.models(libraryEntries), pulled);
+        expect(pulled['a']![crop], 0.75);
+      });
+
+      test('does not keep it from being undone', () async {
+        await undo();
+
+        expect(here.models(libraryEntries), before);
+      });
+
+      test('is an edit if it was changed since', () async {
+        here.put(libraryEntries, 'a', {crop: 0.9});
+
+        await undo();
+
+        expect(here.field(libraryEntries, 'a', 'content'), 'there');
+        expect(here.field(libraryEntries, 'a', crop), 0.9);
+        expect(here.field(libraryEntries, 'b', 'content'), 'b content');
+      });
+    });
 
     test('is no edit once a restore goes on after a restart', () async {
       await here.push();
@@ -640,7 +738,7 @@ void main() {
     });
   });
 
-  test('a killed pull of the readable copy can be undone', () async {
+  test('a killed pull of the readable copy goes on before a push', () async {
     await syncAndDamage();
     there.put(libraryEntries, 'b', {'content': 'there'});
     await there.push();
@@ -655,7 +753,7 @@ void main() {
     await here.push();
 
     expect(await here.journal.read(), isNull);
-    expect(here.field(libraryEntries, 'b', 'content'), 'b content');
+    expect(here.field(libraryEntries, 'b', 'content'), 'there');
     expect(
       (await download()).previewFiles.values,
       unorderedEquals(['small photo a', 'small photo b']),

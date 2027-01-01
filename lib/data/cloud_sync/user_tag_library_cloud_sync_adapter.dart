@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 
 import '../../core/cloud_sync/change_review.dart';
+import '../../core/cloud_sync/telemetry_log.dart';
 import '../../core/storage/local_storage_service.dart';
 import '../../core/utils/byte_content.dart';
 import '../services/tag_library_io_service.dart';
@@ -24,7 +25,8 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         CloudSyncOptionalResourceAdapter,
         CloudSyncDamagedResourceAdapter,
         CloudSyncReviewableAdapter,
-        CloudSyncReencodingAdapter {
+        CloudSyncReencodingAdapter,
+        CloudSyncKeptContentAdapter {
   UserTagLibraryCloudSyncAdapter(
     this._storage,
     this._io, {
@@ -80,23 +82,35 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       CloudSyncDetailField.preview,
       mayBeOmitted: true,
       compared: includeThumbnails,
+      storedApart: true,
       describedBy: const {'thumbnailExtension'},
     ),
   );
 
   /// How the preview is cropped, which fits no other picture.
   static const _cropFields = {
-    'thumbnailOffsetX': _previewCrop,
-    'thumbnailOffsetY': _previewCrop,
-    'thumbnailScale': _previewCrop,
+    'thumbnailOffsetX': _previewOffset,
+    'thumbnailOffsetY': _previewOffset,
+    'thumbnailScale': RecordField(
+      CloudSyncDetailField.preview,
+      compare: _enlargement,
+      show: unreadable,
+    ),
   };
 
-  static const _previewCrop = RecordField(
+  static const _previewOffset = RecordField(
     CloudSyncDetailField.preview,
-    show: _unreadable,
+    compare: _asDouble,
+    show: unreadable,
   );
 
-  static Object _unreadable(Object? _) => const CloudSyncUnreadableValue();
+  static Object? _asDouble(Object? value) =>
+      value is num ? value.toDouble() : value;
+
+  /// Older entries have no scale until the app saves the library again, which
+  /// makes it 1 without changing how they look.
+  static Object? _enlargement(Object? scale) =>
+      scale is num ? scale - 1.0 : scale;
 
   static final _categoryShape = RecordShape(
     CloudSyncItemType.tagCategory,
@@ -195,7 +209,8 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
           final stamp? => jsonEncode([
             path,
             stamp,
-            for (final key in _cropFields.keys) entry[key],
+            for (final key in _cropFields.keys)
+              _entryShape.comparable(key, entry[key]),
           ]),
           null => null,
         },
@@ -276,20 +291,165 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   }
 
   @override
-  Future<void> apply(List<PortableSyncRecord> records) async {
+  Future<void> apply(List<PortableSyncRecord> records) => _write(
+    records,
+    (record, entry, links) =>
+        _stagePreview(record, entry, links, keepsExisting: true),
+  );
+
+  /// Records only hold compressed previews, and only if they are backed up.
+  @override
+  Future<CloudSyncUndoNotes> takeUndoNotes(
+    List<PortableSyncRecord> records,
+  ) async {
+    final stored = _itemsById(_storage.getTagLibraryEntriesJson());
+    final CloudSyncUndoNotes notes = {};
+    for (final record in records.where(_isEntry)) {
+      final entry = stored[_itemId(record)];
+      if (!_replacesPreview(record, entry)) continue;
+      if (entry == null) {
+        // Deleted together with its preview, unless it is edited before that.
+        if (!record.deleted) notes[record.id] = const {};
+        continue;
+      }
+      final path = entry['thumbnail'] as String?;
+      if (path == null && record.deleted) continue;
+      final replacement = record.resource;
+      notes[record.id] = {
+        _pathKey: path,
+        _hadFileKey: await _io.thumbnailLength(path) != null,
+        _replacementKey: replacement == null
+            ? null
+            : _digest(await _readAll(replacement.openRead())),
+      };
+    }
+    return notes;
+  }
+
+  static const _pathKey = 'path';
+  static const _hadFileKey = 'hadFile';
+  static const _replacementKey = 'replacedBy';
+
+  @override
+  Future<void> undo(
+    List<PortableSyncRecord> records,
+    CloudSyncUndoNotes? notes,
+  ) async {
+    await _write(
+      records,
+      (record, entry, links) => notes == null || record.deleted
+          ? _stagePreview(record, entry, links)
+          : _stageOriginal(record, entry, links, notes[record.id]),
+      notes: notes ?? const {},
+    );
+    if (notes == null) return;
+    await _io.deleteInterruptedThumbnails(
+      {...records.map(_itemId), ...notes.keys.map(_itemIdIn)},
+      paths: _pathsIn(notes),
+      links: _linksOf(_storage.getTagLibraryEntriesJson()),
+    );
+  }
+
+  @override
+  Future<bool> discardKept(CloudSyncUndoNotes notes) async {
+    final isDone = await _io.discardKeptThumbnails(
+      _pathsIn(notes),
+      links: _linksOf(_storage.getTagLibraryEntriesJson()),
+    );
+    if (!isDone) logCloudSyncMetrics('Replaced previews are left for later');
+    return isDone;
+  }
+
+  TagLibraryThumbnailLinks _linksOf(
+    String? entries, {
+    Map<String, String> returning = const {},
+  }) => TagLibraryThumbnailLinks({
+    for (final entry in _decodeList(entries))
+      entry['id'] as String: entry['thumbnail'] as String?,
+  }, returning: returning);
+
+  /// Returns null if the write did not come to the preview, or if the user has
+  /// chosen another one since.
+  Future<PortableThumbnailMutation?> _stageOriginal(
+    PortableSyncRecord record,
+    Map<String, dynamic>? entry,
+    TagLibraryThumbnailLinks links,
+    Map<String, Object?>? note,
+  ) async {
+    if (note == null) return null;
+    final original = _originalIn(note);
+    if (original == null) return _stagePreview(record, entry, links);
+    final current = entry?['thumbnail'] as String?;
+    if (current != null) {
+      final shown = await _io.readThumbnail(current);
+      if (shown != null && _digest(shown) != original.replacedBy) return null;
+    } else if (entry != null && original.path != null) {
+      return null;
+    }
+    return await _io.restorePortableThumbnail(
+          _itemId(record),
+          path: original.path,
+          hadFile: original.hadFile,
+          existingPath: current,
+          links: links,
+        ) ??
+        await _stagePreview(record, entry, links);
+  }
+
+  /// Null if another app version noted something else.
+  static ({String? path, bool hadFile, String? replacedBy})? _originalIn(
+    Map<String, Object?> note,
+  ) => switch (note) {
+    {
+      _pathKey: final String? path,
+      _hadFileKey: final bool hadFile,
+      _replacementKey: final String? replacedBy,
+    }
+        when path != null || !hadFile =>
+      (path: path, hadFile: hadFile, replacedBy: replacedBy),
+    _ => null,
+  };
+
+  static Iterable<String> _pathsIn(CloudSyncUndoNotes notes) =>
+      notes.values.map((note) => note[_pathKey]).whereType<String>();
+
+  static String _digest(List<int> bytes) => sha256.convert(bytes).toString();
+
+  Future<void> _write(
+    List<PortableSyncRecord> records,
+    Future<PortableThumbnailMutation?> Function(
+      PortableSyncRecord record,
+      Map<String, dynamic>? entry,
+      TagLibraryThumbnailLinks links,
+    )
+    stagePreview, {
+    CloudSyncUndoNotes notes = const {},
+  }) async {
     final previews = <String, PortableThumbnailMutation>{};
     final keepsCrop = <String>{};
     ({String? entries, String? categories})? replaced;
     try {
-      final stored = _itemsById(_storage.getTagLibraryEntriesJson());
-      for (final record in records.where((record) => record.kind == 'entry')) {
+      final json = _storage.getTagLibraryEntriesJson();
+      final stored = _itemsById(json);
+      final links = _linksOf(
+        json,
+        returning: {
+          for (final record in records)
+            if (notes[record.id] case final note?)
+              _itemId(record): ?_originalIn(note)?.path,
+        },
+      );
+      for (final record in records.where(_isEntry)) {
         final id = _itemId(record);
-        final path = stored[id]?['thumbnail'] as String?;
-        final preview = await _stagePreview(record, path);
+        final entry = stored[id];
+        final preview = await stagePreview(record, entry, links);
         if (preview != null) {
           previews[id] = preview;
-        } else if (await _previews.isKnownDamaged(path)) {
-          // The crop came with the picture in the backup, not with this one.
+          links.update(id, preview.path);
+        } else if (!notes.containsKey(record.id) &&
+            await _previews.isKnownDamaged(entry?['thumbnail'] as String?)) {
+          // The crop came with the picture in the backup, not with this one,
+          // unless the write replaced this one and it has returned already.
           keepsCrop.add(id);
         }
       }
@@ -301,7 +461,7 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       final entries = _itemsById(replaced.entries);
       final categories = _itemsById(replaced.categories);
       for (final record in records) {
-        final isEntry = record.kind == 'entry';
+        final isEntry = _isEntry(record);
         final items = isEntry ? entries : categories;
         final id = _itemId(record);
         if (record.deleted) {
@@ -310,7 +470,9 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         }
         final data = record.data[record.kind]! as Map;
         final current = items[id];
-        final preview = previews[id]?.path ?? current?['thumbnail'];
+        final preview = previews.containsKey(id)
+            ? previews[id]!.path
+            : current?['thumbnail'];
         items[id] = {
           ...isEntry && current != null && keepsCrop.contains(id)
               ? _withCropOf(data, current)
@@ -344,31 +506,35 @@ class UserTagLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   /// Returns null if the entry keeps the preview it has.
   Future<PortableThumbnailMutation?> _stagePreview(
     PortableSyncRecord record,
-    String? existingPath,
-  ) async {
-    final resource = record.resource;
-    if (record.deleted) {
-      return _io.stagePortableThumbnail(
-        _itemId(record),
-        extension: null,
-        bytes: null,
-        existingPath: existingPath,
-      );
-    }
-    // A device that leaves its previews out of the backup keeps them.
-    if (resource == null || !includeThumbnails && existingPath != null) {
-      return null;
-    }
-    return _io.stagePortableThumbnail(
-      _itemId(record),
-      extension: record.data['thumbnailExtension']! as String,
-      bytes: resource.openRead(),
-      existingPath: existingPath,
-    );
-  }
+    Map<String, dynamic>? entry,
+    TagLibraryThumbnailLinks links, {
+    bool keepsExisting = false,
+  }) async => _replacesPreview(record, entry)
+      ? _io.stagePortableThumbnail(
+          _itemId(record),
+          extension: record.data['thumbnailExtension'] as String?,
+          bytes: record.resource?.openRead(),
+          existingPath: entry?['thumbnail'] as String?,
+          keepsExisting: keepsExisting,
+          links: links,
+        )
+      : null;
 
-  String _itemId(PortableSyncRecord record) =>
-      record.id.substring(record.id.indexOf(':') + 1);
+  /// A device that leaves its previews out of the backup keeps them.
+  bool _replacesPreview(
+    PortableSyncRecord record,
+    Map<String, dynamic>? entry,
+  ) =>
+      record.deleted ||
+      record.resource != null &&
+          (includeThumbnails || entry?['thumbnail'] == null);
+
+  static bool _isEntry(PortableSyncRecord record) => record.kind == 'entry';
+
+  String _itemId(PortableSyncRecord record) => _itemIdIn(record.id);
+
+  static String _itemIdIn(String recordId) =>
+      recordId.substring(recordId.indexOf(':') + 1);
 
   Map<String, Map<String, dynamic>> _itemsById(String? json) => {
     for (final item in _decodeList(json)) item['id'] as String: item,

@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import '../../../core/cloud_sync/change_review.dart';
 import '../../../core/cloud_sync/models.dart';
 import '../../../core/constants/storage_keys.dart';
+import '../../models/fixed_tag/fixed_tag_prompt_type.dart';
 import '../portable_sync_record.dart';
 import 'record_shape.dart';
 import 'review_section.dart';
@@ -23,6 +24,12 @@ class FixedTagReviewSection extends ReviewSection {
   RecordShape get _shape => RecordShape(
     CloudSyncItemType.fixedTag,
     title: (tag) => shortTitle(tag['name'], tag['content']),
+    // Tags from before there were negative ones do not say that they are
+    // positive until the app saves them again.
+    unify: (tag) => {
+      ...tag,
+      'promptType': tag['promptType'] ?? FixedTagPromptType.positive.name,
+    },
     fields: const {
       'name': RecordField(CloudSyncDetailField.name),
       'content': RecordField(CloudSyncDetailField.content),
@@ -50,6 +57,33 @@ class FixedTagReviewSection extends ReviewSection {
         ? StorageKeys.fixedTagLinksData
         : StorageKeys.fixedTagsData;
     return remote.any((record) => record.portable.id == key);
+  }
+
+  /// The app stores the whole list again when one of the tags changes, in
+  /// another order and with everything that older versions left out.
+  @override
+  Map<String, Object?> fieldsOf(
+    PortableSyncRecord record, {
+    PortableSyncRecord? before,
+  }) {
+    if (record.id != StorageKeys.fixedTagsData) return record.data;
+    final Map<String, Map<String, Object?>> tags;
+    try {
+      tags = _StoredFixedTags([ReviewRecord(record.id, record)]).tags;
+    } on CloudFormatException {
+      return record.data;
+    }
+    final shape = _shape;
+    return {
+      ...record.data,
+      'value': tags.keys.toSet(),
+      for (final MapEntry(key: id, value: tag) in tags.entries)
+        for (final MapEntry(:key, :value) in shape.fieldsOf(tag).entries)
+          // The app also files tags like the library entry they come from,
+          // which unlike an edit does not change when they were updated.
+          if (key != shape.container!.key || tag['sourceEntryId'] == null)
+            '$key/$id': value,
+    };
   }
 
   @override

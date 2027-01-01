@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:collection/collection.dart';
 import 'package:hive_ce/hive_ce.dart';
 
 import 'cloud_sync_data_adapter.dart';
@@ -156,12 +157,24 @@ class StrictHiveCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
   @override
   Future<void> apply(List<PortableSyncRecord> records) async {
     await preflight(records);
+    final ordered = _inWritingOrder(records);
     if (typedStringBox) {
-      await _applyToStringBox(await _stringBox(), records);
+      await _applyToStringBox(await _stringBox(), ordered);
     } else {
-      await _applyToDynamicBox(await _dynamicBox(), records);
+      await _applyToDynamicBox(await _dynamicBox(), ordered);
     }
   }
+
+  /// Plain strings name another item. After an interruption the app would
+  /// replace one whose item is not there, which then counts as an edit.
+  List<PortableSyncRecord> _inWritingOrder(List<PortableSyncRecord> records) =>
+      records.sortedBy<num>(
+        (record) => record.deleted
+            ? 2
+            : _plainStringKeys.contains(record.id)
+            ? 1
+            : 0,
+      );
 
   Future<void> _applyToDynamicBox(
     Box<dynamic> box,

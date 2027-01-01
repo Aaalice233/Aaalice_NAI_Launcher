@@ -265,6 +265,8 @@ class _RecordingThumbnailStore extends TagLibraryPortableThumbnailStore {
     required String? extension,
     required Stream<List<int>>? bytes,
     String? existingPath,
+    bool keepsExisting = false,
+    TagLibraryThumbnailLinks? links,
   }) async {
     stagedEntryIds.add(entryId);
     extensions.add(extension);

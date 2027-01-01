@@ -481,7 +481,7 @@ void main() {
               () => here.coordinator.confirmPull({change.id}),
               writes: writes,
             );
-            expect(here.previewFiles.values, ['small another photo']);
+            expect(here.previewFiles.values, contains('small another photo'));
             here.put(libraryEntries, 'later');
 
             await here.push();
@@ -490,7 +490,7 @@ void main() {
               here.field(libraryEntries, 'entry', 'content'),
               'entry content',
             );
-            expect(here.previewFiles.values, ['small photo']);
+            expect(here.previewFiles, {'original.png': 'photo'});
             expect(here.models(libraryEntries), contains('later'));
           },
         );
@@ -596,6 +596,36 @@ void main() {
     final change = (await here.review()).single;
 
     expect(change.details.single.field, CloudSyncDetailField.other);
+  });
+
+  test('what the app only saved again is no difference', () async {
+    await syncBoth((device) {
+      for (final id in ['same', 'other']) {
+        device
+          ..put(libraryEntries, 'entry-$id')
+          ..put(fixedTags, 'tag-$id', {'promptType': null});
+      }
+    });
+    for (final key in [libraryEntries, fixedTags]) {
+      here.saveAgain(key);
+    }
+    there
+      ..put(libraryEntries, 'entry-other', {'content': 'there'})
+      ..put(fixedTags, 'tag-other', {'content': 'there'})
+      ..put(libraryEntries, 'entry-new')
+      ..saveAgain(libraryEntries);
+    await there.push();
+
+    final changes = await here.review();
+
+    expect(changes.kinds, {
+      'entry-other': 'modified cloud ticked',
+      'tag-other': 'modified cloud ticked',
+      'entry-new': 'added cloud ticked',
+    });
+    for (final change in changes) {
+      expect(change.details.single.field, CloudSyncDetailField.content);
+    }
   });
 
   test('differences are named and hold both versions', () async {

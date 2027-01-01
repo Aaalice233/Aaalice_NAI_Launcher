@@ -179,13 +179,17 @@ abstract class ReviewSection {
   bool tracks(ReviewItem item, Iterable<ReviewRecord> remote) =>
       remote.isNotEmpty;
 
-  /// Whether two values of the same [part] of [record] mean the same.
-  bool isSamePart(
-    PortableSyncRecord record,
-    String part,
-    Object? one,
-    Object? other,
-  ) => const DeepCollectionEquality().equals(one, other);
+  /// What [record] says once it has been written where [before] was. A field
+  /// that the app knows but that is missing is null. They are stored at once,
+  /// so a write that was cut short never leaves those of two versions.
+  Map<String, Object?> fieldsOf(
+    PortableSyncRecord record, {
+    PortableSyncRecord? before,
+  }) => record.data;
+
+  /// Whether the file of [record] is not stored at once with the fields, so
+  /// that they can be of two versions.
+  bool storesFileApart(PortableSyncRecord record) => false;
 
   Iterable<ReviewItem> items(Iterable<ReviewRecord> records);
 

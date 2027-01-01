@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/storage_keys.dart';
+import 'package:nai_launcher/core/agent/skill_archive_service.dart';
 import 'package:nai_launcher/core/agent/skill_catalog.dart';
 import 'package:nai_launcher/core/agent/harness/harness_types.dart';
 import 'package:nai_launcher/core/network/web_access/web_access_models.dart';
@@ -14,6 +15,7 @@ import 'package:nai_launcher/data/models/agent/agent_settings.dart';
 import 'package:nai_launcher/presentation/agent_settings/providers/agent_settings_provider.dart';
 import 'package:nai_launcher/data/models/prompt_assistant/prompt_assistant_models.dart';
 
+import '../../../helpers/faulty_disk.dart';
 import '../../../helpers/log_capture.dart';
 
 class _MemoryStorage extends LocalStorageService {
@@ -32,6 +34,20 @@ class _MemoryStorage extends LocalStorageService {
     }
     values[key] = value;
   }
+}
+
+/// Reads what is installed, even where a [FaultyDisk] prevents changes.
+class _ReadingSkillCatalogService extends SkillCatalogService {
+  const _ReadingSkillCatalogService();
+
+  @override
+  Future<SkillCatalogSnapshot> scan({
+    required List<SkillRoot> roots,
+    Map<String, bool> skillEnabledOverrides = const {},
+  }) => Zone.root.run(
+    () =>
+        super.scan(roots: roots, skillEnabledOverrides: skillEnabledOverrides),
+  );
 }
 
 class _ControlledSkillCatalogService extends SkillCatalogService {
@@ -468,6 +484,84 @@ void main() {
       );
     },
   );
+
+  for (final fault in [DiskFault.failTwice, DiskFault.failOn]) {
+    test(
+      'imports all Skills or tells that it did not, even if ${fault.label}',
+      () async {
+        final root = Directory('${temp.path}/pi-user/skills');
+        Future<void> put(Map<String, String> texts) async {
+          if (await root.exists()) await root.delete(recursive: true);
+          for (final MapEntry(:key, :value) in texts.entries) {
+            await _writeSkill(root, key, description: value);
+          }
+        }
+
+        const before = {'first': 'Old', 'third': 'Old'};
+        const after = {'first': 'New', 'second': 'New', 'third': 'New'};
+        await put(after);
+        final archive = await const SkillArchiveService().exportSkills([
+          for (final name in after.keys)
+            (name: name, manifest: File('${root.path}/$name/SKILL.md')),
+        ]);
+        final container = ProviderContainer(
+          overrides: [
+            localStorageServiceProvider.overrideWithValue(_MemoryStorage()),
+            secureStorageServiceProvider.overrideWithValue(
+              _MemorySecureStorage(),
+            ),
+            agentSettingsProvider.overrideWith(
+              () => AgentSettingsNotifier(
+                supportDirectory: temp,
+                workspaceDirectory: temp,
+                environment: const {},
+                skillCatalogService: const _ReadingSkillCatalogService(),
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        await _waitUntilInitialized(container);
+        final notifier = container.read(agentSettingsProvider.notifier);
+        Map<String, String> texts(SkillCatalogSnapshot skills) => {
+          for (final SkillCatalogEntry(:id, :skill) in skills.entries)
+            id: skill.description,
+        };
+        var unsettled = 0;
+
+        await atEveryChange(fault, (disk, reason) async {
+          await put(before);
+          await notifier.reloadSkills();
+
+          final error = await disk.run(
+            () => notifier.installSkills(
+              archive,
+              replaceSkillNames: before.keys.toSet(),
+            ),
+          );
+
+          // The page shows nothing but this error and a way to try again.
+          if (container.read(agentSettingsProvider).error.isNotEmpty) {
+            unsettled++;
+            await notifier.reloadSkills();
+          }
+          final installed = await const SkillCatalogService().scan(
+            roots: [SkillRoot(path: root.path, source: SkillSource.piUser)],
+          );
+          final expected = error == null ? after : before;
+          expect(texts(installed), expected, reason: reason);
+          expect(
+            texts(container.read(agentSettingsProvider).skills),
+            expected,
+            reason: reason,
+          );
+          return error == null;
+        });
+
+        expect(unsettled, fault == DiskFault.failOn ? isPositive : isZero);
+      },
+    );
+  }
 
   test(
     'defaults, explicit choices, new Skills, restart, and project switch persist',
@@ -966,14 +1060,18 @@ Map<String, bool> _skillStates(ProviderContainer container) => {
     entry.id: entry.enabled,
 };
 
-Future<void> _writeSkill(Directory root, String name) async {
+Future<void> _writeSkill(
+  Directory root,
+  String name, {
+  String? description,
+}) async {
   final directory = Directory('${root.path}${Platform.pathSeparator}$name');
   await directory.create(recursive: true);
   await File(
     '${directory.path}${Platform.pathSeparator}SKILL.md',
   ).writeAsString('''---
 name: $name
-description: $name test Skill
+description: ${description ?? '$name test Skill'}
 ---
 $name instructions.
 ''');

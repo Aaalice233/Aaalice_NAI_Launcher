@@ -234,8 +234,12 @@ abstract interface class CloudSyncDataSource {
   Future<void> saveBase(CloudSyncSnapshotData snapshot, String snapshotId);
 
   /// Removes staging and recovery material, along with anything earlier
-  /// releases kept for a pending upload.
-  Future<void> completeOperation(String operationId);
+  /// releases kept for a pending upload. Only one that [appliesLocally] also
+  /// leaves replaced local content behind.
+  Future<void> completeOperation(
+    String operationId, {
+    required bool appliesLocally,
+  });
 }
 
 /// Durable performance cache of backend verification proofs, as issued by
@@ -276,6 +280,13 @@ abstract interface class CloudSyncStateRepairer {
 
   /// Deletes what operations left behind that no journal knows of anymore.
   Future<void> discardOperations();
+}
+
+/// Optional clean-up after operations that are over. A file that is open
+/// elsewhere has to wait for the next one, and must not fail its own.
+abstract interface class CloudSyncLeftoverCleaner {
+  /// Only called while no operation is pending.
+  Future<void> clearUp();
 }
 
 /// Optional hook for data sources that must augment a captured local recovery

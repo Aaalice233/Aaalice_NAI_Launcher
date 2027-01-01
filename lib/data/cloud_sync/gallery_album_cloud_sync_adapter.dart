@@ -59,6 +59,11 @@ class GalleryAlbumCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
       (_) => RecordShape(
         CloudSyncItemType.galleryAlbum,
         title: (album) => shortTitle(album['name']),
+        // 数据库里已有的相簿保留原来的创建时间
+        writtenOver: (album, before) => {
+          ...album,
+          'createdAt': before['createdAt'],
+        },
         fields: const {
           'name': RecordField(CloudSyncDetailField.name),
           'description': RecordField(CloudSyncDetailField.description),

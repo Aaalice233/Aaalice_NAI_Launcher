@@ -54,6 +54,25 @@ void main() {
     );
   });
 
+  test('gives every installed file the requested modification time', () async {
+    final target = Directory('${temp.path}/target');
+
+    await service.install(
+      bytes: _zip([
+        ArchiveFile.string('demo/SKILL.md', _skill('demo', 'Demo skill')),
+        ArchiveFile.string('demo/references/guide.md', 'guide'),
+      ]),
+      targetDirectory: target,
+      installedAt: DateTime(2020),
+    );
+
+    final files = target.listSync(recursive: true).whereType<File>();
+    expect(files, hasLength(2));
+    for (final file in files) {
+      expect(file.lastModifiedSync(), DateTime(2020));
+    }
+  });
+
   test('extracts archives behind the shared compute gate', () async {
     final source = Directory('${temp.path}/source/gated');
     await source.create(recursive: true);
@@ -611,9 +630,10 @@ void main() {
     File(
       '${newlyInstalled.path}/SKILL.md',
     ).writeAsStringSync(_skill('b', 'New B'));
+    Directory('${transaction.path}/staged/c').createSync(recursive: true);
     File('${transaction.path}/transaction.json').writeAsStringSync(
       jsonEncode({
-        'names': ['a', 'b'],
+        'names': ['a', 'b', 'c'],
         'backedUpNames': ['a'],
       }),
     );
@@ -633,6 +653,7 @@ void main() {
     final beforeMove = Directory('${target.path}/.skill-import-before')
       ..createSync();
     Directory('${beforeMove.path}/backups').createSync();
+    Directory('${beforeMove.path}/staged/a').createSync(recursive: true);
     final original = Directory('${target.path}/a')..createSync();
     File(
       '${original.path}/SKILL.md',
@@ -655,6 +676,7 @@ void main() {
     final backup = Directory('${afterMove.path}/backups/a')
       ..createSync(recursive: true);
     File('${backup.path}/SKILL.md').writeAsStringSync(_skill('a', 'Original'));
+    Directory('${afterMove.path}/staged/a').createSync(recursive: true);
     original.deleteSync(recursive: true);
     File('${afterMove.path}/transaction.json').writeAsStringSync(
       jsonEncode({
@@ -706,6 +728,8 @@ void main() {
     final transaction = Directory('${target.path}/.skill-import-cut-off');
     final backups = Directory('${transaction.path}/backups')
       ..createSync(recursive: true);
+    final staged = Directory('${transaction.path}/staged/a')
+      ..createSync(recursive: true);
     File(
       '${transaction.path}/transaction.json',
     ).writeAsStringSync('{"names":["a"],"backed');
@@ -717,6 +741,7 @@ void main() {
 
     // Something was moved away, so only the journal could tell where to.
     Directory('${backups.path}/b').createSync(recursive: true);
+    staged.createSync(recursive: true);
     File('${transaction.path}/transaction.json').writeAsStringSync('');
     await expectLater(
       service.recoverInterruptedInstalls(target),
@@ -735,6 +760,7 @@ void main() {
       final transaction = Directory('${target.path}/.skill-import-malicious')
         ..createSync();
       final backups = Directory('${transaction.path}/backups')..createSync();
+      Directory('${transaction.path}/staged/a').createSync(recursive: true);
       await Link('${backups.path}/a').create(original.path);
       File('${transaction.path}/transaction.json').writeAsStringSync(
         jsonEncode({

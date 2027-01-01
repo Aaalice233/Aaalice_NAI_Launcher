@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/cloud_sync/change_review.dart';
@@ -176,24 +177,19 @@ class VibeLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 
   @override
   Future<void> apply(List<PortableSyncRecord> records) async {
-    for (final record in records.where((value) => value.kind == 'category')) {
-      final categoryId =
-          (record.data['categoryId'] ?? record.id.split(':').last) as String;
-      if (record.deleted) {
-        await _storage.deleteCategory(categoryId);
-      } else {
-        await _storage.saveCategory(
-          VibeLibraryCategory(
-            id: categoryId,
-            name: record.data['name']! as String,
-            parentId: record.data['parentId'] as String?,
-            sortOrder: record.data['sortOrder']! as int,
-            createdAt: DateTime.parse(
-              record.data['createdAt']! as String,
-            ).toUtc(),
-          ),
-        );
-      }
+    final categories = records.where((value) => value.kind == 'category');
+    for (final record in categories.where((value) => !value.deleted)) {
+      await _storage.saveCategory(
+        VibeLibraryCategory(
+          id: _categoryId(record),
+          name: record.data['name']! as String,
+          parentId: record.data['parentId'] as String?,
+          sortOrder: record.data['sortOrder']! as int,
+          createdAt: DateTime.parse(
+            record.data['createdAt']! as String,
+          ).toUtc(),
+        ),
+      );
     }
     for (final record in records.where((value) => value.kind == 'entry')) {
       final entryId =
@@ -260,7 +256,23 @@ class VibeLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         rethrow;
       }
     }
+    // What is still in a deleted category moves to its parent. After an
+    // interruption, whatever moved that way would count as edited.
+    final deleted = categories.where((value) => value.deleted).map(_categoryId);
+    for (final categoryId in await _innermostFirst(deleted)) {
+      await _storage.deleteCategory(categoryId);
+    }
   }
+
+  Future<List<String>> _innermostFirst(Iterable<String> categoryIds) async {
+    final stored = await _storage.readStoredCategories();
+    return categoryIds.sortedBy<num>(
+      (categoryId) => stored.getDescendantIds(categoryId).length,
+    );
+  }
+
+  static String _categoryId(PortableSyncRecord record) =>
+      (record.data['categoryId'] ?? record.id.split(':').last) as String;
 
   DateTime? _date(Object? value) =>
       value is String ? DateTime.parse(value).toUtc() : null;

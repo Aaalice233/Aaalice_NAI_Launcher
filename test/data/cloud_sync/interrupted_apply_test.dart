@@ -214,7 +214,7 @@ void main() {
     /// Killed after `demo` was moved away, before its new version was in place.
     void interruptInstall(LibraryTestDevice device) {
       final pending = '${device.skillFolder.path}/.skill-import-1';
-      Directory('$pending/staged').createSync(recursive: true);
+      Directory('$pending/staged/demo').createSync(recursive: true);
       Directory('$pending/backups').createSync();
       File(
         '$pending/transaction.json',

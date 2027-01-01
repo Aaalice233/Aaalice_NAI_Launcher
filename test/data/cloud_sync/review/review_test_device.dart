@@ -14,6 +14,8 @@ import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 import 'package:nai_launcher/data/cloud_sync/compressed_preview_cache.dart';
 import 'package:nai_launcher/data/cloud_sync/tag_library_thumbnail_compressor.dart';
 import 'package:nai_launcher/data/cloud_sync/verified_blob_store.dart';
+import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
+import 'package:nai_launcher/data/models/tag_library/tag_library_entry.dart';
 import 'package:nai_launcher/data/repositories/online_gallery_blacklist_repository.dart';
 import 'package:nai_launcher/data/services/fixed_tag/fixed_tag_usage_record_store.dart';
 import 'package:nai_launcher/data/services/tag_library_io_service.dart';
@@ -81,7 +83,7 @@ class ReviewTestDevice {
             _PreviewFiles(previewFiles, () => whileStoringPreview?.call()),
             previewCache: CompressedPreviewCache(root, blobs),
             includeThumbnails: previews,
-            thumbnailCompressor: _MarkingCompressor(
+            thumbnailCompressor: MarkingCompressor(
               () => compressions++,
               recompresses: recompressesPreviews,
             ),
@@ -122,6 +124,15 @@ class ReviewTestDevice {
   }
 
   void remove(String key, String id) => _store(key, models(key)..remove(id));
+
+  /// Writes the whole list like the app does when any entry in it changes. That
+  /// fills in what older versions did not store.
+  void saveAgain(String key) => _store(key, {
+    for (final MapEntry(key: id, value: model) in models(key).entries)
+      id: key == fixedTags
+          ? FixedTagEntry.fromJson(model).toJson()
+          : TagLibraryEntry.fromJson(model).toJson(),
+  });
 
   void _store(String key, Map<String, Map<String, Object?>> models) =>
       settings.values[key] = jsonEncode(models.values.toList());
@@ -235,6 +246,8 @@ class _PreviewFiles extends TagLibraryIOService {
   final Map<String, String> files;
   final void Function() whileStoring;
 
+  static const _keptSuffix = '.cloud-undo';
+
   @override
   Future<int?> thumbnailLength(String? filePath) async =>
       files[filePath]?.length;
@@ -250,15 +263,55 @@ class _PreviewFiles extends TagLibraryIOService {
       };
 
   @override
+  Future<PortableThumbnailMutation?> restorePortableThumbnail(
+    String entryId, {
+    required String? path,
+    required bool hadFile,
+    String? existingPath,
+    TagLibraryThumbnailLinks? links,
+  }) async {
+    final original = hadFile
+        ? files.remove('$path$_keptSuffix') ?? files.remove(path)
+        : null;
+    if (hadFile && original == null) return null;
+    files.removeWhere(
+      (path, _) => path == existingPath || path.startsWith('synced/$entryId.'),
+    );
+    if (original != null) files[path!] = original;
+    return PortableThumbnailMutation(path, null, const {});
+  }
+
+  @override
+  Future<bool> discardKeptThumbnails(
+    Iterable<String> paths, {
+    required TagLibraryThumbnailLinks links,
+  }) async {
+    files.removeWhere((path, _) => path.endsWith(_keptSuffix));
+    return true;
+  }
+
+  @override
+  Future<void> deleteInterruptedThumbnails(
+    Set<String> entryIds, {
+    required Iterable<String> paths,
+    required TagLibraryThumbnailLinks links,
+  }) async {}
+
+  @override
   Future<PortableThumbnailMutation> stagePortableThumbnail(
     String entryId, {
     required String? extension,
     required Stream<List<int>>? bytes,
     String? existingPath,
+    bool keepsExisting = false,
+    TagLibraryThumbnailLinks? links,
   }) async {
     whileStoring();
     final path = extension == null ? null : 'synced/$entryId$extension';
-    files.remove(existingPath);
+    final existing = files.remove(existingPath);
+    if (keepsExisting && existing != null) {
+      files['$existingPath$_keptSuffix'] = existing;
+    }
     if (path != null) {
       files[path] = utf8.decode(await bytes!.expand((part) => part).toList());
     }
@@ -266,8 +319,9 @@ class _PreviewFiles extends TagLibraryIOService {
   }
 }
 
-class _MarkingCompressor extends TagLibraryThumbnailCompressor {
-  const _MarkingCompressor(this.onCompress, {required this.recompresses});
+/// Marks previews as compressed instead of decoding real images.
+class MarkingCompressor extends TagLibraryThumbnailCompressor {
+  const MarkingCompressor(this.onCompress, {this.recompresses = false});
 
   final void Function() onCompress;
   final bool recompresses;

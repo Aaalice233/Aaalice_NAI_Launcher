@@ -74,15 +74,24 @@ class CloudSyncDataAdapterRegistry {
   Future<void> preflight(Iterable<PortableSyncRecord> records) =>
       _preflight(_group(records));
 
-  /// [beforeWriting] runs between the last check and the first mutation.
+  /// [beforeWriting] runs between the last check and the first mutation. It
+  /// receives the notes that [rollback] needs to undo the write, by the IDs of
+  /// the adapters.
   Future<void> apply(
     Iterable<PortableSyncRecord> records, {
-    Future<void> Function()? beforeWriting,
+    Future<void> Function(Map<String, CloudSyncUndoNotes> undoNotes)?
+    beforeWriting,
   }) async {
     final groups = _group(records);
     if (groups.isEmpty) return;
     await _preflight(groups);
-    await beforeWriting?.call();
+    if (beforeWriting != null) {
+      await beforeWriting({
+        for (final MapEntry(key: adapter, value: group) in groups.entries)
+          if (adapter is CloudSyncUndoNotesAdapter)
+            adapter.id: await adapter.takeUndoNotes(group),
+      });
+    }
     for (final MapEntry(key: adapter, value: group) in groups.entries) {
       await adapter.apply(group);
     }
@@ -90,18 +99,43 @@ class CloudSyncDataAdapterRegistry {
   }
 
   /// Puts back [records] after an interrupted [apply]. They were exported
-  /// here, so they are not checked again.
-  Future<void> rollback(Iterable<PortableSyncRecord> records) async {
+  /// here, so they are not checked again. [undoNotes] are what [apply] noted
+  /// before it wrote anything, or null if that is not known anymore.
+  Future<void> rollback(
+    Iterable<PortableSyncRecord> records, {
+    required Map<String, CloudSyncUndoNotes>? undoNotes,
+  }) async {
     final groups = _group(records);
+    for (final adapter in adapters) {
+      if (undoNotes?[adapter.id]?.isNotEmpty ?? false) groups[adapter] ??= [];
+    }
     if (groups.isEmpty) return;
     for (final MapEntry(key: adapter, value: group) in groups.entries) {
-      if (adapter is CloudSyncRollbackAdapter) {
-        await adapter.rollback(group);
-      } else {
-        await adapter.apply(group);
+      switch (adapter) {
+        case final CloudSyncUndoNotesAdapter adapter:
+          await adapter.undo(
+            group,
+            undoNotes == null ? null : undoNotes[adapter.id] ?? const {},
+          );
+        case final CloudSyncRollbackAdapter adapter:
+          await adapter.rollback(group);
+        default:
+          await adapter.apply(group);
       }
     }
     await _notifyApplied(groups);
+  }
+
+  /// Gives up the possibility to undo the write that took these [undoNotes].
+  /// Returns false if something it kept is left for the next time.
+  Future<bool> discardKept(Map<String, CloudSyncUndoNotes>? undoNotes) async {
+    var isDone = true;
+    for (final adapter in _adapters.values) {
+      if (adapter is! CloudSyncKeptContentAdapter) continue;
+      final CloudSyncUndoNotes notes = undoNotes?[adapter.id] ?? const {};
+      if (!await adapter.discardKept(notes)) isDone = false;
+    }
+    return isDone;
   }
 
   _RecordGroups _group(Iterable<PortableSyncRecord> records) {

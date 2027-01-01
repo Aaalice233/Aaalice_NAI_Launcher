@@ -118,7 +118,6 @@ class CloudSyncOperationRunner {
                 )
               : state.snapshots,
           clearPendingPreview: true,
-          pendingFfdkjInstall: readPendingFfdkjIntent(),
         ),
       );
       await persistSyncState(outcome.snapshotId, lastSync);
@@ -187,7 +186,6 @@ class CloudSyncOperationRunner {
           conflicts: const [],
           clearProgress: true,
           clearPendingPreview: true,
-          pendingFfdkjInstall: readPendingFfdkjIntent(),
         ),
       );
       await persistSyncState(outcome.snapshotId, lastSync);
@@ -311,7 +309,6 @@ class CloudSyncOperationRunner {
         remoteRevision: outcome.snapshotId,
         remoteExists: true,
         clearPendingPreview: true,
-        pendingFfdkjInstall: readPendingFfdkjIntent(),
       ),
     );
     await persistSyncState(outcome.snapshotId, lastSync);
@@ -390,6 +387,8 @@ class CloudSyncOperationRunner {
         onComplete: (metrics) {
           writeState(
             readState().copyWith(
+              // Even a failed operation may have undone an interrupted one.
+              pendingFfdkjInstall: readPendingFfdkjIntent(),
               metrics: CloudSyncMetricsView(
                 elapsedMilliseconds: metrics.elapsed.inMilliseconds,
                 requestCount: metrics.requestCount,

@@ -37,12 +37,15 @@ class CloudSyncOperationStorage {
   final Expando<Map<String, CloudSyncStoredSnapshot>> _readByOperation =
       Expando();
 
+  static const _undoFolder = 'undo';
+
   Directory get base => Directory('${root.path}/base');
   Directory stage(String id) => Directory('${root.path}/staging/$id');
   Directory nextBase(String id) => Directory('${root.path}/next-base/$id');
   Directory recovery(String id) => Directory('${root.path}/recovery/$id');
   Directory baseRecovery(String id) =>
       Directory('${root.path}/base-recovery/$id');
+  Directory undo(String id) => Directory('${root.path}/$_undoFolder/$id');
   Directory upload(String id) => Directory('${root.path}/upload/$id');
 
   Future<void> writeSnapshot(
@@ -373,17 +376,26 @@ class CloudSyncOperationStorage {
     }
   }
 
-  /// Deletes what every operation left behind.
+  /// The operations that have an [undo] folder. It outlives its operation for
+  /// as long as something is left to clear up.
+  Future<List<String>> undoIds() async {
+    final folder = Directory('${root.path}/$_undoFolder');
+    if (!await folder.exists()) return const [];
+    return [
+      await for (final entity in folder.list())
+        if (entity is Directory) _fileName(entity.path),
+    ];
+  }
+
+  /// Deletes what every operation left behind, apart from [undo].
   Future<void> deleteOperations() async {
-    for (final directory in _operationRoots) {
+    for (final directory in [
+      ..._operationSnapshotRoots,
+      Directory('${root.path}/upload'),
+    ]) {
       if (await directory.exists()) await directory.delete(recursive: true);
     }
   }
-
-  List<Directory> get _operationRoots => [
-    ..._operationSnapshotRoots,
-    Directory('${root.path}/upload'),
-  ];
 
   List<Directory> get _operationSnapshotRoots => [
     for (final name in const [

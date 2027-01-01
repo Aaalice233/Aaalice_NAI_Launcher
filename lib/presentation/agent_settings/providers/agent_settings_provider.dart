@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -444,6 +445,22 @@ class AgentSettingsNotifier extends Notifier<AgentSettingsState> {
       if (!ref.mounted || generation != _skillReloadGeneration) return;
       state = state.copyWith(refreshingSkills: false, error: error.toString());
       rethrow;
+    }
+  }
+
+  Future<void> installSkills(
+    Uint8List archive, {
+    required Set<String> replaceSkillNames,
+  }) async {
+    try {
+      await const SkillArchiveService().install(
+        bytes: archive,
+        targetDirectory: await userSkillDirectory(),
+        replaceSkillNames: replaceSkillNames,
+      );
+    } finally {
+      // 没装成、当场也没能退回的，扫描前会先退回
+      await reloadSkills();
     }
   }
 

@@ -43,6 +43,37 @@ abstract interface class CloudSyncRollbackAdapter
   Future<void> rollback(List<PortableSyncRecord> records);
 }
 
+/// JSON values that describe what a write changes apart from its records, by
+/// the ID of the record that does it.
+typedef CloudSyncUndoNotes = Map<String, Map<String, Object?>>;
+
+/// Implemented by adapters whose writes change more here than their records
+/// hold. A recovery point has no place for the rest, because it can become the
+/// base of a later merge.
+abstract interface class CloudSyncUndoNotesAdapter
+    implements CloudSyncDataAdapter {
+  /// Called with the same list as [preflight] and [apply], between them.
+  Future<CloudSyncUndoNotes> takeUndoNotes(List<PortableSyncRecord> records);
+
+  /// Puts back what [records] replaced and what their [notes] describe, except
+  /// for anything that was changed again since. Such records are not passed,
+  /// but their notes are. [notes] are null if they were lost or never taken.
+  Future<void> undo(
+    List<PortableSyncRecord> records,
+    CloudSyncUndoNotes? notes,
+  );
+}
+
+/// Implemented by adapters that set replaced content aside for an undo, which
+/// costs nothing, instead of copying it into their notes.
+abstract interface class CloudSyncKeptContentAdapter
+    implements CloudSyncUndoNotesAdapter {
+  /// Deletes what was kept, now that nothing will be undone anymore. [notes] are
+  /// those of the write, or empty if they were lost. Returns false if something
+  /// is left for the next time, which must not fail the operation.
+  Future<bool> discardKept(CloudSyncUndoNotes notes);
+}
+
 /// Implemented by adapters whose portable IDs also occur in metadata or
 /// resource paths. A conflict copy must be a complete, independently
 /// applicable business record.

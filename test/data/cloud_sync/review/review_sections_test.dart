@@ -43,18 +43,12 @@ void main() {
     List<ReviewSection> sections,
   ) {
     final records = StoredRecords(adapterId, sections);
-    final directory = Directory('${root.path}/$name');
-    return (
-      SyncCoordinator(
-        backend: backend,
-        dataSource: AppCloudSyncDataSource(
-          registry: CloudSyncDataAdapterRegistry([records]),
-          root: directory,
-        ),
-        journalStore: JournalStore(File('${directory.path}/journal.json')),
-      ),
-      records,
+    final device = StoredRecordsDevice(
+      backend,
+      Directory('${root.path}/$name'),
+      [records],
     );
+    return (device.coordinator, records);
   }
 
   /// Syncs what [before] sets up, pushes [there] from another device after
@@ -576,7 +570,6 @@ void main() {
       tagLibraryIO: TagLibraryIOService(),
       tagPreviewCache: CompressedPreviewCache(root, VerifiedBlobStore(root)),
       isFfdkjInstalled: () => false,
-      recordPendingFfdkjInstallIntent: () async {},
       contentSelection: const CloudSyncContentSelection(),
       agentSkills: AgentSkillsCloudSyncAdapter(
         roots: const [],

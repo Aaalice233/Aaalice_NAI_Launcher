@@ -61,7 +61,6 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
   required TagLibraryIOService tagLibraryIO,
   required CompressedPreviewCache tagPreviewCache,
   required bool Function() isFfdkjInstalled,
-  required Future<void> Function() recordPendingFfdkjInstallIntent,
   required CloudSyncContentSelection contentSelection,
   AgentSkillsCloudSyncAdapter? agentSkills,
 }) {
@@ -200,10 +199,7 @@ CloudSyncDataAdapterRegistry createAppCloudSyncAdapterRegistry({
     FixedTagUsageCloudSyncAdapter(FixedTagUsageRecordStore()),
     VibeLibraryCloudSyncAdapter(vibeLibrary),
     PreciseRefCloudSyncAdapter(preciseRefLibrary),
-    FfdkjInstallIntentAdapter(
-      isInstalled: isFfdkjInstalled,
-      recordPendingIntent: recordPendingFfdkjInstallIntent,
-    ),
+    FfdkjInstallIntentAdapter(localStorage, isInstalled: isFfdkjInstalled),
   ]);
 }
 
