@@ -16,6 +16,9 @@ class FakeDriveApi implements HttpClientAdapter {
   var rateLimitResponses = 0;
   String? rateLimitPath;
   bool loseNextCreateResponse = false;
+
+  /// Drive lists a new file only a while after it has stored it.
+  bool Function(FakeDriveFile file) isListed = (_) => true;
   var _nextId = 1;
 
   void addFile({
@@ -125,6 +128,7 @@ class FakeDriveApi implements HttpClientAdapter {
       r"key='recordType' and value='([^']+)'",
     ).firstMatch(query)?.group(1);
     final filtered = files.values
+        .where(isListed)
         .where((file) => name == null || file.name == name)
         .where(
           (file) => type == null || file.appProperties['recordType'] == type,

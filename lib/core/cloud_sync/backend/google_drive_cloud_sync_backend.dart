@@ -7,10 +7,11 @@ import 'package:dio/dio.dart';
 
 import '../../utils/byte_content.dart';
 import '../operation.dart';
-import 'cloud_object_inventory_verifier.dart';
+import '../outage_wait.dart';
 import '../telemetry.dart';
 import 'backend_http.dart';
 import 'cloud_namespace.dart';
+import 'cloud_object_inventory_verifier.dart';
 import 'cloud_object_naming.dart';
 import 'cloud_sync_backend.dart';
 
@@ -29,9 +30,11 @@ class GoogleDriveCloudSyncBackend
     required this.namespace,
     Dio? dio,
     Uri? apiBaseUri,
+    BackendHttpSleeper? sleeper,
   }) : _accessTokenProvider = accessTokenProvider,
        _http = BackendHttp(
          dio: dio,
+         sleeper: sleeper,
          observer: (metric) => CloudSyncTelemetry.recordRequest(
            bytesRead: metric.responseBytes ?? 0,
            bytesWritten: metric.requestBytes ?? 0,
@@ -50,6 +53,10 @@ class GoogleDriveCloudSyncBackend
   static const _fileFields =
       'id,name,size,md5Checksum,modifiedTime,version,appProperties';
   static const _listFields = 'nextPageToken,files($_fileFields)';
+
+  /// Drive may still be storing a file whose upload has just lost its
+  /// connection, and lists it a moment later.
+  static const _settlingTime = Duration(seconds: 5);
 
   final Future<String> Function() _accessTokenProvider;
   final BackendHttp _http;
@@ -299,7 +306,7 @@ class GoogleDriveCloudSyncBackend
       if (response.statusCode != 204 && response.statusCode != 404) {
         _throwResponse(response, '删除 namespace 文件');
       }
-      inventory[file.name]?.removeWhere((candidate) => candidate.id == file.id);
+      _inventoryScope.recordDeletedFile(file);
     }
     _verifiedObjectProofs.clear();
   }
@@ -358,38 +365,41 @@ class GoogleDriveCloudSyncBackend
         '上传内容与声明的 SHA-256 不一致。',
       );
     }
-    final existing = await _candidates(type, name);
-    if (existing.isNotEmpty) {
-      final found = await _readImmutableCandidates(existing, maxBytes);
-      if (_hashBytes(found.read.bytes) != expectedHash) {
+    return OutageWait.retry(minDelay: _settlingTime, (isRepeat) async {
+      if (isRepeat) _inventoryScope.invalidate();
+      final existing = await _candidates(type, name);
+      if (existing.isNotEmpty) {
+        final found = await _readImmutableCandidates(existing, maxBytes);
+        if (_hashBytes(found.read.bytes) != expectedHash) {
+          throw const CloudBackendException(
+            CloudBackendErrorKind.conflict,
+            'Google Drive 中已存在同名但内容不同的不可变数据。',
+          );
+        }
+        if (type == 'object') {
+          _verifiedObjectProofs[name] = _proof(
+            found.file.id,
+            found.file.revision,
+          );
+        }
+        return CloudCommitResult(revision: found.read.revision);
+      }
+      final created = await _create(type, name, bytes);
+      final expectedMd5 = md5.convert(bytes).toString();
+      final verified = created.md5Checksum != expectedMd5
+          ? await _download(created, maxBytes)
+          : null;
+      if (verified != null && _hashBytes(verified.bytes) != expectedHash) {
         throw const CloudBackendException(
           CloudBackendErrorKind.conflict,
-          'Google Drive 中已存在同名但内容不同的不可变数据。',
+          'Google Drive 上传后的不可变数据校验失败。',
         );
       }
       if (type == 'object') {
-        _verifiedObjectProofs[name] = _proof(
-          found.file.id,
-          found.file.revision,
-        );
+        _verifiedObjectProofs[name] = _proof(created.id, created.revision);
       }
-      return CloudCommitResult(revision: found.read.revision);
-    }
-    final created = await _create(type, name, bytes);
-    final expectedMd5 = md5.convert(bytes).toString();
-    final verified = created.md5Checksum != expectedMd5
-        ? await _download(created, maxBytes)
-        : null;
-    if (verified != null && _hashBytes(verified.bytes) != expectedHash) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.conflict,
-        'Google Drive 上传后的不可变数据校验失败。',
-      );
-    }
-    if (type == 'object') {
-      _verifiedObjectProofs[name] = _proof(created.id, created.revision);
-    }
-    return CloudCommitResult(revision: created.revision);
+      return CloudCommitResult(revision: created.revision);
+    });
   }
 
   Future<CloudCommitResult> _commitMutable(
@@ -466,7 +476,7 @@ class GoogleDriveCloudSyncBackend
       ..add(bytes)
       ..add(utf8.encode('\r\n--$boundary--\r\n'));
     // A lost create response is ambiguous and Drive has no idempotency key.
-    // Let the caller retry from a fresh list instead of creating duplicates.
+    // Callers start over from a fresh list instead of creating duplicates.
     try {
       final response = await _request(
         'POST',
@@ -492,12 +502,12 @@ class GoogleDriveCloudSyncBackend
           'Google Drive 上传响应与请求的同步文件不一致。',
         );
       }
-      _addToInventory(file);
+      _inventoryScope.recordWrittenFile(file);
       return file;
     } catch (_) {
       // Once the request was sent, a missing or invalid response cannot prove
-      // that Drive did not create the file. The next operation must re-list.
-      _invalidateAfterAmbiguousWrite();
+      // that Drive did not create the file.
+      _inventoryScope.invalidate();
       rethrow;
     }
   }
@@ -530,34 +540,12 @@ class GoogleDriveCloudSyncBackend
         'Google Drive 更新响应与请求的同步文件不一致。',
       );
     }
-    final candidates = _inventoryScope.inventory?[current.name];
-    final index = candidates?.indexWhere((file) => file.id == current.id) ?? -1;
-    if (index < 0) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.invalidResponse,
-        'Google Drive 更新响应与当前 inventory 不一致。',
-      );
-    }
-    candidates![index] = file;
+    _inventoryScope.recordWrittenFile(file);
     return file;
-  }
-
-  void _invalidateAfterAmbiguousWrite() {
-    if (OperationToken.current == null) {
-      _unscopedInventory.invalidate();
-    } else {
-      _inventoryScope.markUnusable();
-    }
   }
 
   Future<Map<String, List<_DriveFile>>> _loadInventory() async {
     final scope = _inventoryScope;
-    if (scope.unusable) {
-      throw const CloudBackendException(
-        CloudBackendErrorKind.invalidResponse,
-        'Google Drive 当前操作的 inventory 已失效，请开始新操作后重试。',
-      );
-    }
     final cached = scope.inventory;
     if (cached != null) return cached;
     final loading = scope.inventoryLoad;
@@ -574,6 +562,7 @@ class GoogleDriveCloudSyncBackend
   Future<Map<String, List<_DriveFile>>> _fetchInventory(
     _DriveInventoryScope scope,
   ) async {
+    final revision = scope.revision;
     final result = <String, List<_DriveFile>>{};
     final seenPageTokens = <String>{};
     var pageCount = 0;
@@ -644,7 +633,8 @@ class GoogleDriveCloudSyncBackend
         );
       }
     } while (pageToken != null);
-    scope.inventory = result;
+    scope.addWrittenFiles(result);
+    if (scope.revision == revision) scope.inventory = result;
     return result;
   }
 
@@ -657,14 +647,6 @@ class GoogleDriveCloudSyncBackend
       );
     }
     return candidates;
-  }
-
-  void _addToInventory(_DriveFile file) {
-    final inventory = _inventoryScope.inventory;
-    if (inventory == null) {
-      throw StateError('Google Drive inventory was not loaded before write');
-    }
-    (inventory[file.name] ??= []).add(file);
   }
 
   static _DriveFile _decodeFile(Response<Uint8List> response, String action) {
@@ -843,18 +825,38 @@ class GoogleDriveCloudSyncBackend
 class _DriveInventoryScope {
   Map<String, List<_DriveFile>>? inventory;
   Future<Map<String, List<_DriveFile>>>? inventoryLoad;
-  bool unusable = false;
 
+  /// Grows whenever a listing that is still being read has become outdated.
+  int revision = 0;
+
+  /// Files written here by id. A listing read at the same time may lack them.
+  final Map<String, _DriveFile> _writtenFiles = {};
+
+  void recordWrittenFile(_DriveFile file) {
+    _writtenFiles[file.id] = file;
+    final files = inventory?[file.name] ??= [];
+    files
+      ?..removeWhere((other) => other.id == file.id)
+      ..add(file);
+  }
+
+  void recordDeletedFile(_DriveFile file) {
+    _writtenFiles.remove(file.id);
+    inventory?[file.name]?.removeWhere((other) => other.id == file.id);
+  }
+
+  void addWrittenFiles(Map<String, List<_DriveFile>> listing) {
+    for (final written in _writtenFiles.values) {
+      final files = listing[written.name] ??= [];
+      if (files.every((file) => file.id != written.id)) files.add(written);
+    }
+  }
+
+  /// Makes the next access read a new listing.
   void invalidate() {
     inventory = null;
     inventoryLoad = null;
-    unusable = false;
-  }
-
-  void markUnusable() {
-    inventory = null;
-    inventoryLoad = null;
-    unusable = true;
+    revision++;
   }
 }
 

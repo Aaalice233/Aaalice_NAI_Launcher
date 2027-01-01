@@ -15,6 +15,8 @@ import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
 import 'fake_cloud_providers.dart';
 import 'large_folder_sync_contract.dart';
+import 'transfer_outage_contract.dart';
+import 'upload_outage_contract.dart';
 import 'webdav_fake_api.dart';
 import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
@@ -94,8 +96,11 @@ void main() {
     },
   );
 
-  runLargeFolderSyncContract(fakeWebDav);
-  runLargeFolderSyncContract(fakeNutstore);
+  for (final provider in [fakeWebDav, fakeNutstore]) {
+    runLargeFolderSyncContract(provider);
+    runUploadOutageContract(provider);
+    runTransferOutageContract(provider);
+  }
 
   test('default backend reads only the isolated v3 namespace', () async {
     final adapter = RecordingAdapter((request) {

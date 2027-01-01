@@ -641,6 +641,12 @@ void main() {
     expect(find.text('1 / 4'), findsOneWidget);
     expect(fraction(), 0.25);
 
+    // 断网等待时保留原来的条数和比例。
+    await show(stage: 'retryWaiting', completed: 1, total: 4);
+    expect(find.text('等待重试'), findsOneWidget);
+    expect(find.text('1 / 4'), findsOneWidget);
+    expect(fraction(), 0.25);
+
     await show(stage: 'uploading', completed: 0, total: 3, bytes: 4096);
     expect(find.text('0 / 3'), findsOneWidget);
     expect(find.text('已传输'), findsOneWidget);

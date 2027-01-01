@@ -1,3 +1,4 @@
+import '../outage_wait.dart';
 import 'backend_http.dart';
 import 'cloud_sync_backend.dart';
 import 'webdav_multistatus_parser.dart';
@@ -57,10 +58,13 @@ class WebDavCollectionEnsurer {
   }
 
   Future<void> _ensureOne(Uri collection) async {
-    final created = await http.request(
-      'MKCOL',
-      collection,
-      headers: {...headers, 'Content-Length': '0'},
+    // A collection that an earlier attempt created is recognized below.
+    final created = await OutageWait.retry(
+      (_) => http.request(
+        'MKCOL',
+        collection,
+        headers: {...headers, 'Content-Length': '0'},
+      ),
     );
     final status = created.statusCode ?? 0;
     if (const {200, 201, 204}.contains(status)) return;

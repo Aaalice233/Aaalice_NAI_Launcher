@@ -57,6 +57,18 @@ void main() {
     );
   });
 
+  test('an unreachable login service counts as a network failure', () {
+    expect(
+      cloudSyncErrorMessage(
+        const CloudDriveOAuthException(
+          CloudDriveOAuthFailureCode.networkUnavailable,
+          '',
+        ),
+      ),
+      cloudSyncErrorMessage(const CloudConnectionLostException('')),
+    );
+  });
+
   test('failures that have nothing to do with the connection say so', () {
     const rejected = CloudSyncPreflightException('Album identity mismatch');
     const locked = PathAccessException('note.json', OSError('in use', 32));

@@ -6,7 +6,9 @@ import 'package:nai_launcher/core/cloud_sync/backend/backend_http.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/webdav_propfind.dart';
 
+import '../virtual_clock.dart';
 import 'backend_test_support.dart';
+import 'lossy_connection.dart';
 
 void main() {
   final folder = Uri.parse('https://dav.example/sync/objects/');
@@ -95,6 +97,74 @@ void main() {
     expect(result.value, ['a', 'b']);
     expect(result.isComplete, isFalse);
     expect(requests, hasLength(1));
+  });
+
+  group('on an unreliable network', () {
+    late VirtualClock clock;
+    late LossyConnection connection;
+    late WebDavPropfind propfind;
+
+    setUp(() {
+      clock = VirtualClock();
+      connection = LossyConnection(RecordingAdapter((_) => _page(['a'])), clock)
+        ..cutsOff = (_) => clock.now < const Duration(seconds: 10);
+      propfind = WebDavPropfind(
+        http: BackendHttp(
+          dio: Dio()..httpClientAdapter = connection,
+          sleeper: clock.sleep,
+        ),
+        headers: const {},
+      );
+    });
+
+    Future<T> online<T>(Future<T> Function() action) =>
+        (clock.outageWait()..recordAnswer()).run(action);
+
+    Future<WebDavPropfindResult<List<String>>> list() => online(
+      () => propfind.list(
+        folder,
+        properties: ['getetag'],
+        start: () => [],
+        add: (names, resource) {
+          names.add(resource.href);
+          return true;
+        },
+      ),
+    );
+
+    test('looking up a single file waits while answers break off', () async {
+      final lookup = await online(
+        () => propfind.lookUp(folder.resolve('a'), properties: ['getetag']),
+      );
+
+      expect(lookup.value.single.href, '/sync/objects/a');
+      expect(clock.now, greaterThanOrEqualTo(const Duration(seconds: 10)));
+    });
+
+    test('a listing that keeps breaking off is left to lookups', () async {
+      await expectLater(
+        list(),
+        throwsA(isA<CloudUnreadableResponseException>()),
+      );
+
+      expect(connection.requests, hasLength(3));
+      expect(clock.now, lessThan(const Duration(seconds: 3)));
+    });
+
+    test(
+      'a listing that breaks off once after an outage is read again',
+      () async {
+        var answers = 0;
+        connection
+          ..cutsOff = ((_) => ++answers == 1)
+          ..dropAt((_) => true, loss: Loss.unsent);
+
+        final result = await list();
+
+        expect(result.value, ['/sync/objects/a']);
+        expect(answers, 2);
+      },
+    );
   });
 
   for (final (problem, handler)

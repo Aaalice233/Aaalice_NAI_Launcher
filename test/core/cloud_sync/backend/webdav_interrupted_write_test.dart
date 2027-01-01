@@ -85,14 +85,16 @@ void main() {
         expect(phone.records, desktop.records);
       });
 
-      test('half of an object is completed by the next attempt', () async {
-        server.cutOff('/objects/', reconnects: true);
+      for (final file in ['/objects/', '/snapshots/']) {
+        test('half of a file in $file is completed at once', () async {
+          server.cutOff(file, reconnects: true);
 
-        await desktop.push();
+          await desktop.push();
 
-        await phone.pull();
-        expect(phone.records, desktop.records);
-      });
+          await phone.pull();
+          expect(phone.records, desktop.records);
+        });
+      }
     });
   }
 }

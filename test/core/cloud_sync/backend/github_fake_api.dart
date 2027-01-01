@@ -186,7 +186,8 @@ class FakeGitHubApi implements HttpClientAdapter {
     if (request.method == 'GET' && path.contains('/contents/')) {
       return _readContents(request);
     }
-    if (request.method == 'GET' && path.contains('/git/blobs/')) {
+    if (const {'GET', 'HEAD'}.contains(request.method) &&
+        path.contains('/git/blobs/')) {
       final sha = path.split('/').last;
       final bytes = blobs[sha];
       return bytes == null

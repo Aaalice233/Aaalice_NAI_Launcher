@@ -8,6 +8,9 @@ import 'package:nai_launcher/core/cloud_sync/journal.dart';
 import 'coordinator_test_source.dart';
 import 'record_review.dart';
 
+typedef OperationScope =
+    Future<void> Function(Future<void> Function() operation);
+
 /// One installation that keeps its data in memory. Every operation runs in a
 /// session of its own, as after an app restart.
 class MemorySyncDevice {
@@ -29,9 +32,23 @@ class MemorySyncDevice {
     records.values.where((record) => record.id != id),
   );
 
-  Future<void> push() async => (await _session()).uploadLocal();
+  /// [within] surrounds the operation itself, which the app starts long after it
+  /// has checked the connection.
+  Future<void> push({OperationScope? within}) =>
+      _operate(within, (session) => session.uploadLocal());
 
-  Future<void> pull() async => (await _session()).pullEverything();
+  Future<void> pull({OperationScope? within}) =>
+      _operate(within, (session) => session.pullEverything());
+
+  Future<void> _operate(
+    OperationScope? within,
+    Future<void> Function(SyncCoordinator session) operation,
+  ) async {
+    final session = await _session();
+    await (within == null
+        ? operation(session)
+        : within(() => operation(session)));
+  }
 
   Future<SyncCoordinator> _session() async => SyncCoordinator(
     backend: await _connect(),

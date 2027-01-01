@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 
 import '../../utils/app_logger.dart';
 import '../operation.dart';
+import '../outage_wait.dart';
 import '../telemetry.dart';
 import 'backend_http.dart';
 import 'cloud_sync_backend.dart';
@@ -46,6 +47,7 @@ class OneDriveApiClient {
     required Future<String> Function() accessTokenProvider,
     Dio? dio,
     Uri? graphBaseUri,
+    BackendHttpSleeper? sleeper,
   }) : _accessTokenProvider = accessTokenProvider,
        _dio = dio ?? _createOneDriveDio(),
        _graphBase =
@@ -59,6 +61,7 @@ class OneDriveApiClient {
     }
     _graphHttp = BackendHttp(
       dio: _dio,
+      sleeper: sleeper,
       observer: (metric) => CloudSyncTelemetry.recordRequest(
         bytesRead: metric.responseBytes ?? 0,
         bytesWritten: metric.requestBytes ?? 0,
@@ -68,6 +71,7 @@ class OneDriveApiClient {
     // prevents caller-installed Graph interceptors from attaching bearer tokens.
     _signedHttp = BackendHttp(
       dio: _createOneDriveDio()..httpClientAdapter = _dio.httpClientAdapter,
+      sleeper: sleeper,
       observer: (metric) => CloudSyncTelemetry.recordRequest(
         bytesRead: metric.responseBytes ?? 0,
         bytesWritten: metric.requestBytes ?? 0,
@@ -172,25 +176,27 @@ class OneDriveApiClient {
         'OneDrive 父目录响应缺少 id。',
       );
     }
-    final existing = await metadata(path);
-    if (existing != null) return _requireFolder(existing, name);
-    final response = await _graphRequest(
-      'POST',
-      'me/drive/items/${Uri.encodeComponent(parentId)}/children',
-      action: '创建 OneDrive 应用目录',
-      accepted: const {201},
-      data: {
-        'name': name,
-        'folder': <String, Object?>{},
-        '@microsoft.graph.conflictBehavior': 'fail',
-      },
-      allowConflict: true,
-      retryable: false,
-    );
-    final folder = response == null
-        ? await metadata(path)
-        : _decodeItem(_decodeMap(response, 'OneDrive 目录创建结果'));
-    return _requireFolder(folder, name);
+    return OutageWait.retry((_) async {
+      final existing = await metadata(path);
+      if (existing != null) return _requireFolder(existing, name);
+      final response = await _graphRequest(
+        'POST',
+        'me/drive/items/${Uri.encodeComponent(parentId)}/children',
+        action: '创建 OneDrive 应用目录',
+        accepted: const {201},
+        data: {
+          'name': name,
+          'folder': <String, Object?>{},
+          '@microsoft.graph.conflictBehavior': 'fail',
+        },
+        allowConflict: true,
+        retryable: false,
+      );
+      final folder = response == null
+          ? await metadata(path)
+          : _decodeItem(_decodeMap(response, 'OneDrive 目录创建结果'));
+      return _requireFolder(folder, name);
+    });
   }
 
   OneDriveItem _requireFolder(OneDriveItem? folder, String name) {

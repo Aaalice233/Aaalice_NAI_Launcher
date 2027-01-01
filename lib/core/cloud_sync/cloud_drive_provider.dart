@@ -2,6 +2,7 @@ import 'backend/cloud_sync_backend.dart';
 import 'oauth/cloud_drive_oauth_client.dart';
 import 'oauth/cloud_drive_oauth_config.dart';
 import 'oauth/cloud_drive_oauth_models.dart';
+import 'outage_wait.dart';
 
 /// Authenticates a cloud-drive destination and creates its storage adapter.
 ///
@@ -81,10 +82,26 @@ final class OAuthCloudDriveProvider implements CloudDriveProvider {
       throw ArgumentError.value(accountId, 'accountId', 'must not be empty');
     }
     return _backendBuilder(
-      accessTokenProvider: () => _tokens.accessToken(id, accountId),
+      accessTokenProvider: () => _accessToken(accountId),
       namespace: namespace,
     );
   }
+
+  /// Tokens expire during long transfers, and renewing one needs the network
+  /// like any other request.
+  Future<String> _accessToken(String accountId) => OutageWait.retry((
+    isRepeat,
+  ) async {
+    try {
+      final token = await _tokens.accessToken(id, accountId);
+      // The first attempt may have found a stored token that is still valid.
+      if (isRepeat) OutageWait.current?.recordAnswer();
+      return token;
+    } on CloudDriveOAuthException catch (error) {
+      if (error.code != CloudDriveOAuthFailureCode.networkUnavailable) rethrow;
+      throw CloudConnectionLostException('无法连接登录服务，请检查网络或代理后重试。', cause: error);
+    }
+  });
 
   @override
   Future<void> disconnect(String accountId) =>

@@ -13,6 +13,7 @@ class OperationToken {
   bool _paused = false;
   final Completer<void> _cancelledSignal = Completer<void>();
   final Set<void Function()> _cancellationListeners = {};
+  final Set<void Function()> _resumeListeners = {};
   Completer<void>? _resumeSignal;
 
   static OperationToken? get current =>
@@ -25,6 +26,28 @@ class OperationToken {
   T runInScope<T>(T Function() action) {
     throwIfCancelled();
     return runZoned(action, zoneValues: {_zoneKey: this});
+  }
+
+  /// Waits for [duration] unless the current operation gets cancelled, which
+  /// leaves no timer behind.
+  static Future<void> sleep(Duration duration) {
+    final token = current;
+    if (token == null) return Future<void>.delayed(duration);
+    token.throwIfCancelled();
+    final awake = Completer<void>();
+    late final void Function() removeListener;
+    final timer = Timer(duration, () {
+      removeListener();
+      awake.complete();
+    });
+    removeListener = token.addCancellationListener(() {
+      timer.cancel();
+      awake.completeError(
+        const OperationCancelledException(),
+        StackTrace.current,
+      );
+    });
+    return awake.future;
   }
 
   /// Hides the current operation from [action], which then runs to its end even
@@ -41,6 +64,11 @@ class OperationToken {
     _cancellationListeners.add(listener);
     return () => _cancellationListeners.remove(listener);
   }
+
+  /// Registers synchronous work that comes before anything else whenever this
+  /// operation goes on after a pause.
+  void addResumeListener(void Function() listener) =>
+      _resumeListeners.add(listener);
 
   /// Stops waiting on [future] when this operation is cancelled.
   ///
@@ -101,6 +129,9 @@ class OperationToken {
   void resume() {
     if (!_paused) return;
     _paused = false;
+    for (final listener in _resumeListeners.toList(growable: false)) {
+      listener();
+    }
     _resumeSignal?.complete();
     _resumeSignal = null;
   }
@@ -163,4 +194,14 @@ class SyncProgress {
   final int objectsReused;
 
   double? get fraction => bytesTotal == 0 ? null : bytesCompleted / bytesTotal;
+
+  SyncProgress inPhase(SyncPhase phase) => SyncProgress(
+    phase: phase,
+    objectId: objectId,
+    objectsCompleted: objectsCompleted,
+    objectsTotal: objectsTotal,
+    bytesCompleted: bytesCompleted,
+    bytesTotal: bytesTotal,
+    objectsReused: objectsReused,
+  );
 }

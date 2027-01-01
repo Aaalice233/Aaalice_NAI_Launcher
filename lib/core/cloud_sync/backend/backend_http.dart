@@ -7,8 +7,10 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../operation.dart';
+import '../outage_wait.dart';
 import 'backend_http_metrics.dart';
 import 'cloud_sync_backend.dart';
+import 'connection_failure.dart';
 
 typedef BackendHttpClock = DateTime Function();
 typedef BackendHttpSleeper = Future<void> Function(Duration duration);
@@ -17,16 +19,63 @@ typedef BackendHttpRetryResponse = bool Function(Response<Uint8List> response);
 
 /// Consumes a successful response while it arrives instead of buffering it.
 class BackendHttpBodyReader {
-  const BackendHttpBodyReader({required this.maxBytes, required this.read});
+  const BackendHttpBodyReader({
+    required this.maxBytes,
+    required this.read,
+    this.canAskForLess = false,
+  });
 
   final int maxBytes;
 
   /// Runs once per attempt and must start from a clean state, because a retry
   /// replays the body. Returning early aborts the rest of the download.
   final Future<void> Function(Stream<Uint8List> body) read;
+
+  /// Whether smaller requests can replace this one if its answer keeps breaking
+  /// off. That beats waiting for a network that is there.
+  final bool canAskForLess;
 }
 
 typedef _ReceivedResponse = ({Response<Uint8List> response, int receivedBytes});
+
+/// Everything that stays the same when a request is sent again.
+class _Call {
+  const _Call({
+    required this.method,
+    required this.uri,
+    required this.headers,
+    required this.data,
+    required this.isRead,
+    required this.requestBytes,
+    required this.cancelToken,
+    required this.maxResponseBytes,
+    required this.tooLargeKind,
+    required this.bodyReader,
+    required this.mayRetry,
+    required this.retryResponse,
+    required this.onRetry,
+    required this.followRedirects,
+    required this.receiveTimeout,
+    required this.endpointCategory,
+  });
+
+  final String method;
+  final Uri uri;
+  final Map<String, String>? headers;
+  final Object? data;
+  final bool isRead;
+  final int? requestBytes;
+  final CancelToken? cancelToken;
+  final int maxResponseBytes;
+  final CloudBackendErrorKind tooLargeKind;
+  final BackendHttpBodyReader? bodyReader;
+  final bool mayRetry;
+  final BackendHttpRetryResponse? retryResponse;
+  final void Function()? onRetry;
+  final bool followRedirects;
+  final Duration receiveTimeout;
+  final BackendHttpEndpointCategory endpointCategory;
+}
 
 class BackendHttp {
   BackendHttp({
@@ -38,7 +87,7 @@ class BackendHttp {
   }) : dio = dio ?? Dio(),
        _observer = observer,
        _clock = clock ?? _systemClock,
-       _sleeper = sleeper ?? Future<void>.delayed,
+       _sleeper = sleeper ?? OperationToken.sleep,
        _jitter = jitter ?? _fullJitter;
 
   final Dio dio;
@@ -48,10 +97,23 @@ class BackendHttp {
   final BackendHttpJitter _jitter;
 
   static const _slowestUploadBytesPerSecond = 16 * 1024;
+  static const _maxAttempts = 3;
+
+  /// Limits only how long it takes to reach the server. Without it Android keeps
+  /// trying for minutes when the network swallows everything.
+  static const _connectTimeout = Duration(seconds: 15);
+
+  static const _reads = {'GET', 'HEAD', 'OPTIONS', 'PROPFIND'};
 
   var _concurrentRequests = 0;
   var _maxConcurrentRequests = 0;
 
+  /// Sends a request and, if [retryable], repeats it a few times right away.
+  ///
+  /// While the operation may wait for the network, reads sit out an outage and
+  /// writes fail at the first lost connection: only their callers can find out
+  /// what became of them, see [OutageWait.retry]. [onRetry] runs before each
+  /// repetition, after which the server may hold a part of [data].
   Future<Response<Uint8List>> request(
     String method,
     Uri uri, {
@@ -63,6 +125,7 @@ class BackendHttp {
     BackendHttpBodyReader? bodyReader,
     bool? retryable,
     BackendHttpRetryResponse? retryResponse,
+    void Function()? onRetry,
     bool followRedirects = true,
     Duration receiveTimeout = const Duration(minutes: 2),
     BackendHttpEndpointCategory endpointCategory =
@@ -86,11 +149,26 @@ class BackendHttp {
     final normalizedData = data is List<int> && data is! Uint8List
         ? Uint8List.fromList(data)
         : data;
-    final mayRetry =
-        retryable ??
-        const {'GET', 'HEAD', 'OPTIONS', 'PROPFIND'}.contains(normalizedMethod);
+    final isRead = _reads.contains(normalizedMethod);
     final observesRequest = _observer != null;
-    final requestBytes = observesRequest ? _requestBytes(normalizedData) : null;
+    final call = _Call(
+      method: normalizedMethod,
+      uri: uri,
+      headers: headers,
+      data: normalizedData,
+      isRead: isRead,
+      requestBytes: observesRequest ? _requestBytes(normalizedData) : null,
+      cancelToken: effectiveCancelToken,
+      maxResponseBytes: maxResponseBytes,
+      tooLargeKind: tooLargeKind,
+      bodyReader: bodyReader,
+      mayRetry: retryable ?? isRead,
+      retryResponse: retryResponse,
+      onRetry: onRetry,
+      followRedirects: followRedirects,
+      receiveTimeout: receiveTimeout,
+      endpointCategory: endpointCategory,
+    );
     if (observesRequest) {
       _concurrentRequests++;
       if (_concurrentRequests > _maxConcurrentRequests) {
@@ -98,83 +176,11 @@ class BackendHttp {
       }
     }
     try {
-      const maxAttempts = 3;
-      for (var attempt = 1; ; attempt++) {
-        final startedAt = observesRequest ? _clock() : null;
-        _ReceivedResponse received;
-        try {
-          received = await _request(
-            normalizedMethod,
-            uri,
-            headers: headers,
-            data: normalizedData,
-            cancelToken: effectiveCancelToken,
-            maxResponseBytes: maxResponseBytes,
-            tooLargeKind: tooLargeKind,
-            bodyReader: bodyReader,
-            receiveTimeout: receiveTimeout,
-            redirectsRemaining: followRedirects ? 5 : 0,
-            returnRedirectResponse: !followRedirects,
-          );
-        } on CloudBackendException catch (error, stackTrace) {
-          final retry =
-              mayRetry &&
-              attempt < maxAttempts &&
-              error.kind == CloudBackendErrorKind.network;
-          _record(
-            method: normalizedMethod,
-            endpointCategory: endpointCategory,
-            attempt: attempt,
-            statusCode: error.statusCode,
-            requestBytes: requestBytes,
-            responseBytes: null,
-            retry: retry,
-            startedAt: startedAt,
-          );
-          if (!retry) {
-            Error.throwWithStackTrace(error, stackTrace);
-          }
-          await _waitBeforeRetry(
-            _retryDelay(null, attempt),
-            effectiveCancelToken,
-          );
-          continue;
-        } on Object catch (error, stackTrace) {
-          _record(
-            method: normalizedMethod,
-            endpointCategory: endpointCategory,
-            attempt: attempt,
-            statusCode: null,
-            requestBytes: requestBytes,
-            responseBytes: null,
-            retry: false,
-            startedAt: startedAt,
-          );
-          Error.throwWithStackTrace(error, stackTrace);
-        }
-
-        final response = received.response;
-        final retry =
-            mayRetry &&
-            attempt < maxAttempts &&
-            (_transientStatuses.contains(response.statusCode) ||
-                (retryResponse?.call(response) ?? false));
-        _record(
-          method: normalizedMethod,
-          endpointCategory: endpointCategory,
-          attempt: attempt,
-          statusCode: response.statusCode,
-          requestBytes: requestBytes,
-          responseBytes: received.receivedBytes,
-          retry: retry,
-          startedAt: startedAt,
-        );
-        if (!retry) return response;
-        await _waitBeforeRetry(
-          _retryDelay(response, attempt),
-          effectiveCancelToken,
-        );
-      }
+      return await (isRead && call.mayRetry
+          ? OutageWait.retry(
+              (isRepeat) => _sendWithRetries(call, isRepeat: isRepeat),
+            )
+          : _sendWithRetries(call, isRepeat: false));
     } catch (error, stackTrace) {
       if (operation?.isCancelled ?? false) {
         Error.throwWithStackTrace(
@@ -186,6 +192,75 @@ class BackendHttp {
     } finally {
       removeOperationListener?.call();
       if (observesRequest) _concurrentRequests--;
+    }
+  }
+
+  /// [isRepeat] tells that [OutageWait] repeats a read that got lost.
+  Future<Response<Uint8List>> _sendWithRetries(
+    _Call call, {
+    required bool isRepeat,
+  }) async {
+    final outage = OutageWait.current;
+    for (var attempt = 1; ; attempt++) {
+      final startedAt = _observer == null ? null : _clock();
+      final _ReceivedResponse received;
+      try {
+        received = await _request(
+          call.method,
+          call.uri,
+          headers: call.headers,
+          data: call.data,
+          cancelToken: call.cancelToken,
+          maxResponseBytes: call.maxResponseBytes,
+          tooLargeKind: call.tooLargeKind,
+          bodyReader: call.bodyReader,
+          receiveTimeout: call.receiveTimeout,
+          redirectsRemaining: call.followRedirects ? 5 : 0,
+          returnRedirectResponse: !call.followRedirects,
+        );
+      } on CloudBackendException catch (error) {
+        final isLost = error is CloudConnectionLostException;
+        final isOutage = isLost && (outage?.recordLoss() ?? false);
+        final retry =
+            call.mayRetry &&
+            attempt < _maxAttempts &&
+            (call.isRead || outage == null) &&
+            // OutageWait repeats these, and repeating both multiplies attempts.
+            !(isOutage || (isLost && isRepeat)) &&
+            error.kind == CloudBackendErrorKind.network &&
+            !isRefusedCertificate(error.cause);
+        _record(
+          call,
+          attempt: attempt,
+          statusCode: error.statusCode,
+          retry: retry,
+          startedAt: startedAt,
+        );
+        if (!retry) rethrow;
+        await _waitBeforeRetry(call, _retryDelay(null, attempt));
+        continue;
+      } on Object {
+        _record(call, attempt: attempt, retry: false, startedAt: startedAt);
+        rethrow;
+      }
+
+      final response = received.response;
+      final isTransient = _transientStatuses.contains(response.statusCode);
+      if (!isTransient) outage?.recordAnswer();
+      final retry =
+          call.mayRetry &&
+          attempt < _maxAttempts &&
+          (isTransient || (call.retryResponse?.call(response) ?? false));
+      _record(
+        call,
+        attempt: attempt,
+        statusCode: response.statusCode,
+        responseBytes: received.receivedBytes,
+        retry: retry,
+        startedAt: startedAt,
+      );
+      if (!retry) return response;
+      await _waitBeforeRetry(call, _retryDelay(response, attempt));
     }
   }
 
@@ -214,18 +289,17 @@ class BackendHttp {
     return Duration(seconds: 30 + bytes ~/ _slowestUploadBytesPerSecond);
   }
 
-  Future<void> _waitBeforeRetry(
-    Duration duration,
-    CancelToken? cancelToken,
-  ) async {
+  Future<void> _waitBeforeRetry(_Call call, Duration duration) async {
+    final cancelToken = call.cancelToken;
     if (cancelToken == null) {
       await _sleeper(duration);
-      return;
+    } else {
+      await Future.any<void>([
+        _sleeper(duration),
+        cancelToken.whenCancel.then<void>((error) => throw error),
+      ]);
     }
-    await Future.any<void>([
-      _sleeper(duration),
-      cancelToken.whenCancel.then<void>((error) => throw error),
-    ]);
+    call.onRetry?.call();
   }
 
   Duration _retryDelay(Response<Uint8List>? response, int attempt) {
@@ -252,13 +326,11 @@ class BackendHttp {
     return bounded(jittered);
   }
 
-  void _record({
-    required String method,
-    required BackendHttpEndpointCategory endpointCategory,
+  void _record(
+    _Call call, {
     required int attempt,
-    required int? statusCode,
-    required int? requestBytes,
-    required int? responseBytes,
+    int? statusCode,
+    int? responseBytes,
     required bool retry,
     required DateTime? startedAt,
   }) {
@@ -267,11 +339,11 @@ class BackendHttp {
     final measured = _clock().difference(startedAt);
     observer(
       BackendHttpRequestMetric(
-        method: method,
-        endpointCategory: endpointCategory,
+        method: call.method,
+        endpointCategory: call.endpointCategory,
         attempt: attempt,
         statusCode: statusCode,
-        requestBytes: requestBytes,
+        requestBytes: call.requestBytes,
         responseBytes: responseBytes,
         retry: retry,
         concurrentRequests: _concurrentRequests,
@@ -321,6 +393,7 @@ class BackendHttp {
   }) async {
     final attempt = CancelToken();
     if (cancelToken != null) _forwardCancellation(cancelToken, attempt);
+    var isAnswering = false;
     try {
       final streamed = await dio.request<ResponseBody>(
         uri.toString(),
@@ -332,10 +405,12 @@ class BackendHttp {
           responseType: ResponseType.stream,
           followRedirects: false,
           validateStatus: (_) => true,
+          connectTimeout: _connectTimeout,
           sendTimeout: _sendTimeout(data),
           receiveTimeout: receiveTimeout,
         ),
       );
+      isAnswering = true;
       final received = await _receive(
         streamed,
         maxResponseBytes: maxResponseBytes,
@@ -385,22 +460,52 @@ class BackendHttp {
       rethrow;
     } on DioException catch (error) {
       if (CancelToken.isCancel(error)) rethrow;
-      throw CloudBackendException(
-        CloudBackendErrorKind.network,
-        _networkMessage(error.type),
-        cause: error,
+      throw _connectionFailure(
+        error,
+        bodyReader: isAnswering ? bodyReader : null,
+      );
+    } on IOException catch (error) {
+      // Dio wraps failures only until the headers arrive.
+      throw _connectionFailure(
+        error,
+        bodyReader: isAnswering ? bodyReader : null,
       );
     }
   }
 
-  static String _networkMessage(DioExceptionType type) => switch (type) {
-    DioExceptionType.connectionTimeout ||
-    DioExceptionType.sendTimeout ||
-    DioExceptionType.receiveTimeout => '网络连接超时，请检查网络或代理后重试。',
-    DioExceptionType.badCertificate => '无法验证服务器证书，请检查服务地址或证书配置。',
-    DioExceptionType.connectionError => '无法连接服务器，请检查网络、代理和服务地址后重试。',
-    _ => '网络请求失败，请检查网络、代理和服务地址后重试。',
-  };
+  /// [bodyReader] is given once it has been reading the answer.
+  static CloudBackendException _connectionFailure(
+    Object error, {
+    required BackendHttpBodyReader? bodyReader,
+  }) {
+    final message = isRefusedCertificate(error)
+        ? '无法验证服务器证书，请检查服务地址或证书配置。'
+        : switch (error) {
+            DioException(
+              type: DioExceptionType.connectionTimeout ||
+                  DioExceptionType.sendTimeout ||
+                  DioExceptionType.receiveTimeout,
+            ) =>
+              '网络连接超时，请检查网络或代理后重试。',
+            DioException(type: DioExceptionType.connectionError) =>
+              '无法连接服务器，请检查网络、代理和服务地址后重试。',
+            _ => '网络请求失败，请检查网络、代理和服务地址后重试。',
+          };
+    if (!isConnectionLost(error)) {
+      return CloudBackendException(
+        CloudBackendErrorKind.network,
+        message,
+        cause: error,
+      );
+    }
+    return bodyReader?.canAskForLess ?? false
+        ? CloudUnreadableResponseException(
+            CloudBackendErrorKind.network,
+            message,
+            cause: error,
+          )
+        : CloudConnectionLostException(message, cause: error);
+  }
 
   Future<_ReceivedResponse> _receive(
     Response<ResponseBody> response, {
@@ -437,20 +542,14 @@ class BackendHttp {
     var receivedBytes = 0;
     var finished = false;
     Stream<Uint8List> body() async* {
-      try {
-        await for (final chunk
-            in response.data?.stream ?? const Stream<Uint8List>.empty()) {
-          receivedBytes += chunk.length;
-          if (receivedBytes > maxBytes) throw tooLarge;
-          yield chunk;
+      await for (final chunk
+          in response.data?.stream ?? const Stream<Uint8List>.empty()) {
+        if (receivedBytes == 0 && !_transientStatuses.contains(status)) {
+          OutageWait.current?.recordFirstBytes();
         }
-      } on IOException catch (error) {
-        // Dio wraps failures only until the headers arrive.
-        throw CloudBackendException(
-          CloudBackendErrorKind.network,
-          _networkMessage(DioExceptionType.unknown),
-          cause: error,
-        );
+        receivedBytes += chunk.length;
+        if (receivedBytes > maxBytes) throw tooLarge;
+        yield chunk;
       }
       finished = true;
     }

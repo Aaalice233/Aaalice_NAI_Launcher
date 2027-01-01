@@ -77,6 +77,10 @@ String cloudSyncErrorMessage(Object error) => switch (error) {
     'backend.${CloudBackendErrorKind.rateLimited.name}',
   CloudBackendException(kind: final kind) => 'backend.${kind.name}',
   CloudDriveOAuthException(
+    code: CloudDriveOAuthFailureCode.networkUnavailable,
+  ) =>
+    'backend.${CloudBackendErrorKind.network.name}',
+  CloudDriveOAuthException(
     code: CloudDriveOAuthFailureCode.authorizationFailed,
   ) =>
     'oauth.authorizationFailed',

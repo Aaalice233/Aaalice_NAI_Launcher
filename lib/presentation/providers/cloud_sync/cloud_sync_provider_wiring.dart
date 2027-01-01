@@ -19,6 +19,7 @@ import '../../../core/cloud_sync/journal.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_factory.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_models.dart';
 import '../../../core/constants/storage_keys.dart';
+import '../../../core/services/android_foreground_task_service.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/storage/secure_storage_service.dart';
 import '../../../data/cloud_sync/app_cloud_sync_adapters.dart';
@@ -88,12 +89,15 @@ final cloudSyncApplicationServiceProvider =
       // A rebuild would drop the connection and any transfer in progress.
       final local = ref.read(localStorageServiceProvider);
       final driveProviders = ref.watch(cloudDriveProviderRegistryProvider);
+      final foreground = ref.watch(androidForegroundTaskServiceProvider);
       final service = CloudSyncApplicationService(
         secureStorage: ref.watch(secureStorageServiceProvider),
         cloudDriveProviders: driveProviders,
         localStorage: local,
         installFfdkjDictionary: () =>
             ref.read(zhDictionaryServiceProvider).installOrUpdate(),
+        runInForeground: <T>(transfer) =>
+            foreground.run<T>(AndroidForegroundTask.cloudBackup, transfer),
         onState: (state) =>
             ref.read(cloudSyncApplicationStateProvider.notifier).setUiState(
               state,

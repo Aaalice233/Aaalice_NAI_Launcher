@@ -10,6 +10,7 @@ Google Drive 的应用授权审核尚未通过，产品暂时禁用新增连接�
 - Windows 对两个 provider 都使用系统默认浏览器、`127.0.0.1` 随机端口、authorization code、PKCE S256、state 和 nonce。Google Desktop client 的 token endpoint 还要求该注册项附带的 client secret；它只能从开发或 CI 环境注入，不得提交。OneDrive 仍按 public client 运行，不创建 client secret。
 - scope 和 OAuth endpoint 固定在代码中，不能通过 `--dart-define` 扩大。session 是严格版本化 JSON，只能写入 `flutter_secure_storage`；secure-storage key 由 provider 和 account ID 哈希共同隔离。
 - redirect URI、state、nonce、PKCE verifier/audience/expiry 均会校验。loopback 仅绑定 IPv4 loopback，回调有三分钟超时，只接受一次正确路径的回调。
+- 只有 provider 明确拒绝续期（`invalidGrant`）才删除已保存的 session。连不上登录服务（`networkUnavailable`）或 Google Play 服务报错都不能说明登录失效。
 - `toString`、异常和诊断不输出 access/refresh token。不要记录 package 返回的原始 token 对象；部分上游 package 的默认 `toString` 会包含 token。
 
 官方协议依据：

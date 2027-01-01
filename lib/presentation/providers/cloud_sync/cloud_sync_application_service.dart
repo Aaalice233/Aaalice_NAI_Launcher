@@ -3,6 +3,8 @@ import '../../../core/cloud_sync/cloud_drive_provider.dart';
 import '../../../core/cloud_sync/coordinator.dart';
 import '../../../core/cloud_sync/content_selection.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
+import '../../../core/cloud_sync/operation.dart';
+import '../../../core/cloud_sync/outage_wait.dart';
 import '../../../core/storage/secure_storage_service.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/utils/app_logger.dart';
@@ -27,6 +29,8 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
     Future<void> Function()? installFfdkjDictionary,
     CloudDriveProviderRegistry? cloudDriveProviders,
     String Function()? deviceIdFactory,
+    CloudSyncForegroundRunner runInForeground = runCloudSyncTransfer,
+    OutageWaitFactory createOutageWait = OutageWait.new,
   }) : _backendFactory = backendFactory,
        _cloudDriveProviders = cloudDriveProviders,
        _coordinatorFactory = coordinatorFactory,
@@ -58,6 +62,8 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
         remoteRevision: revision,
         lastSync: lastSync,
       ),
+      runInForeground: runInForeground,
+      createOutageWait: createOutageWait,
     );
   }
 
@@ -506,7 +512,12 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
       });
 
   @override
-  Future<void> rebuildCompactBackup() => _gate.run((operation) async {
+  Future<void> rebuildCompactBackup() => _gate.run(
+    (operation) =>
+        _operations.runInForeground(() => _rebuildCompactBackup(operation)),
+  );
+
+  Future<void> _rebuildCompactBackup(OperationToken operation) async {
     _state.ensureNoPendingPreview();
     if (!_state.supportsDelete || _backend == null || _coordinator == null) {
       throw StateError('Cloud backup rebuild is unavailable.');
@@ -530,7 +541,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
       operation,
       direction: CloudSyncInitialAction.upload,
     );
-  });
+  }
 
   @override
   Future<void> disconnect() async {

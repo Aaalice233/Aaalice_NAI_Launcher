@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
-import 'cloud_namespace.dart';
 import '../operation.dart';
+import '../outage_wait.dart';
 import '../telemetry.dart';
+import 'backend_http.dart';
+import 'cloud_namespace.dart';
 import 'cloud_object_inventory_verifier.dart';
 import 'cloud_object_locator.dart';
 import 'cloud_object_naming.dart';
@@ -22,10 +24,12 @@ class OneDriveCloudSyncBackend
     this.namespace = defaultCloudSyncV3Namespace,
     Dio? dio,
     Uri? graphBaseUri,
+    BackendHttpSleeper? sleeper,
   }) : _api = OneDriveApiClient(
          accessTokenProvider: accessTokenProvider,
          dio: dio,
          graphBaseUri: graphBaseUri,
+         sleeper: sleeper,
        ) {
     CloudNamespace.validate(namespace);
   }
@@ -39,6 +43,11 @@ class OneDriveCloudSyncBackend
     CloudBackendErrorKind.conflict,
     'OneDrive 中的条件写入目标已被删除。',
     statusCode: 404,
+  );
+  static const _immutableConflict = CloudBackendException(
+    CloudBackendErrorKind.conflict,
+    'OneDrive 已存在同名但内容不同的不可变数据。',
+    statusCode: 409,
   );
 
   final String namespace;
@@ -290,10 +299,15 @@ class OneDriveCloudSyncBackend
     bool payloadVerified = false,
   }) {
     CloudObjectNaming.validateId(objectId);
-    return _putObjectImmutable(
-      objectId,
+    return _putImmutable(
+      '$_objectsPath/$objectId',
       bytes,
       sha256,
+      maxCloudObjectResponseBytes,
+      ensureDirectory: _ensureObjectsDirectory,
+      // The inventory has already told that the object is missing.
+      looksUpFirst: false,
+      onStored: (item) => _rememberProof(objectId, item),
       payloadVerified: payloadVerified,
     );
   }
@@ -304,13 +318,19 @@ class OneDriveCloudSyncBackend
     Uint8List bytes, {
     required String sha256,
     bool payloadVerified = false,
-  }) => _putImmutable(
-    '$namespace/snapshots/${CloudObjectNaming.manifestFileName(snapshotId)}',
-    bytes,
-    sha256,
-    maxCloudManifestResponseBytes,
-    payloadVerified: payloadVerified,
-  );
+  }) {
+    final path =
+        '$namespace/snapshots/${CloudObjectNaming.manifestFileName(snapshotId)}';
+    return _putImmutable(
+      path,
+      bytes,
+      sha256,
+      maxCloudManifestResponseBytes,
+      ensureDirectory: () => _ensureParent(path),
+      looksUpFirst: true,
+      payloadVerified: payloadVerified,
+    );
+  }
 
   @override
   Future<CloudCommitResult> commitHead(
@@ -416,80 +436,49 @@ class OneDriveCloudSyncBackend
     }
   }
 
-  Future<CloudCommitResult> _putObjectImmutable(
-    String objectId,
-    Uint8List bytes,
-    String expectedHash, {
-    required bool payloadVerified,
-  }) async {
-    _checkSize(bytes, maxCloudObjectResponseBytes);
-    if (!payloadVerified) _checkHash(bytes, expectedHash);
-    await _ensureObjectsDirectory();
-    final path = '$_objectsPath/$objectId';
-    try {
-      final uploaded = await _uploadWithDirectoryRecovery(
-        path,
-        bytes,
-        expectedETag: null,
-      );
-      _rememberProof(objectId, uploaded);
-      return CloudCommitResult(revision: uploaded.contentRevision);
-    } on CloudBackendException catch (error) {
-      if (error.statusCode != 409) rethrow;
-      final raced = await _read(path, maxCloudObjectResponseBytes);
-      if (raced != null &&
-          _hashBytes(raced.bytes) == expectedHash.toLowerCase()) {
-        _rememberProof(objectId, raced.item);
-        return CloudCommitResult(revision: raced.item.contentRevision);
-      }
-      throw const CloudBackendException(
-        CloudBackendErrorKind.conflict,
-        'OneDrive 已存在同名但内容不同的不可变数据。',
-        statusCode: 409,
-      );
-    }
-  }
-
+  /// OneDrive refuses to create a file that exists, so an upload that got
+  /// through unnoticed is found, at the latest, when it is sent again.
   Future<CloudCommitResult> _putImmutable(
     String path,
     Uint8List bytes,
     String expectedHash,
     int maxBytes, {
+    required Future<void> Function() ensureDirectory,
+    required bool looksUpFirst,
+    void Function(OneDriveItem item)? onStored,
     required bool payloadVerified,
   }) async {
     _checkSize(bytes, maxBytes);
     if (!payloadVerified) _checkHash(bytes, expectedHash);
-    final actualHash = expectedHash.toLowerCase();
-    final existing = await _read(path, maxBytes);
-    if (existing != null) {
-      if (_hashBytes(existing.bytes) == actualHash) {
-        return CloudCommitResult(revision: existing.item.contentRevision);
+
+    Future<OneDriveItem?> findStored() async {
+      final stored = await _read(path, maxBytes);
+      if (stored == null) return null;
+      if (_hashBytes(stored.bytes) == expectedHash.toLowerCase()) {
+        return stored.item;
       }
-      throw const CloudBackendException(
-        CloudBackendErrorKind.conflict,
-        'OneDrive 已存在同名但内容不同的不可变数据。',
-      );
+      throw _immutableConflict;
     }
-    await _ensureParent(path);
-    try {
-      final uploaded = await _uploadWithDirectoryRecovery(
-        path,
-        bytes,
-        expectedETag: null,
-      );
-      return CloudCommitResult(revision: uploaded.contentRevision);
-    } on CloudBackendException catch (error) {
-      if (error.statusCode != 409) rethrow;
-      final raced = await _read(path, maxBytes);
-      if (raced != null && _hashBytes(raced.bytes) == actualHash) {
-        return CloudCommitResult(revision: raced.item.contentRevision);
+
+    final item = await OutageWait.retry((isRepeat) async {
+      if (looksUpFirst || isRepeat) {
+        if (await findStored() case final stored?) return stored;
       }
-      throw const CloudBackendException(
-        CloudBackendErrorKind.conflict,
-        'OneDrive 已存在同名但内容不同的不可变数据。',
-        statusCode: 409,
-      );
-    }
+      await ensureDirectory();
+      try {
+        // Every upload gets a session of its own.
+        return await _uploadWithDirectoryRecovery(
+          path,
+          bytes,
+          expectedETag: null,
+        );
+      } on CloudBackendException catch (error) {
+        if (error.statusCode != 409) rethrow;
+        return await findStored() ?? (throw _immutableConflict);
+      }
+    });
+    onStored?.call(item);
+    return CloudCommitResult(revision: item.contentRevision);
   }
 
   Future<OneDriveItem> _uploadWithDirectoryRecovery(

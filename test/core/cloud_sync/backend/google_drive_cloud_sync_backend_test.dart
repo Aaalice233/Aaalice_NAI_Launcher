@@ -8,14 +8,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/google_drive_cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
+import 'package:nai_launcher/core/cloud_sync/outage_wait.dart';
 
 import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
 import 'fake_cloud_providers.dart';
 import 'google_drive_fake_api.dart';
 import 'large_folder_sync_contract.dart';
+import 'transfer_outage_contract.dart';
+import 'upload_outage_contract.dart';
 import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
+import '../virtual_clock.dart';
 
 void main() {
   runCloudSyncBackendContract(
@@ -45,6 +49,8 @@ void main() {
   );
 
   runLargeFolderSyncContract(fakeGoogleDrive);
+  runUploadOutageContract(fakeGoogleDrive);
+  runTransferOutageContract(fakeGoogleDrive);
 
   test('paged manifests roundtrip through Google Drive', () async {
     final api = FakeDriveApi();
@@ -414,59 +420,176 @@ void main() {
     },
   );
 
-  test(
-    'lost create response uses a fresh inventory in the next operation',
-    () async {
+  for (final sameOperation in [true, false]) {
+    final when = sameOperation ? 'the same operation' : 'the next operation';
+    test('a file whose create response got lost is found in $when', () async {
       final bytes = Uint8List.fromList([8, 6, 7, 5]);
+      final hash = sha256.convert(bytes).toString();
       final api = FakeDriveApi()..loseNextCreateResponse = true;
       final backend = _backend(api);
+      Future<CloudCommitResult> put() =>
+          backend.putObject('ambiguous', bytes, sha256: hash);
+      Iterable<RequestOptions> requests(String method, String path) => api
+          .requests
+          .where((request) => request.method == method)
+          .where((request) => request.uri.path == path);
 
-      await OperationToken().runInScope(() async {
-        await expectLater(
-          backend.putObject(
-            'ambiguous',
-            bytes,
-            sha256: sha256.convert(bytes).toString(),
-          ),
-          throwsA(isA<CloudBackendException>()),
-        );
-        await expectLater(
-          backend.readHead(),
-          throwsA(isA<CloudBackendException>()),
-        );
-      });
+      final first = OperationToken();
+      await expectLater(
+        first.runInScope(put),
+        throwsA(isA<CloudBackendException>()),
+      );
       expect(api.files, hasLength(1));
-      expect(
-        api.requests.where(
-          (request) =>
-              request.method == 'GET' && request.uri.path == '/drive/v3/files',
-        ),
-        hasLength(1),
-      );
 
-      final retried = await OperationToken().runInScope(
-        () => backend.putObject(
-          'ambiguous',
-          bytes,
-          sha256: sha256.convert(bytes).toString(),
-        ),
-      );
+      final second = sameOperation ? first : OperationToken();
+      final retried = await second.runInScope(put);
 
       expect(retried.revision, isNotEmpty);
       expect(api.files, hasLength(1));
-      expect(
-        api.requests.where((request) => request.method == 'POST'),
-        hasLength(1),
+      expect(requests('POST', '/upload/drive/v3/files'), hasLength(1));
+      expect(requests('GET', '/drive/v3/files'), hasLength(2));
+    });
+  }
+
+  group('uploads at the same time', () {
+    late _GatedDrive drive;
+    late CloudSyncBackend backend;
+
+    setUp(() async {
+      drive = _GatedDrive();
+      backend = await fakeGoogleDrive.connect(
+        Dio()..httpClientAdapter = drive,
+        sleeper: (_) async {},
       );
-      expect(
-        api.requests.where(
-          (request) =>
-              request.method == 'GET' && request.uri.path == '/drive/v3/files',
-        ),
-        hasLength(2),
+    });
+
+    Future<void> put(String id) {
+      final bytes = Uint8List.fromList(utf8.encode(id));
+      return backend.putObject(
+        id,
+        bytes,
+        sha256: sha256.convert(bytes).toString(),
       );
-    },
-  );
+    }
+
+    Future<void> putInVain(String id) =>
+        expectLater(put(id), throwsA(isA<CloudConnectionLostException>()));
+
+    Iterable<String> stored(String id) => drive.api.files.values
+        .map((file) => file.name)
+        .where((name) => name.endsWith('-$id'));
+
+    /// Makes another upload read a new listing, which ends after [meanwhile].
+    Future<void> duringListing(Future<void> Function() meanwhile) async {
+      final isListing = Completer<void>();
+      final mayEnd = Completer<void>();
+      drive
+        ..losesAnswerTo.add('lost')
+        ..beforeListingEnds = () {
+          isListing.complete();
+          return mayEnd.future;
+        };
+      await Future.wait([
+        putInVain('lost').then((_) => put('other')),
+        isListing.future.then((_) => meanwhile()).then((_) {
+          mayEnd.complete();
+        }),
+      ]);
+    }
+
+    test('one whose answer got lost is found once Drive lists it', () async {
+      final clock = VirtualClock();
+      drive.losesAnswerTo.add('lost');
+      drive.api.isListed = (file) =>
+          !file.name.endsWith('-lost') ||
+          clock.now >= const Duration(seconds: 4);
+      final outage = OutageWait(
+        elapsed: () => clock.now,
+        sleep: (delay) async {
+          // Reads a new listing while the lost file is still missing there.
+          await put('other');
+          await clock.sleep(delay);
+        },
+      );
+
+      await OperationToken().runInScope(
+        () => outage.run(() async {
+          await backend.readHead();
+          await put('lost');
+        }),
+      );
+
+      expect(stored('lost'), hasLength(1));
+    });
+
+    test('one whose answer got lost too late is not sent again', () async {
+      final clock = VirtualClock();
+      const lostAt = Duration(seconds: 58);
+      drive.losesAnswerTo.add('lost');
+      drive.api.isListed = (file) =>
+          !file.name.endsWith('-lost') ||
+          clock.now >= lostAt + const Duration(seconds: 4);
+      final outage = clock.outageWait();
+
+      await OperationToken().runInScope(
+        () => outage.run(() async {
+          await backend.readHead();
+          // Another upload lost the connection a while ago.
+          outage.recordLoss();
+          await clock.sleep(lostAt);
+          await put('lost').onError<CloudConnectionLostException>((_, _) {});
+        }),
+      );
+
+      expect(stored('lost'), hasLength(1));
+    });
+
+    test('a listing from before a lost answer is outdated', () async {
+      await OperationToken().runInScope(() async {
+        await backend.readHead();
+        final isStoring = Completer<void>();
+        drive
+          ..losesAnswerTo.add('late')
+          ..beforeStoring['late'] = () => isStoring.future;
+        final late = putInVain('late');
+        await duringListing(() {
+          isStoring.complete();
+          return late;
+        });
+
+        await put('late');
+      });
+
+      expect(stored('late'), hasLength(1));
+    });
+
+    test('a listing gains what has been stored in the meantime', () async {
+      await OperationToken().runInScope(() async {
+        await backend.readHead();
+        final isStoring = Completer<void>();
+        drive.beforeStoring['late'] = () => isStoring.future;
+        final late = put('late');
+        await duringListing(() {
+          isStoring.complete();
+          return late;
+        });
+
+        expect(await backend.readObject('late'), isNotNull);
+      });
+    });
+
+    test('a new listing does not bring back what was deleted', () async {
+      drive.losesAnswerTo.add('lost');
+
+      await OperationToken().runInScope(() async {
+        await put('deleted');
+        await backend.deleteNamespace();
+        await putInVain('lost');
+
+        expect(await backend.readObject('deleted'), isNull);
+      });
+    });
+  });
 
   test('lost mutable create response retries as a CAS conflict', () async {
     final api = FakeDriveApi()..loseNextCreateResponse = true;
@@ -698,3 +821,47 @@ GoogleDriveCloudSyncBackend _backend(HttpClientAdapter adapter) =>
       apiBaseUri: Uri.parse('https://google.test/'),
       dio: Dio()..httpClientAdapter = adapter,
     );
+
+/// Drive over a connection that can lose answers and hold requests up.
+class _GatedDrive implements HttpClientAdapter {
+  final api = FakeDriveApi();
+
+  /// Objects whose upload is stored without the app learning about it.
+  final Set<String> losesAnswerTo = {};
+  final Map<String, Future<void> Function()> beforeStoring = {};
+
+  /// Runs once after a listing has read the files.
+  Future<void> Function()? beforeListingEnds;
+
+  static final _objectName = RegExp(r'"name":"[^"]*-([a-z]+)"');
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    String? uploaded;
+    if (options.method == 'POST') {
+      final body = utf8.decode(options.data as Uint8List, allowMalformed: true);
+      uploaded = _objectName.firstMatch(body)?.group(1);
+      await beforeStoring.remove(uploaded)?.call();
+    }
+    final answer = await api.fetch(options, requestStream, cancelFuture);
+    if (losesAnswerTo.remove(uploaded)) {
+      throw DioException.connectionError(
+        requestOptions: options,
+        reason: 'answer lost',
+      );
+    }
+    if (options.method == 'GET' && options.uri.path == '/drive/v3/files') {
+      final gate = beforeListingEnds;
+      beforeListingEnds = null;
+      await gate?.call();
+    }
+    return answer;
+  }
+
+  @override
+  void close({bool force = false}) => api.close(force: force);
+}

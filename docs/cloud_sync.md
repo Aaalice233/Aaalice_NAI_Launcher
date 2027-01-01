@@ -12,6 +12,8 @@
 | 查找云端已有对象、核对凭据 | [cloud_object_locator.dart](../lib/core/cloud_sync/backend/cloud_object_locator.dart)、[cloud_object_inventory_verifier.dart](../lib/core/cloud_sync/backend/cloud_object_inventory_verifier.dart)、[verified_object_log.dart](../lib/core/cloud_sync/verified_object_log.dart) |
 | 有界调度、分批与进度 | [bounded_transfer_scheduler.dart](../lib/core/cloud_sync/bounded_transfer_scheduler.dart)、[item_batches.dart](../lib/core/cloud_sync/item_batches.dart)、[step_progress.dart](../lib/core/cloud_sync/step_progress.dart) |
 | 后端契约与四种实现 | [backend/](../lib/core/cloud_sync/backend/) |
+| 请求重试与断网等待 | [backend_http.dart](../lib/core/cloud_sync/backend/backend_http.dart)、[connection_failure.dart](../lib/core/cloud_sync/backend/connection_failure.dart)、[outage_wait.dart](../lib/core/cloud_sync/outage_wait.dart) |
+| 安卓后台继续传输 | [android_foreground_task_service.dart](../lib/core/services/android_foreground_task_service.dart)、[GenerationForegroundService.kt](../android/app/src/main/kotlin/com/aaalice/nai_launcher/GenerationForegroundService.kt) |
 | 本地准备与持久化 | [app_cloud_sync_data_source.dart](../lib/data/cloud_sync/app_cloud_sync_data_source.dart)、[verified_blob_store.dart](../lib/data/cloud_sync/verified_blob_store.dart)、[blob_file_worker.dart](../lib/data/cloud_sync/blob_file_worker.dart)、[tag_preview_exporter.dart](../lib/data/cloud_sync/tag_preview_exporter.dart) |
 | 拉取与恢复的逐条确认 | [change_review.dart](../lib/core/cloud_sync/change_review.dart)、[data/cloud_sync/review/](../lib/data/cloud_sync/review/)、[screens/cloud_sync/review/](../lib/presentation/screens/cloud_sync/review/) |
 | 内容类型与适配器 | [content_selection.dart](../lib/core/cloud_sync/content_selection.dart)、[app_cloud_sync_adapters.dart](../lib/data/cloud_sync/app_cloud_sync_adapters.dart) |
@@ -170,7 +172,7 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 
 单个文件超过大小限制（上传前的本地检查或 HTTP 413）归为 `payloadTooLarge`，只有服务端明确表示空间已满（WebDAV 与 OneDrive 的 HTTP 507、Google Drive 的存储配额错误）才归为 `quota`；两者的提示文案不同，不能互相替代。503 不分服务，都与限流共用“云存储繁忙或请求过于频繁”的提示：坚果云用它表示请求限额已用完，其他服务用它表示暂时过载。
 
-重试须区分不可变对象与可变提交；429、Retry-After、响应丢失、409/412 等保留原始错误与上下文。不能盲目重放 HEAD 提交，只有重读确认内容 revision 未变时才能换用新的条件令牌重试。
+重试须区分不可变对象与可变提交，断网后的处理见[断网等待](#断网等待)；429、Retry-After、响应丢失、409/412 等保留原始错误与上下文。不能盲目重放 HEAD 提交，只有重读确认内容 revision 未变时才能换用新的条件令牌重试。
 
 保存连接仅保存并验证配置，不自动上传、下载、恢复或续跑待处理操作。OAuth/账户凭据和设备专属状态不进备份；本地图库图像字节不参与云备份。
 
@@ -179,6 +181,43 @@ schema 4 的 `snapshots/<snapshotId>.json` 只是索引：快照身份、存活�
 启动时立即开始恢复已保存连接，账号信息先于网络校验显示，首次恢复期间不显示重复登录入口；无已保存连接时不得重建正在编辑的设置表单。已连接时的前台刷新保留 Dashboard，首次恢复只读取一次 HEAD，成功后清除先前失败状态。自动上传、自动拉取仍未启用。
 
 手动操作遇到已开始的前台连接检查时，等待该检查结束后继续，不把后台检查误报为重复同步；等待期间拒绝重复手动提交，检查失败保留原始错误。取消或断开连接后不得启动尚在等待的备份。
+
+### 断网等待
+
+推送、拉取、恢复预览和确认写入途中断网时最多等 60 秒，网络恢复后接着传；任何一个请求得到应答就重新计时。断开 1 秒后仍没有任何应答，进度就显示“等待重试”，恢复后回到原来的阶段和条数。取消立即结束等待；暂停照常有效，继续时重新计满 60 秒。
+
+- 有的断网毫无回应（路由器断了外网、信号盲区），安卓连接一次要卡两分多钟才报错。`BackendHttp` 的所有请求因此最多用 15 秒建立连接；发送请求体、等待应答各有自己的时限，慢速上传和慢速应答不受影响。
+- 断开时已有 5 秒以上没收到任何应答，就不再等那 1 秒，马上显示“等待重试”：毫无回应的断网要等连接超时才发现，那时已经过了 15 秒。这个时间不能更短，大文件的应答本来就会隔几秒。
+- 一个请求断开后，别的请求成功过、它又断开，可能只是它自己的问题，要连续 10 秒没有任何应答才显示，否则会来回闪。也不能从此不显示：同一个大文件途中可能遇到两次断网。
+- 断网后收到应答的第一段内容，就结束等待并重新计时，不等整个文件收完，否则慢速下载大文件时会一直显示“等待重试”（`recordFirstBytes`）。登录续期重试成功也算得到应答，用上还没过期的登录不算。限流和 5xx 不算：断网时，中间的代理或网关也会这样回答。
+- 只有断网才等：连接失败、中途断开和超时归为 `CloudConnectionLostException`。证书不受信任在 Dart 里同样表现为握手失败，要按错误文字排除。限流和 5xx 仍是最多 3 次并遵守 Retry-After，其余错误立即报告。
+- 本次操作还没有任何请求成功过，说明一开始就没有网，照旧很快报错。启动时的连接检查、保存连接、刷新历史和删除云端备份不等待。
+- 继续的那一刻统一重新计时（`OperationToken.addResumeListener`），不论暂停多久、有几个请求在等。暂停期间才超时的请求不看时间是否用完，等够重试间隔后再等到继续；否则已经暂停的备份会突然报错。
+- 设备休眠也不计入 60 秒，但只能从“睡过头”看出来：两次尝试之间晚醒 5 秒以上就重新计时。休眠前正在连接的请求看不出来，醒来后可能直接报错，重新操作即可。
+- 其他请求都能成功、只有同一个请求反复断开时，再试 10 次就放弃：有的服务器用直接断开来拒绝过大的文件，看起来与断网一样。放弃之后，包含这个请求的上传也不再重来（`isFinal`），否则两层重试的次数会相乘。
+- 读请求由 `BackendHttp` 等待并重发。离上次应答不到 1 秒、也没有别的请求先断开时，可能只是抖动，马上再试；其余情况直接进入等待，每轮只发一次。这要在请求失败之后判断：发出时网络可能还好好的。写请求断一次就交还调用方，因为只有调用方能查清云端有没有收到（`OutageWait.retry`，`isRepeat` 表示前一次结果不明）；在请求层直接重发，会产生重复文件或误报同名冲突。
+- 目录清单反复在收到一半时断开，就不等待，按清单读不出来处理，改为逐个查询（`canAskForLess`）。查询单个文件没有更小的请求可以代替，照常等待。
+- HEAD 提交（GitHub 是更新分支）断网后不重发，照常按中断操作收尾，由下一次操作读取 HEAD 判断是否已经发布。
+- 登录续期也可能断网。`networkUnavailable` 只表示连不上登录服务，不代表登录失效，不能据此删除已保存的登录。
+
+对象和清单的上传断网后，各后端先查清云端的情况，再决定是否重传：
+
+| 后端 | 重传之前 | 避免重复与误报的依据 |
+|---|---|---|
+| GitHub | 用内容算出 blob SHA，查询是否已存在 | 相同内容的 SHA 相同；更新分支之前，重复的 tree 与 commit 没有人看得到 |
+| OneDrive | 读回同名文件比对，没有才新建上传会话 | 同名文件已存在时创建会失败（409），再读回比对 |
+| Google Drive | 至少等 5 秒，重新列目录，找到就核对内容；剩下的时间不够 5 秒就放弃，不提前重传 | Drive 允许同名文件，也没有幂等键，只能以目录为准，而刚收到的文件要过一会儿才列得出来 |
+| WebDAV | 读回同名文件比对，内容不同就当成自己留下的半截文件并覆盖 | 对象按内容命名；快照名带时间和 64 位随机值，别的设备不会写出同名清单。清单第一次上传就遇到同名文件，仍报冲突 |
+
+### 安卓后台
+
+安卓应用离开前台后，不到一分钟就会被系统断开网络，随后整个进程被冻结。推送、拉取、恢复预览、确认写入和“清理旧备份并重新建立”因此全程持有前台服务，与生图、智能体共用 `AndroidForegroundTaskService`。
+
+- 通知按正在进行的任务显示：AI 任务、云端备份，或两者。最后一个任务结束时才停止服务。
+- 服务启动、更新或停止失败只记日志，备份照常进行。
+- 安卓 15 起，这类服务每天累计只能运行 6 小时，到时必须在几秒内停止，否则系统会结束应用。原生侧停止服务后用 `interrupted` 通知 Dart 侧；进行中的任务继续执行并照常释放，下一个任务会重新启动服务。
+- 服务进入前台之前不能停止，否则系统同样会结束应用。任务在这之前就结束时，由 `onStartCommand` 自行停止。
+- 用户划掉应用时，Dart 引擎随界面一起销毁，由 `MainActivity.onDestroy` 结束服务；否则通知和唤醒锁会一直留着。关闭后马上重新打开时，安卓可能先创建新界面、后销毁旧界面，所以服务只听最新界面的：新界面启动时先停掉旧任务的服务，旧界面之后不再停止或启动它。
 
 ### 云端文件数量
 
