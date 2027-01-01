@@ -8,6 +8,7 @@ import '../../../data/models/gallery/local_image_record.dart'
     show MetadataStatus;
 import '../../utils/app_logger.dart';
 import '../../utils/tag_normalizer.dart';
+import '../bound_value_list.dart';
 import '../single_message_transaction.dart';
 import 'gallery_database_gateway.dart';
 import 'gallery_fts_index.dart';
@@ -1123,9 +1124,8 @@ class _AdvancedSearchCriteria {
     _addResolutionCondition(conditions, arguments);
 
     if (textSearchIds != null && textSearchIds.isNotEmpty) {
-      final placeholders = List.filled(textSearchIds.length, '?').join(',');
-      conditions.add('i.id IN ($placeholders)');
-      arguments.addAll(textSearchIds);
+      conditions.add('i.id $inBoundValueList');
+      arguments.add(boundValueList(textSearchIds));
     }
 
     final favoritesJoin = favoritesOnly
