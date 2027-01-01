@@ -2,9 +2,11 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $runner = Join-Path $PSScriptRoot 'run_flutter_tests.ps1'
+# Must match the test-shards matrix in pull-request-validation.yml.
+$totalShards = 8
 
 function Read-Shard([int]$Index, [string[]]$Roots = @()) {
-    $arguments = @('-NoProfile', '-File', $runner, '-ListOnly', '-TotalShards', 6, '-ShardIndex', $Index)
+    $arguments = @('-NoProfile', '-File', $runner, '-ListOnly', '-TotalShards', $totalShards, '-ShardIndex', $Index)
     if ($Roots.Count -gt 0) { $arguments += '-Path', ($Roots -join ',') }
     $result = @(& pwsh @arguments)
     if ($LASTEXITCODE -ne 0) { throw "Shard discovery failed: $Index" }
@@ -15,7 +17,7 @@ $expected = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'test') -Recurse -
     ForEach-Object { [IO.Path]::GetRelativePath($repoRoot, $_.FullName).Replace('\', '/') })
 $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $counts = @()
-for ($index = 0; $index -lt 6; $index++) {
+for ($index = 0; $index -lt $totalShards; $index++) {
     $files = @(Read-Shard $index)
     $counts += $files.Count
     foreach ($file in $files) {
@@ -31,4 +33,4 @@ $overlapping = @(Read-Shard 0 @('test', 'test/tool'))
 if (($first -join "`n") -cne ($overlapping -join "`n")) {
     throw 'Overlapping roots changed deterministic shard membership.'
 }
-Write-Host "Verified $($seen.Count) test files occur exactly once across six shards: $($counts -join ', ')."
+Write-Host "Verified $($seen.Count) test files occur exactly once across $totalShards shards: $($counts -join ', ')."
