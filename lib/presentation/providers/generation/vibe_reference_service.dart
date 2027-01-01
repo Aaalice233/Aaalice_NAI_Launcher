@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../core/constants/model_capabilities.dart';
+import '../../../core/network/nai_api_endpoint_service.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/byte_content.dart';
 import '../../../core/utils/nai_api_utils.dart';
@@ -14,21 +15,25 @@ final class VibeReferenceService {
   VibeReferenceService({
     required VibeLibraryStorageService libraryStorage,
     required NAIImageEnhancementApiService enhancementApi,
+    required NaiApiEndpointService endpoints,
     required bool Function() requestEncodingAuthentication,
     required void Function() preparePostBillingRefresh,
     required void Function() schedulePostBillingRefresh,
   }) : _libraryStorage = libraryStorage,
        _enhancementApi = enhancementApi,
+       _endpoints = endpoints,
        _requestEncodingAuthentication = requestEncodingAuthentication,
        _preparePostBillingRefresh = preparePostBillingRefresh,
        _schedulePostBillingRefresh = schedulePostBillingRefresh;
 
   final VibeLibraryStorageService _libraryStorage;
   final NAIImageEnhancementApiService _enhancementApi;
+  final NaiApiEndpointService _endpoints;
   final bool Function() _requestEncodingAuthentication;
   final void Function() _preparePostBillingRefresh;
   final void Function() _schedulePostBillingRefresh;
   final Map<String, String> _encodingCache = {};
+  final Map<String, Future<VibeEncodingResult>> _activeEncodings = {};
   final Expando<String> _imageHashes = Expando<String>('vibeImageHash');
   List<VibeLibraryEntry> _recentVibes = const [];
 
@@ -231,6 +236,7 @@ final class VibeReferenceService {
     return encoding.isEmpty ? updated : updated.normalizedForLibraryStorage();
   }
 
+  /// 同一端点上同一份编码还在请求时，后来的调用等同一个结果，不再付费。
   Future<VibeEncodingResult> encode(
     Uint8List imageData, {
     required String model,
@@ -240,15 +246,39 @@ final class VibeReferenceService {
     if (!ModelCapabilityRegistry.of(model).supportsEncodedVibeTransfer) {
       return const VibeEncodingResult.unsupportedModel();
     }
-    final cached = getCached(
+    final key = cacheKey(
       imageData,
       model: model,
       informationExtracted: informationExtracted,
     );
-    if (cached != null) return VibeEncodingResult.cacheHit(cached);
+    if (_encodingCache[key] case final cached?) {
+      return VibeEncodingResult.cacheHit(cached);
+    }
+    // 换了端点不能等旧端点的请求，它可能一直不返回。
+    final requestKey = '${_endpoints.current.imageBaseUrl}|$key';
+    if (_activeEncodings[requestKey] case final active?) return active;
     if (!_requestEncodingAuthentication()) {
       return const VibeEncodingResult.authenticationRequired();
     }
+    final request = _activeEncodings[requestKey] = _requestEncoding(
+      imageData,
+      model: model,
+      informationExtracted: informationExtracted,
+      vibeName: vibeName,
+    );
+    try {
+      return await request;
+    } finally {
+      _activeEncodings.remove(requestKey);
+    }
+  }
+
+  Future<VibeEncodingResult> _requestEncoding(
+    Uint8List imageData, {
+    required String model,
+    required double informationExtracted,
+    String? vibeName,
+  }) async {
     _preparePostBillingRefresh();
     try {
       final encoding = await _enhancementApi.encodeVibe(

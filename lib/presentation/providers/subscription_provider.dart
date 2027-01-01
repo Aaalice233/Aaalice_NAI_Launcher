@@ -62,7 +62,7 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
   int _networkFailureCount = 0;
   bool _isAppVisible = true;
   bool _criticalActivityListenerAttached = false;
-  int? _seenEndedActivityCount;
+  int? _seenBilledRequestCount;
   bool _refreshDeferred = false;
   bool _refreshCycleDeferred = false;
   SubscriptionRefreshPriority _deferredRefreshPriority =
@@ -78,10 +78,14 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
   static const Duration _maxBackoffInterval = Duration(minutes: 2);
   static const Duration postBillingRefreshDelay = Duration(milliseconds: 500);
 
-  // 放行判断最多等这么久：进行中的计费请求迟迟不结束或刷新卡住，都要尽快给出不免费的结论
+  // 放行判断最多等这么久：进行中的计费请求迟迟不结束或刷新卡住，都要尽快给出结论
   static const Duration billingRefreshTimeout = Duration(seconds: 3);
   // 1% 约够生成 17 张 1MP 图，5% 可覆盖一次大批量请求和短时间内尚未刷新的消耗。
   static const double _trustedQuotaPercent = 5;
+  // 核实失败时，本会话实测过的订阅最多再沿用这么久。
+  static const Duration billingFallbackTrustWindow = Duration(minutes: 10);
+  // 每个未重新核实的计费请求都预留约 17 张 1MP 图的消耗，防止一直连不上时无限放行。
+  static const double _conservativeQuotaPercentPerRequest = 1.0;
 
   @override
   SubscriptionState build() {
@@ -205,11 +209,21 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
     _criticalActivityListenerAttached = true;
     coordinator.addListener(_handleCriticalNetworkActivityChanged);
     _billingFreshness.resume(postBillingRefreshDelay);
-    final seen = _seenEndedActivityCount;
-    _seenEndedActivityCount = coordinator.endedActivityCount;
-    if (seen != null && seen != coordinator.endedActivityCount) {
-      _billingFreshness.billingRequestEnded(postBillingRefreshDelay);
-    }
+    _seenBilledRequestCount ??= coordinator.billedRequestCount;
+    _recordEndedBilledRequests();
+  }
+
+  int get _unseenBilledRequests =>
+      CriticalNetworkActivityCoordinator.instance.billedRequestCount -
+      (_seenBilledRequestCount ?? 0);
+
+  bool _recordEndedBilledRequests() {
+    final ended = _unseenBilledRequests;
+    if (ended == 0) return false;
+    _seenBilledRequestCount =
+        CriticalNetworkActivityCoordinator.instance.billedRequestCount;
+    _billingFreshness.billingRequestsEnded(ended, postBillingRefreshDelay);
+    return true;
   }
 
   void _updateState(SubscriptionState nextState) {
@@ -389,10 +403,8 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
       }
       return;
     }
-    // 租约随传输结束释放，延后的刷新要等最后一次扣点落库。
-    _seenEndedActivityCount =
-        CriticalNetworkActivityCoordinator.instance.endedActivityCount;
-    _billingFreshness.billingRequestEnded(postBillingRefreshDelay);
+    // 租约随传输结束释放，延后的刷新要等最后一次扣点落库；没扣点就不用等。
+    if (!_recordEndedBilledRequests()) _resumeDeferredRefresh();
   }
 
   void _resumeDeferredRefresh() {
@@ -718,11 +730,57 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
     return refresh;
   }
 
-  /// 需要先核实的计费操作使用本次核实结果。
-  Future<SubscriptionBillingView> freshBillingView() async =>
-      await ensureFreshForBilling()
-      ? billingView
-      : SubscriptionBillingView.unverified;
+  /// 需要先核实的计费操作使用本次核实结果；核实失败时只在配额仍有余裕时沿用近期实测。
+  Future<SubscriptionBillingView> freshBillingView() async {
+    final sessionGeneration = _balanceRefreshGeneration;
+    if (await ensureFreshForBilling()) {
+      return billingView;
+    }
+    return _fallbackBillingViewOnVerificationFailure(sessionGeneration);
+  }
+
+  SubscriptionBillingView _fallbackBillingViewOnVerificationFailure(
+    int sessionGeneration,
+  ) {
+    if (sessionGeneration != _balanceRefreshGeneration) {
+      return SubscriptionBillingView.unverified;
+    }
+    final lastVerifiedAt = _billingFreshness.lastVerifiedAt;
+    if (lastVerifiedAt == null) {
+      return SubscriptionBillingView.unverified;
+    }
+    final subscription = state.subscription;
+    if (subscription == null || !_hasSubscriptionSession) {
+      return SubscriptionBillingView.unverified;
+    }
+    final now = ref.read(subscriptionBillingClockProvider)();
+    if (now.difference(lastVerifiedAt) > billingFallbackTrustWindow) {
+      return SubscriptionBillingView.unverified;
+    }
+    final known = SubscriptionBillingView.of(subscription);
+    if (!known.isOpus) {
+      return known;
+    }
+    final usage = subscription.usage;
+    if (usage == null) {
+      return known;
+    }
+    final pendingRequests =
+        _billingFreshness.unverifiedBilledRequests +
+        _unseenBilledRequests +
+        CriticalNetworkActivityCoordinator.instance.activeLeaseCount;
+    final conservativeAvailable =
+        usage.availablePercent -
+        pendingRequests * _conservativeQuotaPercentPerRequest;
+    if (!usage.isNegative && conservativeAvailable >= _trustedQuotaPercent) {
+      return known;
+    }
+    // 只把配额当作用尽，不受配额池限制的模型仍按 Opus 免费。
+    return SubscriptionBillingView(
+      isOpus: known.isOpus,
+      opusQuotaExhausted: true,
+    );
+  }
 
   // 进行中的计费请求可能正在消耗配额池，之前取回的数据说明不了它之后的状态
   bool get _isFreshForBilling =>
@@ -753,14 +811,16 @@ class SubscriptionNotifier extends _$SubscriptionNotifier {
     final stillSettling =
         CriticalNetworkActivityCoordinator.instance.isActive ||
         _billingFreshness.isSettling;
-    AppLogger.w(
-      stillSettling
-          ? 'A billed request has not settled. This estimate excludes the '
-                'Opus allowance.'
-          : 'Subscription verification failed. This estimate excludes the '
-                'Opus allowance.',
-      'Subscription',
+    final fallback = _fallbackBillingViewOnVerificationFailure(
+      sessionGeneration,
     );
+    final reason = stillSettling
+        ? 'A billed request has not settled.'
+        : 'Subscription verification failed.';
+    final estimate = fallback.isOpus && !fallback.opusQuotaExhausted
+        ? 'This estimate keeps the recently verified Opus allowance.'
+        : 'This estimate excludes the Opus allowance.';
+    AppLogger.w('$reason $estimate', 'Subscription');
     return false;
   }
 

@@ -19,12 +19,15 @@ import '../../../core/cloud_sync/journal.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_factory.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_models.dart';
 import '../../../core/constants/storage_keys.dart';
+import '../../../core/services/android_foreground_task_service.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/storage/secure_storage_service.dart';
 import '../../../data/cloud_sync/app_cloud_sync_adapters.dart';
 import '../../../data/cloud_sync/app_cloud_sync_data_source.dart';
 import '../../../data/cloud_sync/agent_cloud_sync_adapters.dart';
 import '../../../data/cloud_sync/cloud_sync_data_adapter_registry.dart';
+import '../../../data/cloud_sync/compressed_preview_cache.dart';
+import '../../../data/cloud_sync/verified_blob_store.dart';
 import '../../../data/services/precise_ref_library_storage_service.dart';
 import '../../../data/services/tag_library_io_service.dart';
 import '../../../data/services/vibe_library_storage_service.dart';
@@ -83,14 +86,18 @@ final cloudDriveProviderRegistryProvider = Provider<CloudDriveProviderRegistry>(
 
 final cloudSyncApplicationServiceProvider =
     Provider<CloudSyncApplicationService>((ref) {
-      final local = ref.watch(localStorageServiceProvider);
+      // A rebuild would drop the connection and any transfer in progress.
+      final local = ref.read(localStorageServiceProvider);
       final driveProviders = ref.watch(cloudDriveProviderRegistryProvider);
+      final foreground = ref.watch(androidForegroundTaskServiceProvider);
       final service = CloudSyncApplicationService(
         secureStorage: ref.watch(secureStorageServiceProvider),
         cloudDriveProviders: driveProviders,
         localStorage: local,
         installFfdkjDictionary: () =>
             ref.read(zhDictionaryServiceProvider).installOrUpdate(),
+        runInForeground: <T>(transfer) =>
+            foreground.run<T>(AndroidForegroundTask.cloudBackup, transfer),
         onState: (state) =>
             ref.read(cloudSyncApplicationStateProvider.notifier).setUiState(
               state,
@@ -120,12 +127,13 @@ final cloudSyncApplicationServiceProvider =
         },
         coordinatorFactory:
             (backend, scope, contentSelection, connection) async {
-              final skillContext = await ref
-                  .read(agentSettingsProvider.notifier)
-                  .skillBackupContext();
+              final support = await getApplicationSupportDirectory();
+              final root = _cloudSyncLocalRoot(support, connection);
+              final blobs = VerifiedBlobStore(root);
               final agentSkills = AgentSkillsCloudSyncAdapter(
-                roots: skillContext.roots,
-                localEntries: skillContext.entries,
+                roots: await ref
+                    .read(agentSettingsProvider.notifier)
+                    .skillBackupRoots(),
                 selectedSkillIds: contentSelection.selectedSkillIds,
               );
               final all = createAppCloudSyncAdapterRegistry(
@@ -138,6 +146,7 @@ final cloudSyncApplicationServiceProvider =
                   onlineGalleryLocalFavoritesRepositoryProvider,
                 ),
                 tagLibraryIO: TagLibraryIOService(),
+                tagPreviewCache: CompressedPreviewCache(root, blobs),
                 isFfdkjInstalled: () =>
                     ref.read(zhDictionaryServiceProvider).state.isInstalled,
                 recordPendingFfdkjInstallIntent: () => local.setSetting(
@@ -180,13 +189,12 @@ final cloudSyncApplicationServiceProvider =
                 afterApply: (adapterIds) =>
                     refreshCloudSyncRuntime(ref, adapterIds),
               );
-              final support = await getApplicationSupportDirectory();
-              final root = _cloudSyncLocalRoot(support, connection);
               return SyncCoordinator(
                 backend: backend,
                 dataSource: AppCloudSyncDataSource(
                   registry: registry,
                   root: root,
+                  blobs: blobs,
                 ),
                 journalStore: JournalStore(File('${root.path}/journal.json')),
               );

@@ -30,6 +30,10 @@ final class GoogleSignInAndroidCloudDriveOAuthClient
   static const _scopes = <String>[CloudDriveOAuthConfig.googleDriveScope];
   static const _accessTokenLifetime = Duration(minutes: 50);
 
+  /// Play services put their status in front of the message: 7 stands for a
+  /// network error and 15 for a timeout.
+  static final _networkFailure = RegExp(r'(^|\s)(7|15):');
+
   final CloudDriveOAuthProviderConfig _config;
   final GoogleSignIn _signIn;
   final OAuthPkce _random;
@@ -82,7 +86,7 @@ final class GoogleSignInAndroidCloudDriveOAuthClient
       }
       return _session(account, authorization.accessToken);
     } on GoogleSignInException catch (error) {
-      throw _mapError(error, refreshing: true);
+      throw _mapError(error);
     }
   }
 
@@ -105,10 +109,7 @@ final class GoogleSignInAndroidCloudDriveOAuthClient
     expiresAt: _clock().toUtc().add(_accessTokenLifetime),
   );
 
-  CloudDriveOAuthException _mapError(
-    GoogleSignInException error, {
-    bool refreshing = false,
-  }) {
+  CloudDriveOAuthException _mapError(GoogleSignInException error) {
     final cancelled =
         error.code == GoogleSignInExceptionCode.canceled ||
         error.code == GoogleSignInExceptionCode.interrupted;
@@ -120,18 +121,23 @@ final class GoogleSignInAndroidCloudDriveOAuthClient
           'description=${description == null || description.isEmpty ? 'none' : description}',
       'CloudDriveOAuth',
     );
-    return CloudDriveOAuthException(
-      cancelled
-          ? CloudDriveOAuthFailureCode.cancelled
-          : refreshing
-          ? CloudDriveOAuthFailureCode.invalidGrant
-          : CloudDriveOAuthFailureCode.authorizationFailed,
-      cancelled
-          ? 'Google authorization was cancelled'
-          : refreshing
-          ? 'Google authorization must be renewed'
-          : 'Google authorization failed',
-    );
+    if (cancelled) {
+      return const CloudDriveOAuthException(
+        CloudDriveOAuthFailureCode.cancelled,
+        'Google authorization was cancelled',
+      );
+    }
+    // A removed account or a withdrawn permission arrives as null. An exception
+    // proves neither, so it must not discard the saved account.
+    return _networkFailure.hasMatch(description ?? '')
+        ? const CloudDriveOAuthException(
+            CloudDriveOAuthFailureCode.networkUnavailable,
+            'Google Play services could not reach the network',
+          )
+        : const CloudDriveOAuthException(
+            CloudDriveOAuthFailureCode.authorizationFailed,
+            'Google authorization failed',
+          );
   }
 
   void _requireSession(CloudDriveOAuthSession session) {
@@ -283,6 +289,9 @@ final class AppAuthGoogleDriveOAuthClient implements CloudDriveOAuthClient {
   ) {
     final oauthError = error.platformErrorDetails.error;
     _logAppAuthFailure(provider, error.platformErrorDetails);
+    if (_isAppAuthNetworkFailure(error.platformErrorDetails)) {
+      return _appAuthNetworkFailure;
+    }
     return CloudDriveOAuthException(
       oauthError == FlutterAppAuthOAuthError.invalidGrant
           ? CloudDriveOAuthFailureCode.invalidGrant
@@ -476,6 +485,9 @@ final class AppAuthOneDriveOAuthClient implements CloudDriveOAuthClient {
   ) {
     final oauthError = error.platformErrorDetails.error;
     _logAppAuthFailure(provider, error.platformErrorDetails);
+    if (_isAppAuthNetworkFailure(error.platformErrorDetails)) {
+      return _appAuthNetworkFailure;
+    }
     return CloudDriveOAuthException(
       oauthError == FlutterAppAuthOAuthError.invalidGrant
           ? CloudDriveOAuthFailureCode.invalidGrant
@@ -493,6 +505,18 @@ final class AppAuthOneDriveOAuthClient implements CloudDriveOAuthClient {
     }
   }
 }
+
+const _appAuthNetworkFailure = CloudDriveOAuthException(
+  CloudDriveOAuthFailureCode.networkUnavailable,
+  'The authorization server could not be reached',
+);
+
+/// AppAuth numbers its general errors differently on Android and on macOS.
+bool _isAppAuthNetworkFailure(FlutterAppAuthPlatformErrorDetails details) =>
+    switch ((details.type, details.code)) {
+      ('0', '3') || ('org.openid.appauth.general', '-5') => true,
+      _ => false,
+    };
 
 void _logAppAuthFailure(
   CloudDriveOAuthProvider provider,

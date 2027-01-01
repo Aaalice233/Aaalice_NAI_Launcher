@@ -132,10 +132,6 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
 
-    final nameController = TextEditingController(
-      text: '很长的 Vibe 保存名称用于验证最坏字段组合',
-    );
-    addTearDown(nameController.dispose);
     final candidate = VibeLibraryEntry(
       id: 'overwrite-candidate',
       name: '原始库条目名称很长',
@@ -167,7 +163,7 @@ void main() {
                   showVibeLibrarySaveForm(
                     context: context,
                     vibeCount: 16,
-                    nameController: nameController,
+                    initialName: '很长的 Vibe 保存名称用于验证最坏字段组合',
                     initialStrength: 0.61,
                     initialInfoExtracted: 0.27,
                     showInfoExtractedControl: true,
@@ -196,11 +192,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(result, isNotNull);
-    expect(result!.$1, isTrue);
-    expect(result!.$2, 0.61);
-    expect(result!.$3, 0.27);
-    expect(result!.$4, isTrue);
-    expect(nameController.text, '很长的 Vibe 保存名称用于验证最坏字段组合');
+    expect(result!.name, '很长的 Vibe 保存名称用于验证最坏字段组合');
+    expect(result!.strength, 0.61);
+    expect(result!.infoExtracted, 0.27);
+    expect(result!.overwriteOriginal, isTrue);
     expect(tester.takeException(), isNull);
   });
 }

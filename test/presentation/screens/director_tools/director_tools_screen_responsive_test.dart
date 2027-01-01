@@ -970,7 +970,10 @@ class _RecordingDirectorToolsNotifier extends _ScenarioDirectorToolsNotifier {
   int runCalls = 0;
 
   @override
-  Future<void> runTool(DirectorToolsState request) async {
+  Future<void> runTool(
+    DirectorToolsState request, {
+    Future<void> Function()? adopt,
+  }) async {
     runCalls++;
   }
 }
@@ -1010,8 +1013,17 @@ class _ExecutingDirectorToolsNotifier extends DirectorToolsNotifier {
   }
 
   @override
-  Future<DirectorResultRegistration> registerResult() async =>
-      const DirectorResultRegistration(total: 1, selectedIndex: 0);
+  Future<DirectorResultRegistration> registerResult(
+    DirectorToolsState request,
+  ) async {
+    final registration = DirectorResultRegistration(
+      tool: request.selectedTool,
+      total: 1,
+      selectedIndex: 0,
+    );
+    state = state.copyWith(registration: registration);
+    return registration;
+  }
 }
 
 /// 运行时直接给出背景移除的三张结果，登记按预设的失败序号返回，不碰真实历史与图库。
@@ -1027,20 +1039,29 @@ class _RegisteringDirectorToolsNotifier extends _ScenarioDirectorToolsNotifier {
   int registerCalls = 0;
 
   @override
-  Future<void> runTool(DirectorToolsState request) async {
+  Future<void> runTool(
+    DirectorToolsState request, {
+    Future<void> Function()? adopt,
+  }) async {
     state = _backgroundRemovalResultState(
       state.sourceImage!,
     ).copyWith(selectedResultIndex: selectedIndex);
+    await adopt?.call();
   }
 
   @override
-  Future<DirectorResultRegistration> registerResult() async {
+  Future<DirectorResultRegistration> registerResult(
+    DirectorToolsState request,
+  ) async {
     registerCalls++;
-    return DirectorResultRegistration(
+    final registration = DirectorResultRegistration(
+      tool: request.selectedTool,
       total: state.results.length,
       selectedIndex: state.selectedResultIndex,
       failedIndices: failedIndices,
     );
+    state = state.copyWith(registration: registration);
+    return registration;
   }
 }
 
@@ -1058,7 +1079,10 @@ class _ScenarioDirectorToolsNotifier extends DirectorToolsNotifier {
   }
 
   @override
-  Future<void> runTool(DirectorToolsState request) async {
+  Future<void> runTool(
+    DirectorToolsState request, {
+    Future<void> Function()? adopt,
+  }) async {
     throw StateError('Widget tests must not execute Director Tools requests.');
   }
 }

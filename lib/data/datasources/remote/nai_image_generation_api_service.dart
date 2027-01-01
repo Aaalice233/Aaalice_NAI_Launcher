@@ -17,6 +17,7 @@ import '../../../core/network/request_builders/nai_image_request_builder.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../models/image/image_params.dart';
 import '../../models/image/image_stream_chunk.dart';
+import 'nai_billing_error_classifier.dart';
 import 'nai_generation_pacer.dart';
 import 'nai_generation_response_processor.dart';
 import 'nai_generation_transport.dart';
@@ -199,6 +200,7 @@ class NAIImageGenerationApiService {
       _effectiveCancellationLease(cancellationLease),
     );
     CriticalNetworkActivityLease? activity;
+    var mayHaveBilled = false;
     try {
       await _transport.waitForTurn(request);
       activity = _networkActivity.acquire(
@@ -212,6 +214,7 @@ class NAIImageGenerationApiService {
         focusedSelectionRect: focusedSelectionRect,
         focusedContextCrop: focusedContextCrop,
       );
+      mayHaveBilled = true;
       final response = await _transport.sendZip(
         command.buildResult.requestData,
         request,
@@ -222,9 +225,14 @@ class NAIImageGenerationApiService {
         command.responseContext,
       );
       return (artifacts, command.buildResult.vibeEncodingMap);
+    } on DioException catch (error) {
+      if (isDefinitelyUnbilledDioError(error)) {
+        mayHaveBilled = false;
+      }
+      rethrow;
     } finally {
       _transport.completeRequest(request);
-      activity?.release();
+      activity?.release(mayHaveBilled: mayHaveBilled);
     }
   }
 
@@ -284,6 +292,7 @@ class NAIImageGenerationApiService {
     // transport request. Leases and the legacy epoch retain pre-listen cancel.
     final request = _transport.beginRequest(cancellationLease);
     CriticalNetworkActivityLease? activity;
+    var mayHaveBilled = false;
     try {
       if (legacyCancellationEpoch != null &&
           legacyCancellationEpoch != _legacyCancellationEpoch) {
@@ -310,6 +319,7 @@ class NAIImageGenerationApiService {
         return;
       }
 
+      mayHaveBilled = true;
       final response = await _transport.sendStream(
         command.buildResult.requestData,
         request,
@@ -320,6 +330,9 @@ class NAIImageGenerationApiService {
         cancelToken: request.cancelToken,
       );
     } on DioException catch (error) {
+      if (isDefinitelyUnbilledDioError(error)) {
+        mayHaveBilled = false;
+      }
       final message = await _responseProcessor.formatStreamDioError(error);
       if (isStreamingGenerationUnsupportedError(message)) {
         _transport.discountRequest(request);
@@ -330,7 +343,7 @@ class NAIImageGenerationApiService {
       yield ImageStreamChunk.error(error.toString());
     } finally {
       _transport.completeRequest(request);
-      activity?.release();
+      activity?.release(mayHaveBilled: mayHaveBilled);
     }
   }
 

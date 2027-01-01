@@ -176,4 +176,53 @@ void main() {
       expect(service.calls, isEmpty);
     },
   );
+
+  test('a share in flight survives a rebuilt share service', () async {
+    final services = <_Service>[];
+    final container = ProviderContainer(
+      overrides: [
+        discordShareServiceProvider.overrideWith((ref) {
+          final service = _Service();
+          services.add(service);
+          return service;
+        }),
+        discordShareTaskProvider.overrideWith(
+          () => DiscordShareTaskNotifier(
+            prepare:
+                (bytes, {required fileName, required stripMetadata}) async =>
+                    SanitizedShareImage(
+                      bytes: bytes,
+                      fileName: fileName,
+                      mimeType: 'image/png',
+                    ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.listen(discordShareTaskProvider, (_, _) {});
+    final notifier = container.read(discordShareTaskProvider.notifier);
+    notifier.submit(_submission(Uint8List.fromList([1]), {'first'}));
+    await _flush();
+
+    container.invalidate(discordShareServiceProvider);
+    container.read(discordShareServiceProvider);
+    await _flush();
+    expect(container.read(discordShareTaskProvider)?.running, isTrue);
+
+    services.first.results.single.complete(
+      const DiscordShareResult(
+        deliveredTargets: [],
+        failedTargets: ['First'],
+        failedTargetIds: ['first'],
+      ),
+    );
+    await _flush();
+    notifier.retry();
+    await _flush();
+    expect(services.expand((service) => service.calls), [
+      {'first'},
+      {'first'},
+    ]);
+  });
 }

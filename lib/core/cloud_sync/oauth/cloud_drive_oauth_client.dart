@@ -46,6 +46,9 @@ enum CloudDriveOAuthFailureCode {
   authorizationFailed,
   invalidGrant,
   malformedResponse,
+
+  /// The service could not be reached, which says nothing about the account.
+  networkUnavailable,
   platformUnsupported,
 }
 

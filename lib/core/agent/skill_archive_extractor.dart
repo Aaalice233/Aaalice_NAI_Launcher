@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../utils/verified_zip_decoder.dart';
@@ -14,11 +15,16 @@ class ExtractedSkillGroup {
     required this.directory,
     required this.files,
     required this.totalBytes,
+    required this.contentHash,
   });
 
   final Directory directory;
   final Map<String, File> files;
   final int totalBytes;
+
+  /// Identifies the paths and content of [files]. The bytes of an archive also
+  /// depend on the version of the zip library that wrote it.
+  final String contentHash;
 }
 
 class SkillArchiveExtractor {
@@ -58,6 +64,7 @@ class SkillArchiveExtractor {
     final seen = <String>{};
     final filesBySkill = <String, Map<String, File>>{};
     final bytesBySkill = <String, int>{};
+    final hashesBySkill = <String, Map<String, String>>{};
     var expandedBytes = 0;
     try {
       for (final entry in archive.files) {
@@ -145,6 +152,9 @@ class SkillArchiveExtractor {
         );
         filesBySkill.putIfAbsent(skillName, () => {})[relative] = output;
         bytesBySkill[skillName] = (bytesBySkill[skillName] ?? 0) + sink.length;
+        hashesBySkill.putIfAbsent(skillName, () => {})[relative] = sha256
+            .convert(data)
+            .toString();
       }
     } catch (_) {
       if (await outputRoot.exists()) await outputRoot.delete(recursive: true);
@@ -163,8 +173,17 @@ class SkillArchiveExtractor {
           directory: Directory(p.join(outputRoot.path, group.key)),
           files: Map.unmodifiable(group.value),
           totalBytes: bytesBySkill[group.key] ?? 0,
+          contentHash: _contentHash(hashesBySkill[group.key]!),
         ),
     };
+  }
+
+  String _contentHash(Map<String, String> fileHashes) {
+    final paths = fileHashes.keys.toList()..sort();
+    final listing = jsonEncode([
+      for (final path in paths) [path, fileHashes[path]],
+    ]);
+    return sha256.convert(utf8.encode(listing)).toString();
   }
 
   bool _registerArchivePath(

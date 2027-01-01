@@ -10,6 +10,7 @@ import '../../../core/constants/model_capabilities.dart';
 import '../../../core/enums/generation_effort.dart';
 import '../../../core/enums/image_model_mode.dart';
 import '../../../core/enums/precise_ref_type.dart';
+import '../../../core/network/nai_api_endpoint_service.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/nai_api_utils.dart';
@@ -76,6 +77,7 @@ class GenerationParamsNotifier extends _$GenerationParamsNotifier {
       libraryStorage:
           libraryStorage ?? ref.read(vibeLibraryStorageServiceProvider),
       enhancementApi: ref.read(naiImageEnhancementApiServiceProvider),
+      endpoints: ref.read(naiApiEndpointServiceProvider),
       requestEncodingAuthentication: () =>
           !_isDisposed &&
           requireAuthenticatedAction(ref, AuthPromptReason.vibeEncoding),

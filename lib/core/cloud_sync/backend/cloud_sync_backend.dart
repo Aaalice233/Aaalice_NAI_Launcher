@@ -1,13 +1,21 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
+import '../models.dart';
 import '../operation.dart';
 
 const maxCloudHeadResponseBytes = 64 * 1024;
-const maxCloudManifestResponseBytes = 1024 * 1024 + 64;
+const maxCloudManifestResponseBytes = maxCloudManifestReadBytes;
 const maxCloudObjectResponseBytes = 4 * 1024 * 1024;
 const maxCloudListingResponseBytes = 4 * 1024 * 1024;
 const maxCloudJsonApiResponseBytes = 6 * 1024 * 1024;
+
+/// Listings parsed while they arrive take no memory for their size; this only
+/// stops a server that never finishes.
+const maxCloudStreamedListingBytes = 64 * 1024 * 1024;
+
+/// The same guard for listings that arrive in pages.
+const maxCloudListingPages = 2000;
 
 enum CloudBackendMode { bidirectional, manualBackupOnly }
 
@@ -62,7 +70,12 @@ enum CloudBackendErrorKind {
   authorization,
   notFound,
   conflict,
+
+  /// The storage has no free space left.
   quota,
+
+  /// A single object exceeds a size limit, however much space is left.
+  payloadTooLarge,
   rateLimited,
   redirectRejected,
   invalidResponse,
@@ -87,8 +100,45 @@ class CloudBackendException implements Exception {
   /// user-facing messages or [toString].
   final Object? cause;
 
+  /// Whether the service cannot be reached or turns everything away for now, as
+  /// opposed to a file that it cannot hand out. Other requests fail as well.
+  bool get isOutage =>
+      statusCode == 503 ||
+      switch (kind) {
+        CloudBackendErrorKind.authentication ||
+        CloudBackendErrorKind.authorization ||
+        CloudBackendErrorKind.rateLimited => true,
+        CloudBackendErrorKind.network => (statusCode ?? 0) < 500,
+        _ => false,
+      };
+
   @override
   String toString() => 'CloudBackendException($kind): $message';
+}
+
+/// A response that was cut off or above its safety limit. Unlike other invalid
+/// responses it says nothing about the data, so smaller requests may succeed.
+class CloudUnreadableResponseException extends CloudBackendException {
+  const CloudUnreadableResponseException(
+    super.kind,
+    super.message, {
+    super.statusCode,
+    super.cause,
+  });
+}
+
+/// The connection failed, broke off or timed out, so nobody knows what became of
+/// the request. The same one may succeed once the network is back.
+class CloudConnectionLostException extends CloudBackendException {
+  const CloudConnectionLostException(
+    String message, {
+    super.cause,
+    this.isFinal = false,
+  }) : super(CloudBackendErrorKind.network, message);
+
+  /// Whether the operation has given up on the request, so that nothing which
+  /// depends on it may start over either.
+  final bool isFinal;
 }
 
 /// Optional backend hint for immutable object uploads. Implementations must
@@ -182,6 +232,10 @@ abstract interface class CloudSyncBackend {
 
   Future<CloudObjectRead?> readSnapshotManifest(String snapshotId);
 
+  /// Uploads an object once. When the connection is lost and the operation may
+  /// wait for it, implementations find out whether the object arrived before
+  /// they send it again. They must never leave two files with the same name.
+  ///
   /// [payloadVerified] means the caller already validated [bytes] against
   /// [sha256]; providers must reuse that proof instead of hashing the payload
   /// again. Direct callers leave it false and receive backend validation.
@@ -193,8 +247,9 @@ abstract interface class CloudSyncBackend {
   });
 
   /// Creates a manifest once; implementations must not replace different
-  /// bytes at the same snapshot id. [payloadVerified] has the same proof
-  /// semantics as [putObject].
+  /// bytes at the same snapshot id, except for what an interrupted attempt of
+  /// the same upload has left there. A lost connection and [payloadVerified] are
+  /// handled as in [putObject].
   Future<CloudCommitResult> putSnapshotManifest(
     String snapshotId,
     Uint8List bytes, {
@@ -202,6 +257,8 @@ abstract interface class CloudSyncBackend {
     bool payloadVerified = false,
   });
 
+  /// Writes HEAD at most once: after a lost connection only reading it again
+  /// tells whether the snapshot was published.
   Future<CloudCommitResult> commitHead(
     Uint8List bytes, {
     required String? expectedRevision,

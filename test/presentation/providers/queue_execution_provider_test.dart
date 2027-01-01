@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart' show HiveError;
 import 'package:image/image.dart' as img;
 import 'package:mocktail/mocktail.dart';
+import 'package:nai_launcher/core/constants/storage_keys.dart';
 import 'package:nai_launcher/core/platform/platform_capabilities.dart';
 import 'package:nai_launcher/core/storage/queue_state_storage.dart';
 import 'package:nai_launcher/core/storage/replication_queue_blob_store.dart';
@@ -33,8 +34,10 @@ import 'package:nai_launcher/presentation/providers/image_generation_provider.da
 import 'package:nai_launcher/presentation/providers/krita/krita_bridge_notifier.dart';
 import 'package:nai_launcher/presentation/providers/notification_settings_provider.dart';
 import 'package:nai_launcher/presentation/providers/queue_execution_provider.dart';
+import 'package:nai_launcher/presentation/providers/queue_retry_settings_provider.dart';
 import 'package:nai_launcher/presentation/providers/replication_queue_provider.dart';
 
+import '../../helpers/memory_local_storage.dart';
 import '../../helpers/memory_queue_blob_store.dart';
 import '../../helpers/queue_execution_harness.dart';
 
@@ -1093,6 +1096,45 @@ void main() {
         },
       );
     });
+  });
+
+  test('队列运行中改重试次数和间隔，下一次失败就按新值处理', () {
+    final storage = MemoryLocalStorage()
+      ..values[StorageKeys.queueRetryCount] = 1
+      ..values[StorageKeys.queueRetryInterval] = 1.0;
+    driveQueueRun(
+      (async) => QueueRun(
+        async,
+        prompts: ['flaky'],
+        localStorage: storage,
+        extraOverrides: [queueRetryJitterProvider.overrideWithValue(() => 0)],
+      ),
+      (run) {
+        void fail(int index) {
+          run.generation.fail(index);
+          run.generation.settle(index);
+          run.flush();
+        }
+
+        fail(0);
+        run.elapse(const Duration(seconds: 1));
+        expect(run.started, hasLength(2));
+
+        final retry = run.container.read(queueRetrySettingsProvider.notifier);
+        retry.setCount(2);
+        retry.setIntervalSeconds(3);
+        fail(1);
+        run.elapse(const Duration(milliseconds: 2999));
+        expect(run.started, hasLength(2));
+        run.elapse(const Duration(milliseconds: 1));
+        expect(run.started, hasLength(3));
+
+        fail(2);
+        run.elapse(const Duration(seconds: 10));
+        expect(run.started, hasLength(3));
+        expect(run.state.failedCount, 1);
+      },
+    );
   });
 
   group('暂停期间的生成事件', () {

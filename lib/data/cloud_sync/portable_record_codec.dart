@@ -1,14 +1,23 @@
 import 'dart:convert';
 
 import '../../core/cloud_sync/data_source.dart';
+import '../../core/cloud_sync/item_batches.dart';
 import '../../core/cloud_sync/models.dart';
 import 'portable_sync_record.dart';
 
 class DecodedPortableSnapshot {
-  const DecodedPortableSnapshot(this.records, this.metadataChunks);
+  const DecodedPortableSnapshot(
+    this.records,
+    this.metadataChunks,
+    this.documents,
+  );
 
   final Map<String, PortableSyncRecord> records;
   final Map<String, List<String>> metadataChunks;
+
+  /// Parsed metadata by payload SHA-256. Snapshots share most of it, and
+  /// reading it again takes seconds in a large library.
+  final Map<String, Object?> documents;
 }
 
 class PortableRecordCodec {
@@ -32,7 +41,9 @@ class PortableRecordCodec {
   Future<DecodedPortableSnapshot> decode(
     CloudSyncSnapshotData snapshot, {
     bool rejectOrphans = true,
+    Iterable<Map<String, Object?>> known = const [],
   }) async {
+    final documents = await _readDocuments(snapshot, known);
     final records = <String, PortableSyncRecord>{};
     final metadataChunks = <String, List<String>>{};
     final referencedChunks = <String>{};
@@ -49,12 +60,8 @@ class PortableRecordCodec {
         metadataChunks[cloudRecord.id] = const [];
         continue;
       }
-      final bytes = await cloudRecord.readBytes();
-      if (bytes == null) {
-        throw const CloudFormatException('metadata payload is missing');
-      }
       try {
-        final document = strictJsonMap(jsonDecode(utf8.decode(bytes)), {
+        final document = strictJsonMap(documents[cloudRecord.payload!.sha256], {
           'version',
           'adapterId',
           'portableId',
@@ -185,7 +192,34 @@ class PortableRecordCodec {
             !resources.containsAll(referencedChunks))) {
       throw const CloudFormatException('orphan resource chunk');
     }
-    return DecodedPortableSnapshot(records, metadataChunks);
+    return DecodedPortableSnapshot(records, metadataChunks, documents);
+  }
+
+  /// Parses the metadata in [snapshot] that is not among the [known].
+  Future<Map<String, Object?>> _readDocuments(
+    CloudSyncSnapshotData snapshot,
+    Iterable<Map<String, Object?>> known,
+  ) async {
+    final documents = <String, Object?>{};
+    final unread = <String, CloudSyncRecord>{};
+    for (final record in snapshot.records.values) {
+      final digest = record.payload?.sha256;
+      if (record.kind != 'metadata' || digest == null) continue;
+      final parsed = known
+          .map((documents) => documents[digest])
+          .nonNulls
+          .firstOrNull;
+      parsed == null ? unread[digest] = record : documents[digest] = parsed;
+    }
+    await mapInBatches(unread.entries, (entry) async {
+      final bytes = await entry.value.readBytes();
+      try {
+        documents[entry.key] = jsonDecode(utf8.decode(bytes!));
+      } on FormatException catch (error) {
+        throw CloudFormatException('invalid portable metadata: $error');
+      }
+    }, bytesOf: (entry) => entry.value.payload!.length);
+    return documents;
   }
 
   PortableSyncRecord _decodeTombstone(CloudSyncRecord record) {

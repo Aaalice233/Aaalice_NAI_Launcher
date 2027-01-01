@@ -7,10 +7,32 @@ import 'package:image/image.dart' as img;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
+import 'package:nai_launcher/data/cloud_sync/compressed_preview_cache.dart';
+import 'package:nai_launcher/data/cloud_sync/verified_blob_store.dart';
 import 'package:nai_launcher/data/services/tag_library_io_service.dart';
 import 'package:nai_launcher/data/services/tag_library_portable_thumbnail_store.dart';
 
+import '../../helpers/damaged_jpeg.dart';
+
 void main() {
+  late Directory root;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('user-tag-library-');
+  });
+  tearDown(() => root.delete(recursive: true));
+
+  UserTagLibraryCloudSyncAdapter open(
+    LocalStorageService storage,
+    TagLibraryIOService io, {
+    bool includeThumbnails = true,
+  }) => UserTagLibraryCloudSyncAdapter(
+    storage,
+    io,
+    previewCache: CompressedPreviewCache(root, VerifiedBlobStore(root)),
+    includeThumbnails: includeThumbnails,
+  );
+
   test(
     'thumbnail option can export tag metadata without image resources',
     () async {
@@ -21,7 +43,7 @@ void main() {
         categories: '[]',
       );
       final io = _TrackingIo(_TrackingMutation());
-      final records = await UserTagLibraryCloudSyncAdapter(
+      final records = await open(
         storage,
         io,
         includeThumbnails: false,
@@ -39,14 +61,9 @@ void main() {
   test(
     'exports only a bounded compressed preview instead of the original',
     () async {
-      final directory = Directory(
-        'tool/.tmp/tag-cloud-test-${DateTime.now().microsecondsSinceEpoch}',
-      );
-      await directory.create(recursive: true);
-      addTearDown(() => directory.delete(recursive: true));
       final source = img.Image(width: 1200, height: 800, numChannels: 4);
       img.fill(source, color: img.ColorRgba8(220, 80, 40, 120));
-      final original = File('${directory.path}/source.png');
+      final original = File('${root.path}/source.png');
       await original.writeAsBytes(img.encodePng(source));
       final storage = _FailingStorage(
         entries: jsonEncode([
@@ -55,7 +72,7 @@ void main() {
         categories: '[]',
       );
 
-      final records = await UserTagLibraryCloudSyncAdapter(
+      final records = await open(
         storage,
         TagLibraryIOService(),
       ).exportRecords().toList();
@@ -71,6 +88,82 @@ void main() {
     },
   );
 
+  test('pictures nobody can decode leave the others in the export', () async {
+    final photo = img.Image(width: 40, height: 30);
+    final png = img.encodePng(photo);
+    final pictures = {
+      'intact': png,
+      'empty': Uint8List(0),
+      'text': utf8.encode('no picture at all'),
+      'cut': png.sublist(0, png.length ~/ 2),
+      'scrambled': damagedJpeg(
+        File('test/fixtures/tag_previews/exported.jpg').readAsBytesSync(),
+      ),
+      'gif': img.encodeGif(photo).sublist(0, 40),
+    };
+    for (final MapEntry(key: id, value: bytes) in pictures.entries) {
+      await File('${root.path}/$id.png').writeAsBytes(bytes);
+    }
+
+    final records = await open(
+      _FailingStorage(
+        entries: jsonEncode([
+          for (final id in [...pictures.keys, 'gone'])
+            {'id': id, 'name': id, 'thumbnail': '${root.path}/$id.png'},
+        ]),
+        categories: '[]',
+      ),
+      TagLibraryIOService(),
+    ).exportRecords().toList();
+
+    expect(
+      [for (final record in records) (record.data['entry']! as Map)['name']],
+      [...pictures.keys, 'gone'],
+    );
+    expect(
+      {
+        for (final record in records)
+          if (record.resource != null) record.id,
+      },
+      {'entry:intact'},
+    );
+    expect(
+      {
+        for (final record in records)
+          if (record.resourceIsDamaged) record.id,
+      },
+      {for (final id in pictures.keys.skip(1)) 'entry:$id'},
+    );
+    for (final MapEntry(key: id, value: bytes) in pictures.entries) {
+      expect(await File('${root.path}/$id.png').readAsBytes(), bytes);
+    }
+  });
+
+  test('a damaged preview in the backup is not the same as any here', () async {
+    final exported = File(
+      'test/fixtures/tag_previews/exported.jpg',
+    ).readAsBytesSync();
+    final adapter = open(
+      _FailingStorage(entries: '[]', categories: '[]'),
+      TagLibraryIOService(),
+    );
+    PortableSyncResource preview(Uint8List bytes) => PortableSyncResource(
+      relativePath: 'tag-library/tag-1/thumbnail.jpg',
+      length: bytes.length,
+      openRead: () => Stream.value(bytes),
+    );
+
+    final same = await adapter.findSameContent({
+      for (final (id, backup) in [
+        ('entry:same', exported),
+        ('entry:damaged', damagedJpeg(exported)),
+      ])
+        id: (exported: preview(exported), backup: preview(backup)),
+    });
+
+    expect(same, {'entry:same'});
+  });
+
   test(
     'restoring a compressed thumbnail replaces the device-local preview',
     () async {
@@ -81,7 +174,7 @@ void main() {
         categories: '[]',
       )..failNextCategoryWrite = false;
       final io = _TrackingIo(_TrackingMutation());
-      final adapter = UserTagLibraryCloudSyncAdapter(storage, io);
+      final adapter = open(storage, io);
 
       await adapter.apply([
         PortableSyncRecord(
@@ -116,7 +209,7 @@ void main() {
     );
     final mutation = _TrackingMutation();
     final io = _TrackingIo(mutation);
-    final adapter = UserTagLibraryCloudSyncAdapter(storage, io);
+    final adapter = open(storage, io);
     final tombstone = PortableSyncRecord(
       adapterId: adapter.id,
       id: 'entry:old',

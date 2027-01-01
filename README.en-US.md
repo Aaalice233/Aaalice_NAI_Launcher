@@ -134,7 +134,8 @@ NAI Launcher is built for people who use NovelAI regularly. Generation, editing,
 ### ☁️ Sync and backup
 
 - Supports OneDrive, GitHub, and WebDAV. New Google Drive connections are temporarily disabled pending authorization approval. Connecting an account never uploads, downloads, or overwrites content by itself.
-- Push, pull, and restore start only when requested, with change previews and conflict handling.
+- Push, pull, and restore start only when requested. Pull and restore first list everything they would overwrite or delete, and you pick item by item; whatever you leave out stays as it is on this device.
+- If the connection drops during a transfer, it waits up to 60 seconds and continues once the network is back. On Android, a transfer also continues while you use other apps and shows a notification.
 - Select settings, Prompts and libraries, previews, online-gallery settings and favorites, local albums, fixed-tag usage records, Agent Prompts and Skills, and optional Vibe or Precise Reference content independently.
 - Original local and remote gallery images, credentials, caches, and logs never enter a backup.
 - Backups use readable plain data and need no separate recovery key. Check the destination's permissions before syncing.

@@ -3,6 +3,8 @@ import '../../../core/cloud_sync/cloud_drive_provider.dart';
 import '../../../core/cloud_sync/coordinator.dart';
 import '../../../core/cloud_sync/content_selection.dart';
 import '../../../core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
+import '../../../core/cloud_sync/operation.dart';
+import '../../../core/cloud_sync/outage_wait.dart';
 import '../../../core/storage/secure_storage_service.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/utils/app_logger.dart';
@@ -27,6 +29,8 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
     Future<void> Function()? installFfdkjDictionary,
     CloudDriveProviderRegistry? cloudDriveProviders,
     String Function()? deviceIdFactory,
+    CloudSyncForegroundRunner runInForeground = runCloudSyncTransfer,
+    OutageWaitFactory createOutageWait = OutageWait.new,
   }) : _backendFactory = backendFactory,
        _cloudDriveProviders = cloudDriveProviders,
        _coordinatorFactory = coordinatorFactory,
@@ -58,6 +62,8 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
         remoteRevision: revision,
         lastSync: lastSync,
       ),
+      runInForeground: runInForeground,
+      createOutageWait: createOutageWait,
     );
   }
 
@@ -381,7 +387,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
   }
 
   @override
-  Future<void> pullNow() {
+  Future<CloudSyncPullReport?> pullNow() {
     _state.ensureNoPendingPreview();
     if (_coordinator == null) {
       return Future.error(StateError('Cloud sync connection is not ready.'));
@@ -389,12 +395,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
     if (_state.remoteExists != true) {
       return Future.error(StateError('Remote snapshot is missing.'));
     }
-    return _gate.run(
-      (operation) => _operations.runSync(
-        operation,
-        direction: CloudSyncInitialAction.download,
-      ),
-    );
+    return _gate.run(_operations.pull);
   }
 
   @override
@@ -404,7 +405,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
         StateError('Merge is unavailable in manual backup mode.'),
       );
     }
-    if (_state.pendingPreview == null || _state.pendingPreview!.isRestore) {
+    if (_state.pendingPreview?.purpose != CloudSyncPreviewPurpose.merge) {
       return Future.error(
         StateError('No merge preview is awaiting confirmation.'),
       );
@@ -440,7 +441,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
   }
 
   @override
-  Future<void> previewRestoreSnapshot(String snapshotId) async {
+  Future<CloudSyncPullReport?> previewRestoreSnapshot(String snapshotId) async {
     _state.ensureRestoreAvailable();
     _state.ensureNoPendingPreview();
     return _gate.run(
@@ -449,22 +450,24 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
   }
 
   @override
-  Future<void> confirmRestoreSnapshot() {
-    if (_state.capabilityMode == CloudSyncCapabilityMode.manualBackupOnly) {
-      return Future.error(
-        StateError('Restore is unavailable in manual backup mode.'),
-      );
-    }
+  Future<CloudSyncPullReport> confirmPreview(Set<String> accepted) async {
     final preview = _state.pendingPreview;
-    if (preview == null || !preview.isRestore || preview.snapshotId == null) {
-      return Future.error(
-        StateError('No restore preview is awaiting confirmation.'),
-      );
+    switch (preview?.purpose) {
+      case CloudSyncPreviewPurpose.pull:
+        break;
+      case CloudSyncPreviewPurpose.restore:
+        _state.ensureRestoreAvailable();
+      case CloudSyncPreviewPurpose.merge || null:
+        throw StateError('No pull or restore is awaiting confirmation.');
     }
     return _gate.run(
-      (operation) => _operations.restore(preview.snapshotId!, operation),
+      (operation) => _operations.confirmPreview(preview!, accepted, operation),
     );
   }
+
+  @override
+  Future<void> discardPreview() =>
+      _gate.run((_) => _operations.discardPreview());
 
   @override
   Future<void> refreshHistory() => _gate.run((_) => _operations.loadHistory());
@@ -509,12 +512,24 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
       });
 
   @override
-  Future<void> rebuildCompactBackup() => _gate.run((operation) async {
+  Future<void> rebuildCompactBackup() => _gate.run(
+    (operation) =>
+        _operations.runInForeground(() => _rebuildCompactBackup(operation)),
+  );
+
+  Future<void> _rebuildCompactBackup(OperationToken operation) async {
     _state.ensureNoPendingPreview();
     if (!_state.supportsDelete || _backend == null || _coordinator == null) {
       throw StateError('Cloud backup rebuild is unavailable.');
     }
-    await _backend!.deleteNamespace();
+    try {
+      // Only the old backup can tell whether an interrupted operation published.
+      await _coordinator!.recoverPending(token: operation);
+      await _backend!.deleteNamespace();
+    } catch (error) {
+      _errorReporter.record(error);
+      rethrow;
+    }
     _set(
       _state.copyWith(
         remoteExists: false,
@@ -526,7 +541,7 @@ class CloudSyncApplicationService implements CloudSyncUiPort {
       operation,
       direction: CloudSyncInitialAction.upload,
     );
-  });
+  }
 
   @override
   Future<void> disconnect() async {

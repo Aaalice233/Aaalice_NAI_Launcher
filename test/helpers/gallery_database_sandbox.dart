@@ -9,6 +9,25 @@ import 'package:nai_launcher/core/utils/app_logger.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+/// 每个操作直接用池内的一条连接执行，不重试，数据库错误原样抛出。
+class PoolGalleryGateway implements GalleryDatabaseGateway {
+  @override
+  Future<T> execute<T>(
+    String operationName,
+    Future<T> Function(Database db) operation, {
+    Duration? timeout,
+    int? maxRetries,
+  }) async {
+    final pool = ConnectionPoolHolder.instance;
+    final db = await pool.acquire();
+    try {
+      return await operation(db);
+    } finally {
+      await pool.release(db);
+    }
+  }
+}
+
 /// 当前用例的临时目录与已初始化的图库数据源。
 final class GalleryDatabaseSandbox {
   static const _rejectMetadataTrigger = 'test_reject_gallery_metadata';
@@ -35,15 +54,21 @@ final class GalleryDatabaseSandbox {
   Future<void> restoreTable(String table) =>
       _execute('ALTER TABLE ${table}_broken RENAME TO $table');
 
-  Future<void> _execute(String sql) async {
+  /// 撞上别的连接持有的写锁立刻报 SQLITE_BUSY，不等满连接池配置的 5 秒。
+  Future<void> failFastOnWriteLock() async {
     final pool = ConnectionPoolHolder.instance;
-    final db = await pool.acquire();
-    try {
-      await db.execute(sql);
-    } finally {
+    final connections = [
+      for (var index = 0; index < pool.maxConnections; index++)
+        await pool.acquire(),
+    ];
+    for (final db in connections) {
+      await db.execute('PRAGMA busy_timeout = 0');
       await pool.release(db);
     }
   }
+
+  Future<void> _execute(String sql) =>
+      PoolGalleryGateway().execute('test', (db) => db.execute(sql));
 }
 
 /// 每个用例在独立临时目录里准备 SQLite 图库、Hive 与连接池，结束后释放并删除目录。

@@ -1,11 +1,15 @@
+import '../../core/cloud_sync/change_review.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/review_section.dart';
+import 'review/silent_review_section.dart';
 
 typedef FfdkjConfirmation = Future<bool> Function();
 typedef FfdkjPendingIntentWriter = Future<void> Function();
 
 /// Syncs only the user's installation intent, never tag.sqlite or metadata.
-class FfdkjInstallIntentAdapter extends ValidatingCloudSyncDataAdapter {
+class FfdkjInstallIntentAdapter extends ValidatingCloudSyncDataAdapter
+    implements CloudSyncReviewableAdapter {
   FfdkjInstallIntentAdapter({
     required this.isInstalled,
     required this.recordPendingIntent,
@@ -19,6 +23,12 @@ class FfdkjInstallIntentAdapter extends ValidatingCloudSyncDataAdapter {
 
   @override
   Set<String> get allowedKinds => const {'intent'};
+
+  // Installing asks for a confirmation of its own.
+  @override
+  List<ReviewSection> get reviewSections => const [
+    SilentReviewSection(CloudSyncItemCategory.tagLibrary),
+  ];
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {

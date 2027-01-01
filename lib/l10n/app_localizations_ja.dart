@@ -14335,6 +14335,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudSync_operationFailed => 'クラウド同期操作に失敗しました';
 
   @override
+  String get cloudSync_operationCancelled => 'キャンセルしました';
+
+  @override
   String get cloudSync_manualBackupOnly => '手動プッシュとプルのみ';
 
   @override
@@ -14507,8 +14510,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudSync_errorQuota => 'クラウドストレージの空き容量が不足しています。';
 
   @override
+  String get cloudSync_errorPayloadTooLarge =>
+      'バックアップファイルの 1 つが許容サイズを超えているため、アップロードできませんでした。';
+
+  @override
   String get cloudSync_errorRateLimited =>
-      'ストレージサービスへのリクエストが多すぎます。しばらくしてから再試行してください。';
+      'ストレージサービスが混み合っているか、リクエストが多すぎます。しばらくしてから再試行してください。';
 
   @override
   String get cloudSync_errorRedirect => '信頼されていないアドレスへリダイレクトされたため、操作を停止しました。';
@@ -14526,6 +14533,14 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get cloudSync_errorFormat => 'バックアップ形式または整合性の検証に失敗しました。';
+
+  @override
+  String get cloudSync_errorLocalFile =>
+      'ローカルファイルを読み書きできません。他のプログラムが使用中か、ディスクの空き容量が不足している可能性があります。';
+
+  @override
+  String get cloudSync_errorLocalSkill =>
+      'この端末の Skill が見つからない、フォルダーを利用できない、または同名の Skill と競合しています。「バックアップ内容を選択」で Skill を確認してください。';
 
   @override
   String get cloudSync_errorConfiguration => '保存済みの同期設定を読み取れません。';
@@ -14602,13 +14617,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get cloudSync_pushConfirmDescription =>
       '現在のローカルデータから新しいクラウドバックアップを作成し、クラウドの現在バージョンをこのバックアップに切り替えます。';
-
-  @override
-  String get cloudSync_pullConfirmTitle => 'クラウドデータをプルしますか？';
-
-  @override
-  String get cloudSync_pullConfirmDescription =>
-      'クラウドの最新バックアップで選択済みのローカルデータを更新します。未プッシュのローカル変更は置き換えられる場合があります。';
 
   @override
   String get cloudSync_pause => '一時停止';
@@ -14768,7 +14776,289 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudSync_confirmMerge => '変更を適用';
 
   @override
-  String get cloudSync_confirmRestore => '復元を確定';
+  String get cloudSync_syncControlsDescription =>
+      'プルの前にこのデバイスと比較します。上書きや削除が必要な場合は一覧から選択できます。';
+
+  @override
+  String get cloudSync_pullReviewTitle => 'プル前の確認';
+
+  @override
+  String get cloudSync_pullReviewDescription =>
+      'クラウドとこのデバイスで異なる内容があります。更新する項目を選ぶまで、このデバイスは変更されません。';
+
+  @override
+  String get cloudSync_reviewOpen => '確認して選択';
+
+  @override
+  String get cloudSync_cancelPull => 'プルを中止';
+
+  @override
+  String get cloudSync_cancelRestore => '復元を中止';
+
+  @override
+  String get cloudSync_reviewPullTitle => '更新する内容を選択';
+
+  @override
+  String get cloudSync_reviewRestoreTitle => '復元する内容を選択';
+
+  @override
+  String get cloudSync_reviewPullHint =>
+      'チェックした項目はクラウドの版になり、チェックしない項目はこのデバイスの版を残します。このデバイスで変更した内容とすべての削除は、最初はチェックされていません。';
+
+  @override
+  String get cloudSync_reviewRestoreHint =>
+      'チェックした項目はバックアップの版に戻り、チェックしない項目はこのデバイスの版を残します。未プッシュの変更とすべての削除は、最初はチェックされていません。';
+
+  @override
+  String get cloudSync_reviewBaseLostHint =>
+      'この端末の同期記録が破損しているため、どちら側で変更されたか判別できません。変更と削除は既定では選択されません。この端末で削除した項目は新規として表示されるので、不要なものは選択を外してください。';
+
+  @override
+  String get cloudSync_reviewSearch => '名前や内容を検索';
+
+  @override
+  String get cloudSync_reviewAllKinds => 'すべて';
+
+  @override
+  String cloudSync_reviewSelectedCount(int selected, int total) {
+    return '$selected / $total 件を選択中';
+  }
+
+  @override
+  String get cloudSync_reviewRestoreDefaults => '選択を初期状態に戻す';
+
+  @override
+  String get cloudSync_reviewNoMatches => '一致する項目はありません';
+
+  @override
+  String get cloudSync_reviewCompare => '両方の内容を比較';
+
+  @override
+  String get cloudSync_reviewKeepAll => 'このデバイスの版をすべて残す';
+
+  @override
+  String cloudSync_reviewPullCount(int count) {
+    return '$count 件を更新';
+  }
+
+  @override
+  String cloudSync_reviewRestoreCount(int count) {
+    return '$count 件を復元';
+  }
+
+  @override
+  String get cloudSync_reviewLocal => 'このデバイス';
+
+  @override
+  String get cloudSync_reviewBackup => 'バックアップ';
+
+  @override
+  String get cloudSync_pullUpToDate => 'このデバイスはすでにクラウドと一致しています';
+
+  @override
+  String cloudSync_pullApplied(int count) {
+    return 'クラウドから $count 件を更新しました';
+  }
+
+  @override
+  String get cloudSync_restoreUpToDate => 'このデバイスはすでにこのバックアップと一致しています';
+
+  @override
+  String cloudSync_restoreApplied(int count) {
+    return '$count 件を復元しました';
+  }
+
+  @override
+  String get cloudSync_reviewKeptAll => 'このデバイスの内容をそのまま残しました';
+
+  @override
+  String cloudSync_reviewKeptEdited(int count) {
+    return '選択中に変更された $count 件は、このデバイスの版を残しました';
+  }
+
+  @override
+  String get cloudSync_changeOverwrite => '上書き';
+
+  @override
+  String get cloudSync_changeDelete => '削除';
+
+  @override
+  String get cloudSync_changeAdd => '追加';
+
+  @override
+  String get cloudSync_originCloudEdited => 'クラウドで更新';
+
+  @override
+  String get cloudSync_originLocalEdited => 'このデバイスだけで変更';
+
+  @override
+  String get cloudSync_originBothEdited => '両方で変更';
+
+  @override
+  String get cloudSync_originNeverSynced => '比較できる同期記録なし';
+
+  @override
+  String get cloudSync_originCloudDeleted => 'クラウドで削除済み';
+
+  @override
+  String get cloudSync_originOnlyLocal => 'このデバイスにのみ存在';
+
+  @override
+  String get cloudSync_originCloudDeletedLocalEdited => 'クラウドで削除、このデバイスで変更';
+
+  @override
+  String get cloudSync_originNotInCloud => 'クラウドにない';
+
+  @override
+  String get cloudSync_originLocalDeleted => 'このデバイスで削除済み';
+
+  @override
+  String get cloudSync_originLocalDeletedCloudEdited => 'このデバイスで削除、クラウドで更新';
+
+  @override
+  String get cloudSync_originNotInBackup => 'このバックアップにない';
+
+  @override
+  String get cloudSync_originUnpushed => '未プッシュの変更あり';
+
+  @override
+  String get cloudSync_valueDiffers => '内容が異なります（表示できません）';
+
+  @override
+  String get cloudSync_valueNone => 'なし';
+
+  @override
+  String get cloudSync_valuePresent => 'あり';
+
+  @override
+  String get cloudSync_valueYes => 'はい';
+
+  @override
+  String get cloudSync_valueNo => 'いいえ';
+
+  @override
+  String get cloudSync_valueOn => 'オン';
+
+  @override
+  String get cloudSync_valueOff => 'オフ';
+
+  @override
+  String get cloudSync_categoryTagLibrary => 'タグライブラリ';
+
+  @override
+  String get cloudSync_categoryTagFavorites => 'お気に入りのタグ';
+
+  @override
+  String get cloudSync_categoryTagTemplates => 'タグテンプレート';
+
+  @override
+  String get cloudSync_categoryAssistants => 'アシスタントとエージェント';
+
+  @override
+  String get cloudSync_itemUntitled => '名称なし';
+
+  @override
+  String cloudSync_itemCategory(String name) {
+    return 'カテゴリ: $name';
+  }
+
+  @override
+  String cloudSync_itemFixedTagLink(String names) {
+    return 'リンク: $names';
+  }
+
+  @override
+  String get cloudSync_itemSelectedPreset => '使用中のプリセット';
+
+  @override
+  String get cloudSync_itemAssistantRules => 'プロンプトアシスタントのルール';
+
+  @override
+  String get cloudSync_itemCodexAccess => '法典のレーティング設定';
+
+  @override
+  String get cloudSync_itemCodexFilters => '法典の閲覧フィルター';
+
+  @override
+  String get cloudSync_itemOrder => '並び順';
+
+  @override
+  String get cloudSync_itemTheme => 'テーマ';
+
+  @override
+  String get cloudSync_itemGenerationDefaults => '生成パラメータ';
+
+  @override
+  String get cloudSync_itemPromptEditing => 'プロンプト入力';
+
+  @override
+  String get cloudSync_itemTagLibraryView => 'タグライブラリの表示';
+
+  @override
+  String get cloudSync_itemWatermark => '透かし';
+
+  @override
+  String get cloudSync_itemTagData => 'タグデータの更新';
+
+  @override
+  String get cloudSync_itemOther => 'その他の内容';
+
+  @override
+  String get cloudSync_fieldName => '名前';
+
+  @override
+  String get cloudSync_fieldContent => '内容';
+
+  @override
+  String get cloudSync_fieldDescription => '説明';
+
+  @override
+  String get cloudSync_fieldNotes => 'メモ';
+
+  @override
+  String get cloudSync_fieldTags => 'タグ';
+
+  @override
+  String get cloudSync_fieldCategory => 'カテゴリ';
+
+  @override
+  String get cloudSync_fieldFavorite => 'お気に入り';
+
+  @override
+  String get cloudSync_fieldPreview => 'サムネイル';
+
+  @override
+  String get cloudSync_fieldWeight => '重み';
+
+  @override
+  String get cloudSync_fieldPosition => '位置';
+
+  @override
+  String get cloudSync_fieldEnabled => '有効';
+
+  @override
+  String get cloudSync_fieldType => '種類';
+
+  @override
+  String get cloudSync_fieldStrength => '強度';
+
+  @override
+  String get cloudSync_fieldFidelity => '忠実度';
+
+  @override
+  String get cloudSync_fieldImageCount => '画像数';
+
+  @override
+  String get cloudSync_fieldCover => 'カバー';
+
+  @override
+  String get cloudSync_fieldFile => 'ファイル';
+
+  @override
+  String get cloudSync_fieldRules => 'ルール';
+
+  @override
+  String get cloudSync_fieldOther => 'その他の情報';
 
   @override
   String get cloudSync_ffdkjIntentTitle => '辞書設定が見つかりました';

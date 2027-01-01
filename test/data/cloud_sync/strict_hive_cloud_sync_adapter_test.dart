@@ -18,6 +18,7 @@ void main() {
     adapter = StrictHiveCloudSyncAdapter(
       id: 'strict-models',
       boxName: 'strict_models',
+      reviewSections: const [],
       allowedKeys: const {'first', 'second'},
       valueNormalizer: _normalizeModel,
       modelIdOf: (_, value) => (value as Map<String, Object?>)['id'] as String?,
@@ -122,6 +123,7 @@ void main() {
     final typedAdapter = StrictHiveCloudSyncAdapter(
       id: 'strict-models',
       boxName: 'typed_models',
+      reviewSections: const [],
       allowedKeys: const {'first'},
       valueNormalizer: _normalizeModel,
       modelIdOf: (_, value) => (value as Map<String, Object?>)['id'] as String?,
@@ -144,6 +146,7 @@ void main() {
     final typedAdapter = StrictHiveCloudSyncAdapter(
       id: 'strict-models',
       boxName: 'mixed_string_models',
+      reviewSections: const [],
       allowedKeys: const {'selected', 'first'},
       valueNormalizer: (key, value) =>
           key == 'selected' ? value : _normalizeModel(key, value),

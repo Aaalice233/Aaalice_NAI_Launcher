@@ -20,6 +20,7 @@ class SkillArchiveItem {
     required this.description,
     required this.fileCount,
     required this.totalBytes,
+    required this.contentHash,
     required this.conflictKind,
   });
 
@@ -27,6 +28,9 @@ class SkillArchiveItem {
   final String description;
   final int fileCount;
   final int totalBytes;
+
+  /// Equal for archives that install the same files.
+  final String contentHash;
   final SkillConflictKind conflictKind;
 
   bool get conflicts => conflictKind != SkillConflictKind.none;
@@ -191,6 +195,7 @@ class SkillArchiveService {
             description: metadata.description,
             fileCount: entry.value.files.length,
             totalBytes: entry.value.totalBytes,
+            contentHash: entry.value.contentHash,
             conflictKind: _conflictKind(targetType),
           ),
         );

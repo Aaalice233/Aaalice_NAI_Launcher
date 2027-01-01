@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -9,22 +8,53 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/google_drive_cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/operation.dart';
+import 'package:nai_launcher/core/cloud_sync/outage_wait.dart';
 
 import 'backend_test_support.dart';
 import 'cloud_sync_backend_contract.dart';
+import 'fake_cloud_providers.dart';
+import 'google_drive_fake_api.dart';
+import 'large_folder_sync_contract.dart';
+import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
+import '../virtual_clock.dart';
 
 void main() {
   runCloudSyncBackendContract(
     provider: 'Google Drive',
-    createBackend: () => _backend(_FakeDriveApi()),
+    createBackend: () => _backend(FakeDriveApi()),
     expectations: const CloudSyncBackendContractExpectations(
       mode: CloudBackendMode.manualBackupOnly,
     ),
   );
 
+  runCloudUploadRejectionContract(
+    provider: 'Google Drive',
+    createBackend: (rejection) => _backend(
+      UploadRejectingAdapter(
+        FakeDriveApi(),
+        rejection,
+        isUpload: (request) => request.uri.path.startsWith('/upload/'),
+      ),
+    ),
+    rejections: const {
+      TestHttpResponse(413): CloudBackendErrorKind.payloadTooLarge,
+      TestHttpResponse(
+        403,
+        '{"error":{"errors":[{"reason":"storageQuotaExceeded"}]}}',
+      ): CloudBackendErrorKind.quota,
+    },
+  );
+
+  runLargeFolderSyncContract(fakeGoogleDrive);
+
+  test('paged manifests roundtrip through Google Drive', () async {
+    final api = FakeDriveApi();
+    await verifyPagedSnapshotRoundTrip(_backend(api), _backend(api));
+  });
+
   test('uploaded objects stay trusted in the next session', () async {
-    final api = _FakeDriveApi();
+    final api = FakeDriveApi();
     await verifyUploadedObjectProofsSurviveRestart(
       createBackend: () => _backend(api),
       objectDownloads: () => _mediaDownloads(api).length,
@@ -55,7 +85,7 @@ void main() {
   test(
     'capability is explicitly manual-only and warns about missing CAS',
     () async {
-      final api = _FakeDriveApi();
+      final api = FakeDriveApi();
 
       final capability = await _backend(api).testCapability();
 
@@ -70,7 +100,7 @@ void main() {
   );
 
   test('readObject rejects content stored under the wrong hash id', () async {
-    final api = _FakeDriveApi();
+    final api = FakeDriveApi();
     final expectedId = sha256.convert(const [1, 2, 3]).toString();
     api.addFile(
       name: 'aaalice-cloud-sync-object-$expectedId',
@@ -93,7 +123,7 @@ void main() {
   test(
     'uploads and downloads hidden deterministic appDataFolder records',
     () async {
-      final api = _FakeDriveApi();
+      final api = FakeDriveApi();
       final backend = _backend(api);
       final object = Uint8List.fromList([1, 2, 3, 4]);
       final manifest = Uint8List.fromList(utf8.encode('{"snapshot":"s1"}'));
@@ -129,7 +159,7 @@ void main() {
   test('builds one complete paginated protocol inventory', () async {
     final bytes = Uint8List.fromList([1]);
     final objectId = sha256.convert(bytes).toString();
-    final api = _FakeDriveApi(forceSingleItemPages: true)
+    final api = FakeDriveApi(forceSingleItemPages: true)
       ..addFile(
         name: 'aaalice-cloud-sync-object-$objectId',
         type: 'object',
@@ -173,7 +203,7 @@ void main() {
   });
 
   test('each operation builds at most one fresh inventory', () async {
-    final api = _FakeDriveApi();
+    final api = FakeDriveApi();
     final backend = _backend(api);
 
     await OperationToken().runInScope(() async {
@@ -196,7 +226,7 @@ void main() {
   test('concurrent readers share one inventory listing', () async {
     final bytes = Uint8List.fromList([1]);
     final objectId = sha256.convert(bytes).toString();
-    final api = _FakeDriveApi()
+    final api = FakeDriveApi()
       ..addFile(
         name: 'aaalice-cloud-sync-object-$objectId',
         type: 'object',
@@ -235,7 +265,7 @@ void main() {
     'identical immutable duplicates are verified, different ones conflict',
     () async {
       final same = Uint8List.fromList([7, 8, 9]);
-      final api = _FakeDriveApi()
+      final api = FakeDriveApi()
         ..addFile(
           name: 'aaalice-cloud-sync-object-item',
           type: 'object',
@@ -278,7 +308,7 @@ void main() {
   );
 
   test('mutable duplicate names conflict instead of pretending CAS', () async {
-    final api = _FakeDriveApi()
+    final api = FakeDriveApi()
       ..addFile(
         name: 'aaalice-cloud-sync-HEAD.json',
         type: 'head',
@@ -305,7 +335,7 @@ void main() {
   test(
     'inventory rejects duplicate names and mismatched expected size',
     () async {
-      final duplicateApi = _FakeDriveApi()
+      final duplicateApi = FakeDriveApi()
         ..addFile(
           name: 'aaalice-cloud-sync-object-item',
           type: 'object',
@@ -328,7 +358,7 @@ void main() {
         ),
       );
 
-      final wrongSizeApi = _FakeDriveApi()
+      final wrongSizeApi = FakeDriveApi()
         ..addFile(
           name: 'aaalice-cloud-sync-object-item',
           type: 'object',
@@ -350,7 +380,7 @@ void main() {
   test(
     'inventory and create responses remove re-listing and readback',
     () async {
-      final api = _FakeDriveApi();
+      final api = FakeDriveApi();
       final backend = _backend(api);
       final first = Uint8List.fromList([1, 2]);
       final second = Uint8List.fromList([3, 4, 5]);
@@ -386,62 +416,179 @@ void main() {
     },
   );
 
-  test(
-    'lost create response uses a fresh inventory in the next operation',
-    () async {
+  for (final sameOperation in [true, false]) {
+    final when = sameOperation ? 'the same operation' : 'the next operation';
+    test('a file whose create response got lost is found in $when', () async {
       final bytes = Uint8List.fromList([8, 6, 7, 5]);
-      final api = _FakeDriveApi()..loseNextCreateResponse = true;
+      final hash = sha256.convert(bytes).toString();
+      final api = FakeDriveApi()..loseNextCreateResponse = true;
       final backend = _backend(api);
+      Future<CloudCommitResult> put() =>
+          backend.putObject('ambiguous', bytes, sha256: hash);
+      Iterable<RequestOptions> requests(String method, String path) => api
+          .requests
+          .where((request) => request.method == method)
+          .where((request) => request.uri.path == path);
 
-      await OperationToken().runInScope(() async {
-        await expectLater(
-          backend.putObject(
-            'ambiguous',
-            bytes,
-            sha256: sha256.convert(bytes).toString(),
-          ),
-          throwsA(isA<CloudBackendException>()),
-        );
-        await expectLater(
-          backend.readHead(),
-          throwsA(isA<CloudBackendException>()),
-        );
-      });
+      final first = OperationToken();
+      await expectLater(
+        first.runInScope(put),
+        throwsA(isA<CloudBackendException>()),
+      );
       expect(api.files, hasLength(1));
-      expect(
-        api.requests.where(
-          (request) =>
-              request.method == 'GET' && request.uri.path == '/drive/v3/files',
-        ),
-        hasLength(1),
-      );
 
-      final retried = await OperationToken().runInScope(
-        () => backend.putObject(
-          'ambiguous',
-          bytes,
-          sha256: sha256.convert(bytes).toString(),
-        ),
-      );
+      final second = sameOperation ? first : OperationToken();
+      final retried = await second.runInScope(put);
 
       expect(retried.revision, isNotEmpty);
       expect(api.files, hasLength(1));
-      expect(
-        api.requests.where((request) => request.method == 'POST'),
-        hasLength(1),
+      expect(requests('POST', '/upload/drive/v3/files'), hasLength(1));
+      expect(requests('GET', '/drive/v3/files'), hasLength(2));
+    });
+  }
+
+  group('uploads at the same time', () {
+    late _GatedDrive drive;
+    late CloudSyncBackend backend;
+
+    setUp(() async {
+      drive = _GatedDrive();
+      backend = await fakeGoogleDrive.connect(
+        Dio()..httpClientAdapter = drive,
+        sleeper: (_) async {},
       );
-      expect(
-        api.requests.where(
-          (request) =>
-              request.method == 'GET' && request.uri.path == '/drive/v3/files',
-        ),
-        hasLength(2),
+    });
+
+    Future<void> put(String id) {
+      final bytes = Uint8List.fromList(utf8.encode(id));
+      return backend.putObject(
+        id,
+        bytes,
+        sha256: sha256.convert(bytes).toString(),
       );
-    },
-  );
+    }
+
+    Future<void> putInVain(String id) =>
+        expectLater(put(id), throwsA(isA<CloudConnectionLostException>()));
+
+    Iterable<String> stored(String id) => drive.api.files.values
+        .map((file) => file.name)
+        .where((name) => name.endsWith('-$id'));
+
+    /// Makes another upload read a new listing, which ends after [meanwhile].
+    Future<void> duringListing(Future<void> Function() meanwhile) async {
+      final isListing = Completer<void>();
+      final mayEnd = Completer<void>();
+      drive
+        ..losesAnswerTo.add('lost')
+        ..beforeListingEnds = () {
+          isListing.complete();
+          return mayEnd.future;
+        };
+      await Future.wait([
+        putInVain('lost').then((_) => put('other')),
+        isListing.future.then((_) => meanwhile()).then((_) {
+          mayEnd.complete();
+        }),
+      ]);
+    }
+
+    test('one whose answer got lost is found once Drive lists it', () async {
+      final clock = VirtualClock();
+      drive.losesAnswerTo.add('lost');
+      drive.api.isListed = (file) =>
+          !file.name.endsWith('-lost') ||
+          clock.now >= const Duration(seconds: 4);
+      final outage = OutageWait(
+        elapsed: () => clock.now,
+        sleep: (delay) async {
+          // Reads a new listing while the lost file is still missing there.
+          await put('other');
+          await clock.sleep(delay);
+        },
+      );
+
+      await OperationToken().runInScope(
+        () => outage.run(() async {
+          await backend.readHead();
+          await put('lost');
+        }),
+      );
+
+      expect(stored('lost'), hasLength(1));
+    });
+
+    test('one whose answer got lost too late is not sent again', () async {
+      final clock = VirtualClock();
+      const lostAt = Duration(seconds: 58);
+      drive.losesAnswerTo.add('lost');
+      drive.api.isListed = (file) =>
+          !file.name.endsWith('-lost') ||
+          clock.now >= lostAt + const Duration(seconds: 4);
+      final outage = clock.outageWait();
+
+      await OperationToken().runInScope(
+        () => outage.run(() async {
+          await backend.readHead();
+          // Another upload lost the connection a while ago.
+          outage.recordLoss();
+          await clock.sleep(lostAt);
+          await put('lost').onError<CloudConnectionLostException>((_, _) {});
+        }),
+      );
+
+      expect(stored('lost'), hasLength(1));
+    });
+
+    test('a listing from before a lost answer is outdated', () async {
+      await OperationToken().runInScope(() async {
+        await backend.readHead();
+        final isStoring = Completer<void>();
+        drive
+          ..losesAnswerTo.add('late')
+          ..beforeStoring['late'] = () => isStoring.future;
+        final late = putInVain('late');
+        await duringListing(() {
+          isStoring.complete();
+          return late;
+        });
+
+        await put('late');
+      });
+
+      expect(stored('late'), hasLength(1));
+    });
+
+    test('a listing gains what has been stored in the meantime', () async {
+      await OperationToken().runInScope(() async {
+        await backend.readHead();
+        final isStoring = Completer<void>();
+        drive.beforeStoring['late'] = () => isStoring.future;
+        final late = put('late');
+        await duringListing(() {
+          isStoring.complete();
+          return late;
+        });
+
+        expect(await backend.readObject('late'), isNotNull);
+      });
+    });
+
+    test('a new listing does not bring back what was deleted', () async {
+      drive.losesAnswerTo.add('lost');
+
+      await OperationToken().runInScope(() async {
+        await put('deleted');
+        await backend.deleteNamespace();
+        await putInVain('lost');
+
+        expect(await backend.readObject('deleted'), isNull);
+      });
+    });
+  });
 
   test('lost mutable create response retries as a CAS conflict', () async {
-    final api = _FakeDriveApi()..loseNextCreateResponse = true;
+    final api = FakeDriveApi()..loseNextCreateResponse = true;
     final backend = _backend(api);
 
     await expectLater(
@@ -473,7 +620,7 @@ void main() {
   });
 
   test('429 list response is retried before upload', () async {
-    final api = _FakeDriveApi()
+    final api = FakeDriveApi()
       ..remainingRateLimits = 1
       ..rateLimitPath = '/drive/v3/files';
     final bytes = Uint8List.fromList([4, 2]);
@@ -510,7 +657,7 @@ void main() {
   });
 
   test('create and update writes are never retried', () async {
-    final createApi = _FakeDriveApi()
+    final createApi = FakeDriveApi()
       ..remainingRateLimits = 2
       ..rateLimitPath = '/upload/drive/v3/files';
     final bytes = Uint8List.fromList([4, 2]);
@@ -525,7 +672,7 @@ void main() {
       hasLength(1),
     );
 
-    final updateApi = _FakeDriveApi()
+    final updateApi = FakeDriveApi()
       ..addFile(
         name: 'aaalice-cloud-sync-HEAD.json',
         type: 'head',
@@ -552,7 +699,7 @@ void main() {
   test(
     'HEAD revision only rejects an already-stale read before best-effort write',
     () async {
-      final api = _FakeDriveApi();
+      final api = FakeDriveApi();
       final backend = _backend(api);
       final first = await backend.commitHead(
         Uint8List.fromList([1]),
@@ -581,7 +728,7 @@ void main() {
   );
 
   test('HEAD revision ignores Drive version bumps without new bytes', () async {
-    final api = _FakeDriveApi()
+    final api = FakeDriveApi()
       ..addFile(
         name: 'aaalice-cloud-sync-HEAD.json',
         type: 'head',
@@ -602,7 +749,7 @@ void main() {
   test('object trust proofs survive Drive version bumps', () async {
     final bytes = Uint8List.fromList([3, 4]);
     final objectId = sha256.convert(bytes).toString();
-    final api = _FakeDriveApi()
+    final api = FakeDriveApi()
       ..addFile(
         name: 'aaalice-cloud-sync-object-$objectId',
         type: 'object',
@@ -628,7 +775,7 @@ void main() {
     () async {
       final bytes = Uint8List.fromList([5, 6]);
       final objectId = sha256.convert(bytes).toString();
-      final api = _FakeDriveApi()
+      final api = FakeDriveApi()
         ..addFile(
           name: 'aaalice-cloud-sync-object-$objectId',
           type: 'object',
@@ -660,7 +807,7 @@ void main() {
   );
 }
 
-Iterable<RequestOptions> _mediaDownloads(_FakeDriveApi api) => api.requests
+Iterable<RequestOptions> _mediaDownloads(FakeDriveApi api) => api.requests
     .where((request) => request.uri.queryParameters['alt'] == 'media');
 
 GoogleDriveCloudSyncBackend _backend(HttpClientAdapter adapter) =>
@@ -671,37 +818,18 @@ GoogleDriveCloudSyncBackend _backend(HttpClientAdapter adapter) =>
       dio: Dio()..httpClientAdapter = adapter,
     );
 
-class _FakeDriveApi implements HttpClientAdapter {
-  _FakeDriveApi({this.forceSingleItemPages = false});
+/// Drive over a connection that can lose answers and hold requests up.
+class _GatedDrive implements HttpClientAdapter {
+  final api = FakeDriveApi();
 
-  final bool forceSingleItemPages;
-  final Map<String, _FakeFile> files = {};
-  final List<RequestOptions> requests = [];
-  var remainingRateLimits = 0;
-  var rateLimitResponses = 0;
-  String? rateLimitPath;
-  bool loseNextCreateResponse = false;
-  var _nextId = 1;
+  /// Objects whose upload is stored without the app learning about it.
+  final Set<String> losesAnswerTo = {};
+  final Map<String, Future<void> Function()> beforeStoring = {};
 
-  void addFile({
-    required String name,
-    required String type,
-    required Uint8List bytes,
-  }) {
-    final id = 'file-${_nextId++}';
-    files[id] = _FakeFile(
-      id: id,
-      name: name,
-      bytes: bytes,
-      version: 1,
-      appProperties: {
-        'protocol': 'aaalice-cloud-sync-v2',
-        'namespace': sha256.convert(utf8.encode('cloud')).toString(),
-        'recordType': type,
-      },
-      parents: const ['appDataFolder'],
-    );
-  }
+  /// Runs once after a listing has read the files.
+  Future<void> Function()? beforeListingEnds;
+
+  static final _objectName = RegExp(r'"name":"[^"]*-([a-z]+)"');
 
   @override
   Future<ResponseBody> fetch(
@@ -709,185 +837,27 @@ class _FakeDriveApi implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    requests.add(options);
-    expect(options.headers['authorization'], 'Bearer access-token-secret');
-    final path = options.uri.path;
-    if (remainingRateLimits > 0 &&
-        (rateLimitPath == null || rateLimitPath == path)) {
-      remainingRateLimits--;
-      rateLimitResponses++;
-      return _response(
-        429,
-        '{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}',
-        {
-          'retry-after': ['0'],
-        },
+    String? uploaded;
+    if (options.method == 'POST') {
+      final body = utf8.decode(options.data as Uint8List, allowMalformed: true);
+      uploaded = _objectName.firstMatch(body)?.group(1);
+      await beforeStoring.remove(uploaded)?.call();
+    }
+    final answer = await api.fetch(options, requestStream, cancelFuture);
+    if (losesAnswerTo.remove(uploaded)) {
+      throw DioException.connectionError(
+        requestOptions: options,
+        reason: 'answer lost',
       );
     }
-
-    if (options.method == 'GET' && path == '/drive/v3/files') {
-      return _list(options.uri);
+    if (options.method == 'GET' && options.uri.path == '/drive/v3/files') {
+      final gate = beforeListingEnds;
+      beforeListingEnds = null;
+      await gate?.call();
     }
-    if (options.method == 'GET' &&
-        path.startsWith('/drive/v3/files/') &&
-        options.uri.queryParameters['alt'] == 'media') {
-      final id = Uri.decodeComponent(path.substring('/drive/v3/files/'.length));
-      final file = files[id];
-      return file == null
-          ? _response(404, '')
-          : ResponseBody(Stream.value(file.bytes), 200);
-    }
-    if (options.method == 'POST' && path == '/upload/drive/v3/files') {
-      final contentType = options.headers['content-type'] as String;
-      final boundary = contentType.substring(
-        contentType.indexOf('boundary=') + 9,
-      );
-      final body = options.data as Uint8List;
-      final parsed = _parseMultipart(body, boundary);
-      final metadata =
-          jsonDecode(utf8.decode(parsed.metadata)) as Map<String, dynamic>;
-      final properties = (metadata['appProperties'] as Map)
-          .cast<String, String>();
-      addFile(
-        name: metadata['name'] as String,
-        type: properties['recordType']!,
-        bytes: parsed.bytes,
-      );
-      final file = files.values.last;
-      expect(metadata['parents'], ['appDataFolder']);
-      if (loseNextCreateResponse) {
-        loseNextCreateResponse = false;
-        throw DioException(
-          requestOptions: options,
-          type: DioExceptionType.connectionError,
-          error: const SocketException('create response lost'),
-        );
-      }
-      return _response(200, jsonEncode(file.metadata));
-    }
-    if (options.method == 'PATCH' &&
-        path.startsWith('/upload/drive/v3/files/')) {
-      final id = Uri.decodeComponent(
-        path.substring('/upload/drive/v3/files/'.length),
-      );
-      final file = files[id];
-      if (file == null) return _response(404, '');
-      file.bytes = Uint8List.fromList(options.data as List<int>);
-      file.version++;
-      return _response(200, jsonEncode(file.metadata));
-    }
-    if (options.method == 'DELETE' && path.startsWith('/drive/v3/files/')) {
-      final id = Uri.decodeComponent(path.substring('/drive/v3/files/'.length));
-      return files.remove(id) == null ? _response(404, '') : _response(204, '');
-    }
-    return _response(500, 'unexpected ${options.method} $path');
-  }
-
-  ResponseBody _list(Uri uri) {
-    final query = uri.queryParameters['q'] ?? '';
-    final name = RegExp(r"name = '([^']+)'").firstMatch(query)?.group(1);
-    final type = RegExp(
-      r"key='recordType' and value='([^']+)'",
-    ).firstMatch(query)?.group(1);
-    final filtered = files.values
-        .where((file) => name == null || file.name == name)
-        .where(
-          (file) => type == null || file.appProperties['recordType'] == type,
-        )
-        .toList();
-    final offset = int.tryParse(uri.queryParameters['pageToken'] ?? '') ?? 0;
-    final requested =
-        int.tryParse(uri.queryParameters['pageSize'] ?? '') ?? 100;
-    final count = forceSingleItemPages ? 1 : requested;
-    final end = (offset + count).clamp(0, filtered.length);
-    final page = filtered.sublist(offset.clamp(0, filtered.length), end);
-    return _response(
-      200,
-      jsonEncode({
-        'files': page.map((file) => file.metadata).toList(),
-        if (end < filtered.length) 'nextPageToken': '$end',
-      }),
-    );
+    return answer;
   }
 
   @override
-  void close({bool force = false}) {}
-
-  static ResponseBody _response(
-    int status,
-    String body, [
-    Map<String, List<String>> headers = const {},
-  ]) => ResponseBody.fromString(body, status, headers: headers);
-}
-
-class _FakeFile {
-  _FakeFile({
-    required this.id,
-    required this.name,
-    required this.bytes,
-    required this.version,
-    required this.appProperties,
-    required this.parents,
-  });
-
-  final String id;
-  final String name;
-  Uint8List bytes;
-  int version;
-  final Map<String, String> appProperties;
-  final List<String> parents;
-
-  Map<String, Object?> get metadata => {
-    'id': id,
-    'name': name,
-    'size': '${bytes.length}',
-    'md5Checksum': md5.convert(bytes).toString(),
-    'modifiedTime': '2026-01-01T00:00:00Z',
-    'version': '$version',
-    'appProperties': appProperties,
-  };
-}
-
-class _Multipart {
-  const _Multipart(this.metadata, this.bytes);
-
-  final Uint8List metadata;
-  final Uint8List bytes;
-}
-
-_Multipart _parseMultipart(Uint8List body, String boundary) {
-  final firstHeaderEnd = _indexOf(body, utf8.encode('\r\n\r\n'));
-  final secondBoundary = _indexOf(
-    body,
-    utf8.encode('\r\n--$boundary\r\n'),
-    firstHeaderEnd + 4,
-  );
-  final secondHeaderEnd = _indexOf(
-    body,
-    utf8.encode('\r\n\r\n'),
-    secondBoundary,
-  );
-  final closing = _indexOf(
-    body,
-    utf8.encode('\r\n--$boundary--\r\n'),
-    secondHeaderEnd + 4,
-  );
-  return _Multipart(
-    Uint8List.sublistView(body, firstHeaderEnd + 4, secondBoundary),
-    Uint8List.sublistView(body, secondHeaderEnd + 4, closing),
-  );
-}
-
-int _indexOf(Uint8List source, List<int> pattern, [int start = 0]) {
-  for (var index = start; index <= source.length - pattern.length; index++) {
-    var matches = true;
-    for (var offset = 0; offset < pattern.length; offset++) {
-      if (source[index + offset] != pattern[offset]) {
-        matches = false;
-        break;
-      }
-    }
-    if (matches) return index;
-  }
-  throw StateError('multipart marker not found');
+  void close({bool force = false}) => api.close(force: force);
 }

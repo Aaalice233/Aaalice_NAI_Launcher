@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/data_source.dart';
@@ -14,24 +12,18 @@ Future<void> verifyUploadedObjectProofsSurviveRestart({
   required CloudSyncBackend Function() createBackend,
   required int Function() objectDownloads,
 }) async {
-  final source = _VerificationCacheArtifacts();
+  final source = _ProofCacheSource();
   final writer = createBackend();
   await writer.testCapability();
   final resources = [
     for (var index = 0; index < 2; index++)
-      CloudSyncRecord(
-        id: 'resource-$index',
-        kind: 'resource',
-        binary: true,
-        deleted: false,
-        bytes: Uint8List(80 * 1024)..[0] = index + 1,
-      ),
+      largeResource('resource-$index', index + 1),
   ];
-  await ResumableSnapshotUploader(
+  await SnapshotUploader(
     backend: writer,
     dataSource: source,
     now: () => DateTime.utc(2026),
-  ).resume(
+  ).upload(
     journal: uploadJournal(
       expectedRevision: (await writer.readHead())?.revision,
     ),
@@ -67,13 +59,17 @@ Future<void> verifyUploadedObjectProofsSurviveRestart({
   );
 }
 
-class _VerificationCacheArtifacts extends PackedSnapshotArtifacts
+class _ProofCacheSource extends StatelessSyncSource
     implements CloudObjectVerificationDataSource {
   Map<String, String> verifiedObjects = const {};
 
   @override
   Future<Map<String, String>> readVerifiedCloudObjects() async =>
       verifiedObjects;
+
+  @override
+  Future<void> appendVerifiedCloudObjects(Map<String, String> revisions) =>
+      writeVerifiedCloudObjects({...verifiedObjects, ...revisions});
 
   @override
   Future<void> writeVerifiedCloudObjects(Map<String, String> revisions) async {

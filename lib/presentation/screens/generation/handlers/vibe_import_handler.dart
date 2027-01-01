@@ -373,10 +373,6 @@ class VibeImportHandler {
 
     // 使用第一个 vibe 的默认值
     final firstVibe = vibes.first;
-    final nameController = TextEditingController(
-      text: vibes.length == 1 ? firstVibe.displayName : '',
-    );
-
     final overwriteCandidate = await ref
         .read(vibeLibraryStorageServiceProvider)
         .findOverwriteCandidate(vibes);
@@ -384,27 +380,21 @@ class VibeImportHandler {
       vibes,
     );
 
-    if (!context.mounted) {
-      nameController.dispose();
-      return;
-    }
+    if (!context.mounted) return;
 
     final result = await showVibeLibrarySaveForm(
       context: context,
       vibeCount: vibes.length,
-      nameController: nameController,
+      initialName: vibes.length == 1 ? firstVibe.displayName : '',
       initialStrength: firstVibe.strength,
       initialInfoExtracted: firstVibe.infoExtracted,
       showInfoExtractedControl: showInfoExtractedControl,
       overwriteCandidate: overwriteCandidate,
     );
 
-    if (result != null && result.$1 && context.mounted) {
+    if (result != null && context.mounted) {
       final storageService = ref.read(vibeLibraryStorageServiceProvider);
-      final name = nameController.text.trim();
-      final strength = result.$2;
-      final infoExtracted = result.$3;
-      final overwriteOriginal = result.$4;
+      final (:name, :strength, :infoExtracted, :overwriteOriginal) = result;
 
       try {
         var savedCount = 0;
@@ -476,8 +466,6 @@ class VibeImportHandler {
         }
       }
     }
-
-    nameController.dispose();
   }
 
   /// 构建保存消息
@@ -493,143 +481,186 @@ class VibeImportHandler {
   }
 }
 
-typedef VibeLibrarySaveFormResult = (
-  bool confirmed,
+typedef VibeLibrarySaveFormResult = ({
+  String name,
   double strength,
   double infoExtracted,
   bool overwriteOriginal,
-);
+});
 
-/// 显示保存到 Vibe 库的多字段自适应表单。
+/// 显示保存到 Vibe 库的多字段自适应表单；取消时返回 null。
 Future<VibeLibrarySaveFormResult?> showVibeLibrarySaveForm({
   required BuildContext context,
   required int vibeCount,
-  required TextEditingController nameController,
+  required String initialName,
   required double initialStrength,
   required double initialInfoExtracted,
   required bool showInfoExtractedControl,
   VibeLibraryEntry? overwriteCandidate,
 }) {
-  var strengthValue = initialStrength;
-  var infoExtractedValue = initialInfoExtracted;
-  var overwriteOriginal = false;
-
   return AdaptivePresenter.showForm<VibeLibrarySaveFormResult>(
     context: context,
     title: context.l10n.vibe_saveToLibrary_title,
     dialogWidth: 440,
-    builder: (panelContext, scrollController) => StatefulBuilder(
-      builder: (panelContext, setState) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            fit: FlexFit.loose,
-            child: SingleChildScrollView(
-              key: const ValueKey('vibe-library-save-form-scroll'),
-              controller: scrollController,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    panelContext.l10n.vibe_saveToLibrary_savingCount(vibeCount),
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    key: const ValueKey('vibe-library-save-name'),
-                    controller: nameController,
-                    decoration: InputDecoration(
-                      labelText: panelContext.l10n.vibe_saveToLibrary_nameLabel,
-                      hintText: panelContext.l10n.vibe_saveToLibrary_nameHint,
-                    ),
-                    autofocus: true,
-                  ),
-                  const SizedBox(height: 24),
-                  _buildVibeLibraryDialogSlider(
-                    panelContext,
-                    label: panelContext.l10n.vibe_saveToLibrary_strength,
-                    value: strengthValue,
-                    min: VibeReference.minSliderStrength,
-                    max: VibeReference.maxSliderStrength,
-                    unboundedInput: true,
-                    onChanged: (value) => setState(() => strengthValue = value),
-                  ),
-                  if (showInfoExtractedControl) ...[
-                    const SizedBox(height: 16),
-                    _buildVibeLibraryDialogSlider(
-                      panelContext,
-                      label: panelContext.l10n.vibe_saveToLibrary_infoExtracted,
-                      value: infoExtractedValue,
-                      min: VibeReference.minInfoExtracted,
-                      max: VibeReference.maxInfoExtracted,
-                      onChanged: (value) =>
-                          setState(() => infoExtractedValue = value),
-                    ),
-                  ],
-                  if (overwriteCandidate != null) ...[
-                    const SizedBox(height: 16),
-                    CheckboxListTile(
-                      key: const ValueKey('vibe-library-save-overwrite'),
-                      value: overwriteOriginal,
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        panelContext.l10n.vibe_import_overwriteOriginalParams,
-                      ),
-                      subtitle: Text(
-                        panelContext.l10n
-                            .vibe_import_overwriteOriginalParamsHint(
-                              overwriteCandidate.displayName,
-                            ),
-                      ),
-                      onChanged: (value) =>
-                          setState(() => overwriteOriginal = value ?? false),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          Divider(
-            height: 1,
-            color: Theme.of(panelContext).colorScheme.outlineVariant,
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  TextButton(
-                    key: const ValueKey('vibe-library-save-cancel'),
-                    onPressed: () => Navigator.of(panelContext).pop(),
-                    child: Text(panelContext.l10n.common_cancel),
-                  ),
-                  FilledButton(
-                    key: const ValueKey('vibe-library-save-confirm'),
-                    onPressed: () {
-                      if (nameController.text.trim().isEmpty) return;
-                      Navigator.of(panelContext).pop((
-                        true,
-                        strengthValue,
-                        infoExtractedValue,
-                        overwriteOriginal,
-                      ));
-                    },
-                    child: Text(panelContext.l10n.common_save),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+    builder: (_, scrollController) => _VibeLibrarySaveForm(
+      scrollController: scrollController,
+      vibeCount: vibeCount,
+      initialName: initialName,
+      initialStrength: initialStrength,
+      initialInfoExtracted: initialInfoExtracted,
+      showInfoExtractedControl: showInfoExtractedControl,
+      overwriteCandidate: overwriteCandidate,
     ),
   );
+}
+
+class _VibeLibrarySaveForm extends StatefulWidget {
+  const _VibeLibrarySaveForm({
+    required this.scrollController,
+    required this.vibeCount,
+    required this.initialName,
+    required this.initialStrength,
+    required this.initialInfoExtracted,
+    required this.showInfoExtractedControl,
+    required this.overwriteCandidate,
+  });
+
+  final ScrollController scrollController;
+  final int vibeCount;
+  final String initialName;
+  final double initialStrength;
+  final double initialInfoExtracted;
+  final bool showInfoExtractedControl;
+  final VibeLibraryEntry? overwriteCandidate;
+
+  @override
+  State<_VibeLibrarySaveForm> createState() => _VibeLibrarySaveFormState();
+}
+
+class _VibeLibrarySaveFormState extends State<_VibeLibrarySaveForm> {
+  // 退场动画期间输入框还在，只能随表单一起释放
+  late final _nameController = TextEditingController(text: widget.initialName);
+  late double _strength = widget.initialStrength;
+  late double _infoExtracted = widget.initialInfoExtracted;
+  bool _overwriteOriginal = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) return;
+    Navigator.of(context).pop((
+      name: name,
+      strength: _strength,
+      infoExtracted: _infoExtracted,
+      overwriteOriginal: _overwriteOriginal,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          fit: FlexFit.loose,
+          child: SingleChildScrollView(
+            key: const ValueKey('vibe-library-save-form-scroll'),
+            controller: widget.scrollController,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.l10n.vibe_saveToLibrary_savingCount(widget.vibeCount),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  key: const ValueKey('vibe-library-save-name'),
+                  controller: _nameController,
+                  decoration: InputDecoration(
+                    labelText: context.l10n.vibe_saveToLibrary_nameLabel,
+                    hintText: context.l10n.vibe_saveToLibrary_nameHint,
+                  ),
+                  autofocus: true,
+                ),
+                const SizedBox(height: 24),
+                _buildVibeLibraryDialogSlider(
+                  context,
+                  label: context.l10n.vibe_saveToLibrary_strength,
+                  value: _strength,
+                  min: VibeReference.minSliderStrength,
+                  max: VibeReference.maxSliderStrength,
+                  unboundedInput: true,
+                  onChanged: (value) => setState(() => _strength = value),
+                ),
+                if (widget.showInfoExtractedControl) ...[
+                  const SizedBox(height: 16),
+                  _buildVibeLibraryDialogSlider(
+                    context,
+                    label: context.l10n.vibe_saveToLibrary_infoExtracted,
+                    value: _infoExtracted,
+                    min: VibeReference.minInfoExtracted,
+                    max: VibeReference.maxInfoExtracted,
+                    onChanged: (value) =>
+                        setState(() => _infoExtracted = value),
+                  ),
+                ],
+                if (widget.overwriteCandidate case final candidate?) ...[
+                  const SizedBox(height: 16),
+                  CheckboxListTile(
+                    key: const ValueKey('vibe-library-save-overwrite'),
+                    value: _overwriteOriginal,
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      context.l10n.vibe_import_overwriteOriginalParams,
+                    ),
+                    subtitle: Text(
+                      context.l10n.vibe_import_overwriteOriginalParamsHint(
+                        candidate.displayName,
+                      ),
+                    ),
+                    onChanged: (value) =>
+                        setState(() => _overwriteOriginal = value ?? false),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                TextButton(
+                  key: const ValueKey('vibe-library-save-cancel'),
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(context.l10n.common_cancel),
+                ),
+                FilledButton(
+                  key: const ValueKey('vibe-library-save-confirm'),
+                  onPressed: _submit,
+                  child: Text(context.l10n.common_save),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 Widget _buildVibeLibraryDialogSlider(

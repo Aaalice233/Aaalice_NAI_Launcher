@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image/image.dart' as img;
 
 import '../../utils/exif_orientation.dart';
@@ -310,6 +311,10 @@ class PixelSnapService {
 
   static int _atLeastOne(int value) => value < 1 ? 1 : value;
 }
+
+final pixelSnapServiceProvider = Provider<PixelSnapService>(
+  (ref) => const PixelSnapService(),
+);
 
 class _AnalysisRequest {
   const _AnalysisRequest(this.reply, this.pngBytes, this.params);
