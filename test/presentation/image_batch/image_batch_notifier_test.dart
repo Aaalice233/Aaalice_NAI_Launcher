@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/data/models/gallery/gallery_index_admission.dart';
 import 'package:nai_launcher/presentation/image_batch/image_batch_job.dart';
 import 'package:nai_launcher/presentation/image_batch/image_batch_notifier.dart';
@@ -12,6 +14,7 @@ import 'package:nai_launcher/presentation/screens/derivatives/derivative_copy_sa
 import 'package:nai_launcher/presentation/screens/derivatives/derivative_source.dart';
 
 import '../../helpers/pending_derivative_copy_saver.dart';
+import '../../helpers/recording_foreground_service.dart';
 import '../../helpers/scripted_batch_operation.dart';
 
 void main() {
@@ -19,11 +22,18 @@ void main() {
   late List<ImageBatchJob> pauses;
   late ProviderContainer container;
 
-  void open({PendingDerivativeCopySaver? withSaver}) {
+  void open({
+    PendingDerivativeCopySaver? withSaver,
+    AndroidForegroundTaskService? foreground,
+  }) {
     saver = withSaver ?? PendingDerivativeCopySaver();
     pauses = [];
     container = ProviderContainer(
-      overrides: [derivativeCopySaverProvider.overrideWithValue(saver.saver)],
+      overrides: [
+        derivativeCopySaverProvider.overrideWithValue(saver.saver),
+        if (foreground != null)
+          androidForegroundTaskServiceProvider.overrideWithValue(foreground),
+      ],
     );
     addTearDown(container.dispose);
     addTearDown(saver.releaseAll);
@@ -404,9 +414,10 @@ void main() {
       expect(statuses(), [failed, failed]);
 
       saver.writeError = null;
+      container.listen(imageBatchProvider, (_, next) {
+        if (next!.items.first.status == running) notifier().stop();
+      });
       notifier().retryFailed();
-      expect(statuses(), [running, failed]);
-      notifier().stop();
       await pumpEventQueue();
       expect(statuses(), [saved, failed]);
       expect(job().hasUnsavedResults, isTrue);
@@ -483,6 +494,126 @@ void main() {
         expect(job().systemGalleryFailed, isTrue);
       },
     );
+  });
+
+  group('in the background on Android', () {
+    late RecordingForegroundService android;
+
+    void openOnAndroid() {
+      android = RecordingForegroundService();
+      open(foreground: android.service);
+    }
+
+    test('the service is held until the last image is done', () async {
+      openOnAndroid();
+      final operation = await start(ScriptedBatchOperation(2));
+      operation.complete(0);
+      await pumpEventQueue();
+      expect(statuses(), [saved, running]);
+      expect(android.calls, ['start imageProcessing']);
+
+      operation.complete(1);
+      await pumpEventQueue();
+      expect(android.calls, ['start imageProcessing', 'stop']);
+    });
+
+    test('an error that halts the batch ends the service', () async {
+      openOnAndroid();
+      final offline = StateError('offline');
+      final operation = await start(
+        ScriptedBatchOperation(2, haltsOn: offline),
+      );
+      operation.fail(0, offline);
+      await pumpEventQueue();
+      expect(android.calls, ['start imageProcessing', 'stop']);
+    });
+
+    test('stopping waits for a request that was already sent', () async {
+      openOnAndroid();
+      final operation = await start(
+        ScriptedBatchOperation(2, canInterrupt: false),
+      );
+      notifier().stop();
+      await pumpEventQueue();
+      expect(android.calls, ['start imageProcessing']);
+
+      operation.complete(0);
+      await pumpEventQueue();
+      expect(android.calls, ['start imageProcessing', 'stop']);
+    });
+
+    test('nothing is held while the user has to click', () async {
+      openOnAndroid();
+      final operation = await start(
+        ScriptedBatchOperation(2, automatic: false),
+      );
+      operation.complete(0);
+      await pumpEventQueue();
+      expect(job().phase, ImageBatchPhase.awaitingUser);
+      expect(android.calls, ['start imageProcessing', 'stop']);
+
+      android.calls.clear();
+      notifier().continueRemaining();
+      await pumpEventQueue();
+      expect(android.calls, ['start imageProcessing']);
+      operation.complete(1);
+      await pumpEventQueue();
+      expect(android.calls, ['start imageProcessing', 'stop']);
+    });
+
+    test('a generation at the same time keeps the service', () async {
+      openOnAndroid();
+      final endGeneration = await android.service.acquire();
+      final operation = await start(ScriptedBatchOperation(1));
+      operation.complete(0);
+      await pumpEventQueue();
+      expect(android.calls, [
+        'start ai',
+        'update ai imageProcessing',
+        'update ai',
+      ]);
+
+      await endGeneration();
+      expect(android.calls.last, 'stop');
+    });
+
+    test('the batch runs even if the service does not start', () async {
+      openOnAndroid();
+      android.failsToStart = true;
+      final operation = await start(ScriptedBatchOperation(1));
+      operation.complete(0);
+      await pumpEventQueue();
+      expect(statuses(), [saved]);
+      expect(android.calls, ['start imageProcessing']);
+    });
+
+    test(
+      'stopping at the permission request leaves every image alone',
+      () async {
+        openOnAndroid();
+        android.permission = Completer();
+        final operation = await start(ScriptedBatchOperation(2));
+        expect(job().phase, ImageBatchPhase.running);
+        notifier().stop();
+        android.permission!.complete();
+        await pumpEventQueue();
+        expect(operation.rendered, isEmpty);
+        expect(statuses(), [pending, pending]);
+        expect(job().phase, ImageBatchPhase.ended);
+        expect(android.calls, ['start imageProcessing', 'stop']);
+      },
+    );
+
+    test('leaving the app at the permission request is harmless', () async {
+      openOnAndroid();
+      android.permission = Completer();
+      final operation = await start(ScriptedBatchOperation(1));
+      container.dispose();
+      android.permission!.complete();
+      await pumpEventQueue();
+      expect(operation.rendered, isEmpty);
+      expect(android.calls, ['start imageProcessing', 'stop']);
+    });
   });
 
   group('cost of the next click', () {

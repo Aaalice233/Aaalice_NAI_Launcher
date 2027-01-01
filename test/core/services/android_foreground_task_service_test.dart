@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,6 +134,18 @@ void main() {
       expect(calls, isEmpty);
     },
   );
+
+  test('Android has its own notification for every task but generation', () {
+    final native = File(
+      'android/app/src/main/kotlin/com/aaalice/nai_launcher/'
+      'GenerationForegroundService.kt',
+    ).readAsStringSync();
+    for (final task in AndroidForegroundTask.values) {
+      if (task == AndroidForegroundTask.ai) continue;
+      expect(native, contains('${task.name}Task = "${task.name}"'));
+      expect(native, contains('${task.name}Task in tasks ->'));
+    }
+  });
 
   group('with a cloud backup', () {
     late Map<String, Object> failures;

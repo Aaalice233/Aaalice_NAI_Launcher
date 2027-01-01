@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/core/network/nai_api_endpoint.dart';
 import 'package:nai_launcher/core/network/nai_api_endpoint_service.dart';
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart';
 import 'package:nai_launcher/data/models/user/user_subscription.dart';
@@ -14,21 +16,25 @@ import 'package:nai_launcher/presentation/providers/generation/generation_params
 import 'package:nai_launcher/presentation/providers/subscription_provider.dart';
 
 import '../../../helpers/pending_vibe_encoding_api.dart';
+import '../../../helpers/recording_foreground_service.dart';
 
 const _model = ImageModels.animeDiffusionV45Full;
 
 void main() {
   late PendingVibeEncodingApi api;
   late _CountingSubscription subscription;
+  late RecordingForegroundService android;
   late GenerationParamsNotifier params;
   late NaiApiEndpointService endpoints;
 
   setUp(() {
     api = PendingVibeEncodingApi();
+    android = RecordingForegroundService();
     subscription = _CountingSubscription();
     endpoints = NaiApiEndpointService();
     final container = ProviderContainer(
       overrides: [
+        androidForegroundTaskServiceProvider.overrideWithValue(android.service),
         authNotifierProvider.overrideWith(_Authenticated.new),
         generationParamsNotifierProvider.overrideWith(_Params.new),
         naiApiEndpointServiceProvider.overrideWithValue(endpoints),
@@ -44,10 +50,12 @@ void main() {
     List<int> image = const [1, 2, 3],
     String model = _model,
     double informationExtracted = 0.7,
+    void Function()? onRequest,
   }) => params.encodeVibeWithCache(
     Uint8List.fromList(image),
     model: model,
     informationExtracted: informationExtracted,
+    onRequest: onRequest,
   );
 
   test('请求还没返回时再次编码同一张图，只发一次并拿到同一个结果', () async {
@@ -67,6 +75,28 @@ void main() {
     expect(await encode(), 'encoded');
     expect(api.requests, hasLength(1));
     expect(subscription.refreshes, 1);
+  });
+
+  test('等通知权限时加入和请求发出后加入的调用，都会收到已发出的通知', () async {
+    final permission = Completer<void>();
+    android.permission = permission;
+    final sent = <String>[];
+    final first = encode(onRequest: () => sent.add('first'));
+    final second = encode(onRequest: () => sent.add('second'));
+    await pumpEventQueue();
+    expect(sent, isEmpty);
+    expect(api.requests, isEmpty);
+
+    permission.complete();
+    await pumpEventQueue();
+    expect(sent, ['first', 'second']);
+    final third = encode(onRequest: () => sent.add('third'));
+    await pumpEventQueue();
+    expect(sent, ['first', 'second', 'third']);
+    expect(api.requests, hasLength(1));
+
+    api.requests.single.response.complete('encoded');
+    expect(await Future.wait([first, second, third]), everyElement('encoded'));
   });
 
   test('图片、模型或信息提取不同时各发各的', () async {

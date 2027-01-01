@@ -12,13 +12,13 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 
-/** Lets generation, Agent runs and cloud backups go on in the background. */
+/** Lets generation, Agent runs, image processing and cloud backups go on in the background. */
 class GenerationForegroundService : Service() {
     companion object {
         private const val logTag = "ForegroundTask"
         private const val channelId = "image_generation"
         private const val notificationId = 4101
-        private const val aiTask = "ai"
+        private const val imageProcessingTask = "imageProcessing"
         private const val cloudBackupTask = "cloudBackup"
 
         /** What the notification names. Empty once every task has ended. */
@@ -148,15 +148,18 @@ class GenerationForegroundService : Service() {
             Notification.Builder(this)
         }
         val (title, text) = when {
-            cloudBackupTask !in tasks ->
-                R.string.generation_notification_title to
-                    R.string.generation_notification_text
-            aiTask !in tasks ->
-                R.string.cloud_backup_notification_title to
-                    R.string.cloud_backup_notification_text
-            else ->
+            tasks.size > 1 ->
                 R.string.combined_notification_title to
                     R.string.combined_notification_text
+            cloudBackupTask in tasks ->
+                R.string.cloud_backup_notification_title to
+                    R.string.cloud_backup_notification_text
+            imageProcessingTask in tasks ->
+                R.string.image_processing_notification_title to
+                    R.string.image_processing_notification_text
+            else ->
+                R.string.generation_notification_title to
+                    R.string.generation_notification_text
         }
         return builder
             .setSmallIcon(R.drawable.ic_generation_notification)

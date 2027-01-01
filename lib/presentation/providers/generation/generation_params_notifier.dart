@@ -11,6 +11,7 @@ import '../../../core/enums/generation_effort.dart';
 import '../../../core/enums/image_model_mode.dart';
 import '../../../core/enums/precise_ref_type.dart';
 import '../../../core/network/nai_api_endpoint_service.dart';
+import '../../../core/services/android_foreground_task_service.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/nai_api_utils.dart';
@@ -78,6 +79,7 @@ class GenerationParamsNotifier extends _$GenerationParamsNotifier {
           libraryStorage ?? ref.read(vibeLibraryStorageServiceProvider),
       enhancementApi: ref.read(naiImageEnhancementApiServiceProvider),
       endpoints: ref.read(naiApiEndpointServiceProvider),
+      foreground: ref.read(androidForegroundTaskServiceProvider),
       requestEncodingAuthentication: () =>
           !_isDisposed &&
           requireAuthenticatedAction(ref, AuthPromptReason.vibeEncoding),
@@ -490,6 +492,7 @@ class GenerationParamsNotifier extends _$GenerationParamsNotifier {
   /// [model] 模型名称
   /// [informationExtracted] 信息提取量
   /// [vibeName] Vibe 名称（用于日志）
+  /// [onRequest] 请求发出时调用；命中缓存或未登录时不调用
   ///
   /// 返回编码后的 vibe 字符串，如果出错返回 null
   Future<String?> encodeVibeWithCache(
@@ -497,12 +500,14 @@ class GenerationParamsNotifier extends _$GenerationParamsNotifier {
     required String model,
     double informationExtracted = 1.0,
     String? vibeName,
+    void Function()? onRequest,
   }) async {
     final result = await _vibeReferences.encode(
       imageData,
       model: model,
       informationExtracted: informationExtracted,
       vibeName: vibeName,
+      onRequest: onRequest,
     );
     if (result.isCacheHit) {
       _showCacheHitNotification(vibeName ?? 'unknown');
@@ -573,6 +578,24 @@ class GenerationParamsNotifier extends _$GenerationParamsNotifier {
       model: model ?? state.model,
       strength: strength,
       informationExtracted: infoExtracted,
+    );
+  }
+
+  /// [save] 对 [vibes] 逐张调用 [prepareVibeForLibraryParamSave]，
+  /// 需要联网编码时切到其他应用也不会中断。
+  Future<T> runVibeLibrarySave<T>(
+    List<VibeReference> vibes, {
+    required double infoExtracted,
+    required String model,
+    required Future<T> Function() save,
+  }) {
+    // 未登录时只弹登录提示，不会发出请求
+    if (!ref.read(authNotifierProvider).isAuthenticated) return save();
+    return _vibeReferences.runLibrarySave(
+      vibes,
+      model: model,
+      informationExtracted: infoExtracted,
+      save: save,
     );
   }
 

@@ -12,10 +12,10 @@ final androidForegroundTaskServiceProvider = Provider(
 );
 
 /// What the notification of the service names.
-enum AndroidForegroundTask { ai, cloudBackup }
+enum AndroidForegroundTask { ai, imageProcessing, cloudBackup }
 
-/// Shares Android's foreground execution between generation, Agent runs and
-/// cloud backups.
+/// Shares Android's foreground execution between generation, Agent runs, image
+/// processing and cloud backups.
 class AndroidForegroundTaskService {
   AndroidForegroundTaskService({
     bool? supported,

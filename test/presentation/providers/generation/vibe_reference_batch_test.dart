@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:nai_launcher/core/network/nai_api_endpoint_service.dart';
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_reference.dart';
 import 'package:nai_launcher/data/services/vibe_library_storage_service.dart';
@@ -17,6 +18,7 @@ void main() {
       libraryStorage: _Storage(),
       enhancementApi: _Api(),
       endpoints: NaiApiEndpointService(),
+      foreground: AndroidForegroundTaskService(supported: false),
       requestEncodingAuthentication: () =>
           throw StateError('No encoding in a batch merge'),
       preparePostBillingRefresh: () {},
