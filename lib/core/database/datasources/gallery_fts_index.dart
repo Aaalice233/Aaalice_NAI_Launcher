@@ -17,6 +17,31 @@ class GalleryFtsIndex {
   final GalleryDatabaseGateway gateway;
   final GalleryStoreContext context;
 
+  /// 接在别名为 `i` 的图片表之后，供 [promptText] 取值。
+  static const promptTextJoin =
+      'LEFT JOIN ${GalleryTables.ftsIndex} prompt_index '
+      'ON prompt_index.rowid = i.id';
+
+  /// 图片 `i` 的 full_prompt_text。
+  ///
+  /// 索引存有同一份原文，读它不必越过元数据行里几十 KB 的 raw_json；
+  /// 尚未回填进索引的图片才回到元数据表。
+  static const promptText =
+      'COALESCE(prompt_index.prompt_text, '
+      '(SELECT full_prompt_text FROM ${GalleryTables.metadata} '
+      'WHERE image_id = i.id))';
+
+  /// 去掉首尾空白后都包含在 full_prompt_text 里的元数据列。
+  static const promptTextFields = [
+    'prompt',
+    'negative_prompt',
+    'model',
+    'sampler',
+    'software',
+    'source',
+    'version',
+  ];
+
   // 每批约 0.1～0.3 秒，期间其他数据库操作在 isolate 里排队
   static const _rebuildBatchSize = 500;
   static const _rebuildBatchPause = Duration(milliseconds: 50);

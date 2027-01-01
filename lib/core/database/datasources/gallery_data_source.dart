@@ -174,6 +174,8 @@ class GalleryDataSource extends EnhancedBaseDataSource {
     orderBy: orderBy,
     descending: descending,
   );
+  Future<List<String>> getFilePathsByIds(Iterable<int> ids) =>
+      _images.getFilePathsByIds(ids);
   Future<void> markAsDeleted(String filePath) =>
       _images.markAsDeleted(filePath);
   Future<List<int>> batchUpsertImages(
@@ -293,10 +295,12 @@ class GalleryDataSource extends EnhancedBaseDataSource {
     List<String> segments, {
     int limit = 100,
     List<String>? candidatePaths,
+    bool Function()? isCancelled,
   }) => _query.searchByDelimitedTextSegments(
     segments,
     limit: limit,
     candidatePaths: candidatePaths,
+    isCancelled: isCancelled,
   );
   Future<List<int>> advancedSearch({
     String? textQuery,
@@ -318,6 +322,7 @@ class GalleryDataSource extends EnhancedBaseDataSource {
     double? maxCfgScale,
     String? resolution,
     int limit = 100,
+    bool Function()? isCancelled,
   }) => _query.advancedSearch(
     textQuery: textQuery,
     dateStart: dateStart,
@@ -338,6 +343,7 @@ class GalleryDataSource extends EnhancedBaseDataSource {
     maxCfgScale: maxCfgScale,
     resolution: resolution,
     limit: limit,
+    isCancelled: isCancelled,
   );
 
   Future<List<GalleryImageRecord>> getAllImages() => _query.getAllImages();
