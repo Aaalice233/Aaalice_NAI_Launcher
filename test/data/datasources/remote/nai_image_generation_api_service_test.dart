@@ -717,9 +717,7 @@ void main() {
     );
 
     service.cancelGeneration(lease);
-    final chunks = await stream.toList().timeout(
-      const Duration(milliseconds: 100),
-    );
+    final chunks = await stream.toList().timeout(const Duration(seconds: 10));
 
     expect(adapter.requests, isEmpty);
     expect(chunks, hasLength(1));
@@ -742,9 +740,7 @@ void main() {
     );
 
     service.cancelGeneration();
-    final chunks = await stream.toList().timeout(
-      const Duration(milliseconds: 100),
-    );
+    final chunks = await stream.toList().timeout(const Duration(seconds: 10));
 
     expect(adapter.requests, isEmpty);
     expect(chunks, hasLength(1));

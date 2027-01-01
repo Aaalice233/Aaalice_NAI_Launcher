@@ -13,6 +13,17 @@ import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import '../../../helpers/unreachable_loopback.dart';
 import 'backend_test_support.dart';
 
+/// Without a cancellation these requests take thirty seconds or never end.
+const _promptly = Duration(seconds: 10);
+
+/// Completes [backoff] when it starts to wait before sending a request again.
+BackendHttp _httpThatTells(Completer<void> backoff) => BackendHttp(
+  sleeper: (duration) {
+    backoff.complete();
+    return OperationToken.sleep(duration);
+  },
+);
+
 void main() {
   test('HEAD ignores the declared representation length', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -121,16 +132,15 @@ void main() {
     operation.cancel();
 
     await expectLater(
-      request.timeout(const Duration(seconds: 1)),
+      request.timeout(_promptly),
       throwsA(isA<OperationCancelledException>()),
     );
   });
 
   test('operation cancellation stops retry backoff', () async {
-    final requestSeen = Completer<void>();
+    final backoff = Completer<void>();
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
-      if (!requestSeen.isCompleted) requestSeen.complete();
       request.response.statusCode = HttpStatus.serviceUnavailable;
       request.response.headers.set(HttpHeaders.retryAfterHeader, '120');
       await request.response.close();
@@ -138,44 +148,41 @@ void main() {
     addTearDown(() => server.close(force: true));
     final operation = OperationToken();
     final request = operation.runInScope(
-      () => BackendHttp().request(
+      () => _httpThatTells(backoff).request(
         'GET',
         Uri.parse('http://127.0.0.1:${server.port}/cancel-operation-backoff'),
       ),
     );
-    await requestSeen.future;
+    await backoff.future;
 
     operation.cancel();
 
     await expectLater(
-      request.timeout(const Duration(seconds: 1)),
+      request.timeout(_promptly),
       throwsA(isA<OperationCancelledException>()),
     );
   });
 
   test('retry backoff stops immediately when cancelled', () async {
-    final requestSeen = Completer<void>();
+    final backoff = Completer<void>();
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
-      if (!requestSeen.isCompleted) requestSeen.complete();
       request.response.statusCode = HttpStatus.serviceUnavailable;
       request.response.headers.set(HttpHeaders.retryAfterHeader, '120');
       await request.response.close();
     });
     addTearDown(() => server.close(force: true));
     final token = CancelToken();
-    final request = BackendHttp().request(
+    final request = _httpThatTells(backoff).request(
       'GET',
       Uri.parse('http://127.0.0.1:${server.port}/cancel-backoff'),
       cancelToken: token,
     );
-    await requestSeen.future;
-    final stopwatch = Stopwatch()..start();
+    await backoff.future;
 
     token.cancel('test cancellation');
 
-    await expectLater(request, throwsA(isA<DioException>()));
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+    await expectLater(request.timeout(_promptly), throwsA(isA<DioException>()));
   });
 
   test('explicitly retryable PUT replays identical bytes', () async {

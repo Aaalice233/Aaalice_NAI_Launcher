@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/constants/api_constants.dart';
 import 'package:nai_launcher/core/constants/nai_model_source_fingerprints.dart';
-import 'package:nai_launcher/core/database/connection_pool_holder.dart';
 import 'package:nai_launcher/core/database/datasources/gallery_data_source.dart';
 import 'package:nai_launcher/core/database/datasources/gallery_fts_index.dart';
 import 'package:nai_launcher/core/database/datasources/gallery_model_source_backfill.dart';
@@ -60,26 +59,8 @@ NaiImageMetadata _parsed(String source, String comment) =>
       'Source': source,
     }, rawJson: comment);
 
-class _PoolGateway implements GalleryDatabaseGateway {
-  @override
-  Future<T> execute<T>(
-    String operationName,
-    Future<T> Function(Database db) operation, {
-    Duration? timeout,
-    int? maxRetries,
-  }) async {
-    final pool = ConnectionPoolHolder.instance;
-    final db = await pool.acquire();
-    try {
-      return await operation(db);
-    } finally {
-      await pool.release(db);
-    }
-  }
-}
-
 /// 记下经过它的每一次数据库操作名。
-class _RecordingGateway extends _PoolGateway {
+class _RecordingGateway extends PoolGalleryGateway {
   final operations = <String>[];
 
   @override
@@ -98,7 +79,7 @@ void main() {
   final sandbox = useGalleryDatabaseSandbox('gallery_model_backfill_');
 
   Future<T> withConnection<T>(Future<T> Function(Database db) action) =>
-      _PoolGateway().execute('test', action);
+      PoolGalleryGateway().execute('test', action);
 
   Future<int> addImage(
     String name,
@@ -229,7 +210,7 @@ void main() {
     Future<void> Function()? onRowsCorrected,
     GalleryDatabaseGateway? gateway,
   }) {
-    gateway ??= _PoolGateway();
+    gateway ??= PoolGalleryGateway();
     final context = GalleryStoreContext();
     return (
       backfill: GalleryModelSourceBackfill(

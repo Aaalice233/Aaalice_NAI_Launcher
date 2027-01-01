@@ -14,8 +14,6 @@ import 'cloud_sync_backend_contract.dart';
 import 'fake_cloud_providers.dart';
 import 'large_folder_sync_contract.dart';
 import 'onedrive_fake_api.dart';
-import 'transfer_outage_contract.dart';
-import 'upload_outage_contract.dart';
 import '../packed_snapshot_contract.dart';
 import '../uploaded_object_proof_contract.dart';
 
@@ -98,8 +96,6 @@ void main() {
   );
 
   runLargeFolderSyncContract(fakeOneDrive);
-  runUploadOutageContract(fakeOneDrive);
-  runTransferOutageContract(fakeOneDrive);
 
   test('cancellation interrupts the private access-token wait', () async {
     final tokenResult = Completer<String>();

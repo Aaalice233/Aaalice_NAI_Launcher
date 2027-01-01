@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -24,13 +23,6 @@ void runTransferOutageContract(
   HttpClientAdapter Function()? openUntouched,
 }) {
   group('${provider.name} transfers during an outage', () {
-    late Directory root;
-
-    setUp(() async {
-      root = await Directory.systemTemp.createTemp('cloud-sync-outage-');
-    });
-    tearDown(() => root.delete(recursive: true));
-
     for (final (loss, isSilent) in [
       for (final loss in Loss.values) (loss, false),
       (Loss.unsent, true),
@@ -42,7 +34,6 @@ void runTransferOutageContract(
         final cloud = _Cloud(
           provider,
           provider.open(const {}),
-          root,
           isSilent: isSilent,
         )..edit(0);
         await cloud.desktop.push();
@@ -62,7 +53,6 @@ void runTransferOutageContract(
         cloud = _Cloud(
           provider,
           openUntouched?.call() ?? provider.open(const {}),
-          await root.createTemp(),
         )..edit(0, files: 0);
       } while (await cloud.pushLosing(number++, Loss.unanswered));
       expect(number, greaterThan(3));
@@ -79,7 +69,6 @@ void runTransferOutageContract(
         final cloud = _Cloud(
           provider,
           provider.open(const {}),
-          root,
           isSilent: isSilent,
         )..edit(0);
         await cloud.desktop.push();
@@ -96,27 +85,17 @@ void runTransferOutageContract(
 
 /// A service and two devices that use it over a network that can go away.
 class _Cloud {
-  _Cloud(
-    this._provider,
-    HttpClientAdapter api,
-    this._root, {
-    bool isSilent = false,
-  }) {
+  _Cloud(this._provider, HttpClientAdapter api, {bool isSilent = false}) {
     _connection = LossyConnection(api, _clock)..isSilent = isSilent;
-    desktop = _device('desktop');
-    phone = _device('phone');
   }
 
   final FakeCloudProvider _provider;
-  final Directory _root;
   final _clock = VirtualClock();
   late final LossyConnection _connection;
-  late final MemorySyncDevice desktop;
-  late final MemorySyncDevice phone;
+  late final MemorySyncDevice desktop = _device();
+  late final MemorySyncDevice phone = _device();
 
-  MemorySyncDevice _device(String name) => MemorySyncDevice(
-    _root,
-    name,
+  MemorySyncDevice _device() => MemorySyncDevice(
     () => _provider.connect(
       Dio()..httpClientAdapter = _connection,
       sleeper: _clock.sleep,
@@ -166,9 +145,7 @@ class _Cloud {
       expect(failure, isNotNull, reason: reason);
       expect(elapsed, _failsAtOnce, reason: reason);
       expect(_connection.requests.last, same(lost), reason: reason);
-      final journal = await JournalStore(
-        File('${_root.path}/desktop.json'),
-      ).read();
+      final journal = await desktop.journal.read();
       expect(journal!.phase, JournalPhase.committingHead, reason: reason);
     } else {
       expect(failure, isNull, reason: reason);
@@ -184,7 +161,7 @@ class _Cloud {
   }
 
   Future<bool> pullLosing(int number, Loss loss) async {
-    final reader = _device('reader-$number');
+    final reader = _device();
     final (:lost, :failure, :elapsed) = await _losing(
       number,
       loss,
