@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as hashes;
 
 import 'models.dart';
+import 'snapshot_layout.dart';
 import 'telemetry.dart';
 
 typedef CloudPayloadReader = Stream<List<int>> Function();
@@ -170,6 +171,15 @@ class CloudSyncSnapshotData {
   final Map<String, CloudSyncRecord> records;
 }
 
+/// Thrown by [CloudSyncDataSource.apply] when local data was edited after its
+/// recovery point had been read. Nothing has been written then.
+class CloudSyncLocalDataChangedException implements Exception {
+  const CloudSyncLocalDataChangedException();
+
+  @override
+  String toString() => 'CloudSyncLocalDataChangedException';
+}
+
 abstract interface class CloudSyncDataSource {
   Future<CloudSyncSnapshotData> captureLocal();
 
@@ -179,21 +189,42 @@ abstract interface class CloudSyncDataSource {
     String operationId,
     CloudSyncSnapshotData snapshot, {
     CloudSyncSnapshotData? recoveryPoint,
+    CloudSyncSnapshotData? base,
   });
 
   /// Reads the validated, durable target written by [stage].
   Future<CloudSyncSnapshotData> readStaged(String operationId);
 
+  /// Reads what later syncs compare against once the operation is done: the
+  /// base given to [stage], or its target when there was none.
+  Future<CloudSyncSnapshotData> readStagedBase(String operationId);
+
   /// Stable digest of the complete staged target index.
   Future<String> stagedFingerprint(String operationId);
 
-  Future<void> apply(String operationId);
+  /// Reads the local data captured for [stage], or null when the operation
+  /// never applies anything locally.
+  Future<CloudSyncSnapshotData?> readRecoveryPoint(String operationId);
+
+  /// Throws if [apply] would reject the staged target. Writes nothing.
+  Future<void> preflight(String operationId);
+
+  /// Writes the staged target to local data. [beforeWriting] runs once every
+  /// check has passed, so a failure before it has left local data untouched.
+  Future<void> apply(
+    String operationId, {
+    Future<void> Function()? beforeWriting,
+  });
 
   Future<void> rollback(String operationId);
 
   /// Restores the recovery point without deleting the staged target. Used
   /// after a process dies while adapters may have been partially applied.
-  Future<void> rollbackForRecovery(String operationId);
+  /// [keepEdits] spares what has been edited since.
+  Future<void> rollbackForRecovery(
+    String operationId, {
+    bool keepEdits = false,
+  });
 
   /// Restores the base that was current when [stage] began. This is separate
   /// from local rollback because [saveBase] may have published a new base
@@ -202,18 +233,13 @@ abstract interface class CloudSyncDataSource {
 
   Future<void> saveBase(CloudSyncSnapshotData snapshot, String snapshotId);
 
-  Future<void> writeUploadArtifact(
-    String operationId,
-    String name,
-    List<int> bytes,
-  );
-
-  Future<List<int>?> readUploadArtifact(String operationId, String name);
-
-  Future<void> deleteUploadArtifact(String operationId, String name);
-
-  /// Removes staging, recovery, and pending upload material.
-  Future<void> completeOperation(String operationId);
+  /// Removes staging and recovery material, along with anything earlier
+  /// releases kept for a pending upload. Only one that [appliesLocally] also
+  /// leaves replaced local content behind.
+  Future<void> completeOperation(
+    String operationId, {
+    required bool appliesLocally,
+  });
 }
 
 /// Durable performance cache of backend verification proofs, as issued by
@@ -221,7 +247,46 @@ abstract interface class CloudSyncDataSource {
 abstract interface class CloudObjectVerificationDataSource {
   Future<Map<String, String>> readVerifiedCloudObjects();
 
+  /// Adds to the cache at a cost that does not depend on its size.
+  Future<void> appendVerifiedCloudObjects(Map<String, String> revisions);
+
+  /// Replaces the whole cache.
   Future<void> writeVerifiedCloudObjects(Map<String, String> revisions);
+}
+
+/// Optional record of how the last known backup is divided, which lets the next
+/// one reuse its packs and manifest pages. Losing it only costs traffic.
+abstract interface class CloudSyncLayoutStore {
+  Future<SnapshotLayout?> readLayout();
+
+  Future<void> writeLayout(SnapshotLayout layout);
+}
+
+/// Optional knowledge of records that are only ever added. Stored apart from
+/// the others, they do not travel again with every edit.
+abstract interface class CloudSyncAppendOnlyRecords {
+  Future<Set<String>> appendOnlyRecordIds(CloudSyncSnapshotData snapshot);
+}
+
+/// Optional repair of local sync state that was damaged, which would otherwise
+/// fail every later sync. Local data itself is never touched.
+abstract interface class CloudSyncStateRepairer {
+  /// The snapshot that the base was taken from, or null if nothing tells.
+  Future<String?> readBaseSnapshotId();
+
+  /// Continues as if this device had never synced. Reviews say so until the
+  /// next base is saved.
+  Future<void> forgetBase();
+
+  /// Deletes what operations left behind that no journal knows of anymore.
+  Future<void> discardOperations();
+}
+
+/// Optional clean-up after operations that are over. A file that is open
+/// elsewhere has to wait for the next one, and must not fail its own.
+abstract interface class CloudSyncLeftoverCleaner {
+  /// Only called while no operation is pending.
+  Future<void> clearUp();
 }
 
 /// Optional hook for data sources that must augment a captured local recovery

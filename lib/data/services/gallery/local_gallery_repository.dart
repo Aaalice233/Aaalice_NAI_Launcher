@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
@@ -13,6 +12,9 @@ import '../../repositories/gallery_folder_repository.dart';
 import '../image_metadata_service.dart';
 import 'gallery_image_files.dart';
 
+/// 图库里的一个图片文件，连同读到它时磁盘上的大小和修改时间。
+typedef GalleryFileEntry = ({File file, int size, DateTime modifiedAt});
+
 /// File-system and persistence boundary for the local gallery.
 class LocalGalleryRepository {
   LocalGalleryRepository({required GalleryDataSource dataSource})
@@ -20,7 +22,8 @@ class LocalGalleryRepository {
 
   final GalleryDataSource _dataSource;
 
-  Future<List<File>> findGalleryFiles([String? rootPath]) async {
+  /// 按修改时间从新到旧列出图库里的全部图片。
+  Future<List<GalleryFileEntry>> findGalleryFiles([String? rootPath]) async {
     rootPath ??= await GalleryFolderRepository.instance.getRootPath();
     if (rootPath == null || rootPath.isEmpty) {
       throw GalleryPermissionDeniedException(
@@ -38,26 +41,10 @@ class LocalGalleryRepository {
     }
 
     try {
-      final files = await const GalleryImageFiles().list(rootDir);
-
-      const statBatchSize = 32;
-      final validStats = <({File file, FileStat stat})>[];
-      for (var start = 0; start < files.length; start += statBatchSize) {
-        final end = min(start + statBatchSize, files.length);
-        final stats = await Future.wait(
-          files.sublist(start, end).map((file) async {
-            try {
-              return (file: file, stat: await file.stat());
-            } catch (_) {
-              return null;
-            }
-          }),
-        );
-        validStats.addAll(stats.whereType<({File file, FileStat stat})>());
-        await Future<void>.delayed(Duration.zero);
-      }
-      validStats.sort((a, b) => b.stat.modified.compareTo(a.stat.modified));
-      return validStats.map((entry) => entry.file).toList();
+      final entries = await _readEntries(
+        await const GalleryImageFiles().list(rootDir),
+      );
+      return entries..sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
     } on FileSystemException catch (error) {
       AppLogger.e(
         'Failed to get image files',
@@ -74,35 +61,103 @@ class LocalGalleryRepository {
     }
   }
 
-  Future<List<LocalImageRecord>> loadRecords(
+  /// 读不到属性或已经不在磁盘上的文件不返回。
+  static Future<List<GalleryFileEntry>> _readEntries(List<File> files) async {
+    final stats = await GalleryImageFiles.stat(files);
+    return [
+      for (final (index, stat) in stats.indexed)
+        if (stat != null && stat.type == FileSystemEntityType.file)
+          (file: files[index], size: stat.size, modifiedAt: stat.modified),
+    ];
+  }
+
+  /// 列表摘要的元数据只有尺寸，完整元数据由 [loadRecords] 按需读取。
+  ///
+  /// [listed] 是枚举时按路径记下的文件属性，不在其中的文件现读磁盘。
+  Future<List<LocalImageRecord>> loadSummaries(
     List<File> files, {
-    bool includeErrorPlaceholders = true,
+    Map<String, GalleryFileEntry> listed = const {},
   }) async {
-    if (files.isEmpty) return [];
+    if (files.isEmpty) return const [];
+
+    final indexed = {
+      for (final summary in await _dataSource.getImageSummaries())
+        summary.filePath: summary,
+    };
+    final unlisted = {
+      for (final entry in await _readEntries([
+        for (final file in files)
+          if (!listed.containsKey(file.path)) file,
+      ]))
+        entry.file.path: entry,
+    };
+    // 图库里的尺寸种类很少，同尺寸共用一个实例
+    final dimensions = <(int, int), NaiImageMetadata>{};
+    final records = <LocalImageRecord>[];
+    for (final file in files) {
+      final entry = listed[file.path] ?? unlisted[file.path];
+      if (entry == null) continue;
+      final summary = indexed[file.path];
+      final width = summary?.width;
+      final height = summary?.height;
+      records.add(
+        LocalImageRecord(
+          path: file.path,
+          size: entry.size,
+          modifiedAt: entry.modifiedAt,
+          isFavorite: summary?.isFavorite ?? false,
+          metadata: width == null || height == null
+              ? null
+              : dimensions[(width, height)] ??= NaiImageMetadata(
+                  width: width,
+                  height: height,
+                ),
+        ),
+      );
+    }
+    return records;
+  }
+
+  /// 读不到索引时默认按没有收藏、标签和元数据处理，[failOnError] 为 true 时抛出。
+  Future<List<LocalImageRecord>> loadRecords(
+    List<File> requestedFiles, {
+    bool includeMissing = true,
+    bool failOnError = false,
+  }) async {
+    if (requestedFiles.isEmpty) return [];
 
     final fileStats = <File, FileStat>{};
-    for (final file in files) {
-      try {
-        fileStats[file] = await file.stat();
-      } catch (_) {
+    final stats = await GalleryImageFiles.stat(requestedFiles);
+    for (final (index, stat) in stats.indexed) {
+      final file = requestedFiles[index];
+      if (stat == null) {
         AppLogger.w('Failed to stat file: ${file.path}', 'LocalGalleryService');
+      } else if (includeMissing || stat.type == FileSystemEntityType.file) {
+        fileStats[file] = stat;
       }
     }
+    final files = includeMissing
+        ? requestedFiles
+        : requestedFiles.where(fileStats.containsKey).toList();
+    if (files.isEmpty) return [];
 
     final paths = files.map((file) => file.path).toList();
-    final pathToId = await _dataSource.getImageIdsByPaths(paths);
+    final pathToId = await _dataSource.getImageIdsByPaths(
+      paths,
+      failOnError: failOnError,
+    );
     final imageIds = pathToId.values.whereType<int>().toList();
     final results = await Future.wait([
       if (imageIds.isNotEmpty)
-        _dataSource.getFavoritesByImageIds(imageIds)
+        _dataSource.getFavoritesByImageIds(imageIds, failOnError: failOnError)
       else
         Future.value(<int, bool>{}),
       if (imageIds.isNotEmpty)
-        _dataSource.getTagsByImageIds(imageIds)
+        _dataSource.getTagsByImageIds(imageIds, failOnError: failOnError)
       else
         Future.value(<int, List<String>>{}),
       if (imageIds.isNotEmpty)
-        _dataSource.getMetadataByImageIds(imageIds)
+        _dataSource.getMetadataByImageIds(imageIds, failOnError: failOnError)
       else
         Future.value(<int, GalleryMetadataRecord?>{}),
     ]);
@@ -140,7 +195,7 @@ class LocalGalleryRepository {
           'Failed to load record for ${file.path}',
           'LocalGalleryService',
         );
-        if (includeErrorPlaceholders) {
+        if (includeMissing) {
           records.add(
             LocalImageRecord(
               path: file.path,

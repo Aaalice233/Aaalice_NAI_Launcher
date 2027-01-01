@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_config.dart';
@@ -10,6 +12,8 @@ import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_token_provi
 import 'package:nai_launcher/core/cloud_sync/oauth/loopback_oauth_client.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/oauth_http_transport.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/oauth_pkce.dart';
+
+import '../backend/backend_test_support.dart';
 
 void main() {
   final now = DateTime.utc(2026, 3, 1, 12);
@@ -328,6 +332,30 @@ void main() {
       expect(await store.read(other.provider, other.accountId), isNotNull);
     });
 
+    test('keeps an account whose service could not be reached', () async {
+      final store = _MemorySessionStore();
+      final session = _session(
+        now: now,
+        expiresAt: now.subtract(const Duration(minutes: 1)),
+      );
+      await store.write(session);
+      const error = CloudDriveOAuthException(
+        CloudDriveOAuthFailureCode.networkUnavailable,
+        'offline',
+      );
+      final provider = _provider(
+        store,
+        _FakeClient(session.provider, refreshError: error),
+        now,
+      );
+
+      await expectLater(
+        provider.accessToken(session.provider, session.accountId),
+        throwsA(error),
+      );
+      expect(await store.read(session.provider, session.accountId), session);
+    });
+
     test('isolates accounts and skips refresh for a valid expiry', () async {
       final store = _MemorySessionStore();
       final first = _session(
@@ -599,6 +627,58 @@ void main() {
         );
       },
     );
+  });
+
+  group('DioOAuthHttpTransport', () {
+    final uri = Uri.https('login.example.test', '/token');
+    final requests = <String, Future<void> Function(OAuthHttpTransport)>{
+      'postForm': (transport) => transport.postForm(uri, const {}),
+      'postFormNoContent': (transport) =>
+          transport.postFormNoContent(uri, const {}),
+      'getJson': (transport) => transport.getJson(uri),
+    };
+    OAuthHttpTransport failingWith(DioExceptionType type, [Object? cause]) =>
+        DioOAuthHttpTransport(
+          dio: Dio()
+            ..httpClientAdapter = RecordingAdapter(
+              (request) => throw DioException(
+                requestOptions: request,
+                type: type,
+                error: cause,
+              ),
+            ),
+        );
+
+    for (final MapEntry(key: name, value: send) in requests.entries) {
+      test('$name reports a lost connection as such', () async {
+        for (final transport in [
+          failingWith(DioExceptionType.connectionError),
+          failingWith(DioExceptionType.receiveTimeout),
+          failingWith(
+            DioExceptionType.unknown,
+            const HandshakeException('Connection terminated'),
+          ),
+        ]) {
+          await expectLater(
+            send(transport),
+            throwsA(
+              isA<CloudDriveOAuthException>().having(
+                (error) => error.code,
+                'code',
+                CloudDriveOAuthFailureCode.networkUnavailable,
+              ),
+            ),
+          );
+        }
+      });
+
+      test('$name does not blame the network for a certificate', () async {
+        await expectLater(
+          send(failingWith(DioExceptionType.badCertificate)),
+          throwsA(isA<DioException>()),
+        );
+      });
+    }
   });
 
   group('Windows loopback flow', () {

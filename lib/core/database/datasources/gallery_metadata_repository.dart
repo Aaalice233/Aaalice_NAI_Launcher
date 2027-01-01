@@ -20,8 +20,9 @@ abstract interface class GalleryMetadataRepository {
   });
   Future<GalleryMetadataRecord?> getMetadataByImageId(int imageId);
   Future<Map<int, GalleryMetadataRecord?>> getMetadataByImageIds(
-    List<int> imageIds,
-  );
+    List<int> imageIds, {
+    bool failOnError = false,
+  });
 }
 
 class SqliteGalleryMetadataRepository implements GalleryMetadataRepository {
@@ -227,8 +228,9 @@ class SqliteGalleryMetadataRepository implements GalleryMetadataRepository {
 
   @override
   Future<Map<int, GalleryMetadataRecord?>> getMetadataByImageIds(
-    List<int> imageIds,
-  ) async {
+    List<int> imageIds, {
+    bool failOnError = false,
+  }) async {
     if (imageIds.isEmpty) return {};
 
     return context.trackQuery('getMetadataByImageIds', () async {
@@ -270,6 +272,7 @@ class SqliteGalleryMetadataRepository implements GalleryMetadataRepository {
           stack,
           'GalleryDS',
         );
+        if (failOnError) rethrow;
         for (final id in imageIds) {
           results.putIfAbsent(id, () => null);
         }

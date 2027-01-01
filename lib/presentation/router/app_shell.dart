@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:go_router/go_router.dart';
@@ -157,14 +158,26 @@ class _MainShellState extends ConsumerState<MainShell> {
       if (focusedChild == null || !focusedChild.canRequestFocus) break;
       target = focusedChild;
     }
-    // 不回到输入框，否则手机上会重新弹出键盘；停在它的作用域，由页面收回焦点
-    final textScope = isEditableTextNode(target) ? target.enclosingScope : null;
-    if (textScope != null) {
-      textScope.requestScopeFocus();
+    // 不回到输入框，否则手机上会重新弹出键盘；确认键还按着时也不回到控件，否则按键重复会接着触发它。
+    // 都停在所在的作用域，由页面收回焦点
+    final parkingScope = isEditableTextNode(target) || _isActivationKeyHeld
+        ? target.enclosingScope
+        : null;
+    if (parkingScope != null) {
+      parkingScope.requestScopeFocus();
     } else {
       target.requestFocus();
     }
   }
+
+  static final _activationKeys = {
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+    LogicalKeyboardKey.space,
+  };
+
+  bool get _isActivationKeyHeld => HardwareKeyboard.instance.logicalKeysPressed
+      .any(_activationKeys.contains);
 
   @override
   void didUpdateWidget(MainShell oldWidget) {

@@ -19,6 +19,11 @@ typedef BulkOperationResult = ({
 BulkOperationResult get emptyBulkOperationResult =>
     (success: 0, failed: 0, errors: <String>[], successfulItems: <String>[]);
 
+/// 撤销/重做回放的结果
+///
+/// [missing] 是已不在原路径的图片数，再试也写不进去，不计入 [failed]。
+typedef BulkReplayResult = ({int failed, int missing});
+
 /// 单张图片的目标标签
 class BulkTagAssignment {
   const BulkTagAssignment({required this.path, required this.tags});

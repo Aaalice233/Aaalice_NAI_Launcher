@@ -4,11 +4,14 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
 import 'package:nai_launcher/data/models/user/user_subscription.dart';
 import 'package:nai_launcher/data/services/auth_provider.dart';
 import 'package:nai_launcher/presentation/providers/generation/novel_ai_upscale_task_provider.dart';
 import 'package:nai_launcher/presentation/providers/subscription_provider.dart';
+
+import '../../../helpers/recording_foreground_service.dart';
 
 void main() {
   test(
@@ -38,7 +41,6 @@ void main() {
           );
 
       expect(container.read(novelAiUpscaleTaskProvider).isRunning, isTrue);
-      expect(apiService.requestedScale, 2);
 
       subscription.close();
       apiService.complete(Uint8List.fromList([9, 8, 7]));
@@ -48,6 +50,7 @@ void main() {
           container.read(subscriptionNotifierProvider.notifier)
               as _TestSubscriptionNotifier;
       expect(outcome, isA<NovelAiUpscaleCompleted>());
+      expect(apiService.requestedScale, 2);
       expect(adopted, Uint8List.fromList([9, 8, 7]));
       expect(runningWhileAdopting, isTrue);
       expect(
@@ -177,17 +180,86 @@ void main() {
       NovelAiUpscaleTaskStatus.failed,
     );
   });
+
+  group('in the background on Android', () {
+    late RecordingForegroundService android;
+    late _BlockingEnhancementApiService apiService;
+    late ProviderContainer container;
+
+    void open({AuthStatus authStatus = AuthStatus.authenticated}) {
+      android = RecordingForegroundService();
+      apiService = _BlockingEnhancementApiService();
+      container = _createContainer(
+        apiService,
+        authStatus: authStatus,
+        foreground: android.service,
+      );
+      addTearDown(container.dispose);
+    }
+
+    Future<NovelAiUpscaleOutcome> upscale([Future<void>? adoption]) => container
+        .read(novelAiUpscaleTaskProvider.notifier)
+        .execute(
+          sourceImage: Uint8List.fromList([1]),
+          adopt: (_) async => adoption,
+        );
+
+    test('the service is held until the result is registered', () async {
+      open();
+      final adoption = Completer<void>();
+      final task = upscale(adoption.future);
+      await pumpEventQueue();
+      expect(android.calls, ['start imageProcessing']);
+      apiService.complete(Uint8List.fromList([9]));
+      await pumpEventQueue();
+      expect(android.calls, ['start imageProcessing']);
+
+      adoption.complete();
+      expect(await task, isA<NovelAiUpscaleCompleted>());
+      expect(android.calls, ['start imageProcessing', 'stop']);
+    });
+
+    test('a failed request ends the service', () async {
+      open();
+      final task = upscale();
+      await pumpEventQueue();
+      apiService.fail(StateError('rejected'));
+      expect(await task, isA<NovelAiUpscaleFailed>());
+      expect(android.calls, ['start imageProcessing', 'stop']);
+    });
+
+    test('a request that is not sent starts no service', () async {
+      open(authStatus: AuthStatus.unauthenticated);
+      expect(await upscale(), isA<NovelAiUpscaleSkipped>());
+      expect(android.calls, isEmpty);
+    });
+
+    test('the notification of a batch stays as it is', () async {
+      open();
+      final endBatch = await android.service.acquire(
+        AndroidForegroundTask.imageProcessing,
+      );
+      final task = upscale();
+      apiService.complete(Uint8List.fromList([9]));
+      await task;
+      expect(android.calls, ['start imageProcessing']);
+      await endBatch();
+    });
+  });
 }
 
 ProviderContainer _createContainer(
   _BlockingEnhancementApiService apiService, {
   AuthStatus authStatus = AuthStatus.authenticated,
+  AndroidForegroundTaskService? foreground,
 }) {
   return ProviderContainer(
     overrides: [
       authNotifierProvider.overrideWith(() => _TestAuthNotifier(authStatus)),
       naiImageEnhancementApiServiceProvider.overrideWithValue(apiService),
       subscriptionNotifierProvider.overrideWith(_TestSubscriptionNotifier.new),
+      if (foreground != null)
+        androidForegroundTaskServiceProvider.overrideWithValue(foreground),
     ],
   );
 }

@@ -18,6 +18,7 @@ void main() {
     adapter = StrictHiveCloudSyncAdapter(
       id: 'strict-models',
       boxName: 'strict_models',
+      reviewSections: const [],
       allowedKeys: const {'first', 'second'},
       valueNormalizer: _normalizeModel,
       modelIdOf: (_, value) => (value as Map<String, Object?>)['id'] as String?,
@@ -122,6 +123,7 @@ void main() {
     final typedAdapter = StrictHiveCloudSyncAdapter(
       id: 'strict-models',
       boxName: 'typed_models',
+      reviewSections: const [],
       allowedKeys: const {'first'},
       valueNormalizer: _normalizeModel,
       modelIdOf: (_, value) => (value as Map<String, Object?>)['id'] as String?,
@@ -137,29 +139,61 @@ void main() {
     expect(reopened.get('first'), '{"id":"first","name":"typed"}');
   });
 
-  test('preserves explicitly allowed plain strings in a typed box', () async {
-    final stringBox = await Hive.openBox<String>('mixed_string_models');
-    await stringBox.put('selected', 'first');
-    await stringBox.put('first', '{"id":"first","name":"typed"}');
-    final typedAdapter = StrictHiveCloudSyncAdapter(
-      id: 'strict-models',
-      boxName: 'mixed_string_models',
-      allowedKeys: const {'selected', 'first'},
-      valueNormalizer: (key, value) =>
-          key == 'selected' ? value : _normalizeModel(key, value),
-      modelIdOf: (key, value) => key == 'selected'
-          ? key
-          : (value as Map<String, Object?>)['id'] as String?,
-      typedStringBox: true,
-      plainStringKeys: const {'selected'},
-    );
+  group('a selected model', () {
+    late Box<String> stringBox;
+    late StrictHiveCloudSyncAdapter typedAdapter;
 
-    final records = await typedAdapter.exportRecords().toList();
-    await stringBox.clear();
-    await typedAdapter.apply(records);
+    setUp(() async {
+      stringBox = await Hive.openBox<String>('mixed_string_models');
+      await stringBox.put('selected', 'first');
+      await stringBox.put('first', '{"id":"first","name":"typed"}');
+      typedAdapter = StrictHiveCloudSyncAdapter(
+        id: 'strict-models',
+        boxName: 'mixed_string_models',
+        reviewSections: const [],
+        allowedKeys: const {'selected', 'first', 'second'},
+        valueNormalizer: (key, value) =>
+            key == 'selected' ? value : _normalizeModel(key, value),
+        modelIdOf: (key, value) => key == 'selected'
+            ? key
+            : (value as Map<String, Object?>)['id'] as String?,
+        typedStringBox: true,
+        plainStringKeys: const {'selected'},
+      );
+    });
 
-    expect(stringBox.get('selected'), 'first');
-    expect(stringBox.get('first'), '{"id":"first","name":"typed"}');
+    test('is named by a plain string in a typed box', () async {
+      final records = await typedAdapter.exportRecords().toList();
+      await stringBox.clear();
+      await typedAdapter.apply(records);
+
+      expect(stringBox.get('selected'), 'first');
+      expect(stringBox.get('first'), '{"id":"first","name":"typed"}');
+    });
+
+    test('is there whenever it is named', () async {
+      final written = <Object?>[];
+      stringBox.watch().listen((event) => written.add(event.key));
+
+      await typedAdapter.apply([
+        PortableSyncRecord(
+          adapterId: 'strict-models',
+          id: 'first',
+          kind: 'item',
+          deleted: true,
+        ),
+        PortableSyncRecord(
+          adapterId: 'strict-models',
+          id: 'selected',
+          kind: 'item',
+          data: const {'value': 'second', 'storage': 'string'},
+        ),
+        _record('second'),
+      ]);
+      await pumpEventQueue();
+
+      expect(written, ['second', 'selected', 'first']);
+    });
   });
 }
 

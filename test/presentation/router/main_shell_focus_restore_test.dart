@@ -11,11 +11,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nai_launcher/core/constants/app_version.dart';
+import 'package:nai_launcher/core/platform/platform_capabilities.dart';
 import 'package:nai_launcher/core/shortcuts/default_shortcuts.dart';
 import 'package:nai_launcher/core/shortcuts/shortcut_config.dart';
 import 'package:nai_launcher/data/services/account_manager_provider.dart';
 import 'package:nai_launcher/data/services/auth_provider.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
+import 'package:nai_launcher/presentation/agent_chat/providers/agent_chat_state.dart';
+import 'package:nai_launcher/presentation/mcp/providers/mcp_server_notifier.dart';
+import 'package:nai_launcher/presentation/mcp/services/mcp_approval_coordinator.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
 import 'package:nai_launcher/presentation/router/app_branch.dart';
 import 'package:nai_launcher/presentation/router/app_shell.dart';
@@ -30,6 +34,7 @@ class _Harness {
   final ProviderContainer container;
   int generations = 0;
   int refreshes = 0;
+  int pageButtonPresses = 0;
 
   String get location => router.routerDelegate.currentConfiguration.uri.path;
 
@@ -57,8 +62,9 @@ Widget _stubPage(
   AppBranch branch,
   ShortcutContext contextType,
   String shortcutId,
-  VoidCallback onShortcut,
-) {
+  VoidCallback onShortcut, {
+  VoidCallback? onButton,
+}) {
   return Material(
     child: PageShortcuts(
       contextType: contextType,
@@ -72,7 +78,10 @@ Widget _stubPage(
           Expanded(
             child: SizedBox.expand(key: ValueKey('blank-${branch.name}')),
           ),
-          TextButton(onPressed: () {}, child: Text('last-${branch.name}')),
+          TextButton(
+            onPressed: onButton ?? () {},
+            child: Text('last-${branch.name}'),
+          ),
         ],
       ),
     ),
@@ -85,6 +94,7 @@ Future<_Harness> _pumpShell(WidgetTester tester) async {
       accountManagerNotifierProvider.overrideWith(_TestAccountManager.new),
       authNotifierProvider.overrideWith(_UnauthenticatedAuth.new),
       shortcutConfigNotifierProvider.overrideWith(_DefaultShortcutConfig.new),
+      mcpServerNotifierProvider.overrideWith(_TestMcpServer.new),
     ],
   );
   addTearDown(container.dispose);
@@ -108,6 +118,7 @@ Future<_Harness> _pumpShell(WidgetTester tester) async {
                       ShortcutContext.generation,
                       ShortcutIds.generateImage,
                       () => harness.generations++,
+                      onButton: () => harness.pageButtonPresses++,
                     ),
                     AppBranch.localGallery => _stubPage(
                       branch,
@@ -369,6 +380,64 @@ void main() {
     await harness.pressGenerate();
     expect(harness.generations, 1);
   }, variant: _desktop);
+
+  testWidgets('在审批卡片上按住回车只裁决一次，不会接着按下页面里的按钮', (tester) async {
+    PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+      TargetPlatform.windows,
+    );
+    addTearDown(() => PlatformCapabilities.debugOverride = null);
+    final harness = await _pumpShell(tester);
+    final l10n = await AppLocalizations.delegate.load(const Locale('zh'));
+    _focusOf(tester, find.text('last-generation')).requestFocus();
+    await tester.pump();
+
+    final server =
+        harness.container.read(mcpServerNotifierProvider.notifier)
+            as _TestMcpServer;
+    server.showApproval();
+    await tester.pump();
+    _focusOf(tester, find.text(l10n.agentChat_approvalAllow)).requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(server.resolutions, [true]);
+    expect(find.byKey(const ValueKey('mcp-approval-banner')), findsNothing);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(harness.pageButtonPresses, 0);
+    await harness.pressGenerate();
+    expect(harness.generations, 1);
+  }, variant: _desktop);
+}
+
+class _TestMcpServer extends McpServerNotifier {
+  final List<bool> resolutions = [];
+
+  @override
+  McpServerState build() => const McpServerState();
+
+  void showApproval() => state = state.copyWith(
+    pendingApproval: McpApprovalRequest(
+      request: const AgentToolApprovalRequest(
+        toolCallId: 'call-1',
+        toolName: 'generate_image',
+        args: {'preparation_id': 'prep-1'},
+        estimatedAnlas: 24,
+      ),
+      clientLabel: 'codex',
+      expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+    ),
+  );
+
+  @override
+  bool resolveApproval(String toolCallId, bool approved) {
+    resolutions.add(approved);
+    state = state.copyWith(clearApproval: true);
+    return true;
+  }
 }
 
 class _TestAccountManager extends AccountManagerNotifier {

@@ -75,7 +75,7 @@ class CloudSyncConflictCenter extends ConsumerWidget {
         state.isBusy ||
             state.capabilityMode == CloudSyncCapabilityMode.manualBackupOnly
         ? null
-        : () => _runCloudSyncAction(
+        : () => runCloudSyncAction(
             context,
             () => ref.read(cloudSyncUiPortProvider).resolveAllConflicts(choice),
           ),
@@ -163,7 +163,7 @@ class _ConflictItem extends ConsumerWidget {
                           state.capabilityMode ==
                               CloudSyncCapabilityMode.manualBackupOnly
                       ? null
-                      : () => _runCloudSyncAction(
+                      : () => runCloudSyncAction(
                           context,
                           () => ref
                               .read(cloudSyncUiPortProvider)
@@ -216,15 +216,3 @@ String _kindLabel(BuildContext context, CloudSyncDataKind kind) =>
       CloudSyncDataKind.galleries => context.l10n.cloudSync_kindGalleries,
       CloudSyncDataKind.largeBinary => context.l10n.cloudSync_kindLargeFiles,
     };
-
-Future<void> _runCloudSyncAction(
-  BuildContext context,
-  Future<void> Function() action,
-) async {
-  try {
-    await action();
-  } catch (error) {
-    if (!context.mounted) return;
-    showCloudSyncActionError(context, error);
-  }
-}

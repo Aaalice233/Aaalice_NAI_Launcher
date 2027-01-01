@@ -1,17 +1,22 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crypto/crypto.dart';
+import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/cloud_sync.dart';
+import 'package:nai_launcher/core/cloud_sync/item_batches.dart';
 import 'package:nai_launcher/core/cloud_sync/telemetry.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_transfer.dart';
 import 'package:nai_launcher/core/cloud_sync/snapshot_uploader.dart';
+import 'package:nai_launcher/core/cloud_sync/step_progress.dart';
 import 'package:nai_launcher/data/cloud_sync/cloud_sync.dart';
 
 import '../../core/cloud_sync/coordinator_test_backend.dart';
 import '../../core/cloud_sync/packed_snapshot_contract.dart';
+import '../../core/cloud_sync/record_review.dart';
 
 void main() {
   late Directory root;
@@ -44,20 +49,22 @@ void main() {
       );
       final snapshot = await writer.captureLocal();
       final backend = CoordinatorTestBackend();
-      await ResumableSnapshotUploader(
+      await SnapshotUploader(
         backend: backend,
         dataSource: writer,
         now: () => DateTime.utc(2026),
-      ).resume(
+      ).upload(
         journal: uploadJournal(),
         snapshot: snapshot,
         token: OperationToken(),
         checkpoint: (_) async {},
       );
       final head = SnapshotHead.decode((await backend.readHead())!.bytes);
-      final manifest = SnapshotManifest.decode(
-        (await backend.readSnapshotManifest(head.snapshotId))!.bytes,
-      );
+      final manifest =
+          SnapshotManifestDocument.decode(
+                (await backend.readSnapshotManifest(head.snapshotId))!.bytes,
+              )
+              as SnapshotManifest;
       expect(manifest.packs, hasLength(1));
       final readerRoot = Directory('${root.path}/reader');
       final reader = AppCloudSyncDataSource(
@@ -89,6 +96,103 @@ void main() {
     },
   );
 
+  test('a paged upload repeated after a restart reaches a reader', () async {
+    final backend = CoordinatorTestBackend();
+    final kept = PortableSyncRecord(
+      adapterId: 'test-adapter',
+      id: 'kept',
+      kind: 'item',
+    );
+    final everything = [
+      kept,
+      for (var index = 0; index < 30; index++)
+        PortableSyncRecord(
+          adapterId: 'test-adapter',
+          id: 'removed-$index',
+          kind: 'item',
+          data: {'path': '$index'.padRight(30000, '/')},
+        ),
+    ];
+    final writer = _LargeTombstoneAdapter()..exported = everything;
+    final reader = _LargeTombstoneAdapter()..exported = everything;
+    // A new source per call, so nothing survives in memory.
+    SyncCoordinator device(String name, _Adapter adapter) => SyncCoordinator(
+      backend: backend,
+      dataSource: AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: Directory('${root.path}/$name'),
+      ),
+      journalStore: JournalStore(File('${root.path}/$name/journal.json')),
+    );
+
+    await device('writer', writer).uploadLocal();
+    writer.exported = [kept];
+    backend.loseFirstObjectResponse = true;
+    await expectLater(
+      device('writer', writer).uploadLocal(),
+      throwsA(isA<CloudBackendException>()),
+    );
+    await device('writer', writer).uploadLocal();
+    expect(
+      SnapshotHead.decode(backend.head!.bytes).version,
+      cloudSyncPagedSchemaVersion,
+    );
+
+    await device('reader', reader).pullEverything();
+    expect(reader.applied, hasLength(30));
+    expect(reader.applied.every((record) => record.deleted), isTrue);
+  });
+
+  test('an oversized draft left on disk by an earlier release is neither '
+      'published nor kept', () async {
+    final adapter = _Adapter()
+      ..exported = [
+        _portable('test-adapter', 'asset', [1]),
+      ];
+    AppCloudSyncDataSource open() => AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final interrupted = open();
+    await interrupted.stage('interrupted', await interrupted.captureLocal());
+    final draft = File('${root.path}/upload/interrupted/manifest.json');
+    final draftBytes = Uint8List(maxCloudManifestReadBytes + 1);
+    await draft.writeAsBytes(draftBytes);
+    final journal = JournalStore(File('${root.path}/journal.json'));
+    await journal.write(
+      SyncJournal(
+        operationId: 'interrupted',
+        operation: JournalOperation.uploadLocal,
+        phase: JournalPhase.uploadingManifest,
+        updatedAt: DateTime.utc(2025),
+        snapshotId: 'interrupted',
+        targetFingerprint: await interrupted.stagedFingerprint('interrupted'),
+        expectedRevision: null,
+        uploadRequired: true,
+        manifestSha256: sha256.convert(draftBytes).toString(),
+      ),
+    );
+
+    adapter.exported = [
+      _portable('test-adapter', 'asset', [2]),
+    ];
+    final backend = CoordinatorTestBackend();
+    final outcome = await SyncCoordinator(
+      backend: backend,
+      dataSource: open(),
+      journalStore: journal,
+    ).uploadLocal();
+
+    expect(
+      SnapshotHead.decode(backend.head!.bytes).snapshotId,
+      outcome.snapshotId,
+    );
+    expect(backend.objects, contains(sha256.convert([2]).toString()));
+    expect(backend.objects, isNot(contains(sha256.convert([1]).toString())));
+    expect(await journal.read(), isNull);
+    expect(await draft.parent.exists(), isFalse);
+  });
+
   test('verified remote object revisions survive reconstruction', () async {
     final registry = CloudSyncDataAdapterRegistry([_Adapter()]);
     final first = AppCloudSyncDataSource(registry: registry, root: root);
@@ -102,6 +206,28 @@ void main() {
 
     expect(await reconstructed.readVerifiedCloudObjects(), {
       objectId: 'revision-1',
+    });
+  });
+
+  test('records that are only ever added stay known once removed', () async {
+    PortableSyncRecord record(String adapterId, String id) =>
+        PortableSyncRecord(adapterId: adapterId, id: id, kind: 'item');
+    final usage = _AppendOnlyAdapter('usage')
+      ..exported = [record('usage', 'kept'), record('usage', 'removed')];
+    final notes = _Adapter('notes')..exported = [record('notes', 'note')];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([usage, notes]),
+      root: root,
+    );
+    await source.saveBase(await source.captureLocal(), 'base');
+    usage.exported = [record('usage', 'kept')];
+
+    final snapshot = await source.captureLocal();
+
+    expect(snapshot.records, hasLength(3));
+    expect(await source.appendOnlyRecordIds(snapshot), {
+      _stableId('usage', 'kept'),
+      _stableId('usage', 'removed'),
     });
   });
 
@@ -228,6 +354,119 @@ void main() {
     },
   );
 
+  List<PortableSyncRecord> records(int count) => [
+    for (var index = 0; index < count; index++)
+      PortableSyncRecord(
+        adapterId: 'test-adapter',
+        id: 'record-$index',
+        kind: 'item',
+        data: {'value': index},
+      ),
+  ];
+
+  test('a capture that was stopped halfway can be started over', () async {
+    final adapter = _Adapter()..exported = records(maxBatchItems * 2);
+    AppCloudSyncDataSource open() => AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final blobs = Directory('${root.path}/blobs');
+    final token = OperationToken();
+    await expectLater(
+      token.runInScope(
+        () => StepProgress.listen((_) => token.cancel(), open().captureLocal),
+      ),
+      throwsA(isA<OperationCancelledException>()),
+    );
+    expect(blobs.listSync(), hasLength(maxBatchItems));
+    // A killed process also leaves the file it was writing.
+    File(
+      '${root.path}/blob-temporary/unfinished',
+    ).writeAsBytesSync(const [123]);
+
+    final snapshot = await open().captureLocal();
+
+    expect(blobs.listSync(), hasLength(maxBatchItems * 2));
+    final values = await Future.wait([
+      for (final record in snapshot.records.values)
+        record.readBytes().then(
+          (bytes) => (jsonDecode(utf8.decode(bytes!)) as Map)['data'],
+        ),
+    ]);
+    expect(values, [for (final record in adapter.exported) record.data]);
+  });
+
+  test('few files of a library are open at the same time', () async {
+    var open = 0;
+    var mostOpen = 0;
+    Stream<List<int>> read(int index) async* {
+      mostOpen = max(mostOpen, ++open);
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+      yield [index];
+      open--;
+    }
+
+    final adapter = _Adapter()
+      ..exported = [
+        for (var index = 0; index < 100; index++)
+          PortableSyncRecord(
+            adapterId: 'test-adapter',
+            id: 'file-$index',
+            kind: 'item',
+            resource: PortableSyncResource(
+              relativePath: '$index.bin',
+              length: 1,
+              openRead: () => read(index),
+            ),
+          ),
+      ];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+
+    await source.captureLocal();
+
+    expect(mostOpen, inInclusiveRange(2, 16));
+  });
+
+  test('the count goes on from one type to the next', () async {
+    final small = _Adapter('small')
+      ..exported = [
+        _portable('small', 'one', [1]),
+        _portable('small', 'two', [2]),
+      ];
+    final large = _Adapter()..exported = records(maxBatchItems + 3);
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([small, large]),
+      root: root,
+    );
+    final counts = <int>[];
+
+    await StepProgress.listen(counts.add, source.captureLocal);
+
+    expect(counts, [2, maxBatchItems + 2, maxBatchItems + 5]);
+  });
+
+  test('metadata that is no JSON counts as a damaged backup', () async {
+    final codec = PortableRecordCodec(stableId: (_, _) => 'record');
+
+    await expectLater(
+      codec.decode(
+        CloudSyncSnapshotData([
+          CloudSyncRecord(
+            id: 'record',
+            kind: 'metadata',
+            binary: false,
+            deleted: false,
+            bytes: utf8.encode('{"version":2'),
+          ),
+        ]),
+      ),
+      throwsA(isA<CloudFormatException>()),
+    );
+  });
+
   test('failed blob validation cannot publish a READY descriptor', () async {
     final adapter = _Adapter()
       ..exported = [
@@ -256,7 +495,14 @@ void main() {
   test(
     'downloaded tombstone carries identity without a local common base',
     () async {
-      final adapter = _Adapter();
+      final adapter = _Adapter()
+        ..exported = [
+          PortableSyncRecord(
+            adapterId: 'test-adapter',
+            id: 'gone',
+            kind: 'item',
+          ),
+        ];
       final source = AppCloudSyncDataSource(
         registry: CloudSyncDataAdapterRegistry([adapter]),
         root: root,
@@ -350,6 +596,102 @@ void main() {
     expect(adapter.applied.single.deleted, isTrue);
     expect(adapter.applied.single.data, isEmpty);
   });
+
+  test('local data that cannot be read gets its recovery point back', () async {
+    final adapter = _Adapter()
+      ..exported = [
+        _portable('test-adapter', 'record', [1]),
+      ];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final recovery = await source.captureLocal();
+    adapter.exported = [
+      _portable('test-adapter', 'record', [2]),
+    ];
+    final target = await source.captureLocal();
+    await source.stage('unreadable', target, recoveryPoint: recovery);
+    adapter.exportError = const PathAccessException(
+      'note.json',
+      OSError('used by another program', 32),
+    );
+    await expectLater(
+      source.rollbackForRecovery('unreadable', keepEdits: true),
+      throwsA(isA<PathAccessException>()),
+    );
+    expect(adapter.applied, isEmpty);
+
+    adapter.exportError = const FileSystemException('half-written file');
+    await source.rollbackForRecovery('unreadable', keepEdits: true);
+
+    expect(adapter.applied.single.data, {'revision': 1});
+  });
+
+  test('cancelling a rollback does not undo later edits', () async {
+    final adapter = _Adapter()
+      ..exported = [
+        _portable('test-adapter', 'record', [1]),
+      ];
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([adapter]),
+      root: root,
+    );
+    final recovery = await source.captureLocal();
+    adapter.exported = [
+      _portable('test-adapter', 'record', [2]),
+    ];
+    final target = await source.captureLocal();
+    await source.stage('cancelled', target, recoveryPoint: recovery);
+    adapter.exported = [
+      _portable('test-adapter', 'record', [3]),
+    ];
+    final token = OperationToken();
+    adapter.whileExporting = () {
+      token.cancel();
+      OperationToken.current?.throwIfCancelled();
+    };
+
+    await token.runInScope(
+      () => source.rollbackForRecovery('cancelled', keepEdits: true),
+    );
+
+    expect(token.isCancelled, isTrue);
+    expect(adapter.applied, isEmpty);
+  });
+
+  for (final (name, resource) in [('files', true), ('data only', false)]) {
+    test('items with $name that are gone after a crash', () async {
+      PortableSyncRecord version(int number) => resource
+          ? _portable('test-adapter', 'record', [number])
+          : PortableSyncRecord(
+              adapterId: 'test-adapter',
+              id: 'record',
+              kind: 'item',
+              data: {'revision': number},
+            );
+      final adapter = _Adapter()..exported = [version(1)];
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: root,
+      );
+      final recovery = await source.captureLocal();
+      adapter.exported = [version(2)];
+      final target = await source.captureLocal();
+      await source.stage('gone', target, recoveryPoint: recovery);
+      adapter.exported = [];
+
+      await source.rollbackForRecovery('gone', keepEdits: true);
+
+      // Without a file only the user can have removed it.
+      expect(
+        [for (final record in adapter.applied) record.data],
+        [
+          if (resource) {'revision': 1},
+        ],
+      );
+    });
+  }
 
   test('corrupt staged ref cannot block durable recovery rollback', () async {
     final adapter = _Adapter();
@@ -719,8 +1061,11 @@ void main() {
         target.records.values.where((record) => record.payload != null).length,
       );
 
-      await applying.writeUploadArtifact('durable-op', 'object-0.bin', [7, 8]);
-      await applying.completeOperation('durable-op');
+      expect(
+        await Directory('${root.path}/upload/durable-op').exists(),
+        isTrue,
+      );
+      await applying.completeOperation('durable-op', appliesLocally: true);
       expect(
         await Directory('${root.path}/staging/durable-op').exists(),
         isFalse,
@@ -798,6 +1143,44 @@ void main() {
     },
   );
 
+  test('new previews replace damaged ones', () async {
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([_Adapter()]),
+      root: root,
+    );
+    final snapshot = await source.captureLocal();
+    Future<void> save(String revision) async {
+      await source.saveSyncPreview(
+        CloudSyncPreparedPreview(
+          local: snapshot,
+          base: snapshot,
+          remoteRevision: revision,
+          remoteHead: null,
+          remote: null,
+        ),
+      );
+      await source.saveRestorePreview(
+        'snapshot',
+        CloudSyncPreparedRestore(
+          local: snapshot,
+          target: snapshot,
+          remoteRevision: revision,
+        ),
+      );
+    }
+
+    await save('old');
+    for (final path in ['sync', 'restore/snapshot']) {
+      File('${root.path}/previews/$path/preview.json').writeAsStringSync('{');
+    }
+    await save('new');
+
+    final merge = await source.readSyncPreview();
+    final restore = await source.readRestorePreview('snapshot');
+    expect(merge!.remoteRevision, 'new');
+    expect(restore!.remoteRevision, 'new');
+  });
+
   test(
     'startup GC preserves blobs referenced only by a durable preview',
     () async {
@@ -865,6 +1248,9 @@ void main() {
         _portable('test-adapter', 'asset', [2]),
       ];
       final target = await source.captureLocal();
+      adapter.exported = [
+        _portable('test-adapter', 'asset', [1]),
+      ];
       await source.stage(
         'base-publication-crash',
         target,
@@ -889,7 +1275,10 @@ void main() {
         expect(restoredBase.records[entry.key], entry.value);
       }
       expect(await adapter.applied.last.resource!.openRead().single, [1]);
-      await rebuilt.completeOperation('base-publication-crash');
+      await rebuilt.completeOperation(
+        'base-publication-crash',
+        appliesLocally: true,
+      );
       expect(
         await Directory(
           '${root.path}/base-recovery/base-publication-crash',
@@ -925,7 +1314,7 @@ void main() {
 
     await expectLater(
       rebuilt.readStaged('truncated-op'),
-      throwsA(isA<CloudFormatException>()),
+      throwsA(isA<CloudDamagedLocalStateException>()),
     );
     expect(adapter.applied, isEmpty);
   });
@@ -963,6 +1352,49 @@ void main() {
     },
   );
 
+  test('startup maintenance is repeated after it failed', () async {
+    final source = AppCloudSyncDataSource(
+      registry: CloudSyncDataAdapterRegistry([_Adapter()]),
+      root: root,
+    );
+    final damaged = Directory('${root.path}/base');
+    await File('${damaged.path}/refs/1.ref').create(recursive: true);
+    await expectLater(source.captureLocal(), throwsA(anything));
+    await damaged.delete(recursive: true);
+
+    await expectLater(source.captureLocal(), completes);
+  });
+
+  test(
+    'startup maintenance never removes a blob reused for a download',
+    () async {
+      final registry = CloudSyncDataAdapterRegistry([_Adapter()]);
+      const bytes = [9, 8, 7];
+      final digest = sha256.convert(bytes).toString();
+      await AppCloudSyncDataSource(
+        registry: registry,
+        root: root,
+      ).materializeRemotePayload(
+        bytes,
+        expectedLength: bytes.length,
+        expectedSha256: digest,
+      );
+      await File(
+        '${root.path}/blobs/$digest',
+      ).setLastModified(DateTime.now().subtract(const Duration(days: 8)));
+
+      final rebuilt = AppCloudSyncDataSource(registry: registry, root: root);
+      final reused = await rebuilt.resolveLocalPayload(
+        expectedLength: bytes.length,
+        expectedSha256: digest,
+      );
+      await rebuilt.captureLocal();
+
+      // Without a reusable copy the caller downloads the object again.
+      expect(await reused?.readBytes() ?? bytes, bytes);
+    },
+  );
+
   test(
     'apply skips unchanged live records and sends only changed records',
     () async {
@@ -991,6 +1423,10 @@ void main() {
         _portable(adapter.id, 'changed', [3]),
       ];
       final target = await source.captureLocal();
+      adapter.exported = [
+        _portable(adapter.id, 'unchanged', [1]),
+        _portable(adapter.id, 'changed', [2]),
+      ];
       await source.stage('changed-op', target, recoveryPoint: local);
       await source.apply('changed-op');
 
@@ -998,6 +1434,107 @@ void main() {
       expect(adapter.applied.map((record) => record.id), ['changed']);
     },
   );
+
+  group('changesBetween', () {
+    // Unlike _portable, whose metadata names the content.
+    PortableSyncRecord file(String id, List<int> bytes) => PortableSyncRecord(
+      adapterId: 'test-adapter',
+      id: id,
+      kind: 'item',
+      resource: PortableSyncResource(
+        relativePath: 'files/$id',
+        length: bytes.length,
+        openRead: () => Stream.value(bytes),
+      ),
+    );
+
+    Map<String, String> summary(List<PortableRecordChange> changes) => {
+      for (final change in changes)
+        change.after.id: change.after.deleted
+            ? 'deleted'
+            : change.before == null
+            ? 'added'
+            : 'changed',
+    };
+
+    test('pairs both states of every record that differs', () async {
+      final adapter = _Adapter();
+      final hidden = _Adapter('hidden-adapter');
+      final everything = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter, hidden]),
+        root: root,
+        chunkSize: 2,
+      );
+      adapter.exported = [
+        file('same', [1, 1, 1]),
+        file('same-size', [1, 1, 1]),
+        file('grown', [1]),
+        file('gone', [1]),
+      ];
+      final before = await everything.captureLocal();
+      adapter.exported = [
+        file('same', [1, 1, 1]),
+        file('same-size', [1, 1, 2]),
+        file('grown', [1, 1]),
+        file('new', [1]),
+      ];
+      hidden.exported = [
+        _portable(hidden.id, 'hidden', [1]),
+      ];
+      final after = await everything.captureLocal();
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry(
+          [adapter, hidden],
+          activeAdapterIds: {adapter.id},
+        ),
+        root: root,
+        chunkSize: 2,
+      );
+
+      final changes = await source.changesBetween(before, after);
+
+      expect(summary(changes), {
+        'same-size': 'changed',
+        'grown': 'changed',
+        'new': 'added',
+        'gone': 'deleted',
+      });
+      final edited = changes.singleWhere(
+        (change) => change.after.id == 'same-size',
+      );
+      expect(edited.recordId, _stableId(adapter.id, 'same-size'));
+      expect(await _readAll(edited.before!.resource!), [1, 1, 1]);
+      expect(await _readAll(edited.after.resource!), [1, 1, 2]);
+      expect(summary(await source.changesBetween(after, before)), {
+        'same-size': 'changed',
+        'grown': 'changed',
+        'new': 'deleted',
+        'gone': 'added',
+      });
+    });
+
+    test('drops deletions of records that were already missing', () async {
+      final adapter = _Adapter();
+      final source = AppCloudSyncDataSource(
+        registry: CloudSyncDataAdapterRegistry([adapter]),
+        root: root,
+      );
+      final empty = await source.captureLocal();
+      adapter.exported = [
+        file('gone', [1]),
+      ];
+      final tombstones = await source.buildRecoveryPoint(
+        local: empty,
+        target: await source.captureLocal(),
+      );
+
+      expect(await source.changesBetween(empty, tombstones), isEmpty);
+      expect(await source.changesBetween(tombstones, tombstones), isEmpty);
+      expect(summary(await source.changesBetween(null, tombstones)), {
+        'gone': 'deleted',
+      });
+    });
+  });
 
   test('apply deletes a live baseline record omitted by the target', () async {
     final adapter = _Adapter();
@@ -1041,6 +1578,8 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
 
   List<PortableSyncRecord> exported = [];
   List<PortableSyncRecord> applied = [];
+  Exception? exportError;
+  void Function()? whileExporting;
   int exportCalls = 0;
   int applyCalls = 0;
 
@@ -1053,6 +1592,8 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
     exportCalls++;
+    whileExporting?.call();
+    if (exportError case final error?) throw error;
     yield* Stream.fromIterable(exported);
   }
 
@@ -1079,6 +1620,19 @@ class _Adapter extends ValidatingCloudSyncDataAdapter
             openRead: source.resource!.openRead,
           ),
   );
+}
+
+class _AppendOnlyAdapter extends _Adapter
+    implements CloudSyncAppendOnlyAdapter {
+  _AppendOnlyAdapter(super.id);
+}
+
+/// Needs only a few deletions to overflow one manifest document.
+class _LargeTombstoneAdapter extends _Adapter {
+  @override
+  Map<String, Object?> tombstoneData(PortableSyncRecord record) => {
+    'path': record.data['path'],
+  };
 }
 
 PortableSyncRecord _portable(String adapterId, String id, List<int> bytes) =>

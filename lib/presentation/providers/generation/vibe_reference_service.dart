@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import '../../../core/constants/model_capabilities.dart';
+import '../../../core/network/nai_api_endpoint_service.dart';
+import '../../../core/services/android_foreground_task_service.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/byte_content.dart';
 import '../../../core/utils/nai_api_utils.dart';
@@ -10,25 +13,37 @@ import '../../../data/models/vibe/vibe_library_entry.dart';
 import '../../../data/models/vibe/vibe_reference.dart';
 import '../../../data/services/vibe_library_storage_service.dart';
 
+typedef _ActiveEncoding = ({
+  Future<VibeEncodingResult> result,
+  Future<void> sent,
+});
+
 final class VibeReferenceService {
   VibeReferenceService({
     required VibeLibraryStorageService libraryStorage,
     required NAIImageEnhancementApiService enhancementApi,
+    required NaiApiEndpointService endpoints,
+    required AndroidForegroundTaskService foreground,
     required bool Function() requestEncodingAuthentication,
     required void Function() preparePostBillingRefresh,
     required void Function() schedulePostBillingRefresh,
   }) : _libraryStorage = libraryStorage,
        _enhancementApi = enhancementApi,
+       _endpoints = endpoints,
+       _foreground = foreground,
        _requestEncodingAuthentication = requestEncodingAuthentication,
        _preparePostBillingRefresh = preparePostBillingRefresh,
        _schedulePostBillingRefresh = schedulePostBillingRefresh;
 
   final VibeLibraryStorageService _libraryStorage;
   final NAIImageEnhancementApiService _enhancementApi;
+  final NaiApiEndpointService _endpoints;
+  final AndroidForegroundTaskService _foreground;
   final bool Function() _requestEncodingAuthentication;
   final void Function() _preparePostBillingRefresh;
   final void Function() _schedulePostBillingRefresh;
   final Map<String, String> _encodingCache = {};
+  final Map<String, _ActiveEncoding> _activeEncodings = {};
   final Expando<String> _imageHashes = Expando<String>('vibeImageHash');
   List<VibeLibraryEntry> _recentVibes = const [];
 
@@ -231,31 +246,77 @@ final class VibeReferenceService {
     return encoding.isEmpty ? updated : updated.normalizedForLibraryStorage();
   }
 
+  /// 同一端点上同一份编码还在请求时，后来的调用等同一个结果，不再付费。
+  ///
+  /// [foregroundTask] 决定安卓通知的文字；[onRequest] 在请求发出时调用，
+  /// 首次使用要先等用户答复通知权限。
   Future<VibeEncodingResult> encode(
     Uint8List imageData, {
     required String model,
     required double informationExtracted,
     String? vibeName,
+    AndroidForegroundTask foregroundTask =
+        AndroidForegroundTask.imageProcessing,
+    void Function()? onRequest,
   }) async {
     if (!ModelCapabilityRegistry.of(model).supportsEncodedVibeTransfer) {
       return const VibeEncodingResult.unsupportedModel();
     }
-    final cached = getCached(
+    final key = cacheKey(
       imageData,
       model: model,
       informationExtracted: informationExtracted,
     );
-    if (cached != null) return VibeEncodingResult.cacheHit(cached);
+    if (_encodingCache[key] case final cached?) {
+      return VibeEncodingResult.cacheHit(cached);
+    }
+    // 换了端点不能等旧端点的请求，它可能一直不返回。
+    final requestKey = '${_endpoints.current.imageBaseUrl}|$key';
+    if (_activeEncodings[requestKey] case final active?) {
+      if (onRequest != null) unawaited(active.sent.then((_) => onRequest()));
+      return active.result;
+    }
     if (!_requestEncodingAuthentication()) {
       return const VibeEncodingResult.authenticationRequired();
     }
+    final sent = Completer<void>();
+    final request = _requestEncoding(
+      imageData,
+      model: model,
+      informationExtracted: informationExtracted,
+      vibeName: vibeName,
+      foregroundTask: foregroundTask,
+      onRequest: () {
+        sent.complete();
+        onRequest?.call();
+      },
+    );
+    _activeEncodings[requestKey] = (result: request, sent: sent.future);
+    try {
+      return await request;
+    } finally {
+      _activeEncodings.remove(requestKey);
+    }
+  }
+
+  Future<VibeEncodingResult> _requestEncoding(
+    Uint8List imageData, {
+    required String model,
+    required double informationExtracted,
+    required AndroidForegroundTask foregroundTask,
+    required void Function() onRequest,
+    String? vibeName,
+  }) async {
     _preparePostBillingRefresh();
     try {
-      final encoding = await _enhancementApi.encodeVibe(
-        imageData,
-        model: model,
-        informationExtracted: informationExtracted,
-      );
+      final encoding = await _foreground.run(foregroundTask, () {
+        onRequest();
+        return _enhancementApi.encodeVibe(
+          imageData,
+          model: model,
+          informationExtracted: informationExtracted,
+        );
+      });
       storeCached(
         imageData,
         encoding,
@@ -336,6 +397,7 @@ final class VibeReferenceService {
     }
   }
 
+  /// 供生图使用，编码期间的安卓通知沿用生图的文字。
   Future<List<VibeReference>> ensureEncoded(
     List<VibeReference> references, {
     required String model,
@@ -365,6 +427,7 @@ final class VibeReferenceService {
             model: model,
             informationExtracted: reference.infoExtracted,
             vibeName: reference.displayName,
+            foregroundTask: AndroidForegroundTask.ai,
           )).encoding;
       if (encoding == null || encoding.isEmpty) {
         result.add(reference);
@@ -375,6 +438,46 @@ final class VibeReferenceService {
     }
     return changed ? List.unmodifiable(result) : references;
   }
+
+  /// [save] 逐张调用 [prepareForLibrarySave]。要联网编码时全程持有前台服务：
+  /// 应用在后台时不能再次启动它。
+  Future<T> runLibrarySave<T>(
+    List<VibeReference> references, {
+    required String model,
+    required double informationExtracted,
+    required Future<T> Function() save,
+  }) {
+    final infoExtracted = VibeReference.sanitizeInfoExtracted(
+      informationExtracted,
+    );
+    final sendsRequests =
+        ModelCapabilityRegistry.of(model).supportsEncodedVibeTransfer &&
+        references.any(
+          (reference) =>
+              _reencodesForLibrarySave(
+                reference,
+                model: model,
+                infoExtracted: infoExtracted,
+              ) &&
+              !hasCached(
+                reference.rawImageData!,
+                model: model,
+                informationExtracted: infoExtracted,
+              ),
+        );
+    return sendsRequests
+        ? _foreground.run(AndroidForegroundTask.imageProcessing, save)
+        : save();
+  }
+
+  static bool _reencodesForLibrarySave(
+    VibeReference reference, {
+    required String model,
+    required double infoExtracted,
+  }) =>
+      reference.needsEncodingForModel(model) ||
+      (reference.canReencodeFromRawSource &&
+          infoExtracted != reference.infoExtracted);
 
   Future<VibeReference?> prepareForLibrarySave(
     VibeReference reference, {
@@ -392,11 +495,13 @@ final class VibeReferenceService {
           ? next.copyWith(vibeEncoding: '', encodingModel: null)
           : next;
     }
-    final shouldEncode =
-        next.needsEncodingForModel(model) ||
-        (next.canReencodeFromRawSource &&
-            next.infoExtracted != reference.infoExtracted);
-    if (!shouldEncode) return next.normalizedForLibraryStorage();
+    if (!_reencodesForLibrarySave(
+      reference,
+      model: model,
+      infoExtracted: next.infoExtracted,
+    )) {
+      return next.normalizedForLibraryStorage();
+    }
     final raw = next.rawImageData;
     if (raw == null || raw.isEmpty) return next;
     final encoding =

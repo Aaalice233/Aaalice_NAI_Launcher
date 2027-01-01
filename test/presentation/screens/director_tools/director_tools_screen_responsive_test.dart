@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:mocktail/mocktail.dart';
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/core/services/pixel_snap/pixel_snap_progress.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
 import 'package:nai_launcher/data/models/director/director_emotion.dart';
@@ -26,6 +27,7 @@ import 'package:nai_launcher/presentation/services/image_workflow_launcher.dart'
 import 'package:nai_launcher/presentation/widgets/common/decoded_memory_image.dart';
 
 import '../../../helpers/image_generation_test_environment.dart';
+import '../../../helpers/recording_foreground_service.dart';
 import '../../../helpers/text_layout_expectations.dart';
 
 const _tinyPng =
@@ -353,6 +355,50 @@ void main() {
       expect(find.text('Line Art completed'), findsOneWidget);
     },
   );
+
+  testWidgets('Android keeps a paid run going until its result is saved', (
+    tester,
+  ) async {
+    final initialState = DirectorToolsState(
+      selectedTool: DirectorToolType.extractLineArt,
+      sourceImage: sourceImage,
+      imageWidth: 1024,
+      imageHeight: 1024,
+    );
+    final android = RecordingForegroundService();
+    final saving = Completer<void>();
+    final api = _MockEnhancementApi();
+    when(
+      () => api.extractLineArt(sourceImage),
+    ).thenAnswer((_) async => DirectorToolOutput.single(_maskedBytes));
+    await _pumpScreen(
+      tester,
+      size: const Size(840, 720),
+      initialState: initialState,
+      notifier: _ExecutingDirectorToolsNotifier(
+        initialState,
+        saving: saving.future,
+      ),
+      enhancementApi: api,
+      foreground: android.service,
+    );
+
+    await _scrollControlIntoView(tester, find.text('Run Line Art'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Run Line Art'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirm Anlas usage'), findsOneWidget);
+    expect(android.calls, isEmpty);
+
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    verify(() => api.extractLineArt(sourceImage)).called(1);
+    expect(android.calls, ['start imageProcessing']);
+
+    saving.complete();
+    await tester.pumpAndSettle();
+    expect(android.calls, ['start imageProcessing', 'stop']);
+    expect(find.text('Line Art completed'), findsOneWidget);
+  });
 
   for (final outcome
       in <({String name, int selected, Set<int> failed, String message})>[
@@ -839,6 +885,7 @@ Future<void> _pumpScreen(
   DirectorToolsNotifier? notifier,
   SubscriptionNotifier? subscription,
   NAIImageEnhancementApiService? enhancementApi,
+  AndroidForegroundTaskService? foreground,
   Locale locale = const Locale('en'),
 }) async {
   await tester.binding.setSurfaceSize(size);
@@ -851,6 +898,7 @@ Future<void> _pumpScreen(
       notifier: notifier,
       subscription: subscription,
       enhancementApi: enhancementApi,
+      foreground: foreground,
       locale: locale,
       home: DirectorToolsScreen(sourceImage: initialState.sourceImage!),
     ),
@@ -867,6 +915,7 @@ Widget _testApp({
   DirectorToolsNotifier? notifier,
   SubscriptionNotifier? subscription,
   NAIImageEnhancementApiService? enhancementApi,
+  AndroidForegroundTaskService? foreground,
   ImageWorkflowController? workflow,
   Locale locale = const Locale('en'),
 }) {
@@ -878,6 +927,8 @@ Widget _testApp({
       ),
       if (enhancementApi != null)
         naiImageEnhancementApiServiceProvider.overrideWithValue(enhancementApi),
+      if (foreground != null)
+        androidForegroundTaskServiceProvider.overrideWithValue(foreground),
       directorToolsNotifierProvider.overrideWith(
         () => notifier ?? _ScenarioDirectorToolsNotifier(initialState),
       ),
@@ -970,7 +1021,10 @@ class _RecordingDirectorToolsNotifier extends _ScenarioDirectorToolsNotifier {
   int runCalls = 0;
 
   @override
-  Future<void> runTool(DirectorToolsState request) async {
+  Future<void> runTool(
+    DirectorToolsState request, {
+    Future<void> Function()? adopt,
+  }) async {
     runCalls++;
   }
 }
@@ -997,9 +1051,10 @@ class _DirectorSubscription extends SubscriptionNotifier {
 }
 
 class _ExecutingDirectorToolsNotifier extends DirectorToolsNotifier {
-  _ExecutingDirectorToolsNotifier(this.initialState);
+  _ExecutingDirectorToolsNotifier(this.initialState, {this.saving});
 
   final DirectorToolsState initialState;
+  final Future<void>? saving;
 
   @override
   DirectorToolsState build() => initialState;
@@ -1010,8 +1065,18 @@ class _ExecutingDirectorToolsNotifier extends DirectorToolsNotifier {
   }
 
   @override
-  Future<DirectorResultRegistration> registerResult() async =>
-      const DirectorResultRegistration(total: 1, selectedIndex: 0);
+  Future<DirectorResultRegistration> registerResult(
+    DirectorToolsState request,
+  ) async {
+    await saving;
+    final registration = DirectorResultRegistration(
+      tool: request.selectedTool,
+      total: 1,
+      selectedIndex: 0,
+    );
+    state = state.copyWith(registration: registration);
+    return registration;
+  }
 }
 
 /// 运行时直接给出背景移除的三张结果，登记按预设的失败序号返回，不碰真实历史与图库。
@@ -1027,20 +1092,29 @@ class _RegisteringDirectorToolsNotifier extends _ScenarioDirectorToolsNotifier {
   int registerCalls = 0;
 
   @override
-  Future<void> runTool(DirectorToolsState request) async {
+  Future<void> runTool(
+    DirectorToolsState request, {
+    Future<void> Function()? adopt,
+  }) async {
     state = _backgroundRemovalResultState(
       state.sourceImage!,
     ).copyWith(selectedResultIndex: selectedIndex);
+    await adopt?.call();
   }
 
   @override
-  Future<DirectorResultRegistration> registerResult() async {
+  Future<DirectorResultRegistration> registerResult(
+    DirectorToolsState request,
+  ) async {
     registerCalls++;
-    return DirectorResultRegistration(
+    final registration = DirectorResultRegistration(
+      tool: request.selectedTool,
       total: state.results.length,
       selectedIndex: state.selectedResultIndex,
       failedIndices: failedIndices,
     );
+    state = state.copyWith(registration: registration);
+    return registration;
   }
 }
 
@@ -1058,7 +1132,10 @@ class _ScenarioDirectorToolsNotifier extends DirectorToolsNotifier {
   }
 
   @override
-  Future<void> runTool(DirectorToolsState request) async {
+  Future<void> runTool(
+    DirectorToolsState request, {
+    Future<void> Function()? adopt,
+  }) async {
     throw StateError('Widget tests must not execute Director Tools requests.');
   }
 }

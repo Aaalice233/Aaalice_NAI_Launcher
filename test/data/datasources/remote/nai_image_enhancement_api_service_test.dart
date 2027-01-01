@@ -56,6 +56,75 @@ void main() {
     ).called(1);
   });
 
+  for (final (label, run)
+      in <(String, Future<Object?> Function(NAIImageEnhancementApiService))>[
+        (
+          'upscale',
+          (service) => service.upscaleImage(_buildPng(width: 8, height: 8)),
+        ),
+        (
+          'vibe encoding',
+          (service) => service.encodeVibe(
+            _buildPng(width: 8, height: 8),
+            model: 'nai-diffusion-4-5-full',
+          ),
+        ),
+        (
+          'director tool',
+          (service) => service.augmentImage(
+            _buildPng(width: 8, height: 8),
+            reqType: 'lineart',
+          ),
+        ),
+      ]) {
+    test('$label counts as billed unless the server refused it', () async {
+      for (final (statuses, billed) in const [
+        ([429], 0),
+        ([500], 1),
+        // 放大被拒后换旧格式重发，以最后一次请求的结果为准
+        ([404, 429], 0),
+        ([404, 500], 1),
+      ]) {
+        if (statuses.length > 1 && label != 'upscale') continue;
+        final dio = _MockDio();
+        final pending = statuses.iterator;
+        when(
+          () => dio.post<dynamic>(
+            any(),
+            data: any(named: 'data'),
+            options: any(named: 'options'),
+            onReceiveProgress: any(named: 'onReceiveProgress'),
+          ),
+        ).thenAnswer((_) async {
+          pending.moveNext();
+          final request = RequestOptions(path: '/');
+          throw DioException.badResponse(
+            statusCode: pending.current,
+            requestOptions: request,
+            response: Response<dynamic>(
+              statusCode: pending.current,
+              requestOptions: request,
+            ),
+          );
+        });
+        final activity = CriticalNetworkActivityCoordinator();
+
+        await expectLater(
+          run(
+            NAIImageEnhancementApiService(
+              dio,
+              NaiApiEndpointService(),
+              activity,
+            ),
+          ),
+          throwsA(isA<Exception>()),
+        );
+
+        expect(activity.billedRequestCount, billed, reason: '$statuses');
+      }
+    });
+  }
+
   group('NAIImageEnhancementApiService', () {
     test('upscale results are unpacked from the returned zip', () async {
       final dio = _MockDio();

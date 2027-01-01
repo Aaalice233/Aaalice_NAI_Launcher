@@ -54,6 +54,25 @@ void main() {
     );
   });
 
+  test('gives every installed file the requested modification time', () async {
+    final target = Directory('${temp.path}/target');
+
+    await service.install(
+      bytes: _zip([
+        ArchiveFile.string('demo/SKILL.md', _skill('demo', 'Demo skill')),
+        ArchiveFile.string('demo/references/guide.md', 'guide'),
+      ]),
+      targetDirectory: target,
+      installedAt: DateTime(2020),
+    );
+
+    final files = target.listSync(recursive: true).whereType<File>();
+    expect(files, hasLength(2));
+    for (final file in files) {
+      expect(file.lastModifiedSync(), DateTime(2020));
+    }
+  });
+
   test('extracts archives behind the shared compute gate', () async {
     final source = Directory('${temp.path}/source/gated');
     await source.create(recursive: true);
@@ -611,9 +630,10 @@ void main() {
     File(
       '${newlyInstalled.path}/SKILL.md',
     ).writeAsStringSync(_skill('b', 'New B'));
+    Directory('${transaction.path}/staged/c').createSync(recursive: true);
     File('${transaction.path}/transaction.json').writeAsStringSync(
       jsonEncode({
-        'names': ['a', 'b'],
+        'names': ['a', 'b', 'c'],
         'backedUpNames': ['a'],
       }),
     );
@@ -633,6 +653,7 @@ void main() {
     final beforeMove = Directory('${target.path}/.skill-import-before')
       ..createSync();
     Directory('${beforeMove.path}/backups').createSync();
+    Directory('${beforeMove.path}/staged/a').createSync(recursive: true);
     final original = Directory('${target.path}/a')..createSync();
     File(
       '${original.path}/SKILL.md',
@@ -655,6 +676,7 @@ void main() {
     final backup = Directory('${afterMove.path}/backups/a')
       ..createSync(recursive: true);
     File('${backup.path}/SKILL.md').writeAsStringSync(_skill('a', 'Original'));
+    Directory('${afterMove.path}/staged/a').createSync(recursive: true);
     original.deleteSync(recursive: true);
     File('${afterMove.path}/transaction.json').writeAsStringSync(
       jsonEncode({
@@ -670,6 +692,64 @@ void main() {
     );
   });
 
+  test('recognizes the same files in differently encoded archives', () async {
+    final manifest = File('${temp.path}/source/demo/SKILL.md')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(_skill('demo', 'Demo skill'));
+    final guide = File('${manifest.parent.path}/guide.txt')
+      ..writeAsStringSync('guide');
+    Future<Uint8List> export() =>
+        service.exportSkills([(name: 'demo', manifest: manifest)]);
+    Future<String> contentHash(Uint8List bytes) async =>
+        (await service.previewImport(
+          bytes: bytes,
+          targetDirectory: Directory('${temp.path}/target'),
+        )).items.single.contentHash;
+
+    final bytes = await export();
+    final hash = await contentHash(bytes);
+    // Modification time in the header of the first file.
+    expect(await contentHash(Uint8List.fromList(bytes)..[10] ^= 1), hash);
+
+    guide.writeAsStringSync('other');
+    expect(await contentHash(await export()), isNot(hash));
+
+    guide
+      ..writeAsStringSync('guide')
+      ..renameSync('${manifest.parent.path}/notes.txt');
+    expect(await contentHash(await export()), isNot(hash));
+  });
+
+  test('drops an interrupted transaction with a cut-off journal', () async {
+    final target = Directory('${temp.path}/target')..createSync();
+    final manifest = File('${target.path}/a/SKILL.md')
+      ..parent.createSync()
+      ..writeAsStringSync(_skill('a', 'Original'));
+    final transaction = Directory('${target.path}/.skill-import-cut-off');
+    final backups = Directory('${transaction.path}/backups')
+      ..createSync(recursive: true);
+    final staged = Directory('${transaction.path}/staged/a')
+      ..createSync(recursive: true);
+    File(
+      '${transaction.path}/transaction.json',
+    ).writeAsStringSync('{"names":["a"],"backed');
+
+    await service.recoverInterruptedInstalls(target);
+
+    expect(transaction.existsSync(), isFalse);
+    expect(manifest.readAsStringSync(), contains('Original'));
+
+    // Something was moved away, so only the journal could tell where to.
+    Directory('${backups.path}/b').createSync(recursive: true);
+    staged.createSync(recursive: true);
+    File('${transaction.path}/transaction.json').writeAsStringSync('');
+    await expectLater(
+      service.recoverInterruptedInstalls(target),
+      throwsFormatException,
+    );
+    expect(Directory('${backups.path}/b').existsSync(), isTrue);
+  });
+
   test(
     'rejects links in interrupted transactions without touching target',
     () async {
@@ -680,6 +760,7 @@ void main() {
       final transaction = Directory('${target.path}/.skill-import-malicious')
         ..createSync();
       final backups = Directory('${transaction.path}/backups')..createSync();
+      Directory('${transaction.path}/staged/a').createSync(recursive: true);
       await Link('${backups.path}/a').create(original.path);
       File('${transaction.path}/transaction.json').writeAsStringSync(
         jsonEncode({

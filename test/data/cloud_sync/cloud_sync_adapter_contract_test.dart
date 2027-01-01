@@ -13,11 +13,12 @@ import 'package:nai_launcher/data/models/watermark/watermark_settings.dart';
 import 'package:nai_launcher/data/repositories/online_gallery_blacklist_repository.dart';
 
 class _TrackingAdapter extends ValidatingCloudSyncDataAdapter {
-  _TrackingAdapter(this.id, {this.reject = false});
+  _TrackingAdapter(this.id, {this.reject = false, this.events});
 
   @override
   final String id;
   final bool reject;
+  final List<String>? events;
   var mutations = 0;
   var preflights = 0;
 
@@ -30,6 +31,7 @@ class _TrackingAdapter extends ValidatingCloudSyncDataAdapter {
   @override
   Future<void> preflight(List<PortableSyncRecord> records) async {
     preflights += records.length;
+    events?.add('check $id');
     await super.preflight(records);
     if (reject) throw const CloudSyncPreflightException('rejected');
   }
@@ -37,6 +39,53 @@ class _TrackingAdapter extends ValidatingCloudSyncDataAdapter {
   @override
   Future<void> apply(List<PortableSyncRecord> records) async {
     mutations += records.length;
+    events?.add('write $id');
+  }
+}
+
+class _MatchingAdapter extends _TrackingAdapter
+    implements CloudSyncSnapshotValidatingAdapter {
+  _MatchingAdapter(super.id, {super.events});
+
+  @override
+  Stream<PortableSyncRecord> exportRecords() =>
+      Stream.value(PortableSyncRecord(adapterId: id, id: 'a', kind: 'item'));
+
+  @override
+  Future<void> validateSnapshot(List<PortableSyncRecord> records) async =>
+      events?.add('validate $id');
+}
+
+class _NotingAdapter extends _TrackingAdapter
+    implements CloudSyncKeptContentAdapter {
+  _NotingAdapter(super.id, {super.events});
+
+  /// Whether what it kept cannot be deleted yet.
+  bool isKeeping = false;
+
+  @override
+  Future<CloudSyncUndoNotes> takeUndoNotes(
+    List<PortableSyncRecord> records,
+  ) async {
+    events?.add('note $id');
+    return {
+      for (final record in records) record.id: {'by': id},
+    };
+  }
+
+  @override
+  Future<void> undo(
+    List<PortableSyncRecord> records,
+    CloudSyncUndoNotes? notes,
+  ) async {
+    final ids = [for (final record in records) record.id];
+    events?.add('undo $id $ids with ${notes?.keys.toList()}');
+  }
+
+  @override
+  Future<bool> discardKept(CloudSyncUndoNotes notes) async {
+    events?.add('discard $id with ${notes.keys.toList()}');
+    return !isKeeping;
   }
 }
 
@@ -100,6 +149,161 @@ void main() {
       throwsA(isA<CloudSyncPreflightException>()),
     );
     expect(first.mutations, 0);
+  });
+
+  test('registry announces the first mutation after the last check', () async {
+    final events = <String>[];
+    final registry = CloudSyncDataAdapterRegistry([
+      _TrackingAdapter('first', events: events),
+      _TrackingAdapter('second', events: events),
+      _TrackingAdapter('rejecting', events: events, reject: true),
+    ]);
+    PortableSyncRecord record(String adapterId) =>
+        PortableSyncRecord(adapterId: adapterId, id: 'a', kind: 'item');
+    Future<void> apply(List<String> adapterIds) => registry.apply(
+      adapterIds.map(record),
+      beforeWriting: (_) async => events.add('announced'),
+    );
+
+    await apply(['first', 'second']);
+    expect(events, [
+      'check first',
+      'check second',
+      'announced',
+      'write first',
+      'write second',
+    ]);
+
+    events.clear();
+    await expectLater(
+      apply(['first', 'rejecting']),
+      throwsA(isA<CloudSyncPreflightException>()),
+    );
+    expect(events, ['check first', 'check rejecting']);
+  });
+
+  group('registry hands adapters their notes', () {
+    late List<String> events;
+    late CloudSyncDataAdapterRegistry registry;
+
+    setUp(() {
+      events = [];
+      registry = CloudSyncDataAdapterRegistry(
+        [
+          _TrackingAdapter('plain', events: events),
+          _NotingAdapter('first', events: events),
+          _NotingAdapter('second', events: events),
+          _NotingAdapter('inactive', events: events),
+        ],
+        activeAdapterIds: {'plain', 'first', 'second'},
+      );
+    });
+
+    PortableSyncRecord record(String adapterId) =>
+        PortableSyncRecord(adapterId: adapterId, id: 'item', kind: 'item');
+
+    test('which they take after the last check of a write', () async {
+      late Map<String, CloudSyncUndoNotes> taken;
+
+      await registry.apply(
+        [record('plain'), record('first')],
+        beforeWriting: (notes) async {
+          events.add('announced');
+          taken = notes;
+        },
+      );
+
+      expect(events, [
+        'check plain',
+        'check first',
+        'note first',
+        'announced',
+        'write plain',
+        'write first',
+      ]);
+      expect(taken, {
+        'first': {
+          'item': {'by': 'first'},
+        },
+      });
+    });
+
+    test('to undo it, even if none of its records is left', () async {
+      await registry.rollback(
+        [record('plain'), record('first')],
+        undoNotes: {
+          'first': const {},
+          for (final id in ['second', 'inactive']) id: const {'item': {}},
+        },
+      );
+
+      expect(events, [
+        'write plain',
+        'undo first [item] with []',
+        'undo second [] with [item]',
+      ]);
+    });
+
+    test('unless they were lost', () async {
+      await registry.rollback([record('first')], undoNotes: null);
+
+      expect(events, ['undo first [item] with null']);
+    });
+
+    test('for the last time when a write is over', () async {
+      final isDone = await registry.discardKept(const {
+        'first': {'item': {}},
+      });
+      await registry.discardKept(null);
+
+      expect(isDone, isTrue);
+      expect(events, [
+        'discard first with [item]',
+        'discard second with []',
+        'discard inactive with []',
+        for (final id in ['first', 'second', 'inactive']) 'discard $id with []',
+      ]);
+    });
+
+    test('until all of them have deleted what they kept', () async {
+      (registry.adapter('second')! as _NotingAdapter).isKeeping = true;
+
+      expect(await registry.discardKept(null), isFalse);
+
+      expect(events, [
+        for (final id in ['first', 'second', 'inactive']) 'discard $id with []',
+      ]);
+    });
+  });
+
+  test('registry matches records only where all of them are known', () async {
+    final events = <String>[];
+    final registry = CloudSyncDataAdapterRegistry([
+      _TrackingAdapter('plain', events: events),
+      _MatchingAdapter('matching', events: events),
+    ]);
+
+    final exported = await registry.exportRecords().toList();
+    expect(events, ['check plain', 'validate matching', 'check matching']);
+
+    events.clear();
+    await registry.validateSnapshot(exported);
+    expect(events, ['validate matching']);
+
+    events.clear();
+    await registry.apply(exported);
+    expect(events, ['check matching', 'write matching']);
+  });
+
+  test('registry never refuses a rollback', () async {
+    final adapter = _TrackingAdapter('rejecting', reject: true);
+    final registry = CloudSyncDataAdapterRegistry([adapter]);
+
+    await registry.rollback([
+      PortableSyncRecord(adapterId: 'rejecting', id: 'a', kind: 'item'),
+    ], undoNotes: null);
+
+    expect(adapter.mutations, 1);
   });
 
   test(

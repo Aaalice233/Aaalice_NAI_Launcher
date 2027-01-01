@@ -12033,6 +12033,18 @@ abstract class AppLocalizations {
   /// **'Redone'**
   String get localGallery_redone;
 
+  /// No description provided for @localGallery_undoneWithMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Undone, except for {count} images that were moved or deleted'**
+  String localGallery_undoneWithMissing(int count);
+
+  /// No description provided for @localGallery_redoneWithMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Redone, except for {count} images that were moved or deleted'**
+  String localGallery_redoneWithMissing(int count);
+
   /// No description provided for @localGallery_confirmBulkDelete.
   ///
   /// In en, this message translates to:
@@ -12428,6 +12440,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Redo failed: {error}'**
   String bulkProgress_errorRedoFailed(String error);
+
+  /// No description provided for @bulkProgress_replayIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} images were not updated. You can try again.'**
+  String bulkProgress_replayIncomplete(int count);
 
   /// No description provided for @collectionSelect_filterHint.
   ///
@@ -25376,6 +25394,12 @@ abstract class AppLocalizations {
   /// **'Cloud sync operation failed'**
   String get cloudSync_operationFailed;
 
+  /// No description provided for @cloudSync_operationCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get cloudSync_operationCancelled;
+
   /// No description provided for @cloudSync_manualBackupOnly.
   ///
   /// In en, this message translates to:
@@ -25676,10 +25700,16 @@ abstract class AppLocalizations {
   /// **'The cloud storage does not have enough free space.'**
   String get cloudSync_errorQuota;
 
+  /// No description provided for @cloudSync_errorPayloadTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'One of the backup files exceeds the allowed size and could not be uploaded.'**
+  String get cloudSync_errorPayloadTooLarge;
+
   /// No description provided for @cloudSync_errorRateLimited.
   ///
   /// In en, this message translates to:
-  /// **'The storage service is receiving too many requests. Try again later.'**
+  /// **'The storage service is busy or receiving too many requests. Try again later.'**
   String get cloudSync_errorRateLimited;
 
   /// No description provided for @cloudSync_errorRedirect.
@@ -25711,6 +25741,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The backup format or integrity check failed.'**
   String get cloudSync_errorFormat;
+
+  /// No description provided for @cloudSync_errorLocalFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read or write a local file. Another program may be using it, or the disk may be full.'**
+  String get cloudSync_errorLocalFile;
+
+  /// No description provided for @cloudSync_errorLocalSkill.
+  ///
+  /// In en, this message translates to:
+  /// **'A Skill on this device is missing, its folder is unavailable, or another one has the same name. Check the Skills under \"Choose backup content\".'**
+  String get cloudSync_errorLocalSkill;
 
   /// No description provided for @cloudSync_errorConfiguration.
   ///
@@ -25849,18 +25891,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This creates a new cloud backup from the current local data and switches the current cloud version to it.'**
   String get cloudSync_pushConfirmDescription;
-
-  /// No description provided for @cloudSync_pullConfirmTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Pull cloud data?'**
-  String get cloudSync_pullConfirmTitle;
-
-  /// No description provided for @cloudSync_pullConfirmDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'This updates the selected local data from the latest cloud backup. Local changes that have not been pushed may be replaced.'**
-  String get cloudSync_pullConfirmDescription;
 
   /// No description provided for @cloudSync_pause.
   ///
@@ -26150,11 +26180,533 @@ abstract class AppLocalizations {
   /// **'Apply changes'**
   String get cloudSync_confirmMerge;
 
-  /// No description provided for @cloudSync_confirmRestore.
+  /// No description provided for @cloudSync_syncControlsDescription.
   ///
   /// In en, this message translates to:
-  /// **'Confirm restore'**
-  String get cloudSync_confirmRestore;
+  /// **'Pulling compares the cloud with this device first. If anything here would be overwritten or deleted, you choose what to take.'**
+  String get cloudSync_syncControlsDescription;
+
+  /// No description provided for @cloudSync_pullReviewTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Review before pulling'**
+  String get cloudSync_pullReviewTitle;
+
+  /// No description provided for @cloudSync_pullReviewDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Some content differs between the cloud and this device. Nothing here changes until you choose what to update.'**
+  String get cloudSync_pullReviewDescription;
+
+  /// No description provided for @cloudSync_reviewOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Review and choose'**
+  String get cloudSync_reviewOpen;
+
+  /// No description provided for @cloudSync_cancelPull.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel pull'**
+  String get cloudSync_cancelPull;
+
+  /// No description provided for @cloudSync_cancelRestore.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel restore'**
+  String get cloudSync_cancelRestore;
+
+  /// No description provided for @cloudSync_reviewPullTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose what to update'**
+  String get cloudSync_reviewPullTitle;
+
+  /// No description provided for @cloudSync_reviewRestoreTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose what to restore'**
+  String get cloudSync_reviewRestoreTitle;
+
+  /// No description provided for @cloudSync_reviewPullHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Checked items take the cloud version. Unchecked items keep this device\'s version. Anything edited here and every deletion starts unchecked.'**
+  String get cloudSync_reviewPullHint;
+
+  /// No description provided for @cloudSync_reviewRestoreHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Checked items go back to the version in this backup. Unchecked items keep this device\'s version. Changes not pushed yet and every deletion start unchecked.'**
+  String get cloudSync_reviewRestoreHint;
+
+  /// No description provided for @cloudSync_reviewBaseLostHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This device\'s sync record was damaged, so it is unclear which side was edited. Changes and deletions are not selected by default. Items you deleted here appear as new; clear the ones you do not want.'**
+  String get cloudSync_reviewBaseLostHint;
+
+  /// No description provided for @cloudSync_reviewSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search names or content'**
+  String get cloudSync_reviewSearch;
+
+  /// No description provided for @cloudSync_reviewAllKinds.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get cloudSync_reviewAllKinds;
+
+  /// No description provided for @cloudSync_reviewSelectedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{selected} of {total} selected'**
+  String cloudSync_reviewSelectedCount(int selected, int total);
+
+  /// No description provided for @cloudSync_reviewRestoreDefaults.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset selection'**
+  String get cloudSync_reviewRestoreDefaults;
+
+  /// No description provided for @cloudSync_reviewNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching items'**
+  String get cloudSync_reviewNoMatches;
+
+  /// No description provided for @cloudSync_reviewCompare.
+  ///
+  /// In en, this message translates to:
+  /// **'Compare both versions'**
+  String get cloudSync_reviewCompare;
+
+  /// No description provided for @cloudSync_reviewKeepAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep this device as it is'**
+  String get cloudSync_reviewKeepAll;
+
+  /// No description provided for @cloudSync_reviewPullCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Update selected ({count})'**
+  String cloudSync_reviewPullCount(int count);
+
+  /// No description provided for @cloudSync_reviewRestoreCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore selected ({count})'**
+  String cloudSync_reviewRestoreCount(int count);
+
+  /// No description provided for @cloudSync_reviewLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'This device'**
+  String get cloudSync_reviewLocal;
+
+  /// No description provided for @cloudSync_reviewBackup.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup'**
+  String get cloudSync_reviewBackup;
+
+  /// No description provided for @cloudSync_pullUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'This device already matches the cloud'**
+  String get cloudSync_pullUpToDate;
+
+  /// No description provided for @cloudSync_pullApplied.
+  ///
+  /// In en, this message translates to:
+  /// **'Updated from the cloud: {count}'**
+  String cloudSync_pullApplied(int count);
+
+  /// No description provided for @cloudSync_restoreUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'This device already matches this backup'**
+  String get cloudSync_restoreUpToDate;
+
+  /// No description provided for @cloudSync_restoreApplied.
+  ///
+  /// In en, this message translates to:
+  /// **'Restored: {count}'**
+  String cloudSync_restoreApplied(int count);
+
+  /// No description provided for @cloudSync_reviewKeptAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Kept everything on this device as it was'**
+  String get cloudSync_reviewKeptAll;
+
+  /// No description provided for @cloudSync_reviewKeptEdited.
+  ///
+  /// In en, this message translates to:
+  /// **'Changed on this device while you were choosing, so kept: {count}'**
+  String cloudSync_reviewKeptEdited(int count);
+
+  /// No description provided for @cloudSync_changeOverwrite.
+  ///
+  /// In en, this message translates to:
+  /// **'Overwrite'**
+  String get cloudSync_changeOverwrite;
+
+  /// No description provided for @cloudSync_changeDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get cloudSync_changeDelete;
+
+  /// No description provided for @cloudSync_changeAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get cloudSync_changeAdd;
+
+  /// No description provided for @cloudSync_originCloudEdited.
+  ///
+  /// In en, this message translates to:
+  /// **'Updated in the cloud'**
+  String get cloudSync_originCloudEdited;
+
+  /// No description provided for @cloudSync_originLocalEdited.
+  ///
+  /// In en, this message translates to:
+  /// **'Changed only on this device'**
+  String get cloudSync_originLocalEdited;
+
+  /// No description provided for @cloudSync_originBothEdited.
+  ///
+  /// In en, this message translates to:
+  /// **'Changed on both sides'**
+  String get cloudSync_originBothEdited;
+
+  /// No description provided for @cloudSync_originNeverSynced.
+  ///
+  /// In en, this message translates to:
+  /// **'No earlier sync to compare with'**
+  String get cloudSync_originNeverSynced;
+
+  /// No description provided for @cloudSync_originCloudDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted in the cloud'**
+  String get cloudSync_originCloudDeleted;
+
+  /// No description provided for @cloudSync_originOnlyLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Only on this device'**
+  String get cloudSync_originOnlyLocal;
+
+  /// No description provided for @cloudSync_originCloudDeletedLocalEdited.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted in the cloud, changed on this device'**
+  String get cloudSync_originCloudDeletedLocalEdited;
+
+  /// No description provided for @cloudSync_originNotInCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Not in the cloud'**
+  String get cloudSync_originNotInCloud;
+
+  /// No description provided for @cloudSync_originLocalDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted on this device'**
+  String get cloudSync_originLocalDeleted;
+
+  /// No description provided for @cloudSync_originLocalDeletedCloudEdited.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted on this device, updated in the cloud'**
+  String get cloudSync_originLocalDeletedCloudEdited;
+
+  /// No description provided for @cloudSync_originNotInBackup.
+  ///
+  /// In en, this message translates to:
+  /// **'Not in this backup'**
+  String get cloudSync_originNotInBackup;
+
+  /// No description provided for @cloudSync_originUnpushed.
+  ///
+  /// In en, this message translates to:
+  /// **'Has changes not pushed yet'**
+  String get cloudSync_originUnpushed;
+
+  /// No description provided for @cloudSync_valueDiffers.
+  ///
+  /// In en, this message translates to:
+  /// **'Different, but cannot be shown here'**
+  String get cloudSync_valueDiffers;
+
+  /// No description provided for @cloudSync_valueNone.
+  ///
+  /// In en, this message translates to:
+  /// **'None'**
+  String get cloudSync_valueNone;
+
+  /// No description provided for @cloudSync_valuePresent.
+  ///
+  /// In en, this message translates to:
+  /// **'Present'**
+  String get cloudSync_valuePresent;
+
+  /// No description provided for @cloudSync_valueYes.
+  ///
+  /// In en, this message translates to:
+  /// **'Yes'**
+  String get cloudSync_valueYes;
+
+  /// No description provided for @cloudSync_valueNo.
+  ///
+  /// In en, this message translates to:
+  /// **'No'**
+  String get cloudSync_valueNo;
+
+  /// No description provided for @cloudSync_valueOn.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
+  String get cloudSync_valueOn;
+
+  /// No description provided for @cloudSync_valueOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get cloudSync_valueOff;
+
+  /// No description provided for @cloudSync_categoryTagLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'Tag library'**
+  String get cloudSync_categoryTagLibrary;
+
+  /// No description provided for @cloudSync_categoryTagFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite tags'**
+  String get cloudSync_categoryTagFavorites;
+
+  /// No description provided for @cloudSync_categoryTagTemplates.
+  ///
+  /// In en, this message translates to:
+  /// **'Tag templates'**
+  String get cloudSync_categoryTagTemplates;
+
+  /// No description provided for @cloudSync_categoryAssistants.
+  ///
+  /// In en, this message translates to:
+  /// **'Assistant and agent'**
+  String get cloudSync_categoryAssistants;
+
+  /// No description provided for @cloudSync_itemUntitled.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled'**
+  String get cloudSync_itemUntitled;
+
+  /// No description provided for @cloudSync_itemCategory.
+  ///
+  /// In en, this message translates to:
+  /// **'Category: {name}'**
+  String cloudSync_itemCategory(String name);
+
+  /// No description provided for @cloudSync_itemFixedTagLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Link: {names}'**
+  String cloudSync_itemFixedTagLink(String names);
+
+  /// No description provided for @cloudSync_itemSelectedPreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Preset in use'**
+  String get cloudSync_itemSelectedPreset;
+
+  /// No description provided for @cloudSync_itemAssistantRules.
+  ///
+  /// In en, this message translates to:
+  /// **'Prompt Assistant rules'**
+  String get cloudSync_itemAssistantRules;
+
+  /// No description provided for @cloudSync_itemCodexAccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Codex rating settings'**
+  String get cloudSync_itemCodexAccess;
+
+  /// No description provided for @cloudSync_itemCodexFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Codex browsing filters'**
+  String get cloudSync_itemCodexFilters;
+
+  /// No description provided for @cloudSync_itemOrder.
+  ///
+  /// In en, this message translates to:
+  /// **'Order'**
+  String get cloudSync_itemOrder;
+
+  /// No description provided for @cloudSync_itemTheme.
+  ///
+  /// In en, this message translates to:
+  /// **'Theme'**
+  String get cloudSync_itemTheme;
+
+  /// No description provided for @cloudSync_itemGenerationDefaults.
+  ///
+  /// In en, this message translates to:
+  /// **'Generation parameters'**
+  String get cloudSync_itemGenerationDefaults;
+
+  /// No description provided for @cloudSync_itemPromptEditing.
+  ///
+  /// In en, this message translates to:
+  /// **'Prompt editing'**
+  String get cloudSync_itemPromptEditing;
+
+  /// No description provided for @cloudSync_itemTagLibraryView.
+  ///
+  /// In en, this message translates to:
+  /// **'Tag library view'**
+  String get cloudSync_itemTagLibraryView;
+
+  /// No description provided for @cloudSync_itemWatermark.
+  ///
+  /// In en, this message translates to:
+  /// **'Watermark'**
+  String get cloudSync_itemWatermark;
+
+  /// No description provided for @cloudSync_itemTagData.
+  ///
+  /// In en, this message translates to:
+  /// **'Tag data updates'**
+  String get cloudSync_itemTagData;
+
+  /// No description provided for @cloudSync_itemOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Other content'**
+  String get cloudSync_itemOther;
+
+  /// No description provided for @cloudSync_fieldName.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get cloudSync_fieldName;
+
+  /// No description provided for @cloudSync_fieldContent.
+  ///
+  /// In en, this message translates to:
+  /// **'Content'**
+  String get cloudSync_fieldContent;
+
+  /// No description provided for @cloudSync_fieldDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Description'**
+  String get cloudSync_fieldDescription;
+
+  /// No description provided for @cloudSync_fieldNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'Notes'**
+  String get cloudSync_fieldNotes;
+
+  /// No description provided for @cloudSync_fieldTags.
+  ///
+  /// In en, this message translates to:
+  /// **'Tags'**
+  String get cloudSync_fieldTags;
+
+  /// No description provided for @cloudSync_fieldCategory.
+  ///
+  /// In en, this message translates to:
+  /// **'Category'**
+  String get cloudSync_fieldCategory;
+
+  /// No description provided for @cloudSync_fieldFavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite'**
+  String get cloudSync_fieldFavorite;
+
+  /// No description provided for @cloudSync_fieldPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Thumbnail'**
+  String get cloudSync_fieldPreview;
+
+  /// No description provided for @cloudSync_fieldWeight.
+  ///
+  /// In en, this message translates to:
+  /// **'Weight'**
+  String get cloudSync_fieldWeight;
+
+  /// No description provided for @cloudSync_fieldPosition.
+  ///
+  /// In en, this message translates to:
+  /// **'Position'**
+  String get cloudSync_fieldPosition;
+
+  /// No description provided for @cloudSync_fieldEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enabled'**
+  String get cloudSync_fieldEnabled;
+
+  /// No description provided for @cloudSync_fieldType.
+  ///
+  /// In en, this message translates to:
+  /// **'Type'**
+  String get cloudSync_fieldType;
+
+  /// No description provided for @cloudSync_fieldStrength.
+  ///
+  /// In en, this message translates to:
+  /// **'Strength'**
+  String get cloudSync_fieldStrength;
+
+  /// No description provided for @cloudSync_fieldFidelity.
+  ///
+  /// In en, this message translates to:
+  /// **'Fidelity'**
+  String get cloudSync_fieldFidelity;
+
+  /// No description provided for @cloudSync_fieldImageCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Images'**
+  String get cloudSync_fieldImageCount;
+
+  /// No description provided for @cloudSync_fieldCover.
+  ///
+  /// In en, this message translates to:
+  /// **'Cover'**
+  String get cloudSync_fieldCover;
+
+  /// No description provided for @cloudSync_fieldFile.
+  ///
+  /// In en, this message translates to:
+  /// **'File'**
+  String get cloudSync_fieldFile;
+
+  /// No description provided for @cloudSync_fieldRules.
+  ///
+  /// In en, this message translates to:
+  /// **'Rules'**
+  String get cloudSync_fieldRules;
+
+  /// No description provided for @cloudSync_fieldOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Other details'**
+  String get cloudSync_fieldOther;
 
   /// No description provided for @cloudSync_ffdkjIntentTitle.
   ///

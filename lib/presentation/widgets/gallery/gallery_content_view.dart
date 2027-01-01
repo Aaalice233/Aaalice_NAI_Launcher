@@ -19,6 +19,7 @@ import '../common/shimmer_skeleton.dart';
 import 'gallery_grid.dart';
 import 'gallery_state_views.dart';
 import 'grouped_gallery_card.dart';
+import 'grouped_record_details.dart';
 import '../common/image_card_action.dart';
 import 'local_image_context_menu.dart';
 
@@ -61,6 +62,9 @@ class GenericGalleryContentView<T> extends ConsumerStatefulWidget {
     LocalImageContextAction action,
   )?
   onSendAction;
+
+  /// 分组列表只有摘要，卡片用它读取完整记录
+  final GroupedRecordLoader loadGroupedRecords;
   final bool isKritaConnected;
   final String? emptyTitle;
   final String? emptySubtitle;
@@ -76,6 +80,7 @@ class GenericGalleryContentView<T> extends ConsumerStatefulWidget {
     required this.state,
     required this.selectionState,
     required this.idExtractor,
+    required this.loadGroupedRecords,
     this.onTap,
     this.onDoubleTap,
     this.onLongPress,
@@ -114,6 +119,7 @@ class _GenericGalleryContentViewState<T>
     extends ConsumerState<GenericGalleryContentView<T>>
     with TickerProviderStateMixin {
   final GalleryAspectRatioCache _aspectRatios = GalleryAspectRatioCache();
+  late GroupedRecordDetails _groupedDetails = _createGroupedDetails();
   bool _showSkeleton = false;
   late final AnimationController _emptyStateController;
   late final Animation<double> _emptyStateAnimation;
@@ -146,9 +152,16 @@ class _GenericGalleryContentViewState<T>
     }
   }
 
+  GroupedRecordDetails _createGroupedDetails() =>
+      GroupedRecordDetails(load: (paths) => widget.loadGroupedRecords(paths));
+
   @override
   void didUpdateWidget(GenericGalleryContentView<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.state.isGroupedView && !widget.state.isGroupedView) {
+      // 换新实例而不是清空：在途的一批读完后也随旧实例一起释放
+      _groupedDetails = _createGroupedDetails();
+    }
     if (oldWidget.state.isPageLoading && !widget.state.isPageLoading) {
       _showSkeleton = false;
     }
@@ -248,11 +261,12 @@ class _GenericGalleryContentViewState<T>
       images: state.groupedImages,
       columns: widget.columns,
       itemWidth: widget.itemWidth,
-      buildCard: (record) => GroupedGalleryCard(
-        key: ValueKey(record.path),
-        record: record,
+      buildCard: (summary) => GroupedGalleryCard(
+        key: ValueKey(summary.path),
+        record: summary,
         aspectRatios: _aspectRatios,
-        builder: (context, aspectRatio) => LocalImageCard3D(
+        details: _groupedDetails,
+        builder: (context, record, aspectRatio) => LocalImageCard3D(
           record: record,
           width: widget.itemWidth,
           height: widget.itemWidth / aspectRatio,
@@ -620,6 +634,13 @@ class LocalGalleryContentView extends ConsumerWidget {
       state: _LocalGalleryStateAdapter(state),
       selectionState: _LocalSelectionStateAdapter(selectionState),
       idExtractor: (record) => record.path,
+      loadGroupedRecords: (paths) async {
+        final gallery = ref.read(localGalleryNotifierProvider.notifier);
+        return (await gallery.getService()).getRecordsByPaths(
+          paths,
+          failOnError: true,
+        );
+      },
       onSelectionToggle: (record) => ref
           .read(localGallerySelectionNotifierProvider.notifier)
           .toggle(record.path),

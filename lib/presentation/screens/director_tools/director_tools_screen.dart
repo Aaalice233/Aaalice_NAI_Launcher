@@ -45,6 +45,9 @@ class DirectorToolsScreen extends ConsumerStatefulWidget {
 class _DirectorToolsScreenState extends ConsumerState<DirectorToolsScreen> {
   late final TextEditingController _promptController;
 
+  /// 核实订阅和确认消耗期间，运行态还没置上。
+  bool _isConfirmingCost = false;
+
   @override
   void initState() {
     super.initState();
@@ -70,6 +73,15 @@ class _DirectorToolsScreenState extends ConsumerState<DirectorToolsScreen> {
     ref.listen(
       directorToolsNotifierProvider.select(_activePromptText),
       (_, next) => _syncPromptController(next),
+    );
+    ref.listen(
+      directorToolsNotifierProvider.select((state) => state.registration),
+      (_, _) {
+        final registration = ref
+            .read(directorToolsNotifierProvider.notifier)
+            .takeRegistration();
+        if (registration != null) _showRegistrationOutcome(registration);
+      },
     );
 
     return LayoutBuilder(
@@ -505,6 +517,7 @@ class _DirectorToolsScreenState extends ConsumerState<DirectorToolsScreen> {
               child: FilledButton.icon(
                 onPressed:
                     state.isRunning ||
+                        _isConfirmingCost ||
                         state.imageWidth <= 0 ||
                         state.imageHeight <= 0
                     ? null
@@ -601,44 +614,49 @@ class _DirectorToolsScreenState extends ConsumerState<DirectorToolsScreen> {
   }
 
   Future<void> _runTool() async {
+    // 同一帧里连点时按钮还没重绘成禁用。
+    if (_isConfirmingCost) return;
     final requestState = ref.read(directorToolsNotifierProvider);
     // 本机工具不花 Anlas，弹消耗确认只会让用户以为要扣费。
     if (!requestState.selectedTool.runsLocally) {
-      final billing = await ref
-          .read(subscriptionNotifierProvider.notifier)
-          .freshBillingView();
+      setState(() => _isConfirmingCost = true);
+      try {
+        if (!await _confirmCost(requestState)) return;
+      } finally {
+        if (mounted) setState(() => _isConfirmingCost = false);
+      }
       if (!mounted) return;
-      final label = requestState.selectedTool.labelKey(context.l10n);
-      final cost = requestState.estimatedAnlasCost(isOpus: billing.isOpus);
-      final confirmed = await ThemedConfirmDialog.show(
-        context: context,
-        title: context.l10n.img2img_directorConfirmTitle,
-        content: context.l10n.img2img_directorConfirmContent(label, cost),
-        confirmText: context.l10n.common_confirm,
-        cancelText: context.l10n.common_cancel,
-        type: ThemedConfirmDialogType.warning,
-        icon: Icons.toll_outlined,
-      );
-      if (!confirmed || !mounted) return;
     }
 
     final notifier = ref.read(directorToolsNotifierProvider.notifier);
-    await notifier.runTool(requestState);
-
-    if (!mounted) return;
-    final state = ref.read(directorToolsNotifierProvider);
-    if (state.result != null) {
-      final registration = await notifier.registerResult();
-      if (mounted) _showRegistrationOutcome(state.selectedTool, registration);
-    }
+    await notifier.runTool(
+      requestState,
+      // 结果已经付费，页面关掉了也要存下来。
+      adopt: () => notifier.registerResult(requestState),
+    );
   }
 
-  void _showRegistrationOutcome(
-    DirectorToolType tool,
-    DirectorResultRegistration registration,
-  ) {
+  Future<bool> _confirmCost(DirectorToolsState request) async {
+    final billing = await ref
+        .read(subscriptionNotifierProvider.notifier)
+        .freshBillingView();
+    if (!mounted) return false;
+    final label = request.selectedTool.labelKey(context.l10n);
+    final cost = request.estimatedAnlasCost(isOpus: billing.isOpus);
+    return ThemedConfirmDialog.show(
+      context: context,
+      title: context.l10n.img2img_directorConfirmTitle,
+      content: context.l10n.img2img_directorConfirmContent(label, cost),
+      confirmText: context.l10n.common_confirm,
+      cancelText: context.l10n.common_cancel,
+      type: ThemedConfirmDialogType.warning,
+      icon: Icons.toll_outlined,
+    );
+  }
+
+  void _showRegistrationOutcome(DirectorResultRegistration registration) {
     final l10n = context.l10n;
-    final label = tool.labelKey(l10n);
+    final label = registration.tool.labelKey(l10n);
     final failed = registration.failedCount;
     final total = registration.total;
     if (registration.succeeded) {

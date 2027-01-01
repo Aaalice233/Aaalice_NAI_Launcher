@@ -39,9 +39,9 @@ void main() {
     await manager.getStatistics();
     expect(statistics.computations, 1);
 
-    // 尺寸不同：扫描器按“大小+修改时间”识别移动，同签名会被当成同一张图
+    // 字节数要不同：扫描器按“大小+修改时间”识别移动，同签名会被当成同一张图
     await _writePng(galleryDir, 'a.png', size: 2);
-    await _writePng(galleryDir, 'b.png', size: 3);
+    await _writePng(galleryDir, 'b.png', size: 100);
     await scanner.startScanning(galleryDir);
 
     expect(statistics.invalidations, 1);

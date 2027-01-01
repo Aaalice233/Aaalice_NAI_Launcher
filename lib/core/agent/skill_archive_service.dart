@@ -20,6 +20,7 @@ class SkillArchiveItem {
     required this.description,
     required this.fileCount,
     required this.totalBytes,
+    required this.contentHash,
     required this.conflictKind,
   });
 
@@ -27,6 +28,9 @@ class SkillArchiveItem {
   final String description;
   final int fileCount;
   final int totalBytes;
+
+  /// Equal for archives that install the same files.
+  final String contentHash;
   final SkillConflictKind conflictKind;
 
   bool get conflicts => conflictKind != SkillConflictKind.none;
@@ -191,6 +195,7 @@ class SkillArchiveService {
             description: metadata.description,
             fileCount: entry.value.files.length,
             totalBytes: entry.value.totalBytes,
+            contentHash: entry.value.contentHash,
             conflictKind: _conflictKind(targetType),
           ),
         );
@@ -202,24 +207,28 @@ class SkillArchiveService {
     }
   }
 
+  /// With [installedAt], every installed file carries that modification time,
+  /// unless its file system does not allow it.
   Future<void> install({
     required Uint8List bytes,
     required Directory targetDirectory,
     Set<String> replaceSkillNames = const {},
+    DateTime? installedAt,
   }) async {
     await targetDirectory.create(recursive: true);
     await recoverInterruptedInstalls(targetDirectory);
-    final transaction = Directory(
-      p.join(
-        targetDirectory.path,
-        '.skill-import-${DateTime.now().microsecondsSinceEpoch}',
-      ),
-    );
+    final transaction = _newTransaction(targetDirectory);
     final staged = Directory(p.join(transaction.path, 'staged'));
     final backups = Directory(p.join(transaction.path, 'backups'));
     await staged.create(recursive: true);
     await backups.create(recursive: true);
     try {
+      // Without names, it only tells others that this is not over yet.
+      await _transactionManager.writeJournal(
+        transaction: transaction,
+        names: const [],
+        backedUpNames: const [],
+      );
       final grouped = await _extract(bytes, staged);
       final existingNames = <String>{};
       for (final group in grouped.entries) {
@@ -240,6 +249,11 @@ class SkillArchiveService {
         }
         existingNames.add(group.key);
       }
+      if (installedAt != null) {
+        await _transactionManager.setModificationTime([
+          for (final group in grouped.values) ...group.files.values,
+        ], installedAt);
+      }
 
       await _transactionManager.writeJournal(
         transaction: transaction,
@@ -256,8 +270,6 @@ class SkillArchiveService {
         }
         await Directory(p.join(staged.path, name)).rename(destinationPath);
       }
-      await _transactionManager.markCommitted(transaction);
-      await transaction.delete(recursive: true);
     } catch (installError, installStack) {
       try {
         await _transactionManager.recoverTransaction(
@@ -276,10 +288,39 @@ class SkillArchiveService {
       }
       Error.throwWithStackTrace(installError, installStack);
     }
+    await _transactionManager.delete(transaction);
+  }
+
+  /// Removes the Skill called [name] in one step. If that is interrupted,
+  /// [recoverInterruptedInstalls] deletes the rest.
+  Future<void> uninstall({
+    required Directory targetDirectory,
+    required String name,
+  }) async {
+    final transaction = _newTransaction(targetDirectory);
+    await transaction.create();
+    try {
+      await _transactionManager.renameEntity(
+        p.join(targetDirectory.path, name),
+        p.join(transaction.path, name),
+      );
+    } finally {
+      await _transactionManager.delete(transaction);
+    }
   }
 
   Future<void> recoverInterruptedInstalls(Directory targetDirectory) =>
       _transactionManager.recoverInterruptedInstalls(targetDirectory);
+
+  Future<bool> hasUnfinishedInstall(Directory targetDirectory) =>
+      _transactionManager.hasUnfinishedInstall(targetDirectory);
+
+  static Directory _newTransaction(Directory targetDirectory) => Directory(
+    p.join(
+      targetDirectory.path,
+      '.skill-import-${DateTime.now().microsecondsSinceEpoch}',
+    ),
+  );
 
   Future<String> _canonicalExportRoot(Directory directory) async {
     final type = await FileSystemEntity.type(

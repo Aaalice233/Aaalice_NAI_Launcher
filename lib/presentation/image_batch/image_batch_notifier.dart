@@ -5,6 +5,7 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/derivatives/derivative_render.dart';
+import '../../core/services/android_foreground_task_service.dart';
 import '../../core/services/system_gallery_publisher.dart';
 import '../../core/utils/app_logger.dart';
 import '../screens/derivatives/derivative_copy_saver.dart';
@@ -96,22 +97,39 @@ class ImageBatchNotifier extends Notifier<ImageBatchJob?> {
 
   /// 处理哪几张在点击时就定下：中途打开“允许自动连续”，也不会自己接着往下发。
   /// 重试时还没轮到的保持失败状态，中途停下也不会丢掉只差保存的结果。
-  Future<void> _run(ImageBatchItemStatus status) async {
+  Future<void> _run(ImageBatchItemStatus status) {
     final cancelToken = _cancelToken = CancelToken();
     final operation = state!.operation;
     final indexes = state!.indexesFor(status);
-    var oneByOne = !operation.continuesAutomatically;
+    final oneByOne = !operation.continuesAutomatically;
     state = state!.copyWith(
       phase: ImageBatchPhase.running,
       haltedBy: () => null,
     );
+    return ref
+        .read(androidForegroundTaskServiceProvider)
+        .run(
+          AndroidForegroundTask.imageProcessing,
+          () => _process(operation, indexes, cancelToken, oneByOne: oneByOne),
+        );
+  }
+
+  Future<void> _process(
+    ImageBatchOperation operation,
+    List<int> indexes,
+    CancelToken cancelToken, {
+    required bool oneByOne,
+  }) async {
+    // 首次使用要先等用户答复通知权限，其间可能已停止或退出
+    if (!ref.mounted) return;
     Object? haltedBy;
     for (final index in indexes) {
+      if (cancelToken.isCancelled) break;
       final onlyNeedsSaving = _unsaved.containsKey(index);
       haltedBy = await _processItem(operation, index, cancelToken);
       if (!ref.mounted) return;
       oneByOne |= !operation.continuesAutomatically;
-      if (haltedBy != null || cancelToken.isCancelled) break;
+      if (haltedBy != null) break;
       if (oneByOne && !onlyNeedsSaving) break;
     }
     final awaitsUser =

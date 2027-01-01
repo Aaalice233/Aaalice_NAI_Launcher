@@ -110,7 +110,10 @@ Future<void> main(List<String> arguments) async {
     );
     await consumer.apply('production-download');
     await consumer.saveBase(target, head.snapshotId);
-    await consumer.completeOperation('production-download');
+    await consumer.completeOperation(
+      'production-download',
+      appliesLocally: true,
+    );
   }, onComplete: (value) => downloadMetrics = value);
   downloadWatch.stop();
 
@@ -142,7 +145,7 @@ Future<void> main(List<String> arguments) async {
     'productionPath': const [
       'AppCloudSyncDataSource.captureLocal',
       'VerifiedBlobStore',
-      'SyncCoordinator/ResumableSnapshotUploader',
+      'SyncCoordinator/SnapshotUploader',
       'CloudSnapshotTransfer.materializeRemotePayload',
       'AppCloudSyncDataSource.stage/apply/saveBase',
     ],

@@ -8,6 +8,7 @@ class PortableSyncRecord {
     required this.kind,
     Map<String, Object?> data = const {},
     this.resource,
+    this.damagedResource,
     this.deleted = false,
   }) : data = UnmodifiableMapView(Map.of(data)) {
     if (!_identity.hasMatch(adapterId) || !_identity.hasMatch(id)) {
@@ -18,6 +19,9 @@ class PortableSyncRecord {
     }
     if (deleted && resource != null) {
       throw const FormatException('A tombstone cannot carry a resource');
+    }
+    if (resourceIsDamaged && (deleted || resource != null)) {
+      throw const FormatException('A damaged resource cannot be carried');
     }
   }
 
@@ -31,7 +35,36 @@ class PortableSyncRecord {
   final String kind;
   final Map<String, Object?> data;
   final PortableSyncResource? resource;
+
+  /// Tells the local file, and how it is shown, apart from any other when it
+  /// cannot be backed up as it is. Never part of a backup, where the record
+  /// would read as one without a file.
+  final String? damagedResource;
   final bool deleted;
+
+  bool get resourceIsDamaged => damagedResource != null;
+}
+
+/// What turning one snapshot into another does to a single record.
+class PortableRecordChange {
+  const PortableRecordChange({
+    required this.recordId,
+    required this.before,
+    required this.after,
+    required this.sameResource,
+  });
+
+  /// ID of the metadata record in the snapshots.
+  final String recordId;
+
+  /// Null if the record did not exist, or if its old state is unknown.
+  final PortableSyncRecord? before;
+
+  /// The record to write, marked as deleted if it has to go.
+  final PortableSyncRecord after;
+
+  /// Whether the binary content stays as it is.
+  final bool sameResource;
 }
 
 typedef PortableResourceReader = Stream<List<int>> Function();

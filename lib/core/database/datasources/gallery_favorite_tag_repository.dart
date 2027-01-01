@@ -12,11 +12,17 @@ abstract interface class GalleryFavoriteTagRepository {
   Future<void> loadFavoritesCache();
   Future<int> getFavoriteCount();
   Future<List<int>> getFavoriteImageIds();
-  Future<Map<int, bool>> getFavoritesByImageIds(List<int> imageIds);
+  Future<Map<int, bool>> getFavoritesByImageIds(
+    List<int> imageIds, {
+    bool failOnError = false,
+  });
   Future<void> addTag(int imageId, String tagName);
   Future<void> removeTag(int imageId, String tagName);
   Future<List<String>> getImageTags(int imageId);
-  Future<Map<int, List<String>>> getTagsByImageIds(List<int> imageIds);
+  Future<Map<int, List<String>>> getTagsByImageIds(
+    List<int> imageIds, {
+    bool failOnError = false,
+  });
   Future<void> setImageTags(int imageId, List<String> tags);
 }
 
@@ -147,7 +153,10 @@ class SqliteGalleryFavoriteTagRepository
   }
 
   @override
-  Future<Map<int, bool>> getFavoritesByImageIds(List<int> imageIds) async {
+  Future<Map<int, bool>> getFavoritesByImageIds(
+    List<int> imageIds, {
+    bool failOnError = false,
+  }) async {
     if (imageIds.isEmpty) return {};
 
     try {
@@ -187,6 +196,7 @@ class SqliteGalleryFavoriteTagRepository
         stack,
         'GalleryDS',
       );
+      if (failOnError) rethrow;
       return {for (final id in imageIds) id: false};
     }
   }
@@ -266,7 +276,10 @@ class SqliteGalleryFavoriteTagRepository
   }
 
   @override
-  Future<Map<int, List<String>>> getTagsByImageIds(List<int> imageIds) async {
+  Future<Map<int, List<String>>> getTagsByImageIds(
+    List<int> imageIds, {
+    bool failOnError = false,
+  }) async {
     if (imageIds.isEmpty) return {};
 
     try {
@@ -312,6 +325,7 @@ class SqliteGalleryFavoriteTagRepository
         stack,
         'GalleryDS',
       );
+      if (failOnError) rethrow;
       return {for (final id in imageIds) id: <String>[]};
     }
   }

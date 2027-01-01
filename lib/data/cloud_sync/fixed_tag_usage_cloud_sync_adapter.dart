@@ -1,13 +1,17 @@
+import '../../core/cloud_sync/change_review.dart';
 import '../models/fixed_tag/fixed_tag_usage_snapshot.dart';
 import '../services/fixed_tag/fixed_tag_usage_record_store.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/review_section.dart';
+import 'review/silent_review_section.dart';
 
 /// 固定词使用记录云同步适配器
 ///
 /// 只同步“哪张图用了哪些固定词”：usage 记录携带图片内容哈希与快照指纹，
 /// snapshot 记录按指纹保存快照本体；不含路径、账号或图片字节。
-class FixedTagUsageCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
+class FixedTagUsageCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
+    implements CloudSyncReviewableAdapter, CloudSyncAppendOnlyAdapter {
   FixedTagUsageCloudSyncAdapter(this._store);
 
   static final RegExp _hex64 = RegExp(r'^[0-9a-f]{64}$');
@@ -19,6 +23,14 @@ class FixedTagUsageCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
 
   @override
   Set<String> get allowedKinds => const {'usage', 'snapshot'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    SilentReviewSection(
+      CloudSyncItemCategory.fixedTags,
+      returnsOnceRemoved: (record) => record.kind == 'snapshot',
+    ),
+  ];
 
   @override
   Stream<PortableSyncRecord> exportRecords() async* {
@@ -117,9 +129,7 @@ class FixedTagUsageCloudSyncAdapter extends ValidatingCloudSyncDataAdapter {
     }
 
     await _store.applySync(snapshots: snapshots, usage: usage);
-    for (final contentHash in removedHashes) {
-      await _store.removeUsage(contentHash);
-    }
+    await _store.removeUsage(removedHashes);
   }
 
   void _validateSnapshot(PortableSyncRecord record) {

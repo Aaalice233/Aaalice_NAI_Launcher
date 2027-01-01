@@ -6831,6 +6831,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localGallery_redone => 'Redone';
 
   @override
+  String localGallery_undoneWithMissing(int count) {
+    return 'Undone, except for $count images that were moved or deleted';
+  }
+
+  @override
+  String localGallery_redoneWithMissing(int count) {
+    return 'Redone, except for $count images that were moved or deleted';
+  }
+
+  @override
   String get localGallery_confirmBulkDelete => 'Confirm Bulk Delete';
 
   @override
@@ -7072,6 +7082,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String bulkProgress_errorRedoFailed(String error) {
     return 'Redo failed: $error';
+  }
+
+  @override
+  String bulkProgress_replayIncomplete(int count) {
+    return '$count images were not updated. You can try again.';
   }
 
   @override
@@ -14704,6 +14719,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cloudSync_operationFailed => 'Cloud sync operation failed';
 
   @override
+  String get cloudSync_operationCancelled => 'Cancelled';
+
+  @override
   String get cloudSync_manualBackupOnly => 'Manual push and pull only';
 
   @override
@@ -14884,8 +14902,12 @@ class AppLocalizationsEn extends AppLocalizations {
       'The cloud storage does not have enough free space.';
 
   @override
+  String get cloudSync_errorPayloadTooLarge =>
+      'One of the backup files exceeds the allowed size and could not be uploaded.';
+
+  @override
   String get cloudSync_errorRateLimited =>
-      'The storage service is receiving too many requests. Try again later.';
+      'The storage service is busy or receiving too many requests. Try again later.';
 
   @override
   String get cloudSync_errorRedirect =>
@@ -14906,6 +14928,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get cloudSync_errorFormat =>
       'The backup format or integrity check failed.';
+
+  @override
+  String get cloudSync_errorLocalFile =>
+      'Could not read or write a local file. Another program may be using it, or the disk may be full.';
+
+  @override
+  String get cloudSync_errorLocalSkill =>
+      'A Skill on this device is missing, its folder is unavailable, or another one has the same name. Check the Skills under \"Choose backup content\".';
 
   @override
   String get cloudSync_errorConfiguration =>
@@ -14985,13 +15015,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get cloudSync_pushConfirmDescription =>
       'This creates a new cloud backup from the current local data and switches the current cloud version to it.';
-
-  @override
-  String get cloudSync_pullConfirmTitle => 'Pull cloud data?';
-
-  @override
-  String get cloudSync_pullConfirmDescription =>
-      'This updates the selected local data from the latest cloud backup. Local changes that have not been pushed may be replaced.';
 
   @override
   String get cloudSync_pause => 'Pause';
@@ -15153,7 +15176,293 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cloudSync_confirmMerge => 'Apply changes';
 
   @override
-  String get cloudSync_confirmRestore => 'Confirm restore';
+  String get cloudSync_syncControlsDescription =>
+      'Pulling compares the cloud with this device first. If anything here would be overwritten or deleted, you choose what to take.';
+
+  @override
+  String get cloudSync_pullReviewTitle => 'Review before pulling';
+
+  @override
+  String get cloudSync_pullReviewDescription =>
+      'Some content differs between the cloud and this device. Nothing here changes until you choose what to update.';
+
+  @override
+  String get cloudSync_reviewOpen => 'Review and choose';
+
+  @override
+  String get cloudSync_cancelPull => 'Cancel pull';
+
+  @override
+  String get cloudSync_cancelRestore => 'Cancel restore';
+
+  @override
+  String get cloudSync_reviewPullTitle => 'Choose what to update';
+
+  @override
+  String get cloudSync_reviewRestoreTitle => 'Choose what to restore';
+
+  @override
+  String get cloudSync_reviewPullHint =>
+      'Checked items take the cloud version. Unchecked items keep this device\'s version. Anything edited here and every deletion starts unchecked.';
+
+  @override
+  String get cloudSync_reviewRestoreHint =>
+      'Checked items go back to the version in this backup. Unchecked items keep this device\'s version. Changes not pushed yet and every deletion start unchecked.';
+
+  @override
+  String get cloudSync_reviewBaseLostHint =>
+      'This device\'s sync record was damaged, so it is unclear which side was edited. Changes and deletions are not selected by default. Items you deleted here appear as new; clear the ones you do not want.';
+
+  @override
+  String get cloudSync_reviewSearch => 'Search names or content';
+
+  @override
+  String get cloudSync_reviewAllKinds => 'All';
+
+  @override
+  String cloudSync_reviewSelectedCount(int selected, int total) {
+    return '$selected of $total selected';
+  }
+
+  @override
+  String get cloudSync_reviewRestoreDefaults => 'Reset selection';
+
+  @override
+  String get cloudSync_reviewNoMatches => 'No matching items';
+
+  @override
+  String get cloudSync_reviewCompare => 'Compare both versions';
+
+  @override
+  String get cloudSync_reviewKeepAll => 'Keep this device as it is';
+
+  @override
+  String cloudSync_reviewPullCount(int count) {
+    return 'Update selected ($count)';
+  }
+
+  @override
+  String cloudSync_reviewRestoreCount(int count) {
+    return 'Restore selected ($count)';
+  }
+
+  @override
+  String get cloudSync_reviewLocal => 'This device';
+
+  @override
+  String get cloudSync_reviewBackup => 'Backup';
+
+  @override
+  String get cloudSync_pullUpToDate => 'This device already matches the cloud';
+
+  @override
+  String cloudSync_pullApplied(int count) {
+    return 'Updated from the cloud: $count';
+  }
+
+  @override
+  String get cloudSync_restoreUpToDate =>
+      'This device already matches this backup';
+
+  @override
+  String cloudSync_restoreApplied(int count) {
+    return 'Restored: $count';
+  }
+
+  @override
+  String get cloudSync_reviewKeptAll =>
+      'Kept everything on this device as it was';
+
+  @override
+  String cloudSync_reviewKeptEdited(int count) {
+    return 'Changed on this device while you were choosing, so kept: $count';
+  }
+
+  @override
+  String get cloudSync_changeOverwrite => 'Overwrite';
+
+  @override
+  String get cloudSync_changeDelete => 'Delete';
+
+  @override
+  String get cloudSync_changeAdd => 'Add';
+
+  @override
+  String get cloudSync_originCloudEdited => 'Updated in the cloud';
+
+  @override
+  String get cloudSync_originLocalEdited => 'Changed only on this device';
+
+  @override
+  String get cloudSync_originBothEdited => 'Changed on both sides';
+
+  @override
+  String get cloudSync_originNeverSynced => 'No earlier sync to compare with';
+
+  @override
+  String get cloudSync_originCloudDeleted => 'Deleted in the cloud';
+
+  @override
+  String get cloudSync_originOnlyLocal => 'Only on this device';
+
+  @override
+  String get cloudSync_originCloudDeletedLocalEdited =>
+      'Deleted in the cloud, changed on this device';
+
+  @override
+  String get cloudSync_originNotInCloud => 'Not in the cloud';
+
+  @override
+  String get cloudSync_originLocalDeleted => 'Deleted on this device';
+
+  @override
+  String get cloudSync_originLocalDeletedCloudEdited =>
+      'Deleted on this device, updated in the cloud';
+
+  @override
+  String get cloudSync_originNotInBackup => 'Not in this backup';
+
+  @override
+  String get cloudSync_originUnpushed => 'Has changes not pushed yet';
+
+  @override
+  String get cloudSync_valueDiffers => 'Different, but cannot be shown here';
+
+  @override
+  String get cloudSync_valueNone => 'None';
+
+  @override
+  String get cloudSync_valuePresent => 'Present';
+
+  @override
+  String get cloudSync_valueYes => 'Yes';
+
+  @override
+  String get cloudSync_valueNo => 'No';
+
+  @override
+  String get cloudSync_valueOn => 'On';
+
+  @override
+  String get cloudSync_valueOff => 'Off';
+
+  @override
+  String get cloudSync_categoryTagLibrary => 'Tag library';
+
+  @override
+  String get cloudSync_categoryTagFavorites => 'Favorite tags';
+
+  @override
+  String get cloudSync_categoryTagTemplates => 'Tag templates';
+
+  @override
+  String get cloudSync_categoryAssistants => 'Assistant and agent';
+
+  @override
+  String get cloudSync_itemUntitled => 'Untitled';
+
+  @override
+  String cloudSync_itemCategory(String name) {
+    return 'Category: $name';
+  }
+
+  @override
+  String cloudSync_itemFixedTagLink(String names) {
+    return 'Link: $names';
+  }
+
+  @override
+  String get cloudSync_itemSelectedPreset => 'Preset in use';
+
+  @override
+  String get cloudSync_itemAssistantRules => 'Prompt Assistant rules';
+
+  @override
+  String get cloudSync_itemCodexAccess => 'Codex rating settings';
+
+  @override
+  String get cloudSync_itemCodexFilters => 'Codex browsing filters';
+
+  @override
+  String get cloudSync_itemOrder => 'Order';
+
+  @override
+  String get cloudSync_itemTheme => 'Theme';
+
+  @override
+  String get cloudSync_itemGenerationDefaults => 'Generation parameters';
+
+  @override
+  String get cloudSync_itemPromptEditing => 'Prompt editing';
+
+  @override
+  String get cloudSync_itemTagLibraryView => 'Tag library view';
+
+  @override
+  String get cloudSync_itemWatermark => 'Watermark';
+
+  @override
+  String get cloudSync_itemTagData => 'Tag data updates';
+
+  @override
+  String get cloudSync_itemOther => 'Other content';
+
+  @override
+  String get cloudSync_fieldName => 'Name';
+
+  @override
+  String get cloudSync_fieldContent => 'Content';
+
+  @override
+  String get cloudSync_fieldDescription => 'Description';
+
+  @override
+  String get cloudSync_fieldNotes => 'Notes';
+
+  @override
+  String get cloudSync_fieldTags => 'Tags';
+
+  @override
+  String get cloudSync_fieldCategory => 'Category';
+
+  @override
+  String get cloudSync_fieldFavorite => 'Favorite';
+
+  @override
+  String get cloudSync_fieldPreview => 'Thumbnail';
+
+  @override
+  String get cloudSync_fieldWeight => 'Weight';
+
+  @override
+  String get cloudSync_fieldPosition => 'Position';
+
+  @override
+  String get cloudSync_fieldEnabled => 'Enabled';
+
+  @override
+  String get cloudSync_fieldType => 'Type';
+
+  @override
+  String get cloudSync_fieldStrength => 'Strength';
+
+  @override
+  String get cloudSync_fieldFidelity => 'Fidelity';
+
+  @override
+  String get cloudSync_fieldImageCount => 'Images';
+
+  @override
+  String get cloudSync_fieldCover => 'Cover';
+
+  @override
+  String get cloudSync_fieldFile => 'File';
+
+  @override
+  String get cloudSync_fieldRules => 'Rules';
+
+  @override
+  String get cloudSync_fieldOther => 'Other details';
 
   @override
   String get cloudSync_ffdkjIntentTitle => 'Dictionary setting found';

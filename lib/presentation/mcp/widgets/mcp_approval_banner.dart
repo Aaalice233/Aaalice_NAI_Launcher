@@ -78,9 +78,12 @@ class McpApprovalBanner extends ConsumerWidget {
                 child: _McpApprovalBannerBody(
                   pending: pending,
                   clientLabel: clientLabel,
-                  onResolve: (approved) => ref
-                      .read(mcpServerNotifierProvider.notifier)
-                      .resolveApproval(pending.toolCallId, approved),
+                  onResolve: (approved) {
+                    _handFocusToShell(context);
+                    ref
+                        .read(mcpServerNotifierProvider.notifier)
+                        .resolveApproval(pending.toolCallId, approved);
+                  },
                 ),
               ),
             ),
@@ -89,6 +92,15 @@ class McpApprovalBanner extends ConsumerWidget {
       ),
     );
   }
+}
+
+// 卡片失效时框架会把焦点直接还给之前的控件，按住的回车会接着触发它，所以先交给外壳决定去向
+void _handFocusToShell(BuildContext context) {
+  final focused = FocusManager.instance.primaryFocus?.context;
+  if (focused?.findAncestorWidgetOfExactType<McpApprovalBanner>() == null) {
+    return;
+  }
+  FocusScope.of(context).requestScopeFocus();
 }
 
 class _McpApprovalBannerBody extends StatefulWidget {

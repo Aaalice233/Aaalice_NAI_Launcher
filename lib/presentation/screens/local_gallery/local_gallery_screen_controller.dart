@@ -438,7 +438,11 @@ class LocalGalleryScreenController extends ChangeNotifier {
   Future<void> handleImagesFavoriteDrop(List<String> imagePaths) async {
     final owner = _ref.read(localGalleryNotifierProvider.notifier);
     final service = await owner.getService();
-    final images = await service.getRecordsByPaths(imagePaths);
+    // 读不到收藏状态时不能当成未收藏，否则下面的切换会取消收藏
+    final images = await service.getRecordsByPaths(
+      imagePaths,
+      failOnError: true,
+    );
     if (images.length != imagePaths.toSet().length) {
       throw StateError('Some dropped gallery images are unavailable');
     }

@@ -3,7 +3,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/services/android_foreground_task_service.dart';
 import '../../core/utils/app_logger.dart';
+import '../../core/utils/byte_content.dart';
 import '../../core/utils/encoded_image_dimensions.dart';
 import '../../core/services/anlas_calculator.dart';
 import '../../core/services/pixel_snap/pixel_snap_options.dart';
@@ -35,6 +37,7 @@ class DirectorToolsState {
     this.progress,
     this.pixelSnapResult,
     this.errorCause,
+    this.registration,
   });
 
   final DirectorToolType selectedTool;
@@ -63,6 +66,10 @@ class DirectorToolsState {
 
   /// 原始异常对象。UI 靠它把已知失败翻成本地化文案，[error] 只是兜底文本。
   final Object? errorCause;
+
+  /// 最近一次运行的登记结局。打开着的页面监听它，
+  /// 用 [DirectorToolsNotifier.takeRegistration] 取到的那个负责提示。
+  final DirectorResultRegistration? registration;
 
   /// 当前工具自己的提示词与 defry；不接受这两项的工具为 null。
   DirectorPromptParams? get activePromptParams {
@@ -135,6 +142,7 @@ class DirectorToolsState {
     PixelSnapProgress? progress,
     PixelSnapOutput? pixelSnapResult,
     Object? errorCause,
+    DirectorResultRegistration? registration,
     bool clearResult = false,
     bool clearError = false,
     bool clearProgress = false,
@@ -159,6 +167,7 @@ class DirectorToolsState {
           ? null
           : (pixelSnapResult ?? this.pixelSnapResult),
       errorCause: clearError ? null : (errorCause ?? this.errorCause),
+      registration: clearResult ? null : (registration ?? this.registration),
     );
   }
 }
@@ -167,11 +176,13 @@ class DirectorToolsState {
 @immutable
 class DirectorResultRegistration {
   const DirectorResultRegistration({
+    required this.tool,
     required this.total,
     required this.selectedIndex,
     this.failedIndices = const {},
   });
 
+  final DirectorToolType tool;
   final int total;
   final int selectedIndex;
   final Set<int> failedIndices;
@@ -185,6 +196,14 @@ class DirectorResultRegistration {
   bool get selectedFailed => failedIndices.contains(selectedIndex);
 }
 
+/// 从发起到结果登记完的一次运行。
+class _DirectorRun {
+  _DirectorRun(this.source);
+
+  final Uint8List source;
+  bool isSettled = false;
+}
+
 final directorToolsNotifierProvider =
     NotifierProvider<DirectorToolsNotifier, DirectorToolsState>(
       DirectorToolsNotifier.new,
@@ -194,9 +213,30 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
   @override
   DirectorToolsState build() => const DirectorToolsState();
 
+  /// 还没返回结果的运行；有它在就不能再运行。
+  _DirectorRun? _activeRun;
+
+  /// 页面对应的运行。换图或再次运行后，旧运行的结果和提示都不再写到页面上。
+  _DirectorRun? _shownRun;
+
   /// 每次打开都从默认参数开始，与官网关掉再打开工具弹窗一致。
+  /// 例外是上次的运行还没返回或还没登记完：同一张图接着用它；
+  /// 换了图则要等它返回才能再运行。
   Future<void> init(Uint8List sourceImage) async {
-    state = DirectorToolsState(sourceImage: sourceImage);
+    final run = _shownRun;
+    final source = state.sourceImage;
+    if (run != null &&
+        !run.isSettled &&
+        source != null &&
+        ByteContent.equals(source, sourceImage)) {
+      return;
+    }
+    _shownRun = null;
+    cancelRun();
+    state = DirectorToolsState(
+      sourceImage: sourceImage,
+      isRunning: _activeRun != null,
+    );
     await _resolveImageDimensions(sourceImage);
   }
 
@@ -254,27 +294,76 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
   /// 取消正在跑的 Pixel Snap。其它工具没有取消入口。
   void cancelRun() => _pixelSnapCancellation?.cancel();
 
-  Future<void> runTool(DirectorToolsState request) async {
+  /// [adopt] 在这次运行有结果时登记它，页面已经关掉也照常调用；付费工具要到
+  /// 登记完成才释放安卓前台服务，已扣点的结果切到后台也能保存。
+  Future<void> runTool(
+    DirectorToolsState request, {
+    Future<void> Function()? adopt,
+  }) async {
     final source = request.sourceImage;
-    if (source == null) return;
+    if (source == null || _activeRun != null) return;
     // 门禁只拦要发请求、要扣 Anlas 的工具，本机工具与马赛克/水印编辑器一样直接放行。
     if (!request.selectedTool.runsLocally &&
         !requireAuthenticatedAction(ref, AuthPromptReason.directorTools)) {
       return;
     }
 
+    final run = _activeRun = _shownRun = _DirectorRun(source);
     state = request.copyWith(
       isRunning: true,
       clearError: true,
       clearResult: true,
       clearProgress: true,
     );
+    try {
+      await _execute(run, request, adopt);
+    } finally {
+      run.isSettled = true;
+    }
+  }
 
+  Future<void> _execute(
+    _DirectorRun run,
+    DirectorToolsState request,
+    Future<void> Function()? adopt,
+  ) async {
     if (request.selectedTool == DirectorToolType.pixelSnap) {
-      await _runPixelSnap(source, request.pixelSnap);
+      await _runPixelSnap(run, request.pixelSnap);
+      if (state.result != null) await adopt?.call();
       return;
     }
 
+    await ref.read(androidForegroundTaskServiceProvider).run(
+      AndroidForegroundTask.imageProcessing,
+      () async {
+        final images = await _runRemoteTool(run, request);
+        if (images.isEmpty) return;
+        if (identical(run, _shownRun)) {
+          await adopt?.call();
+        } else {
+          await _register(
+            request.copyWith(results: images, selectedResultIndex: 0),
+          );
+        }
+      },
+    );
+  }
+
+  /// 结束 [run]；期间换了图时只解除占用，不把 [apply] 的内容写到新图上。
+  void _finishRun(
+    _DirectorRun run,
+    DirectorToolsState Function(DirectorToolsState state) apply,
+  ) {
+    _activeRun = null;
+    final next = identical(run, _shownRun) ? apply(state) : state;
+    state = next.copyWith(isRunning: false, clearProgress: true);
+  }
+
+  Future<List<DirectorToolImage>> _runRemoteTool(
+    _DirectorRun run,
+    DirectorToolsState request,
+  ) async {
+    final source = run.source;
     try {
       final service = ref.read(naiImageEnhancementApiServiceProvider);
 
@@ -303,17 +392,19 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
         case DirectorToolType.declutter:
           output = await service.declutter(source);
         case DirectorToolType.pixelSnap:
-          // 上面已经分流，这里只是让 switch 保持穷举。
-          return;
+          // 走本机计算，这里只是让 switch 保持穷举。
+          throw StateError('Pixel Snap runs locally');
       }
 
-      state = state.copyWith(
-        results: output.images,
-        selectedResultIndex: 0,
-        isRunning: false,
+      _finishRun(
+        run,
+        (state) =>
+            state.copyWith(results: output.images, selectedResultIndex: 0),
       );
+      return output.images;
     } catch (e) {
-      state = state.copyWith(error: e.toString(), isRunning: false);
+      _finishRun(run, (state) => state.copyWith(error: e.toString()));
+      return const [];
     } finally {
       ref
           .read(subscriptionNotifierProvider.notifier)
@@ -322,34 +413,35 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
   }
 
   /// Pixel Snap 走本机计算，不碰订阅也不触发计费刷新。
-  Future<void> _runPixelSnap(Uint8List source, PixelSnapOptions options) async {
+  Future<void> _runPixelSnap(_DirectorRun run, PixelSnapOptions options) async {
     final cancellation = PixelSnapCancellation();
     _pixelSnapCancellation = cancellation;
     try {
-      final output = await const PixelSnapService().run(
-        source,
-        options,
-        cancellation: cancellation,
-        onProgress: (progress) {
-          if (!state.isRunning) return;
-          state = state.copyWith(progress: progress);
-        },
-      );
-      state = state.copyWith(
-        results: DirectorToolOutput.single(output.pngBytes).images,
-        selectedResultIndex: 0,
-        pixelSnapResult: output,
-        isRunning: false,
-        clearProgress: true,
+      final output = await ref
+          .read(pixelSnapServiceProvider)
+          .run(
+            run.source,
+            options,
+            cancellation: cancellation,
+            onProgress: (progress) {
+              if (!state.isRunning) return;
+              state = state.copyWith(progress: progress);
+            },
+          );
+      _finishRun(
+        run,
+        (state) => state.copyWith(
+          results: DirectorToolOutput.single(output.pngBytes).images,
+          selectedResultIndex: 0,
+          pixelSnapResult: output,
+        ),
       );
     } on PixelSnapCancelledException {
-      state = state.copyWith(isRunning: false, clearProgress: true);
+      _finishRun(run, (state) => state);
     } catch (e) {
-      state = state.copyWith(
-        error: e.toString(),
-        errorCause: e,
-        isRunning: false,
-        clearProgress: true,
+      _finishRun(
+        run,
+        (state) => state.copyWith(error: e.toString(), errorCause: e),
       );
     } finally {
       _pixelSnapCancellation = null;
@@ -362,16 +454,50 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
     state = state.copyWith(selectedResultIndex: index);
   }
 
+  /// 登记当前结果，并把结局写进状态供页面提示；期间换图或再次运行就不提示了。
+  /// 工具和提示词取自发起时的 [request]，运行期间页面上的选择可能已经改了。
+  Future<DirectorResultRegistration> registerResult(
+    DirectorToolsState request,
+  ) async {
+    final run = _shownRun;
+    final registration = await _register(
+      request.copyWith(
+        results: state.results,
+        selectedResultIndex: state.selectedResultIndex,
+      ),
+    );
+    if (identical(run, _shownRun)) {
+      state = state.copyWith(registration: registration);
+    }
+    return registration;
+  }
+
+  DirectorResultRegistration? _takenRegistration;
+
+  /// 取走还没提示过的登记结局。可能同时开着几个页面，只有第一个取的拿得到。
+  DirectorResultRegistration? takeRegistration() {
+    final registration = state.registration;
+    if (identical(registration, _takenRegistration)) return null;
+    return _takenRegistration = registration;
+  }
+
   /// 每张结果都进历史和图库，与官网开自动下载时逐张保存一致；
-  /// 某张失败不连累其余几张，失败的序号交给调用方提示用户。
-  Future<DirectorResultRegistration> registerResult() async {
-    final results = state.results;
-    final selectedIndex = state.selectedResultIndex;
+  /// 某张失败不连累其余几张，失败的序号留给页面提示用户。
+  Future<DirectorResultRegistration> _register(
+    DirectorToolsState finished,
+  ) async {
+    final tool = finished.selectedTool;
+    final results = finished.results;
+    final selectedIndex = finished.selectedResultIndex;
     if (results.isEmpty) {
-      return DirectorResultRegistration(total: 0, selectedIndex: selectedIndex);
+      return DirectorResultRegistration(
+        tool: tool,
+        total: 0,
+        selectedIndex: selectedIndex,
+      );
     }
     var saveParams = ref.read(generationParamsNotifierProvider);
-    final userPrompt = state.activePromptParams?.prompt ?? '';
+    final userPrompt = finished.activePromptParams?.prompt ?? '';
     if (userPrompt.isNotEmpty) {
       saveParams = saveParams.copyWith(prompt: userPrompt);
     }
@@ -406,6 +532,7 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
       }
     }
     return DirectorResultRegistration(
+      tool: tool,
       total: results.length,
       selectedIndex: selectedIndex,
       failedIndices: Set.unmodifiable(failedIndices),

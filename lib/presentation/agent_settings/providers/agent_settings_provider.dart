@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -47,13 +48,6 @@ class AgentSettingsState {
     refreshingSkills: refreshingSkills ?? this.refreshingSkills,
     error: error ?? this.error,
   );
-}
-
-class AgentSkillBackupContext {
-  const AgentSkillBackupContext({required this.roots, required this.entries});
-
-  final List<SkillRoot> roots;
-  final List<SkillCatalogEntry> entries;
 }
 
 final agentSettingsProvider =
@@ -454,6 +448,22 @@ class AgentSettingsNotifier extends Notifier<AgentSettingsState> {
     }
   }
 
+  Future<void> installSkills(
+    Uint8List archive, {
+    required Set<String> replaceSkillNames,
+  }) async {
+    try {
+      await const SkillArchiveService().install(
+        bytes: archive,
+        targetDirectory: await userSkillDirectory(),
+        replaceSkillNames: replaceSkillNames,
+      );
+    } finally {
+      // 没装成、当场也没能退回的，扫描前会先退回
+      await reloadSkills();
+    }
+  }
+
   StateError? _editingUnavailableError() {
     if (!state.initialized || state.error.isNotEmpty) {
       return StateError('Agent settings are not available for editing.');
@@ -518,15 +528,12 @@ class AgentSettingsNotifier extends Notifier<AgentSettingsState> {
     );
   }
 
-  Future<AgentSkillBackupContext> skillBackupContext() async {
+  Future<List<SkillRoot>> skillBackupRoots() async {
     await _initialization;
     if (!state.initialized || state.error.isNotEmpty) {
       throw StateError('Agent Skills are not available for backup.');
     }
-    return AgentSkillBackupContext(
-      roots: await _skillRoots(),
-      entries: List.unmodifiable(state.skills.entries),
-    );
+    return _skillRoots();
   }
 
   Future<List<SkillRoot>> _skillRoots() async {

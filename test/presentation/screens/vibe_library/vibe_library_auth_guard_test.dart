@@ -1,12 +1,18 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:nai_launcher/core/constants/api_constants.dart';
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
+import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
 import 'package:nai_launcher/data/models/image/image_params.dart';
+import 'package:nai_launcher/data/models/user/user_subscription.dart';
 import 'package:nai_launcher/data/models/vibe/vibe_library_entry.dart';
 import 'package:nai_launcher/data/services/vibe_library_storage_service.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
@@ -14,10 +20,13 @@ import 'package:nai_launcher/data/services/auth_provider.dart';
 import 'package:nai_launcher/core/shortcuts/shortcut_config.dart';
 import 'package:nai_launcher/presentation/providers/generation/generation_params_notifier.dart';
 import 'package:nai_launcher/presentation/providers/shortcuts_provider.dart';
+import 'package:nai_launcher/presentation/providers/subscription_provider.dart';
 import 'package:nai_launcher/presentation/providers/vibe_library_category_provider.dart';
 import 'package:nai_launcher/presentation/providers/vibe_library_provider.dart';
 import 'package:nai_launcher/presentation/screens/vibe_library/vibe_library_screen.dart';
 import 'package:nai_launcher/presentation/screens/vibe_library/widgets/vibe_image_encode_dialog.dart';
+
+import '../../../helpers/recording_foreground_service.dart';
 
 void main() {
   for (final status in [AuthStatus.unauthenticated, AuthStatus.loading]) {
@@ -93,12 +102,84 @@ void main() {
     expect(find.text('正在导入...'), findsNothing);
     await tester.pump(const Duration(seconds: 4));
   });
+
+  group('编码超时', () {
+    late RecordingForegroundService android;
+    late _PendingEncodingApi api;
+    late _RecordingVibeLibraryStorageService storage;
+
+    /// 确认编码后停在“正在编码”；[permission] 是通知权限的答复。
+    Future<void> confirmImport(
+      WidgetTester tester, {
+      Completer<void>? permission,
+    }) async {
+      android = RecordingForegroundService()..permission = permission;
+      api = _PendingEncodingApi();
+      storage = _RecordingVibeLibraryStorageService();
+      final container = _createContainer(
+        status: AuthStatus.authenticated,
+        paramsNotifier: _EncodingGenerationParamsNotifier(),
+        storage: storage,
+        overrides: [
+          androidForegroundTaskServiceProvider.overrideWithValue(
+            android.service,
+          ),
+          naiImageEnhancementApiServiceProvider.overrideWithValue(api),
+          subscriptionNotifierProvider.overrideWith(_IdleSubscription.new),
+        ],
+      );
+      addTearDown(container.dispose);
+      await _pumpLibrary(tester, container);
+      await _startRawImageImport(tester);
+      await _tapEncodeConfirm(tester);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(VibeImageEncodingDialog), findsOneWidget);
+    }
+
+    testWidgets('迟迟不答复通知权限不算超时，答复后只发一次请求', (tester) async {
+      final permission = Completer<void>();
+      await confirmImport(tester, permission: permission);
+      await tester.pump(const Duration(minutes: 2));
+      expect(find.byType(VibeImageEncodeErrorDialog), findsNothing);
+      expect(find.byType(VibeImageEncodingDialog), findsOneWidget);
+      expect(api.requests, 0);
+
+      permission.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 29));
+      expect(api.requests, 1);
+      expect(find.byType(VibeImageEncodeErrorDialog), findsNothing);
+
+      api.response.complete('encoded-vibe');
+      await tester.pumpAndSettle();
+      expect(storage.saveCalls, 1);
+      expect(api.requests, 1);
+      expect(android.calls, ['start imageProcessing', 'stop']);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('请求发出后 30 秒没有结果才提示超时', (tester) async {
+      await confirmImport(tester);
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(VibeImageEncodeErrorDialog), findsOneWidget);
+      expect(find.byType(VibeImageEncodingDialog), findsNothing);
+      expect(api.requests, 1);
+
+      api.response.complete('encoded-vibe');
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.requests, 1);
+      expect(android.calls, ['start imageProcessing', 'stop']);
+    });
+  });
 }
 
 ProviderContainer _createContainer({
   required AuthStatus status,
-  required _RecordingGenerationParamsNotifier paramsNotifier,
+  required GenerationParamsNotifier paramsNotifier,
   required _RecordingVibeLibraryStorageService storage,
+  List<Override> overrides = const [],
 }) {
   return ProviderContainer(
     overrides: [
@@ -112,6 +193,7 @@ ProviderContainer _createContainer({
         _TestVibeLibraryCategoryNotifier.new,
       ),
       vibeLibraryStorageServiceProvider.overrideWithValue(storage),
+      ...overrides,
     ],
   );
 }
@@ -197,9 +279,43 @@ class _RecordingGenerationParamsNotifier extends GenerationParamsNotifier {
     required String model,
     double informationExtracted = 1.0,
     String? vibeName,
+    void Function()? onRequest,
   }) async {
     encodeCalls++;
     return 'encoded-vibe';
+  }
+}
+
+class _EncodingGenerationParamsNotifier extends GenerationParamsNotifier {
+  @override
+  ImageParams build() =>
+      const ImageParams(model: ImageModels.animeDiffusionV45Full);
+}
+
+class _IdleSubscription extends SubscriptionNotifier {
+  @override
+  SubscriptionState build() => const SubscriptionState.initial();
+
+  @override
+  void schedulePostBillingRefresh({
+    Duration delay = SubscriptionNotifier.postBillingRefreshDelay,
+  }) {}
+}
+
+class _PendingEncodingApi extends NAIImageEnhancementApiService {
+  _PendingEncodingApi() : super(Dio());
+
+  final response = Completer<String>();
+  int requests = 0;
+
+  @override
+  Future<String> encodeVibe(
+    Uint8List image, {
+    required String model,
+    double informationExtracted = 1.0,
+  }) {
+    requests++;
+    return response.future;
   }
 }
 

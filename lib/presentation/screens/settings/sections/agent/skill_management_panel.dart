@@ -282,22 +282,15 @@ class _SkillManagementPanelState extends ConsumerState<SkillManagementPanel> {
       return;
     }
     await _runBusy(() async {
-      final target = await ref
-          .read(agentSettingsProvider.notifier)
-          .userSkillDirectory();
+      final settings = ref.read(agentSettingsProvider.notifier);
       final preview = await _archiveService.previewImport(
         bytes: bytes,
-        targetDirectory: target,
+        targetDirectory: await settings.userSkillDirectory(),
       );
       if (!mounted) return;
       final replace = await SkillImportConflictForm.show(context, preview);
       if (replace == null) return;
-      await _archiveService.install(
-        bytes: bytes,
-        targetDirectory: target,
-        replaceSkillNames: replace,
-      );
-      await ref.read(agentSettingsProvider.notifier).reloadSkills();
+      await settings.installSkills(bytes, replaceSkillNames: replace);
       if (mounted) {
         AppToast.success(context, context.l10n.agentSettings_skillsInstalled);
       }

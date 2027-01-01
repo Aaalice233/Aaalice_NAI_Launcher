@@ -1,15 +1,20 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/core/cloud_sync/backend/cloud_sync_backend.dart';
 import 'package:nai_launcher/core/cloud_sync/cloud_drive_provider.dart';
+import 'package:nai_launcher/core/cloud_sync/content_selection.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_client.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_config.dart';
 import 'package:nai_launcher/core/cloud_sync/oauth/cloud_drive_oauth_models.dart';
+import 'package:nai_launcher/core/cloud_sync/operation.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
+import 'package:nai_launcher/data/cloud_sync/cloud_sync_data_adapter.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
+import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_error_reporter.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_flight_gate.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_provider_wiring.dart';
 import 'package:nai_launcher/presentation/providers/cloud_sync/cloud_sync_ui_provider.dart';
@@ -595,7 +600,87 @@ void main() {
     await tester.binding.setSurfaceSize(null);
   });
 
-  testWidgets('合并与恢复预览展示真实摘要且必须确认后应用', (tester) async {
+  testWidgets('显示已处理条数，总数未知时不显示比例', (tester) async {
+    Future<void> show({
+      String stage = 'hashing',
+      int completed = 0,
+      int total = 0,
+      int bytes = 0,
+    }) => tester.pumpWidget(
+      _subject(
+        state: _connectedState().copyWith(
+          progress: CloudSyncProgressView(
+            stage: stage,
+            objectName: '',
+            completedBytes: 0,
+            totalBytes: bytes,
+            completedObjects: completed,
+            totalObjects: total,
+          ),
+        ),
+        port: _FakePort(),
+      ),
+    );
+    double? fraction() => tester
+        .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+        .value;
+
+    await show();
+    expect(find.text('正在校验本地内容'), findsOneWidget);
+    expect(find.text('已处理'), findsNothing);
+    expect(find.text('已传输'), findsNothing);
+    expect(fraction(), isNull);
+
+    await show(completed: 512);
+    expect(find.text('已处理'), findsOneWidget);
+    expect(find.text('512'), findsOneWidget);
+    expect(find.text('已传输'), findsNothing);
+    expect(fraction(), isNull);
+
+    await show(stage: 'downloading', completed: 1, total: 4);
+    expect(find.text('1 / 4'), findsOneWidget);
+    expect(fraction(), 0.25);
+
+    // 断网等待时保留原来的条数和比例。
+    await show(stage: 'retryWaiting', completed: 1, total: 4);
+    expect(find.text('等待重试'), findsOneWidget);
+    expect(find.text('1 / 4'), findsOneWidget);
+    expect(fraction(), 0.25);
+
+    await show(stage: 'uploading', completed: 0, total: 3, bytes: 4096);
+    expect(find.text('0 / 3'), findsOneWidget);
+    expect(find.text('已传输'), findsOneWidget);
+  });
+
+  testWidgets('重新建立备份失败时只显示可读提示', (tester) async {
+    final port = _FakePort()
+      ..syncError = const CloudBackendException(
+        CloudBackendErrorKind.network,
+        'offline',
+      );
+    await tester.pumpWidget(
+      _subject(
+        state: _connectedState(activityStatus: CloudSyncActivityStatus.idle)
+            .copyWith(
+              clearProgress: true,
+              conflicts: const [],
+              supportsDelete: true,
+              error: 'backend.network',
+            ),
+        port: port,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _tapText(tester, '清理旧备份并重新建立');
+    await tester.tap(find.widgetWithText(FilledButton, '确认'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('操作失败：无法连接云存储，请检查网络后重试。'), findsOneWidget);
+    expect(find.text('backend.network'), findsNothing);
+  });
+
+  testWidgets('合并预览展示真实摘要且必须确认后应用', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final port = _FakePort();
@@ -744,7 +829,7 @@ void main() {
     expect(find.textContaining('备份内容也会公开'), findsOneWidget);
   });
 
-  testWidgets('推送和拉取使用独立按钮并在执行前二次确认方向', (tester) async {
+  testWidgets('推送前二次确认，拉取直接开始比对', (tester) async {
     final port = _FakePort();
     final state = _connectedState(
       activityStatus: CloudSyncActivityStatus.idle,
@@ -761,11 +846,61 @@ void main() {
     expect(port.pulls, 0);
 
     await _tapText(tester, '从云端拉取');
-    expect(find.text('拉取云端数据？'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '确认'));
-    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
     expect(port.pushes, 1);
     expect(port.pulls, 1);
+  });
+
+  group('确认弹窗开着时转屏或改变窗口宽度，操作仍然执行', () {
+    final confirm = find.widgetWithText(FilledButton, '确认');
+    final dialogs = {
+      'push': (opener: find.text('推送到云端'), confirm: confirm),
+      'updateContentSelection': (
+        opener: find.text('选择备份内容'),
+        confirm: find.byKey(const ValueKey('cloud-sync-content-save')),
+      ),
+      'installDictionary': (
+        opener: find.text('安装'),
+        confirm: find.widgetWithText(FilledButton, '安装').last,
+      ),
+      'disconnect': (opener: find.text('断开连接'), confirm: confirm),
+    };
+    for (final MapEntry(key: action, value: dialog) in dialogs.entries) {
+      testWidgets(action, (tester) async {
+        final port = _FakePort();
+        final state =
+            _connectedState(
+              activityStatus: CloudSyncActivityStatus.idle,
+              capabilityMode: CloudSyncCapabilityMode.bidirectional,
+            ).copyWith(
+              pendingFfdkjInstall: true,
+              conflicts: const [],
+              clearProgress: true,
+            );
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.binding.setSurfaceSize(const Size(412, 915));
+        await tester.pumpWidget(_subject(state: state, port: port));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          dialog.opener,
+          180,
+          scrollable: _pageScrollable,
+        );
+        await tester.tap(dialog.opener);
+        await tester.pumpAndSettle();
+        expect(port.calls, isEmpty);
+
+        await tester.binding.setSurfaceSize(const Size(915, 412));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(dialog.confirm);
+        await tester.pumpAndSettle();
+        await tester.tap(dialog.confirm);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(port.calls, [action]);
+      });
+    }
   });
 
   testWidgets('云盘连接不显示密钥流程且可直接选择同步方向', (tester) async {
@@ -792,6 +927,29 @@ void main() {
     expect(push.onPressed, isNotNull);
   });
 
+  testWidgets('取消推送后提示已取消，不显示成失败', (tester) async {
+    final port = _FakePort()..syncError = const OperationCancelledException();
+    await tester.pumpWidget(
+      _subject(
+        state: _connectedState(
+          activityStatus: CloudSyncActivityStatus.idle,
+          capabilityMode: CloudSyncCapabilityMode.bidirectional,
+        ),
+        port: port,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _tapText(tester, '推送到云端');
+    await tester.tap(find.widgetWithText(FilledButton, '确认'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已取消'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('网络失败只显示可读提示且不暴露异常类型', (tester) async {
     final port = _FakePort()
       ..syncError = const CloudBackendException(
@@ -816,6 +974,65 @@ void main() {
 
     expect(find.text('操作失败：无法连接云存储，请检查网络后重试。'), findsOneWidget);
     expect(find.textContaining('CloudBackendException'), findsNothing);
+  });
+
+  testWidgets('备份文件过大与云存储空间不足使用不同提示', (tester) async {
+    final messages = {
+      const Locale('zh'): ('有一个备份文件超过允许的大小，无法上传。', '云存储空间不足。'),
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'): (
+        '有一個備份檔案超過允許的大小，無法上傳。',
+        '雲端儲存空間不足。',
+      ),
+      const Locale('en'): (
+        'One of the backup files exceeds the allowed size and could not be uploaded.',
+        'The cloud storage does not have enough free space.',
+      ),
+      const Locale('ja'): (
+        'バックアップファイルの 1 つが許容サイズを超えているため、アップロードできませんでした。',
+        'クラウドストレージの空き容量が不足しています。',
+      ),
+    };
+    for (final MapEntry(key: locale, value: (tooLarge, quota))
+        in messages.entries) {
+      for (final (kind, message) in [
+        (CloudBackendErrorKind.payloadTooLarge, tooLarge),
+        (CloudBackendErrorKind.quota, quota),
+      ]) {
+        final code = cloudSyncErrorMessage(CloudBackendException(kind, ''));
+        await tester.pumpWidget(
+          _subject(
+            state: CloudSyncUiState(error: code),
+            locale: locale,
+          ),
+        );
+        await tester.pump();
+        expect(find.text(message), findsOneWidget, reason: '$locale $code');
+      }
+    }
+  });
+
+  testWidgets('本机文件和备份内容的问题不再让用户去检查连接', (tester) async {
+    for (final locale in AppLocalizations.supportedLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final (error, message) in [
+        (const FileSystemException('in use'), l10n.cloudSync_errorLocalFile),
+        (const CloudSyncPreflightException(''), l10n.cloudSync_errorFormat),
+        (
+          const CloudSyncLocalSkillException(''),
+          l10n.cloudSync_errorLocalSkill,
+        ),
+      ]) {
+        final code = cloudSyncErrorMessage(error);
+        await tester.pumpWidget(
+          _subject(
+            state: CloudSyncUiState(error: code),
+            locale: locale,
+          ),
+        );
+        await tester.pump();
+        expect(find.text(message), findsOneWidget, reason: '$locale $code');
+      }
+    }
   });
 }
 
@@ -1032,6 +1249,7 @@ class _FakePort extends CloudSyncUiPortAdapter {
   var pulls = 0;
   Completer<CloudSyncConnectionDraft>? authorizationCompleter;
   final discardedAuthorizations = <CloudSyncConnectionDraft>[];
+  final calls = <String>[];
   var authorizationCancellations = 0;
 
   @override
@@ -1071,16 +1289,22 @@ class _FakePort extends CloudSyncUiPortAdapter {
 
   @override
   Future<void> pushNow() async {
+    calls.add('push');
     pushes++;
     final error = syncError;
     if (error != null) throw error;
   }
 
   @override
-  Future<void> pullNow() async {
-    pulls++;
+  Future<void> rebuildCompactBackup() async {
     final error = syncError;
     if (error != null) throw error;
+  }
+
+  @override
+  Future<CloudSyncPullReport?> pullNow() async {
+    pulls++;
+    return const CloudSyncPullReport(applied: 0);
   }
 
   @override
@@ -1088,8 +1312,17 @@ class _FakePort extends CloudSyncUiPortAdapter {
 
   @override
   Future<void> respondToFfdkjInstallIntent({required bool install}) async {
+    calls.add('installDictionary');
     ffdkjInstallChoice = install;
   }
+
+  @override
+  Future<void> updateContentSelection(
+    CloudSyncContentSelection selection,
+  ) async => calls.add('updateContentSelection');
+
+  @override
+  Future<void> disconnect() async => calls.add('disconnect');
 
   @override
   Future<CloudSyncCapabilityResult> testConnection(

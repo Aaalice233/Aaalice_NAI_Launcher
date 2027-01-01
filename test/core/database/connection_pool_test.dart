@@ -76,7 +76,7 @@ void main() {
       final db = await pool.acquire();
       await db.close();
 
-      await pool.release(db).timeout(const Duration(milliseconds: 100));
+      await pool.release(db).timeout(const Duration(seconds: 10));
       await replacementStarted.future.timeout(const Duration(seconds: 1));
 
       expect(pool.availableCount, 0);

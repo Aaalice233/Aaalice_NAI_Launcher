@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/core/services/anlas_calculator.dart';
 import 'package:nai_launcher/data/datasources/remote/nai_image_enhancement_api_service.dart';
 import 'package:nai_launcher/data/models/director/director_tool_output.dart';
@@ -11,6 +13,8 @@ import 'package:nai_launcher/data/models/user/user_subscription.dart';
 import 'package:nai_launcher/data/services/auth_provider.dart';
 import 'package:nai_launcher/presentation/providers/director_tools_notifier.dart';
 import 'package:nai_launcher/presentation/providers/subscription_provider.dart';
+
+import '../../helpers/recording_foreground_service.dart';
 
 void main() {
   test('Director Tools 成本估算统一复用 AnlasCalculator', () {
@@ -151,17 +155,83 @@ void main() {
     expect(state.error, isNull);
     expect(container.read(authPromptRequestProvider), isNull);
   });
+
+  group('安卓切到后台', () {
+    Future<List<String>> run({
+      AuthStatus status = AuthStatus.authenticated,
+      DirectorToolType tool = DirectorToolType.removeBackground,
+      Object? failure,
+      Uint8List? source,
+    }) async {
+      final android = RecordingForegroundService();
+      final apiService = _RecordingEnhancementApiService()
+        ..failure = failure
+        ..onUpload = () => android.calls.add('request');
+      final container = _createContainer(
+        apiService,
+        status,
+        foreground: android.service,
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(directorToolsNotifierProvider.notifier);
+      await notifier.init(source ?? Uint8List.fromList([1, 2, 3]));
+      notifier.selectTool(tool);
+      await notifier.runTool(
+        container.read(directorToolsNotifierProvider),
+        adopt: () async {
+          await pumpEventQueue();
+          android.calls.add('saved');
+        },
+      );
+      return android.calls;
+    }
+
+    test('前台服务持有到结果登记完成，请求失败也释放', () async {
+      expect(await run(), [
+        'start imageProcessing',
+        'request',
+        'saved',
+        'stop',
+      ]);
+      expect(await run(failure: StateError('rejected')), [
+        'start imageProcessing',
+        'request',
+        'stop',
+      ]);
+    });
+
+    test('未登录和本机工具不启动前台服务', () async {
+      expect(await run(status: AuthStatus.unauthenticated), isEmpty);
+      expect(await run(tool: DirectorToolType.pixelSnap), isEmpty);
+    });
+
+    test('本机工具不启动前台服务，结果照常登记', () async {
+      final pixelArt = img.Image(width: 64, height: 64);
+      for (final pixel in pixelArt) {
+        final light = (pixel.x ~/ 8 + pixel.y ~/ 8).isEven;
+        pixel.setRgb(light ? 230 : 20, light ? 200 : 40, light ? 60 : 160);
+      }
+      final calls = await run(
+        tool: DirectorToolType.pixelSnap,
+        source: img.encodePng(pixelArt),
+      );
+      expect(calls, ['saved']);
+    });
+  });
 }
 
 ProviderContainer _createContainer(
   _RecordingEnhancementApiService apiService,
-  AuthStatus status,
-) {
+  AuthStatus status, {
+  AndroidForegroundTaskService? foreground,
+}) {
   return ProviderContainer(
     overrides: [
       authNotifierProvider.overrideWith(() => _TestAuthNotifier(status)),
       naiImageEnhancementApiServiceProvider.overrideWithValue(apiService),
       subscriptionNotifierProvider.overrideWith(_TestSubscriptionNotifier.new),
+      if (foreground != null)
+        androidForegroundTaskServiceProvider.overrideWithValue(foreground),
     ],
   );
 }
@@ -179,10 +249,14 @@ class _RecordingEnhancementApiService extends NAIImageEnhancementApiService {
   _RecordingEnhancementApiService() : super(Dio());
 
   int uploadCalls = 0;
+  Object? failure;
+  void Function()? onUpload;
 
   @override
   Future<DirectorToolOutput> removeBackground(Uint8List image) async {
     uploadCalls++;
+    onUpload?.call();
+    if (failure case final error?) throw error;
     return DirectorToolOutput.single(Uint8List.fromList([9, 8, 7]));
   }
 }

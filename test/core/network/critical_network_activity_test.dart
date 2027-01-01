@@ -27,20 +27,26 @@ void main() {
     expect(notifications, 2);
   });
 
-  test('counts each end of activity once, however many leases it held', () {
+  test('counts every request that may have been billed, overlapping or not', () {
     final coordinator = CriticalNetworkActivityCoordinator();
-    final generation = coordinator.acquire(
+
+    coordinator
+        .acquire(CriticalNetworkActivityType.imageGeneration)
+        .release(mayHaveBilled: false);
+    expect(coordinator.billedRequestCount, 0);
+
+    final first = coordinator.acquire(
       CriticalNetworkActivityType.imageGeneration,
     );
-    final vibe = coordinator.acquire(CriticalNetworkActivityType.vibeEncoding);
-
-    vibe.release();
-    expect(coordinator.endedActivityCount, 0);
-    generation.release();
-    generation.release();
-    expect(coordinator.endedActivityCount, 1);
-
-    coordinator.acquire(CriticalNetworkActivityType.cloudUpscale).release();
-    expect(coordinator.endedActivityCount, 2);
+    final second = coordinator.acquire(
+      CriticalNetworkActivityType.vibeEncoding,
+    );
+    final rejected = coordinator.acquire(
+      CriticalNetworkActivityType.cloudUpscale,
+    );
+    first.release();
+    second.release();
+    rejected.release(mayHaveBilled: false);
+    expect(coordinator.billedRequestCount, 2);
   });
 }

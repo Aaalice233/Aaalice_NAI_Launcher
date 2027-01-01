@@ -67,7 +67,8 @@ class DiscordShareTaskNotifier extends Notifier<DiscordShareTaskState?> {
 
   @override
   DiscordShareTaskState? build() {
-    _service = _injectedService ?? ref.watch(discordShareServiceProvider);
+    // A rebuild would drop the share in progress and its retry targets.
+    _service = _injectedService ?? ref.read(discordShareServiceProvider);
     _timer?.cancel();
     _releaseImage();
     ref.onDispose(() => _timer?.cancel());

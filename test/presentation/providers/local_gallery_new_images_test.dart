@@ -276,6 +276,10 @@ class _RecordingGalleryService extends Mock implements LocalGalleryService {
   }
 
   @override
+  Future<List<LocalImageRecord>> getFilteredSummaries() async =>
+      List.of(_records);
+
+  @override
   Future<bool> isFavorite(String filePath) async => false;
 
   @override

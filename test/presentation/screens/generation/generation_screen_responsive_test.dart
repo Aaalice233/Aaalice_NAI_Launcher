@@ -1,7 +1,7 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
@@ -13,6 +13,9 @@ import 'package:nai_launcher/data/models/character/character_prompt.dart';
 import 'package:nai_launcher/data/models/user/user_subscription.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/adaptive/interaction_policy.dart';
+import 'package:nai_launcher/presentation/agent_chat/providers/agent_chat_state.dart';
+import 'package:nai_launcher/presentation/mcp/providers/mcp_server_notifier.dart';
+import 'package:nai_launcher/presentation/mcp/services/mcp_approval_coordinator.dart';
 import 'package:nai_launcher/presentation/providers/character_prompt_provider.dart';
 import 'package:nai_launcher/presentation/providers/generation_layout_mode_provider.dart';
 import 'package:nai_launcher/presentation/providers/layout_state_provider.dart';
@@ -454,6 +457,65 @@ void main() {
 
       // 提示词 token 计数的 400ms 防抖
       await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 150));
+    });
+  }
+
+  for (final mode in GenerationLayoutMode.values) {
+    testWidgets('${mode.name} 布局有待裁决的 MCP 审批时不响应生成快捷键', (tester) async {
+      PlatformCapabilities.debugOverride = PlatformCapabilities.forPlatform(
+        TargetPlatform.windows,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          localStorageServiceProvider.overrideWith(
+            (ref) => _PromptStateTestStorage(),
+          ),
+          shortcutConfigNotifierProvider.overrideWith(
+            _FakeShortcutConfigNotifier.new,
+          ),
+          generationLayoutModeNotifierProvider.overrideWith(
+            () => _FixedLayoutModeNotifier(mode),
+          ),
+          mcpServerNotifierProvider.overrideWith(_PendingApprovalMcp.new),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.binding.setSurfaceSize(const Size(1600, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await _pumpGeneration(
+        tester,
+        container: container,
+        interactionPolicy: const InteractionPolicy(
+          modality: InteractionModality.pointer,
+          touchAvailable: false,
+          precisePointerAvailable: true,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      Future<void> pressGenerate() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // 提示词为空时，生成入口一被触发就会提示输入提示词
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      final entered = find.text(l10n.generation_pleaseInputPrompt);
+      await pressGenerate();
+      expect(entered, findsNothing);
+
+      (container.read(mcpServerNotifierProvider.notifier)
+              as _PendingApprovalMcp)
+          .clear();
+      await pressGenerate();
+      expect(entered, findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 10));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 150));
     });
@@ -933,6 +995,24 @@ Future<void> _pumpGeneration(
 class _ExpandedFixedTagsLayoutNotifier extends LayoutStateNotifier {
   @override
   LayoutState build() => const LayoutState(fixedTagsSidebarExpanded: true);
+}
+
+class _PendingApprovalMcp extends McpServerNotifier {
+  @override
+  McpServerState build() => McpServerState(
+    pendingApproval: McpApprovalRequest(
+      request: const AgentToolApprovalRequest(
+        toolCallId: 'call-1',
+        toolName: 'generate_image',
+        args: {'preparation_id': 'prep-1'},
+        estimatedAnlas: 24,
+      ),
+      clientLabel: 'codex',
+      expiresAt: DateTime.now().add(const Duration(minutes: 5)),
+    ),
+  );
+
+  void clear() => state = state.copyWith(clearApproval: true);
 }
 
 class _FixedLayoutModeNotifier extends GenerationLayoutModeNotifier {

@@ -89,11 +89,12 @@ class CloudSyncSecuritySection extends ConsumerWidget {
     Future<void> Function() action, {
     bool destructive = false,
   }) async {
+    final page = cloudSyncPageOf(context);
     final confirmed = await AdaptivePresenter.showForm<bool>(
-      context: context,
+      context: page,
       title: title,
       dialogWidth: 520,
-      builder: (dialogContext, scrollController) => ListView(
+      builder: (context, scrollController) => ListView(
         controller: scrollController,
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
@@ -106,7 +107,7 @@ class CloudSyncSecuritySection extends ConsumerWidget {
             runSpacing: 8,
             children: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
+                onPressed: () => Navigator.pop(context, false),
                 child: Text(context.l10n.cloudSync_cancel),
               ),
               FilledButton(
@@ -116,7 +117,7 @@ class CloudSyncSecuritySection extends ConsumerWidget {
                         foregroundColor: Theme.of(context).colorScheme.onError,
                       )
                     : null,
-                onPressed: () => Navigator.pop(dialogContext, true),
+                onPressed: () => Navigator.pop(context, true),
                 child: Text(context.l10n.cloudSync_confirm),
               ),
             ],
@@ -124,19 +125,7 @@ class CloudSyncSecuritySection extends ConsumerWidget {
         ],
       ),
     );
-    if (confirmed != true || !context.mounted) return;
-    try {
-      await action();
-    } catch (_) {
-      if (!context.mounted) return;
-      final message = ProviderScope.containerOf(
-        context,
-      ).read(cloudSyncUiStateProvider).error;
-      if (message != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(message)));
-      }
-    }
+    if (confirmed != true || !page.mounted) return;
+    await runCloudSyncAction(page, action);
   }
 }

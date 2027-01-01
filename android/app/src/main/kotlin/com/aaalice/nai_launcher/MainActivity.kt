@@ -1,7 +1,6 @@
 package com.aaalice.nai_launcher
 
 import android.content.Intent
-import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -13,6 +12,14 @@ class MainActivity : FlutterActivity() {
     private var fileExportChannel: AndroidFileExportChannel? = null
     private var generationServiceChannel: MethodChannel? = null
     private var imageShareChannel: AndroidImageShareChannel? = null
+
+    private val onServiceInterrupted: () -> Unit = {
+        generationServiceChannel?.invokeMethod("interrupted", null)
+    }
+
+    /** False once another activity has started, which Android may do before it destroys this one. */
+    private val ownsGenerationService: Boolean
+        get() = GenerationForegroundService.onInterrupted === onServiceInterrupted
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -35,22 +42,23 @@ class MainActivity : FlutterActivity() {
             GENERATION_SERVICE_CHANNEL,
         ).apply {
             setMethodCallHandler { call, result ->
+                if (!ownsGenerationService) {
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
                 try {
-                    val serviceIntent = Intent(
-                        this@MainActivity,
-                        GenerationForegroundService::class.java,
-                    )
+                    val tasks = call.argument<List<String>>("tasks").orEmpty().toSet()
                     when (call.method) {
                         "start" -> {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                startForegroundService(serviceIntent)
-                            } else {
-                                startService(serviceIntent)
-                            }
+                            GenerationForegroundService.start(this@MainActivity, tasks)
+                            result.success(null)
+                        }
+                        "update" -> {
+                            GenerationForegroundService.update(tasks)
                             result.success(null)
                         }
                         "stop" -> {
-                            stopService(serviceIntent)
+                            GenerationForegroundService.stop()
                             result.success(null)
                         }
                         else -> result.notImplemented()
@@ -64,6 +72,9 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        // The activity before this one takes its tasks with it and no longer stops the service.
+        GenerationForegroundService.stop()
+        GenerationForegroundService.onInterrupted = onServiceInterrupted
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             MEDIA_CHANNEL,
@@ -120,6 +131,11 @@ class MainActivity : FlutterActivity() {
         assetCopyChannel = null
         fileExportChannel?.dispose()
         fileExportChannel = null
+        // The engine ends together with the activity and takes all tasks with it.
+        if (ownsGenerationService) {
+            GenerationForegroundService.stop()
+            GenerationForegroundService.onInterrupted = null
+        }
         generationServiceChannel?.setMethodCallHandler(null)
         generationServiceChannel = null
         super.onDestroy()

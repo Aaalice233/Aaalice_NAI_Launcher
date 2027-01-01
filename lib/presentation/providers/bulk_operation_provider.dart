@@ -19,6 +19,12 @@ typedef BulkOperationSummary = ({
   List<String> errors,
 });
 
+/// 撤销或重做一步的结果
+///
+/// [error] 不为空时这一步没有做完，仍可再试；
+/// [missing] 是已移动或删除、因此没有处理的图片数。
+typedef BulkHistoryResult = ({BulkOperationError? error, int missing});
+
 /// Bulk operation type
 enum BulkOperationType {
   delete,
@@ -45,13 +51,19 @@ enum BulkOperationErrorCode {
 }
 
 class BulkOperationError {
-  const BulkOperationError(this.code, {this.details});
+  const BulkOperationError(this.code, {this.details, this.failedCount});
 
   final BulkOperationErrorCode code;
   final String? details;
 
+  /// 撤销或重做时没有写入成功、可以再试的图片数
+  final int? failedCount;
+
   String localized(AppLocalizations l10n) {
-    final errorDetails = details ?? '';
+    final errorDetails = switch (failedCount) {
+      final count? => l10n.bulkProgress_replayIncomplete(count),
+      null => details ?? '',
+    };
     return switch (code) {
       BulkOperationErrorCode.deleteFailed =>
         l10n.bulkProgress_errorDeleteFailed(errorDetails),
@@ -135,50 +147,44 @@ abstract class BulkOperationState with _$BulkOperationState {
   bool get canPerformUndoRedo => canUndo || canRedo;
 }
 
-/// Bulk metadata edit command for undo/redo
+/// Bulk tag or favorite step for undo/redo
 ///
-/// 撤销与重做都按成功项的显式目标标签回放，不再逐图读取数据库。
-class _BulkMetadataEditCommand extends HistoryCommand {
-  final BulkOperationService _service;
-  final List<BulkTagAssignment> _previous;
-  final List<BulkTagAssignment> _applied;
-
-  _BulkMetadataEditCommand(
+/// 撤销与重做都按成功项的显式目标回放，不再逐图读取数据库；
+/// 结果是已不在原路径、没有处理的图片数。
+class _BulkReplayCommand<A> extends HistoryCommand<int> {
+  _BulkReplayCommand(
     super.description,
-    this._service, {
-    required List<BulkTagAssignment> previous,
-    required List<BulkTagAssignment> applied,
+    this._apply, {
+    required List<A> previous,
+    required List<A> applied,
   }) : _previous = previous,
        _applied = applied;
 
-  @override
-  Future<void> execute() => _service.applyTagAssignments(_applied);
+  final Future<BulkReplayResult> Function(List<A> assignments) _apply;
+  final List<A> _previous;
+  final List<A> _applied;
 
   @override
-  Future<void> undo() => _service.applyTagAssignments(_previous);
+  Future<int> execute() => _replay(_applied);
+
+  @override
+  Future<int> undo() => _replay(_previous);
+
+  Future<int> _replay(List<A> assignments) async {
+    final result = await _apply(assignments);
+    if (result.failed > 0) throw _IncompleteReplayException(result.failed);
+    return result.missing;
+  }
 }
 
-/// Bulk toggle favorite command for undo/redo
-///
-/// 撤销与重做都按成功项的显式目标收藏状态回放，不再逐图读取数据库。
-class _BulkToggleFavoriteCommand extends HistoryCommand {
-  final BulkOperationService _service;
-  final List<BulkFavoriteAssignment> _previous;
-  final List<BulkFavoriteAssignment> _applied;
+/// 有图片没有写入成功，这一步要留着重试
+class _IncompleteReplayException implements Exception {
+  const _IncompleteReplayException(this.failedCount);
 
-  _BulkToggleFavoriteCommand(
-    super.description,
-    this._service, {
-    required List<BulkFavoriteAssignment> previous,
-    required List<BulkFavoriteAssignment> applied,
-  }) : _previous = previous,
-       _applied = applied;
+  final int failedCount;
 
   @override
-  Future<void> execute() => _service.applyFavoriteAssignments(_applied);
-
-  @override
-  Future<void> undo() => _service.applyFavoriteAssignments(_previous);
+  String toString() => '$failedCount images were not updated';
 }
 
 /// Provider for BulkOperationService
@@ -191,7 +197,7 @@ BulkOperationService bulkOperationService(Ref ref) {
 @Riverpod(keepAlive: true)
 class BulkOperationNotifier extends _$BulkOperationNotifier {
   late final BulkOperationService _service;
-  late final UndoRedoHistory _history;
+  late final UndoRedoHistory<int> _history;
 
   @override
   BulkOperationState build() {
@@ -415,9 +421,9 @@ class BulkOperationNotifier extends _$BulkOperationNotifier {
 
       final result = outcome.result;
       if (outcome.previous.isNotEmpty) {
-        final command = _BulkMetadataEditCommand(
+        final command = _BulkReplayCommand(
           'Edit metadata for ${outcome.previous.length} images',
-          _service,
+          _service.applyTagAssignments,
           previous: outcome.previous,
           applied: outcome.applied,
         );
@@ -507,9 +513,9 @@ class BulkOperationNotifier extends _$BulkOperationNotifier {
 
       final result = outcome.result;
       if (outcome.previous.isNotEmpty) {
-        final command = _BulkToggleFavoriteCommand(
+        final command = _BulkReplayCommand(
           'Toggle favorite for ${outcome.previous.length} images to $isFavorite',
-          _service,
+          _service.applyFavoriteAssignments,
           previous: outcome.previous,
           applied: outcome.applied,
         );
@@ -621,66 +627,57 @@ class BulkOperationNotifier extends _$BulkOperationNotifier {
 
   /// Undo last operation
   ///
-  /// 撤销上一步操作
-  Future<void> undo() async {
-    if (!_history.canUndo) {
-      state = state.copyWith(
-        error: const BulkOperationError(BulkOperationErrorCode.nothingToUndo),
-      );
-      return;
-    }
-
-    try {
-      await _history.undo();
-
-      state = state.copyWith(
-        canUndo: _history.canUndo,
-        canRedo: _history.canRedo,
-        error: null,
-      );
-
-      AppLogger.i('Undo completed', 'BulkOperationNotifier');
-    } catch (e) {
-      state = state.copyWith(
-        error: BulkOperationError(
-          BulkOperationErrorCode.undoFailed,
-          details: '$e',
-        ),
-      );
-      AppLogger.e('Undo failed', e, null, 'BulkOperationNotifier');
-    }
-  }
+  /// 撤销上一步操作；没有全部写入成功时保留这一步，可以再次撤销
+  Future<BulkHistoryResult> undo() => _replayHistory(
+    _history.undo,
+    label: 'Undo',
+    unavailable: BulkOperationErrorCode.nothingToUndo,
+    failed: BulkOperationErrorCode.undoFailed,
+  );
 
   /// Redo last undone operation
   ///
-  /// 重做上一步撤销的操作
-  Future<void> redo() async {
-    if (!_history.canRedo) {
-      state = state.copyWith(
-        error: const BulkOperationError(BulkOperationErrorCode.nothingToRedo),
-      );
-      return;
-    }
+  /// 重做上一步撤销的操作；没有全部写入成功时保留这一步，可以再次重做
+  Future<BulkHistoryResult> redo() => _replayHistory(
+    _history.redo,
+    label: 'Redo',
+    unavailable: BulkOperationErrorCode.nothingToRedo,
+    failed: BulkOperationErrorCode.redoFailed,
+  );
 
+  Future<BulkHistoryResult> _replayHistory(
+    Future<int?> Function() replay, {
+    required String label,
+    required BulkOperationErrorCode unavailable,
+    required BulkOperationErrorCode failed,
+  }) async {
+    int? missing;
+    BulkOperationError? error;
     try {
-      await _history.redo();
-
-      state = state.copyWith(
-        canUndo: _history.canUndo,
-        canRedo: _history.canRedo,
-        error: null,
-      );
-
-      AppLogger.i('Redo completed', 'BulkOperationNotifier');
+      missing = await replay();
+      if (missing == null) {
+        error = BulkOperationError(unavailable);
+      } else {
+        AppLogger.i(
+          '$label completed, $missing images no longer at their path',
+          'BulkOperationNotifier',
+        );
+      }
     } catch (e) {
-      state = state.copyWith(
-        error: BulkOperationError(
-          BulkOperationErrorCode.redoFailed,
-          details: '$e',
-        ),
+      error = BulkOperationError(
+        failed,
+        details: '$e',
+        failedCount: e is _IncompleteReplayException ? e.failedCount : null,
       );
-      AppLogger.e('Redo failed', e, null, 'BulkOperationNotifier');
+      AppLogger.e('$label failed', e, null, 'BulkOperationNotifier');
     }
+
+    state = state.copyWith(
+      canUndo: _history.canUndo,
+      canRedo: _history.canRedo,
+      error: error,
+    );
+    return (error: error, missing: missing ?? 0);
   }
 
   /// Clear operation history

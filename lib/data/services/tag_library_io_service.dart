@@ -27,13 +27,33 @@ class TagLibraryIOService {
 
   final TagLibraryPortableThumbnailStore _portableThumbnails;
 
-  Future<int?> thumbnailLength(String? filePath) async {
-    if (filePath == null || filePath.isEmpty) return null;
-    final file = File(filePath);
-    return await file.exists() ? file.length() : null;
+  Future<int?> thumbnailLength(String? filePath) async =>
+      (await _thumbnailStat(filePath))?.size;
+
+  /// 图已经不在时返回 null：条目换图时，应用会先删掉旧图。
+  Future<Uint8List?> readThumbnail(String filePath) async {
+    try {
+      return await File(filePath).readAsBytes();
+    } on FileSystemException {
+      if (await _thumbnailStat(filePath) != null) rethrow;
+      return null;
+    }
   }
 
-  Stream<List<int>> openThumbnail(String filePath) => File(filePath).openRead();
+  /// 文件大小和时间，不读内容也能看出预览图是否换过。
+  Future<String?> thumbnailStamp(String? filePath) async =>
+      switch (await _thumbnailStat(filePath)) {
+        final stat? =>
+          '${stat.size} ${stat.modified.microsecondsSinceEpoch} '
+              '${stat.changed.microsecondsSinceEpoch}',
+        null => null,
+      };
+
+  static Future<FileStat?> _thumbnailStat(String? filePath) async {
+    if (filePath == null || filePath.isEmpty) return null;
+    final stat = await File(filePath).stat();
+    return stat.type == FileSystemEntityType.file ? stat : null;
+  }
 
   Future<String> importPortableThumbnail(
     String entryId,
@@ -54,11 +74,44 @@ class TagLibraryIOService {
     required String? extension,
     required Stream<List<int>>? bytes,
     String? existingPath,
+    bool keepsExisting = false,
+    TagLibraryThumbnailLinks? links,
   }) => _portableThumbnails.stage(
     entryId,
     extension: extension,
     bytes: bytes,
     existingPath: existingPath,
+    keepsExisting: keepsExisting,
+    links: links,
+  );
+
+  Future<PortableThumbnailMutation?> restorePortableThumbnail(
+    String entryId, {
+    required String? path,
+    required bool hadFile,
+    String? existingPath,
+    TagLibraryThumbnailLinks? links,
+  }) => _portableThumbnails.restore(
+    entryId,
+    path: path,
+    hadFile: hadFile,
+    existingPath: existingPath,
+    links: links,
+  );
+
+  Future<bool> discardKeptThumbnails(
+    Iterable<String> paths, {
+    required TagLibraryThumbnailLinks links,
+  }) => _portableThumbnails.discardKept(paths, links: links);
+
+  Future<void> deleteInterruptedThumbnails(
+    Set<String> entryIds, {
+    required Iterable<String> paths,
+    required TagLibraryThumbnailLinks links,
+  }) => _portableThumbnails.deleteInterrupted(
+    entryIds,
+    paths: paths,
+    links: links,
   );
 
   /// 导出词库到 ZIP 文件

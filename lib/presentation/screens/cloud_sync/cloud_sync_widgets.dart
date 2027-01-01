@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/cloud_sync/operation.dart';
 import '../../../core/utils/localization_extension.dart';
 import '../../providers/cloud_sync/cloud_sync_error_reporter.dart';
+import '../../widgets/common/app_toast.dart';
 import '../settings/widgets/settings_card.dart';
 
 String localizeCloudSyncError(BuildContext context, String code) =>
@@ -11,12 +13,15 @@ String localizeCloudSyncError(BuildContext context, String code) =>
       'backend.notFound' => context.l10n.cloudSync_errorNotFound,
       'backend.conflict' => context.l10n.cloudSync_errorConflict,
       'backend.quota' => context.l10n.cloudSync_errorQuota,
+      'backend.payloadTooLarge' => context.l10n.cloudSync_errorPayloadTooLarge,
       'backend.rateLimited' => context.l10n.cloudSync_errorRateLimited,
       'backend.redirectRejected' => context.l10n.cloudSync_errorRedirect,
       'backend.invalidResponse' => context.l10n.cloudSync_errorInvalidResponse,
       'backend.network' => context.l10n.cloudSync_errorNetwork,
       'previewStale' => context.l10n.cloudSync_errorPreviewStale,
       'format' => context.l10n.cloudSync_errorFormat,
+      'localFile' => context.l10n.cloudSync_errorLocalFile,
+      'localSkill' => context.l10n.cloudSync_errorLocalSkill,
       'configuration' => context.l10n.cloudSync_errorConfiguration,
       'state' => context.l10n.cloudSync_errorState,
       'oauth.authorizationFailed' =>
@@ -24,7 +29,7 @@ String localizeCloudSyncError(BuildContext context, String code) =>
       _ => context.l10n.cloudSync_errorUnknown,
     };
 
-void showCloudSyncActionError(BuildContext context, Object error) {
+void _showActionError(BuildContext context, Object error) {
   final messenger = ScaffoldMessenger.of(context);
   messenger
     ..hideCurrentSnackBar()
@@ -37,6 +42,29 @@ void showCloudSyncActionError(BuildContext context, Object error) {
         ),
       ),
     );
+}
+
+/// The page around [context]. Turning the phone or resizing the window builds
+/// the settings anew; only this context lasts through an open dialog or a
+/// running operation.
+BuildContext cloudSyncPageOf(BuildContext context) =>
+    ModalRoute.of(context)?.subtreeContext ?? context;
+
+/// Runs [action] and tells the user if it fails or was cancelled.
+Future<void> runCloudSyncAction(
+  BuildContext context,
+  Future<void> Function() action,
+) async {
+  final page = cloudSyncPageOf(context);
+  try {
+    await action();
+  } on OperationCancelledException {
+    if (!page.mounted) return;
+    AppToast.info(page, page.l10n.cloudSync_operationCancelled);
+  } catch (error) {
+    if (!page.mounted) return;
+    _showActionError(page, error);
+  }
 }
 
 class CloudSyncSection extends StatelessWidget {

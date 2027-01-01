@@ -1,14 +1,19 @@
+import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/cloud_sync/change_review.dart';
 import '../models/vibe/vibe_library_category.dart';
 import '../models/vibe/vibe_library_entry.dart';
 import '../models/vibe/vibe_reference.dart';
 import '../services/vibe_library_storage_service.dart';
 import 'cloud_sync_data_adapter.dart';
 import 'portable_sync_record.dart';
+import 'review/record_review_section.dart';
+import 'review/record_shape.dart';
+import 'review/review_section.dart';
 
 class VibeLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
-    implements CloudSyncConflictCopyAdapter {
+    implements CloudSyncConflictCopyAdapter, CloudSyncReviewableAdapter {
   VibeLibraryCloudSyncAdapter(this._storage);
 
   final VibeLibraryStorageService _storage;
@@ -18,6 +23,41 @@ class VibeLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 
   @override
   Set<String> get allowedKinds => const {'category', 'entry'};
+
+  @override
+  List<ReviewSection> get reviewSections => [
+    RecordReviewSection(
+      CloudSyncItemCategory.vibes,
+      id,
+      (record) => record.kind == 'entry' ? _entryShape : _categoryShape,
+    ),
+  ];
+
+  static String _categoryItemId(String categoryId) =>
+      'vibe-library/category:$categoryId';
+
+  static final _entryShape = RecordShape(
+    CloudSyncItemType.vibe,
+    title: (entry) => shortTitle(entry['name']),
+    fields: const {
+      'name': RecordField(CloudSyncDetailField.name),
+      'tags': RecordField(CloudSyncDetailField.tags, show: joinWords),
+      'isFavorite': RecordField(CloudSyncDetailField.favorite),
+    },
+    container: const RecordContainer('categoryId', _categoryItemId),
+    usageKeys: const {'usedCount', 'lastUsedAt'},
+    ignoredKeys: const {'entryId', 'fileName', 'createdAt'},
+    resource: const RecordResource(CloudSyncDetailField.file),
+  );
+
+  static final _categoryShape = RecordShape(
+    CloudSyncItemType.vibeCategory,
+    title: (category) => shortTitle(category['name']),
+    fields: const {'name': RecordField(CloudSyncDetailField.name)},
+    container: const RecordContainer('parentId', _categoryItemId),
+    orderKey: 'sortOrder',
+    ignoredKeys: const {'categoryId', 'createdAt'},
+  );
 
   @override
   PortableSyncRecord copyForConflict(
@@ -137,24 +177,19 @@ class VibeLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
 
   @override
   Future<void> apply(List<PortableSyncRecord> records) async {
-    for (final record in records.where((value) => value.kind == 'category')) {
-      final categoryId =
-          (record.data['categoryId'] ?? record.id.split(':').last) as String;
-      if (record.deleted) {
-        await _storage.deleteCategory(categoryId);
-      } else {
-        await _storage.saveCategory(
-          VibeLibraryCategory(
-            id: categoryId,
-            name: record.data['name']! as String,
-            parentId: record.data['parentId'] as String?,
-            sortOrder: record.data['sortOrder']! as int,
-            createdAt: DateTime.parse(
-              record.data['createdAt']! as String,
-            ).toUtc(),
-          ),
-        );
-      }
+    final categories = records.where((value) => value.kind == 'category');
+    for (final record in categories.where((value) => !value.deleted)) {
+      await _storage.saveCategory(
+        VibeLibraryCategory(
+          id: _categoryId(record),
+          name: record.data['name']! as String,
+          parentId: record.data['parentId'] as String?,
+          sortOrder: record.data['sortOrder']! as int,
+          createdAt: DateTime.parse(
+            record.data['createdAt']! as String,
+          ).toUtc(),
+        ),
+      );
     }
     for (final record in records.where((value) => value.kind == 'entry')) {
       final entryId =
@@ -221,7 +256,23 @@ class VibeLibraryCloudSyncAdapter extends ValidatingCloudSyncDataAdapter
         rethrow;
       }
     }
+    // What is still in a deleted category moves to its parent. After an
+    // interruption, whatever moved that way would count as edited.
+    final deleted = categories.where((value) => value.deleted).map(_categoryId);
+    for (final categoryId in await _innermostFirst(deleted)) {
+      await _storage.deleteCategory(categoryId);
+    }
   }
+
+  Future<List<String>> _innermostFirst(Iterable<String> categoryIds) async {
+    final stored = await _storage.readStoredCategories();
+    return categoryIds.sortedBy<num>(
+      (categoryId) => stored.getDescendantIds(categoryId).length,
+    );
+  }
+
+  static String _categoryId(PortableSyncRecord record) =>
+      (record.data['categoryId'] ?? record.id.split(':').last) as String;
 
   DateTime? _date(Object? value) =>
       value is String ? DateTime.parse(value).toUtc() : null;
