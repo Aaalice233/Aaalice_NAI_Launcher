@@ -21,7 +21,8 @@ void main() {
     final repository = LocalGalleryRepository(dataSource: dataSource);
     final coordinator = GalleryScanCoordinator(
       dataSource: dataSource,
-      loadFiles: ([_]) async => const [],
+      loadFiles: ([_]) async =>
+          (files: const <File>[], unreadDirectories: const <Directory>[]),
     );
     Future<int> index(String path, MetadataStatus status) async {
       final file = await File(path).create(recursive: true);
@@ -73,7 +74,7 @@ void main() {
     Future<GalleryStartupIndexAction> decide() async =>
         coordinator.startupIndexAction(
           root,
-          (await repository.findGalleryFiles(root)).length,
+          (await repository.findGalleryFiles(root)).entries.length,
         );
 
     expect(await decide(), GalleryStartupIndexAction.none);
@@ -88,7 +89,8 @@ void main() {
     final dataSource = _MockGalleryDataSource();
     final coordinator = GalleryScanCoordinator(
       dataSource: dataSource,
-      loadFiles: ([_]) async => const [],
+      loadFiles: ([_]) async =>
+          (files: const <File>[], unreadDirectories: const <Directory>[]),
     );
     const fileCount = 60000;
     registerFallbackValue((String path) => true);

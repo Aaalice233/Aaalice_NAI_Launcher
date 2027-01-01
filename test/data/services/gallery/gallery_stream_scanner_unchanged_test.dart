@@ -259,7 +259,7 @@ void main() {
     );
   });
 
-  test('疑似移动来的图在处理前被替换时，不继承旧图的身份', () async {
+  test('移动过来的图在扫描途中又被覆盖时，下一轮按原地改过处理', () async {
     final first = await writePng('a.png', size: 2);
     final original = await writePng('original.png', size: 3);
     await scan();
@@ -279,9 +279,14 @@ void main() {
       },
     );
 
+    await scan();
+
     final movedId = await sandbox.dataSource.getImageIdByPath(moved.path);
-    expect(movedId, isNotNull);
-    expect(movedId, isNot(originalId));
+    expect(movedId, originalId);
+    expect(
+      (await sandbox.dataSource.getImageById(movedId!))?.fileSize,
+      await moved.length(),
+    );
   });
 
   test('枚举后被删的图不写入失败记录', () async {

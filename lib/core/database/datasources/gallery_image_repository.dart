@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../../data/models/gallery/local_image_record.dart'
@@ -28,11 +27,11 @@ abstract interface class GalleryImageRepository {
     DateTime? lastScannedAt,
   });
   Future<int?> getImageIdByPath(String filePath);
-  Future<void> updateFilePath(
-    int imageId,
-    String newPath, {
-    String? newFileName,
-  });
+
+  /// 图在磁盘上换了位置后，让原来的记录按顺序指向新路径，编号不变。
+  ///
+  /// 占着新路径的其他记录会连同收藏、标签和相簿成员一起删除。
+  Future<void> relocateImages(List<GalleryImageRelocation> relocations);
   Future<void> updateMetadataStatus(int imageId, MetadataStatus status);
   Future<Map<String, int?>> getImageIdsByPaths(
     List<String> filePaths, {
@@ -180,50 +179,69 @@ class SqliteGalleryImageRepository implements GalleryImageRepository {
   }
 
   @override
-  Future<void> updateFilePath(
-    int imageId,
-    String newPath, {
-    String? newFileName,
-  }) async {
+  Future<void> relocateImages(List<GalleryImageRelocation> relocations) async {
+    if (relocations.isEmpty) return;
+
     try {
       await gateway.execute(
-        'updateFilePath',
+        'relocateImages',
         (db) async {
-          final fileName =
-              newFileName ?? newPath.split(Platform.pathSeparator).last;
+          final indexedAt = DateTime.now().millisecondsSinceEpoch;
+          final results = await db.applyAtomically((batch) {
+            for (final (:imageId, :filePath) in relocations) {
+              // 图已经在这个路径上，其他指向它的记录都已过时，留着会撞唯一约束
+              const occupied = 'file_path = ? AND id != ?';
+              final occupant = [filePath, imageId];
+              batch
+                ..query(
+                  GalleryTables.images,
+                  columns: ['id'],
+                  where: occupied,
+                  whereArgs: occupant,
+                )
+                ..delete(
+                  GalleryTables.images,
+                  where: occupied,
+                  whereArgs: occupant,
+                )
+                ..update(
+                  GalleryTables.images,
+                  {
+                    'file_path': filePath,
+                    'file_name': p.basename(filePath),
+                    'indexed_at': indexedAt,
+                    'is_deleted': 0,
+                  },
+                  where: 'id = ?',
+                  whereArgs: [imageId],
+                );
+            }
+          });
 
-          await db.update(
-            GalleryTables.images,
-            {
-              'file_path': newPath,
-              'file_name': fileName,
-              'indexed_at': DateTime.now().millisecondsSinceEpoch,
-            },
-            where: 'id = ?',
-            whereArgs: [imageId],
-          );
-
-          context.removeImage(imageId);
+          for (final (index, relocation) in relocations.indexed) {
+            context.removeImage(relocation.imageId);
+            for (final row in batchQueryRows(results[index * 3])) {
+              final removedId = (row['id'] as num).toInt();
+              context.removeImage(removedId);
+              context.favoriteCache.remove(removedId);
+            }
+          }
         },
-        timeout: const Duration(seconds: 10),
+        timeout: const Duration(seconds: 30),
         maxRetries: 3,
-      );
-
-      context.markDataChanged();
-
-      AppLogger.d(
-        'Updated file path for image $imageId: $newPath',
-        'GalleryDS',
       );
     } catch (e, stack) {
       AppLogger.e(
-        'Failed to update file path for image $imageId: $newPath',
+        'Failed to relocate ${relocations.length} images',
         e,
         stack,
         'GalleryDS',
       );
       rethrow;
     }
+
+    context.markDataChanged();
+    AppLogger.d('Relocated ${relocations.length} images', 'GalleryDS');
   }
 
   @override

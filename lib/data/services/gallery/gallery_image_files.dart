@@ -6,6 +6,12 @@ import 'package:path/path.dart' as p;
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/file_system_error_summary.dart';
 
+/// 一次枚举到的图片；[unreadDirectories] 没能读全，其中的图可能没列出来。
+typedef GalleryFileSnapshot = ({
+  List<File> files,
+  List<Directory> unreadDirectories,
+});
+
 class GalleryImageFiles {
   const GalleryImageFiles({this.listDirectory = _listDirectory});
 

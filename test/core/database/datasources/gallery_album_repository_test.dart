@@ -215,7 +215,7 @@ void main() {
     expect(albums.single.imageCount, 1);
   });
 
-  test('updateFilePath keeps album membership after physical move', () async {
+  test('relocateImages keeps album membership after physical move', () async {
     final albumId = await dataSource.albums.createAlbum(name: 'A');
     await seedImage('gallery/old.png');
     final ids = await dataSource.getImageIdsByPaths(['gallery/old.png']);
@@ -224,11 +224,9 @@ void main() {
     ]);
 
     // 模拟分类移动：物理 rename 后同步库内路径（保留行 id）
-    await dataSource.updateFilePath(
-      ids['gallery/old.png']!,
-      'gallery/folder/old.png',
-      newFileName: 'old.png',
-    );
+    await dataSource.relocateImages([
+      (imageId: ids['gallery/old.png']!, filePath: 'gallery/folder/old.png'),
+    ]);
 
     final paths = await dataSource.albums.getAlbumFilePathsWithDescendants(
       albumId,

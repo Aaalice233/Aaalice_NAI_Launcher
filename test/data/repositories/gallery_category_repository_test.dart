@@ -56,7 +56,7 @@ void main() {
       await File(p.join(root, path)).create(recursive: true);
     }
     final grid = LocalGalleryRepository(dataSource: GalleryDataSource());
-    final files = await grid.findGalleryFiles();
+    final files = (await grid.findGalleryFiles()).entries;
     expect(files.map((f) => p.relative(f.file.path, from: root)),
         unorderedEquals(visible.map(p.normalize)));
     final category = GalleryCategory.create(name: 'top', folderPath: 'top');

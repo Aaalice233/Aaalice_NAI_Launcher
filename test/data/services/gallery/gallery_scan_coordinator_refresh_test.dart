@@ -152,10 +152,10 @@ class _GatedRepository extends LocalGalleryRepository {
   void releaseListing() => _gates.removeAt(0).complete();
 
   @override
-  Future<List<GalleryFileEntry>> findGalleryFiles([String? rootPath]) async {
+  Future<GalleryListing> findGalleryFiles([String? rootPath]) async {
     listingCount++;
     // 枚举在开始时就看到了磁盘，挂起的只是返回，模拟大目录的慢速 stat。
-    final snapshot = [
+    final entries = [
       for (final path in files)
         (file: File(path), size: 1, modifiedAt: DateTime(2026)),
     ];
@@ -165,6 +165,6 @@ class _GatedRepository extends LocalGalleryRepository {
     _gates.add(gate);
     await gate.future;
     if (fail) throw const FileSystemException('listing failed');
-    return snapshot;
+    return (entries: entries, unreadDirectories: const <Directory>[]);
   }
 }

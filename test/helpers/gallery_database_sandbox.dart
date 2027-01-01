@@ -31,6 +31,7 @@ class PoolGalleryGateway implements GalleryDatabaseGateway {
 /// 当前用例的临时目录与已初始化的图库数据源。
 final class GalleryDatabaseSandbox {
   static const _rejectMetadataTrigger = 'test_reject_gallery_metadata';
+  static const _rejectRelocationTrigger = 'test_reject_gallery_relocation';
 
   late Directory root;
   late GalleryDataSource dataSource;
@@ -46,6 +47,18 @@ final class GalleryDatabaseSandbox {
 
   Future<void> allowMetadataWrites() =>
       _execute('DROP TRIGGER IF EXISTS $_rejectMetadataTrigger');
+
+  /// 图片表拒绝修改路径，直到 [allowRelocations]。
+  Future<void> rejectRelocations() => _execute('''
+    CREATE TRIGGER $_rejectRelocationTrigger
+    BEFORE UPDATE OF file_path ON ${GalleryTables.images}
+    BEGIN
+      SELECT RAISE(ABORT, 'relocation rejected');
+    END
+  ''');
+
+  Future<void> allowRelocations() =>
+      _execute('DROP TRIGGER IF EXISTS $_rejectRelocationTrigger');
 
   /// 之后读写 [table] 都在 SQLite 层报错，直到 [restoreTable]。
   Future<void> breakTable(String table) =>
