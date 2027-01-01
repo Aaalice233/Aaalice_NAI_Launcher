@@ -2,11 +2,13 @@
 <resources>
     <string name="app_name">Aaalice NAI Launcher</string>
     <string name="generation_notification_channel">バックグラウンドタスク</string>
-    <string name="generation_notification_channel_description">進行中の画像生成、Agent タスク、クラウドバックアップをバックグラウンドで継続します</string>
+    <string name="generation_notification_channel_description">進行中の画像生成、Agent タスク、画像処理、クラウドバックアップをバックグラウンドで継続します</string>
     <string name="generation_notification_title">AI タスクを実行中</string>
     <string name="generation_notification_text">画像生成または Agent タスクを実行中です。タップしてアプリに戻ります。</string>
+    <string name="image_processing_notification_title">画像を処理中</string>
+    <string name="image_processing_notification_text">画像を拡大または処理しています。タップしてアプリに戻ります。</string>
     <string name="cloud_backup_notification_title">クラウドバックアップを実行中</string>
     <string name="cloud_backup_notification_text">バックアップまたは復元を実行中です。タップしてアプリに戻ります。</string>
     <string name="combined_notification_title">タスクを実行中</string>
-    <string name="combined_notification_text">AI タスクとクラウドバックアップを実行中です。タップしてアプリに戻ります。</string>
+    <string name="combined_notification_text">複数のタスクを実行中です。タップしてアプリに戻ります。</string>
 </resources>

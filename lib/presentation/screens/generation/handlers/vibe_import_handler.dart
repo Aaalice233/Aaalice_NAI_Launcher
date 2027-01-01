@@ -404,54 +404,66 @@ class VibeImportHandler {
           generationParamsNotifierProvider.notifier,
         );
 
-        for (final vibe in vibes) {
-          final preparedVibe = await paramsNotifier
-              .prepareVibeForLibraryParamSave(
-                vibe,
-                strength: strength,
-                infoExtracted: infoExtracted,
-                model: generationParams.model,
-              );
-          if (preparedVibe == null) {
-            throw StateError(l10n.vibe_import_reencodeFailed(vibe.displayName));
-          }
-
-          // 使用用户设置的参数创建新的 vibe
-          final vibeWithParams = preparedVibe.normalizedForLibraryStorage();
-
-          final existingEntry = await storageService.findEntryByName(name);
-
-          if (!overwriteOriginal && existingEntry != null) {
-            // 已存在相同名称：删除旧条目
-            await storageService.deleteEntry(existingEntry.id);
-            reusedCount++;
-          }
-
-          final shouldOverwrite =
-              overwriteOriginal &&
-              overwriteCandidate != null &&
-              vibes.length == 1;
-          final entry = shouldOverwrite
-              ? overwriteCandidate.update(
-                  vibeDisplayName: vibeWithParams.displayName,
-                  vibeEncoding: vibeWithParams.vibeEncoding,
-                  vibeThumbnail: vibeWithParams.thumbnail,
-                  rawImageData: vibeWithParams.rawImageData,
-                  strength: vibeWithParams.strength,
-                  infoExtracted: vibeWithParams.infoExtracted,
-                  sourceType: vibeWithParams.sourceType,
-                  thumbnail:
-                      overwriteCandidate.thumbnail ?? vibeWithParams.thumbnail,
-                )
-              : VibeLibraryEntry.fromVibeReference(
-                  name: vibes.length == 1
-                      ? name
-                      : '$name - ${vibe.displayName}',
-                  vibeData: vibeWithParams,
+        Future<void> save() async {
+          for (final vibe in vibes) {
+            final preparedVibe = await paramsNotifier
+                .prepareVibeForLibraryParamSave(
+                  vibe,
+                  strength: strength,
+                  infoExtracted: infoExtracted,
+                  model: generationParams.model,
                 );
-          await storageService.saveEntry(entry);
-          savedCount++;
+            if (preparedVibe == null) {
+              throw StateError(
+                l10n.vibe_import_reencodeFailed(vibe.displayName),
+              );
+            }
+
+            // 使用用户设置的参数创建新的 vibe
+            final vibeWithParams = preparedVibe.normalizedForLibraryStorage();
+
+            final existingEntry = await storageService.findEntryByName(name);
+
+            if (!overwriteOriginal && existingEntry != null) {
+              // 已存在相同名称：删除旧条目
+              await storageService.deleteEntry(existingEntry.id);
+              reusedCount++;
+            }
+
+            final shouldOverwrite =
+                overwriteOriginal &&
+                overwriteCandidate != null &&
+                vibes.length == 1;
+            final entry = shouldOverwrite
+                ? overwriteCandidate.update(
+                    vibeDisplayName: vibeWithParams.displayName,
+                    vibeEncoding: vibeWithParams.vibeEncoding,
+                    vibeThumbnail: vibeWithParams.thumbnail,
+                    rawImageData: vibeWithParams.rawImageData,
+                    strength: vibeWithParams.strength,
+                    infoExtracted: vibeWithParams.infoExtracted,
+                    sourceType: vibeWithParams.sourceType,
+                    thumbnail:
+                        overwriteCandidate.thumbnail ??
+                        vibeWithParams.thumbnail,
+                  )
+                : VibeLibraryEntry.fromVibeReference(
+                    name: vibes.length == 1
+                        ? name
+                        : '$name - ${vibe.displayName}',
+                    vibeData: vibeWithParams,
+                  );
+            await storageService.saveEntry(entry);
+            savedCount++;
+          }
         }
+
+        await paramsNotifier.runVibeLibrarySave(
+          vibes,
+          infoExtracted: infoExtracted,
+          model: generationParams.model,
+          save: save,
+        );
 
         if (context.mounted) {
           final message = _buildSaveMessage(savedCount, reusedCount);

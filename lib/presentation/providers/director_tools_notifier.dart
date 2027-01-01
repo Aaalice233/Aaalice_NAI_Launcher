@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/services/android_foreground_task_service.dart';
 import '../../core/utils/app_logger.dart';
 import '../../core/utils/byte_content.dart';
 import '../../core/utils/encoded_image_dimensions.dart';
@@ -293,7 +294,8 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
   /// 取消正在跑的 Pixel Snap。其它工具没有取消入口。
   void cancelRun() => _pixelSnapCancellation?.cancel();
 
-  /// [adopt] 在这次运行有结果时登记它，页面已经关掉也照常调用。
+  /// [adopt] 在这次运行有结果时登记它，页面已经关掉也照常调用；付费工具要到
+  /// 登记完成才释放安卓前台服务，已扣点的结果切到后台也能保存。
   Future<void> runTool(
     DirectorToolsState request, {
     Future<void> Function()? adopt,
@@ -331,15 +333,20 @@ class DirectorToolsNotifier extends Notifier<DirectorToolsState> {
       return;
     }
 
-    final images = await _runRemoteTool(run, request);
-    if (images.isEmpty) return;
-    if (identical(run, _shownRun)) {
-      await adopt?.call();
-    } else {
-      await _register(
-        request.copyWith(results: images, selectedResultIndex: 0),
-      );
-    }
+    await ref.read(androidForegroundTaskServiceProvider).run(
+      AndroidForegroundTask.imageProcessing,
+      () async {
+        final images = await _runRemoteTool(run, request);
+        if (images.isEmpty) return;
+        if (identical(run, _shownRun)) {
+          await adopt?.call();
+        } else {
+          await _register(
+            request.copyWith(results: images, selectedResultIndex: 0),
+          );
+        }
+      },
+    );
   }
 
   /// 结束 [run]；期间换了图时只解除占用，不把 [apply] 的内容写到新图上。

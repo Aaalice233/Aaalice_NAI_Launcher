@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/services/android_foreground_task_service.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../data/datasources/remote/nai_image_enhancement_api_service.dart';
 import '../../../data/services/auth_provider.dart';
@@ -79,6 +80,19 @@ class NovelAiUpscaleTaskNotifier extends Notifier<NovelAiUpscaleTaskState> {
       status: NovelAiUpscaleTaskStatus.running,
       announces: announces,
     );
+    return ref
+        .read(androidForegroundTaskServiceProvider)
+        .run(
+          AndroidForegroundTask.imageProcessing,
+          () => _upscale(sourceImage, adopt: adopt, announces: announces),
+        );
+  }
+
+  Future<NovelAiUpscaleOutcome> _upscale(
+    Uint8List sourceImage, {
+    required Future<void> Function(Uint8List result) adopt,
+    required bool announces,
+  }) async {
     final subscriptionNotifier = ref.read(
       subscriptionNotifierProvider.notifier,
     );

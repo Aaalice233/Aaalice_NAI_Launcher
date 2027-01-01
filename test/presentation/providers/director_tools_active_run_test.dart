@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:nai_launcher/core/services/android_foreground_task_service.dart';
 import 'package:nai_launcher/core/services/pixel_snap/pixel_snap_options.dart';
 import 'package:nai_launcher/core/services/pixel_snap/pixel_snap_progress.dart';
 import 'package:nai_launcher/core/services/pixel_snap/pixel_snap_service.dart';
@@ -17,6 +18,7 @@ import 'package:nai_launcher/presentation/providers/director_tools_notifier.dart
 import 'package:nai_launcher/presentation/providers/image_generation_provider.dart';
 import 'package:nai_launcher/presentation/providers/subscription_provider.dart';
 
+import '../../helpers/recording_foreground_service.dart';
 import '../../helpers/recording_image_registrar.dart';
 
 final _imageA = _png(16);
@@ -40,6 +42,7 @@ void main() {
   late _PendingApi api;
   late RecordingImageRegistrar registrar;
   late _PendingPixelSnap pixelSnap;
+  late RecordingForegroundService android;
   late ProviderContainer container;
   late DirectorToolsNotifier notifier;
 
@@ -47,6 +50,7 @@ void main() {
     api = _PendingApi();
     registrar = RecordingImageRegistrar();
     pixelSnap = _PendingPixelSnap();
+    android = RecordingForegroundService();
     container = ProviderContainer(
       overrides: [
         authNotifierProvider.overrideWith(_Authenticated.new),
@@ -54,6 +58,7 @@ void main() {
         subscriptionNotifierProvider.overrideWith(_IdleSubscription.new),
         imageGenerationNotifierProvider.overrideWith(() => registrar),
         pixelSnapServiceProvider.overrideWithValue(pixelSnap),
+        androidForegroundTaskServiceProvider.overrideWithValue(android.service),
       ],
     );
     addTearDown(container.dispose);
@@ -168,6 +173,22 @@ void main() {
     api.requests.last.complete(DirectorToolOutput.single(_result));
     await second;
     expect(read().result, _result);
+  });
+
+  test('安卓：运行中换了图，前台服务也持有到旧结果写完盘', () async {
+    final writing = registrar.writing = Completer<void>();
+    await notifier.init(_imageA);
+    final first = run();
+    await pumpEventQueue();
+    await notifier.init(_imageB);
+    api.requests.single.complete(DirectorToolOutput.single(_result));
+    await pumpEventQueue();
+    expect(registrar.saved, [_result]);
+    expect(android.calls, ['start imageProcessing']);
+
+    writing.complete();
+    await first;
+    expect(android.calls, ['start imageProcessing', 'stop']);
   });
 
   test('运行中换图后旧请求失败，新图不显示它的错误并恢复可用', () async {

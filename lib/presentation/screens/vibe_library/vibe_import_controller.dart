@@ -541,20 +541,23 @@ class VibeImportController {
       String? encoding;
       String? errorMessage;
       try {
-        encoding = await generation
-            .encodeVibeWithCache(
-              image.bytes,
-              model: model,
-              informationExtracted: config.infoExtracted,
-              vibeName: config.name,
-            )
-            .timeout(
-              const Duration(seconds: 30),
-              onTimeout: () {
-                errorMessage = l10n.vibeLibrary_encodeTimeout;
-                return null;
-              },
-            );
+        final requested = Completer<void>();
+        final encoded = generation.encodeVibeWithCache(
+          image.bytes,
+          model: model,
+          informationExtracted: config.infoExtracted,
+          vibeName: config.name,
+          onRequest: requested.complete,
+        );
+        // 等用户答复通知权限不计时，否则请求还没发出就提示超时
+        await Future.any([requested.future, encoded]);
+        encoding = await encoded.timeout(
+          const Duration(seconds: 30),
+          onTimeout: () {
+            errorMessage = l10n.vibeLibrary_encodeTimeout;
+            return null;
+          },
+        );
       } catch (error, stackTrace) {
         errorMessage = '$error';
         AppLogger.e(
