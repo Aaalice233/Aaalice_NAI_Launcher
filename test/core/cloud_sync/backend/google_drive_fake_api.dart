@@ -11,6 +11,9 @@ class FakeDriveApi implements HttpClientAdapter {
 
   final bool forceSingleItemPages;
   final Map<String, FakeDriveFile> files = {};
+
+  /// Files by query, kept while the pages of a listing are read.
+  final Map<String, List<FakeDriveFile>> _listings = {};
   final List<RequestOptions> requests = [];
   var remainingRateLimits = 0;
   var rateLimitResponses = 0;
@@ -121,20 +124,25 @@ class FakeDriveApi implements HttpClientAdapter {
     return _response(500, 'unexpected ${options.method} $path');
   }
 
-  ResponseBody _list(Uri uri) {
-    final query = uri.queryParameters['q'] ?? '';
+  List<FakeDriveFile> _matching(String query) {
     final name = RegExp(r"name = '([^']+)'").firstMatch(query)?.group(1);
     final type = RegExp(
       r"key='recordType' and value='([^']+)'",
     ).firstMatch(query)?.group(1);
-    final filtered = files.values
+    return files.values
         .where(isListed)
         .where((file) => name == null || file.name == name)
         .where(
           (file) => type == null || file.appProperties['recordType'] == type,
         )
         .toList();
+  }
+
+  ResponseBody _list(Uri uri) {
+    final query = uri.queryParameters['q'] ?? '';
     final offset = int.tryParse(uri.queryParameters['pageToken'] ?? '') ?? 0;
+    if (offset == 0) _listings[query] = _matching(query);
+    final filtered = _listings[query]!;
     final requested =
         int.tryParse(uri.queryParameters['pageSize'] ?? '') ?? 100;
     final count = forceSingleItemPages ? 1 : requested;

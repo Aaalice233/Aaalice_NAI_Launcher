@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -15,25 +14,22 @@ const _settingBytes = 20 * 1024;
 const _settingCount = 30;
 
 void main() {
-  late Directory root;
   late CoordinatorTestBackend backend;
   late MemorySyncDevice desktop;
   late MemorySyncDevice phone;
 
   bool isUsage(String recordId) => recordId.startsWith('usage-');
 
-  setUp(() async {
-    root = await Directory.systemTemp.createTemp('cloud-sync-append-only-');
+  setUp(() {
     backend = CoordinatorTestBackend();
-    desktop = MemorySyncDevice(root, 'desktop', () async => backend)
+    desktop = MemorySyncDevice(() async => backend)
       ..put([
         for (var index = 0; index < _settingCount; index++) _setting(index),
       ])
       ..storage.isAppendOnly = isUsage;
-    phone = MemorySyncDevice(root, 'phone', () async => backend)
+    phone = MemorySyncDevice(() async => backend)
       ..storage.isAppendOnly = isUsage;
   });
-  tearDown(() => root.delete(recursive: true));
 
   /// The packs and manifest pages that [push] adds to the cloud.
   Future<List<Uint8List>> uploads(Future<void> Function() push) async {

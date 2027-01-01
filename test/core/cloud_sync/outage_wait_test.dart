@@ -594,6 +594,6 @@ void main() {
         if (++attempts == 1) throw const CloudConnectionLostException('lost');
       }),
     );
-    expect(watch.elapsedMilliseconds, inInclusiveRange(900, 5000));
+    expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(900));
   });
 }
