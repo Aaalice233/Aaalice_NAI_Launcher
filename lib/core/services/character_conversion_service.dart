@@ -95,6 +95,14 @@ class CharacterConversionService {
         final position = config.resolvePosition(uiChar);
         positionX = position.column;
         positionY = position.row;
+      } else if (uiChar.positionMode ==
+              ui_character.CharacterPositionMode.custom &&
+          uiChar.customPosition != null) {
+        final position = ui_character.CharacterPositionLayout.clampPosition(
+          uiChar.customPosition!,
+        );
+        positionX = position.column;
+        positionY = position.row;
       }
 
       // 先展开别名，再由共享解析器拆分角色词库扩展语法。这样通过

@@ -1177,6 +1177,8 @@ class UcPresets {
       caseSensitive: false,
     );
 
+    if (!nsfwPattern.hasMatch(prompt)) return prompt;
+
     var result = prompt.replaceAll(nsfwPattern, '');
 
     // 清理可能残留的多余逗号和空格

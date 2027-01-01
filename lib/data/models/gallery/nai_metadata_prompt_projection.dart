@@ -115,23 +115,33 @@ class NaiMetadataPromptProjection {
     if (!hasSeparatedFields) return metadata.prompt;
 
     final mainTags = _splitPromptSegments(metadata.prompt);
-    _removeLeadingSegments(
-      mainTags,
-      _splitPromptEntries(metadata.fixedPrefixTags),
-    );
-    _removeTrailingSegments(
-      mainTags,
-      _splitPromptEntries(metadata.qualityTags),
-    );
+    var removed = false;
+    removed =
+        _removeLeadingSegments(
+          mainTags,
+          _splitPromptEntries(metadata.fixedPrefixTags),
+        ) ||
+        removed;
+    removed =
+        _removeTrailingSegments(
+          mainTags,
+          _splitPromptEntries(metadata.qualityTags),
+        ) ||
+        removed;
     if (hasRecordedTransparentBackgroundTag) {
-      _removeTrailingSegments(mainTags, const [
-        QualityTags.transparentBackgroundTag,
-      ]);
+      removed =
+          _removeTrailingSegments(mainTags, const [
+            QualityTags.transparentBackgroundTag,
+          ]) ||
+          removed;
     }
-    _removeTrailingSegments(
-      mainTags,
-      _splitPromptEntries(metadata.fixedSuffixTags),
-    );
+    removed =
+        _removeTrailingSegments(
+          mainTags,
+          _splitPromptEntries(metadata.fixedSuffixTags),
+        ) ||
+        removed;
+    if (!removed) return metadata.prompt;
     return mainTags.join(', ');
   }
 
@@ -258,20 +268,22 @@ class NaiMetadataPromptProjection {
   static List<String> _splitPromptEntries(List<String> entries) =>
       entries.expand(_splitPromptSegments).toList();
 
-  static void _removeLeadingSegments(
+  static bool _removeLeadingSegments(
     List<String> source,
     List<String> expected,
   ) {
-    if (!promptSegmentsMatchAt(source, expected, 0)) return;
+    if (!promptSegmentsMatchAt(source, expected, 0)) return false;
     source.removeRange(0, expected.length);
+    return true;
   }
 
-  static void _removeTrailingSegments(
+  static bool _removeTrailingSegments(
     List<String> source,
     List<String> expected,
   ) {
     final offset = source.length - expected.length;
-    if (!promptSegmentsMatchAt(source, expected, offset)) return;
+    if (!promptSegmentsMatchAt(source, expected, offset)) return false;
     source.removeRange(offset, source.length);
+    return true;
   }
 }
