@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +55,45 @@ void main() {
       reason: 'the final card must be onstage, not parked in the cache area',
     );
     expect(tester.getRect(lastCard).overlaps(Offset.zero & _viewport), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('scrolling passes every group to the end and back to the top', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(_viewport);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final images = [
+      ..._imagesOn('today', _fixedNow, 40),
+      ..._imagesOn('yesterday', DateTime(2026, 10, 23), 1),
+      ..._imagesOn('earlier', DateTime(2026, 8, 1), 90),
+    ];
+    await _pumpGroupedGrid(
+      tester,
+      images: images,
+      cardHeight: (record) => 60.0 + record.size * 37 % 110,
+    );
+    final position = _scrollPosition(tester);
+    final topLayout = _visibleCardRects(tester);
+    final seen = {...topLayout.keys};
+
+    while (position.pixels < position.maxScrollExtent) {
+      final before = position.pixels;
+      position.jumpTo(math.min(before + 150, position.maxScrollExtent));
+      await tester.pump();
+      expect(position.pixels, greaterThan(before));
+      seen.addAll(_visibleCardRects(tester).keys);
+    }
+    expect(seen, {for (final image in images) image.path});
+    expect(find.byKey(const ValueKey('earlier-89')), findsOneWidget);
+
+    while (position.pixels > 0) {
+      final before = position.pixels;
+      position.jumpTo(math.max(before - 150, 0));
+      await tester.pump();
+      expect(position.pixels, lessThan(before));
+    }
+    expect(_visibleCardRects(tester), topLayout);
     expect(tester.takeException(), isNull);
   });
 
@@ -222,6 +263,7 @@ Future<void> _pumpGroupedGrid(
   void Function(ImageDateGroup category)? onScrollToGroup,
   DateTime Function() clock = _fixedClock,
   Locale? locale,
+  double Function(LocalImageRecord record)? cardHeight,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -237,7 +279,10 @@ Future<void> _pumpGroupedGrid(
             itemWidth: 180,
             onScrollToGroup: onScrollToGroup,
             clock: clock,
-            buildCard: (record) => _ProbeCard(key: ValueKey(record.path)),
+            buildCard: (record) => _ProbeCard(
+              key: ValueKey(record.path),
+              height: cardHeight?.call(record) ?? _cardHeight,
+            ),
           ),
         ),
       ),
@@ -248,6 +293,13 @@ Future<void> _pumpGroupedGrid(
 
 ScrollPosition _scrollPosition(WidgetTester tester) =>
     tester.state<ScrollableState>(find.byType(Scrollable)).position;
+
+Map<String, Rect> _visibleCardRects(WidgetTester tester) => {
+  for (final element in find.byType(_ProbeCard).evaluate())
+    (element.widget.key! as ValueKey<String>).value: tester.getRect(
+      find.byKey(element.widget.key!),
+    ),
+};
 
 Future<void> _scrollToEnd(WidgetTester tester) async {
   final position = _scrollPosition(tester);
@@ -260,8 +312,10 @@ Future<void> _scrollToEnd(WidgetTester tester) async {
 }
 
 class _ProbeCard extends StatelessWidget {
-  const _ProbeCard({super.key});
+  const _ProbeCard({super.key, required this.height});
+
+  final double height;
 
   @override
-  Widget build(BuildContext context) => const SizedBox(height: _cardHeight);
+  Widget build(BuildContext context) => SizedBox(height: height);
 }
