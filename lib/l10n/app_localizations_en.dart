@@ -9016,6 +9016,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get sendToHome_aliasNotNeededForFixedTag =>
+      'Fixed tags stay in two-way sync with the library entry, so no alias is needed';
+
+  @override
   String get sendToHome_preview => 'Send Preview';
 
   @override

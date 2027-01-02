@@ -11,6 +11,7 @@ import '../providers/character_prompt_provider.dart';
 import '../providers/fixed_tags_provider.dart';
 import '../providers/image_generation_provider.dart';
 import '../providers/quality_preset_provider.dart';
+import '../providers/recognizable_fixed_tags_provider.dart';
 import 'metadata_import_applier.dart';
 import 'fixed_tag_import_resolution.dart';
 import 'prompt_preset_import_utils.dart';
@@ -49,7 +50,7 @@ class MetadataImportCoordinator {
         fixedTagResolution ??
         resolveFixedTagImport(
           metadata: metadata,
-          entries: read(fixedTagsNotifierProvider).entries,
+          entries: read(recognizableFixedTagsProvider).entries,
         );
     final resolvedMetadata = resolution.metadata;
     final characterIndices = _selectedCharacterIndices(

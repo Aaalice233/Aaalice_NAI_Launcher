@@ -12,8 +12,8 @@ import '../../core/utils/nai_resolution_adapter.dart';
 import '../../data/models/gallery/nai_image_metadata.dart';
 import '../../data/models/image/image_params.dart';
 import '../../data/services/image_metadata_service.dart';
-import '../providers/fixed_tags_provider.dart';
 import '../providers/image_generation_provider.dart';
+import '../providers/recognizable_fixed_tags_provider.dart';
 import '../providers/reverse_prompt_provider.dart';
 import '../router/app_routes.dart';
 import '../screens/derivatives/derivative_editor_launcher.dart';
@@ -237,7 +237,7 @@ class ImageSendActionDispatcher {
     try {
       metadata = await ImageMetadataService().getMetadataFromBytes(bytes);
       if (metadata != null) {
-        final fixedTags = ref.read(fixedTagsNotifierProvider);
+        final fixedTags = ref.read(recognizableFixedTagsProvider);
         metadata = matchMetadataFixedTags(
           metadata: metadata,
           positiveEntries: fixedTags.positiveEntries,

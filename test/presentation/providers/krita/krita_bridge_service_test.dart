@@ -104,6 +104,31 @@ void main() {
       );
     });
 
+    test('reports an unfinished prompt instead of staying silent', () async {
+      final sent = <Map<String, dynamic>>[];
+      final service = KritaBridgeService(
+        readBaseParams: () => const ImageParams(prompt: '1girl'),
+        readPromptSnapshot: (_) =>
+            throw const FormatException('Unfinished disabled prompt fragment'),
+        send: sent.add,
+        isUiGenerating: () => false,
+        authGuard: () => true,
+        generateStream: (_) => const Stream.empty(),
+        generateFallback: (_) async => const [],
+        registerExternalImage: (_, {required params, addToDisplay}) async =>
+            null,
+        cancelGeneration: () {},
+      );
+
+      await service.handle(const KritaGetParamsMessage(id: 'params-1'));
+
+      expect(sent, hasLength(1));
+      expect(sent.single['type'], 'error');
+      expect(sent.single['code'], 'invalid_request');
+      // The plugin only shows errors without an id while nothing is generating.
+      expect(sent.single, isNot(contains('id')));
+    });
+
     test('rejects generation while launcher UI is generating', () async {
       final sent = <Map<String, dynamic>>[];
       var streamCalled = false;

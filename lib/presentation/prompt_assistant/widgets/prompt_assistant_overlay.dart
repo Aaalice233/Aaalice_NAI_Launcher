@@ -10,8 +10,8 @@ import '../../adaptive/adaptive_presenter.dart';
 import '../../adaptive/interaction_policy.dart';
 import '../../../core/utils/localization_extension.dart';
 import '../../../data/models/character/character_prompt.dart';
-import '../../providers/fixed_tags_provider.dart';
 import '../../providers/prompt_editor_preferences_provider.dart';
+import '../../providers/recognizable_fixed_tags_provider.dart';
 import '../../providers/tag_library_page_provider.dart';
 import '../../widgets/tag_library/tag_library_picker_dialog.dart';
 import '../../../data/models/prompt_assistant/prompt_assistant_models.dart';
@@ -337,7 +337,7 @@ class _PromptAssistantOverlayState
   String _assistantInputText() {
     if (!widget.stripFixedTagsFromInput) return widget.controller.text;
     return ref
-        .read(fixedTagsNotifierProvider)
+        .read(recognizableFixedTagsProvider)
         .stripFromPrompt(widget.controller.text);
   }
 

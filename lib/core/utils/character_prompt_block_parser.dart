@@ -237,28 +237,31 @@ abstract final class CharacterPromptBlockParser {
 
     var result = source;
     for (final block in blocks.reversed) {
-      var start = block.range.start;
-      var end = block.range.end;
-
-      while (start > 0 && _isHorizontalWhitespace(result[start - 1])) {
-        start--;
-      }
-      if (start > 0 && result[start - 1] == ',') {
-        start--;
-      } else {
-        while (end < result.length && _isHorizontalWhitespace(result[end])) {
-          end++;
-        }
-        if (end < result.length && result[end] == ',') {
-          end++;
-          while (end < result.length && _isHorizontalWhitespace(result[end])) {
-            end++;
-          }
-        }
-      }
-      result = result.replaceRange(start, end, '');
+      result = removeSegment(result, block.range.start, block.range.end);
     }
     return result.trim();
+  }
+
+  /// Removes a range together with one adjacent comma, so that no empty segment
+  /// is left behind.
+  static String removeSegment(String source, int start, int end) {
+    while (start > 0 && _isHorizontalWhitespace(source[start - 1])) {
+      start--;
+    }
+    if (start > 0 && source[start - 1] == ',') {
+      start--;
+    } else {
+      while (end < source.length && _isHorizontalWhitespace(source[end])) {
+        end++;
+      }
+      if (end < source.length && source[end] == ',') {
+        end++;
+        while (end < source.length && _isHorizontalWhitespace(source[end])) {
+          end++;
+        }
+      }
+    }
+    return source.replaceRange(start, end, '');
   }
 
   static bool _isEscaped(String source, int index) {

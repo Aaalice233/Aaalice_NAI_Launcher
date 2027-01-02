@@ -192,7 +192,10 @@ class FixedTagsToolbox {
         updatedAt: DateTime.now(),
       );
       await _ref.read(fixedTagsNotifierProvider.notifier).updateEntry(updated);
-      return agentToolJsonResult({'ok': true, 'entry': _entryJson(updated)});
+      return agentToolJsonResult({
+        'ok': true,
+        'entry': _entryJson(_find(updated.id)!),
+      });
     },
   );
 

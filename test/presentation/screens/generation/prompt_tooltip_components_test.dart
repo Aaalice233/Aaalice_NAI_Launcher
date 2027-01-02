@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nai_launcher/data/models/character/character_prompt.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_entry.dart';
 import 'package:nai_launcher/data/models/fixed_tag/fixed_tag_prompt_type.dart';
+import 'package:nai_launcher/data/models/tag_library/tag_library_entry.dart';
 import 'package:nai_launcher/presentation/providers/alias_resolver_service.dart';
+import 'package:nai_launcher/presentation/providers/tag_library_page_provider.dart';
 import 'package:nai_launcher/l10n/app_localizations.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/prompt_input_tooltips.dart';
 import 'package:nai_launcher/presentation/screens/generation/widgets/prompt_tooltip_components.dart';
@@ -553,6 +555,95 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('悬停预览里的固定词按关联的词库条目展开，正向不含负面块', (tester) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    FixedTagEntry alias(
+      FixedTagPromptType promptType,
+      FixedTagPosition position,
+    ) => FixedTagEntry.create(
+      name: '爱丽丝',
+      content: '<爱丽丝>',
+      promptType: promptType,
+      position: position,
+      sourceEntryId: 'linked',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          tagLibraryPageNotifierProvider.overrideWith(
+            _DuplicateNameTagLibrary.new,
+          ),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Consumer(
+            builder: (context, ref, _) {
+              final theme = Theme.of(context);
+              final l10n = AppLocalizations.of(context)!;
+              final aliasResolver = ref.read(
+                aliasResolverServiceProvider.notifier,
+              );
+              const positive = FixedTagPromptType.positive;
+              const negative = FixedTagPromptType.negative;
+              return Scaffold(
+                body: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      PositivePromptTooltip(
+                        theme: theme,
+                        userPrompt: 'smile',
+                        prefixes: [alias(positive, FixedTagPosition.prefix)],
+                        suffixes: [alias(positive, FixedTagPosition.suffix)],
+                        qualityContent: null,
+                        characters: const [],
+                        globalAiChoice: true,
+                        l10n: l10n,
+                        aliasResolver: aliasResolver,
+                      ),
+                      NegativePromptTooltip(
+                        theme: theme,
+                        userNegativePrompt: 'lowres',
+                        prefixes: [alias(negative, FixedTagPosition.prefix)],
+                        suffixes: [alias(negative, FixedTagPosition.suffix)],
+                        ucPresetContent: '',
+                        l10n: l10n,
+                        aliasResolver: aliasResolver,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    String sectionContent(String id) => tester
+        .widget<TooltipSection>(find.byKey(ValueKey('prompt-composition-$id')))
+        .content;
+    const positiveOnly = '1girl, blonde hair';
+    const full = '1girl, blonde hair, negative(red hair)';
+    expect(
+      tester
+          .widgetList<TooltipFinalPromptSection>(
+            find.byType(TooltipFinalPromptSection),
+          )
+          .map((section) => section.prompt),
+      ['$positiveOnly, smile, $positiveOnly', '$full, lowres, $full'],
+    );
+    expect(sectionContent('positive-prefix'), positiveOnly);
+    expect(sectionContent('positive-suffix'), positiveOnly);
+    expect(sectionContent('negative-prefix'), full);
+    expect(sectionContent('negative-suffix'), full);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('组成卡片标题的悬停与按压反馈画在卡片底色之上', (tester) async {
     final theme = ThemeData.dark();
     await tester.pumpWidget(
@@ -855,5 +946,24 @@ void main() {
         expect(padding.padding, const EdgeInsets.only(bottom: 4));
       }
     },
+  );
+}
+
+class _DuplicateNameTagLibrary extends TagLibraryPageNotifier {
+  @override
+  TagLibraryPageState build() => TagLibraryPageState(
+    entries: [
+      for (final (id, content) in [
+        ('other', 'same name, other entry'),
+        ('linked', '1girl, blonde hair, negative(red hair)'),
+      ])
+        TagLibraryEntry(
+          id: id,
+          name: '爱丽丝',
+          content: content,
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+        ),
+    ],
   );
 }

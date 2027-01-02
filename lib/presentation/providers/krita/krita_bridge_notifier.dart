@@ -7,9 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/krita/krita_bridge_server.dart';
 import '../../../core/storage/local_storage_service.dart';
 import '../../../core/utils/app_logger.dart';
+import '../../../core/utils/character_prompt_block_parser.dart';
 import '../../../data/datasources/remote/nai_generation_pacer.dart';
 import '../../../data/datasources/remote/nai_image_generation_api_service.dart';
 import '../../../data/services/auth_provider.dart';
+import '../alias_resolver_service.dart';
 import '../fixed_tags_provider.dart';
 import '../generation/image_workflow_controller.dart';
 import '../image_generation_provider.dart';
@@ -142,11 +144,18 @@ class KritaBridgeNotifier extends Notifier<KritaBridgeState> {
     return KritaBridgeService(
       readBaseParams: () => ref.read(generationParamsNotifierProvider),
       readPromptSnapshot: (params) {
-        final fixedTags = ref.read(fixedTagsNotifierProvider);
+        final aliases = ref.read(aliasResolverServiceProvider.notifier);
+        final fixedTags = ref
+            .read(fixedTagsNotifierProvider)
+            .withEffectiveContent(aliases.expandFixedTag);
         return (
-          prompt: fixedTags.applyToPrompt(params.prompt),
+          prompt: fixedTags.applyToPrompt(
+            CharacterPromptBlockParser.parse(
+              aliases.resolveAliases(params.prompt),
+            ).positivePrompt,
+          ),
           negativePrompt: fixedTags.applyToNegativePrompt(
-            params.negativePrompt,
+            aliases.resolveAliases(params.negativePrompt),
           ),
         );
       },

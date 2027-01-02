@@ -15,7 +15,7 @@ import '../../../../../data/models/gallery/nai_image_metadata.dart';
 import '../../../../../data/models/gallery/nai_prompt_export_codec.dart';
 import '../../../../../data/models/vibe/vibe_reference.dart';
 import '../../../../adaptive/interaction_policy.dart';
-import '../../../../providers/fixed_tags_provider.dart';
+import '../../../../providers/recognizable_fixed_tags_provider.dart';
 import '../../../../utils/fixed_tag_metadata_matcher.dart';
 import '../../add_to_library_dialog.dart';
 import '../../app_toast.dart';
@@ -329,7 +329,7 @@ class _DetailMetadataPanelState extends ConsumerState<DetailMetadataPanel> {
 
   /// 基本信息不依赖元数据，解析中和无元数据时同样展示
   Widget _buildImageDetails(ThemeData theme, NaiImageMetadata? metadata) {
-    final fixedTagsState = ref.watch(fixedTagsNotifierProvider);
+    final fixedTagsState = ref.watch(recognizableFixedTagsProvider);
     final basicInfo = _BasicInfoSection(
       fileInfo: _fileInfo,
       // 有元数据时分辨率归在生成参数里

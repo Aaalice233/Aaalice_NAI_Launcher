@@ -339,14 +339,10 @@ class TagLibraryPageNotifier extends _$TagLibraryPageNotifier {
     TagLibraryEntry updatedEntry, {
     bool failOnPersistenceError = false,
   }) async {
-    // 先记下修改前的内容再落库：固定词同步据此认领内容一致、但还没关联的
-    // 手动固定词。必须在 updateEntryWithoutSync 之前读，之后 state 已是新值。
-    final previousIndex = state.entries.indexWhere(
-      (e) => e.id == updatedEntry.id,
-    );
-    final previousContent = previousIndex == -1
-        ? null
-        : state.entries[previousIndex].content;
+    // 先记下修改前的条目再落库：固定词同步据此认领内容一致、但还没关联的
+    // 手动固定词，并让别名跟随改名。必须在 updateEntryWithoutSync 之前读，
+    // 之后 state 已是新值。
+    final previous = getEntry(updatedEntry.id);
 
     await updateEntryWithoutSync(
       updatedEntry,
@@ -354,7 +350,7 @@ class TagLibraryPageNotifier extends _$TagLibraryPageNotifier {
     );
 
     // 【新增】同步更新关联的固定词
-    await _syncToFixedTags(updatedEntry, previousContent: previousContent);
+    await _syncToFixedTags(updatedEntry, previous: previous);
   }
 
   /// 【新增】更新条目（不带同步）
@@ -403,17 +399,14 @@ class TagLibraryPageNotifier extends _$TagLibraryPageNotifier {
   /// 【新增】同步更新关联的固定词
   ///
   /// 当词库条目更新时，自动更新所有 sourceEntryId 匹配的固定词。
-  /// [previousContent] 见 [updateEntry]：用于认领未关联但内容一致的手动固定词。
+  /// [previous] 见 [updateEntry]。
   Future<void> _syncToFixedTags(
     TagLibraryEntry entry, {
-    String? previousContent,
+    TagLibraryEntry? previous,
   }) async {
     try {
       final fixedTagsNotifier = ref.read(fixedTagsNotifierProvider.notifier);
-      await fixedTagsNotifier.syncFromTagLibrary(
-        entry,
-        previousContent: previousContent,
-      );
+      await fixedTagsNotifier.syncFromTagLibrary(entry, previous: previous);
     } catch (e) {
       AppLogger.w('Failed to sync to fixed tags: $e', 'TagLibraryPage');
     }
