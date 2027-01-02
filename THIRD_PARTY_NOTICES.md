@@ -16,6 +16,8 @@ The original PNG files and complete copyright/license text are retained in
 `assets/icons/ai_brands/`. Monochrome logos use the current theme's foreground
 color at runtime. No icon service is contacted. Logos identify their respective
 model families; their trademarks belong to their respective owners.
+The AI API (aiapi.network) logo is not part of Lobe Icons; it is the
+`https://aiapi.network/brand/icon-512.png` file from its own site.
 
 Source package: `https://registry.npmjs.org/@lobehub/icons-static-png/-/icons-static-png-1.97.0.tgz`
 

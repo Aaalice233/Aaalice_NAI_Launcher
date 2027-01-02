@@ -147,7 +147,7 @@ void main() {
           .whereType<File>()
           .where((file) => file.path.endsWith('.png'))
           .toList();
-      expect(files.length, 53);
+      expect(files.length, 54);
       expect(
         files.fold<int>(0, (size, file) => size + file.lengthSync()),
         lessThan(600 * 1024),
