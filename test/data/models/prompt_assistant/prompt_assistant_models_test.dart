@@ -14,6 +14,11 @@ void main() {
           ProviderProtocol.openaiChatCompletions,
           'moonshotai/kimi-k2.7-code',
         ),
+        ProviderPreset.aiapiNetwork: (
+          'https://api.aiapi.network/v1',
+          ProviderProtocol.openaiChatCompletions,
+          'glm-5.3-flash',
+        ),
         ProviderPreset.xai: (
           'https://api.x.ai/v1',
           ProviderProtocol.openaiResponses,

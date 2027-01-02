@@ -129,6 +129,7 @@ enum ProviderPreset {
   googleVertex,
   deepseek,
   openRouter,
+  aiapiNetwork,
   xai,
   mistral,
   groq,
@@ -169,6 +170,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'DeepSeek';
       case ProviderPreset.openRouter:
         return 'OpenRouter';
+      case ProviderPreset.aiapiNetwork:
+        return 'AI API (aiapi.network)';
       case ProviderPreset.xai:
         return 'xAI';
       case ProviderPreset.mistral:
@@ -226,6 +229,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'deepseek';
       case ProviderPreset.openRouter:
         return 'openrouter';
+      case ProviderPreset.aiapiNetwork:
+        return 'aiapi-network';
       case ProviderPreset.xai:
         return 'xai';
       case ProviderPreset.mistral:
@@ -283,6 +288,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'DeepSeek';
       case ProviderPreset.openRouter:
         return 'OpenRouter';
+      case ProviderPreset.aiapiNetwork:
+        return 'AI API (aiapi.network)';
       case ProviderPreset.xai:
         return 'xAI';
       case ProviderPreset.mistral:
@@ -339,6 +346,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return 'https://api.deepseek.com';
       case ProviderPreset.openRouter:
         return 'https://openrouter.ai/api/v1';
+      case ProviderPreset.aiapiNetwork:
+        return 'https://api.aiapi.network/v1';
       case ProviderPreset.xai:
         return 'https://api.x.ai/v1';
       case ProviderPreset.mistral:
@@ -379,6 +388,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.openaiCompatibleChat:
       case ProviderPreset.deepseek:
       case ProviderPreset.openRouter:
+      case ProviderPreset.aiapiNetwork:
       case ProviderPreset.mistral:
       case ProviderPreset.groq:
       case ProviderPreset.cerebras:
@@ -424,6 +434,8 @@ extension ProviderPresetDefaults on ProviderPreset {
         return const ['deepseek-v4-pro'];
       case ProviderPreset.openRouter:
         return const ['moonshotai/kimi-k2.7-code'];
+      case ProviderPreset.aiapiNetwork:
+        return const ['glm-5.3-flash'];
       case ProviderPreset.xai:
         return const ['grok-4.7'];
       case ProviderPreset.mistral:
@@ -472,6 +484,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.googleVertex:
       case ProviderPreset.deepseek:
       case ProviderPreset.openRouter:
+      case ProviderPreset.aiapiNetwork:
       case ProviderPreset.xai:
       case ProviderPreset.mistral:
       case ProviderPreset.groq:
@@ -499,6 +512,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.gemini:
       case ProviderPreset.googleVertex:
       case ProviderPreset.openRouter:
+      case ProviderPreset.aiapiNetwork:
       case ProviderPreset.xai:
       case ProviderPreset.kimiCoding:
       case ProviderPreset.moonshot:
@@ -554,6 +568,7 @@ extension ProviderPresetDefaults on ProviderPreset {
       case ProviderPreset.googleVertex:
       case ProviderPreset.deepseek:
       case ProviderPreset.openRouter:
+      case ProviderPreset.aiapiNetwork:
       case ProviderPreset.xai:
       case ProviderPreset.mistral:
       case ProviderPreset.groq:
