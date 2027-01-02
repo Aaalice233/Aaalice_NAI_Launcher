@@ -53,6 +53,7 @@ class GalleryDetailDialogLabels {
     required this.score,
     required this.downloadAll,
     required this.sendToReverse,
+    this.sendToPreciseReference = '',
   });
 
   final String sourceName;
@@ -101,6 +102,7 @@ class GalleryDetailDialogLabels {
   final String score;
   final String downloadAll;
   final String sendToReverse;
+  final String sendToPreciseReference;
 }
 
 @immutable
@@ -118,6 +120,7 @@ class GalleryDetailViewModel {
     required this.queueActionPending,
     required this.downloadActionPending,
     required this.reverseActionPending,
+    this.preciseReferenceActionPending = false,
     required this.canToggleFavorite,
     required this.isOutputFiltered,
   });
@@ -134,6 +137,7 @@ class GalleryDetailViewModel {
   final bool queueActionPending;
   final bool downloadActionPending;
   final bool reverseActionPending;
+  final bool preciseReferenceActionPending;
   final bool canToggleFavorite;
   final bool Function(String tag) isOutputFiltered;
 
@@ -181,6 +185,7 @@ class GalleryDetailActions {
     required this.showTagMenu,
     this.downloadAll,
     this.sendToReverse,
+    this.sendToPreciseReference,
   });
 
   final VoidCallback close;
@@ -198,6 +203,7 @@ class GalleryDetailActions {
   final void Function(String tag, TapUpDetails details) showTagMenu;
   final Future<void> Function(List<GalleryMedia> media)? downloadAll;
   final Future<void> Function(GalleryMedia media)? sendToReverse;
+  final Future<void> Function(GalleryMedia media)? sendToPreciseReference;
 }
 
 bool galleryMediaHasOriginal(GalleryMedia media) {

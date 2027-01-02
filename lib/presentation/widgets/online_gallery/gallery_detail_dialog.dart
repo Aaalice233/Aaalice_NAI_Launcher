@@ -36,6 +36,7 @@ class GalleryDetailDialog extends ConsumerStatefulWidget {
     required this.onBlacklistChanged,
     this.onDownloadAll,
     this.onSendToReverse,
+    this.onSendToPreciseReference,
     this.isOutputFiltered,
     this.prefetchCoordinator,
     this.embedded = false,
@@ -59,6 +60,7 @@ class GalleryDetailDialog extends ConsumerStatefulWidget {
   final VoidCallback onBlacklistChanged;
   final Future<void> Function(List<GalleryMedia> media)? onDownloadAll;
   final Future<void> Function(GalleryMedia media)? onSendToReverse;
+  final Future<void> Function(GalleryMedia media)? onSendToPreciseReference;
   final bool Function(String tag)? isOutputFiltered;
   final OnlineGalleryPrefetchCoordinator? prefetchCoordinator;
   final bool embedded;
@@ -145,6 +147,7 @@ class _GalleryDetailDialogState extends ConsumerState<GalleryDetailDialog> {
       queueActionPending: _controller.queueActionPending,
       downloadActionPending: _controller.downloadActionPending,
       reverseActionPending: _controller.reverseActionPending,
+      preciseReferenceActionPending: _controller.preciseReferenceActionPending,
       canToggleFavorite: widget.canToggleFavorite,
       isOutputFiltered: outputFilter,
     );
@@ -175,6 +178,11 @@ class _GalleryDetailDialogState extends ConsumerState<GalleryDetailDialog> {
           ? null
           : (media) =>
                 _controller.sendToReverse(() => widget.onSendToReverse!(media)),
+      sendToPreciseReference: widget.onSendToPreciseReference == null
+          ? null
+          : (media) => _controller.sendToPreciseReference(
+              () => widget.onSendToPreciseReference!(media),
+            ),
     );
     return GalleryDetailDialogView(
       controller: _controller,

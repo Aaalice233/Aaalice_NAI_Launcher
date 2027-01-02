@@ -27,6 +27,7 @@ import '../../providers/reverse_prompt_provider.dart';
 import '../../providers/derivative_tools_settings_provider.dart';
 import '../../services/gallery_prompt_projection_service.dart';
 import '../../services/generation_prompt_transfer_service.dart';
+import '../../utils/online_gallery_precise_reference_helper.dart';
 import '../../widgets/common/app_toast.dart';
 import '../../widgets/queue/enqueue_result_toast.dart';
 import '../../widgets/online_gallery/gallery_detail_dialog.dart';
@@ -161,6 +162,7 @@ class OnlineGalleryDetailLauncher {
             score: l10n.onlineGallery_score,
             downloadAll: l10n.onlineGallery_downloadAllMedia,
             sendToReverse: l10n.onlineGallery_sendToReversePrompt,
+            sendToPreciseReference: l10n.localGallery_sendToPreciseReference,
           ),
           onCopyPrompt: (media) =>
               unawaited(_showPromptCopy(context, item, detail, media)),
@@ -202,6 +204,8 @@ class OnlineGalleryDetailLauncher {
               _downloadGalleryMediaBatch(context, item, media),
           onSendToReverse: (media) =>
               _sendGalleryMediaToReverse(context, item, media),
+          onSendToPreciseReference: (media) =>
+              _sendGalleryMediaToPreciseReference(dialogContext, media),
         ),
       );
     } catch (error) {
@@ -345,6 +349,20 @@ class OnlineGalleryDetailLauncher {
         );
       }
     }
+  }
+
+  Future<void> _sendGalleryMediaToPreciseReference(
+    BuildContext dialogContext,
+    GalleryMedia media,
+  ) async {
+    final capability = media.capability;
+    final url = capability.isFlutterImage ? capability.imageDisplayUrl : '';
+    await sendOnlineGalleryImageToPreciseReference(
+      context: context,
+      dialogContext: dialogContext,
+      ref: ref,
+      imageUrl: url,
+    );
   }
 
   Future<void> _downloadGalleryMediaBatch(

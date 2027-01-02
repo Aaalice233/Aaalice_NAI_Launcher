@@ -34,6 +34,7 @@ class GalleryDetailController extends ChangeNotifier {
   bool queueActionPending = false;
   bool downloadActionPending = false;
   bool reverseActionPending = false;
+  bool preciseReferenceActionPending = false;
   bool _disposed = false;
   final OnlineGalleryPrefetchCoordinator? _prefetchCoordinator;
 
@@ -168,6 +169,17 @@ class GalleryDetailController extends ChangeNotifier {
       await action();
     } finally {
       reverseActionPending = false;
+      _notifyChanged();
+    }
+  }
+
+  Future<void> sendToPreciseReference(Future<void> Function() action) async {
+    preciseReferenceActionPending = true;
+    _notifyChanged();
+    try {
+      await action();
+    } finally {
+      preciseReferenceActionPending = false;
       _notifyChanged();
     }
   }
