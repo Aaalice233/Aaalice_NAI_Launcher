@@ -44,6 +44,15 @@ void main() {
     });
   });
 
+  group('NaiPromptParser.splitTags', () {
+    test('splits weighted groups but keeps other protected commas', () {
+      expect(
+        NaiPromptParser.splitTags(r'{a, [b, name (c, d)]}, ||e, f||, g\,h'),
+        ['{a', '[b', 'name (c, d)]}', '||e, f||', r'g\,h'],
+      );
+    });
+  });
+
   group('NaiPromptParser.containsFragment', () {
     test('matches complete consecutive fragments', () {
       expect(

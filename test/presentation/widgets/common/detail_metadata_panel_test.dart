@@ -347,6 +347,62 @@ void main() {
   });
 
   testWidgets(
+    'weighted multi-tag fixed entry is pinned and left out of copies',
+    (tester) async {
+      const fragment = '{blue_eyes, long_hair}';
+      final image = img.Image(width: 1, height: 1);
+      final detail = GeneratedImageDetailData(
+        imageBytes: Uint8List.fromList(img.encodePng(image)),
+        metadata: const NaiImageMetadata(prompt: '$fragment, city'),
+      );
+      final fixedEntry = FixedTagEntry.create(
+        name: 'weighted tags',
+        content: 'blue_eyes, long_hair',
+        weight: 1.05,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            fixedTagsNotifierProvider.overrideWith(
+              () => _FakeFixedTagsNotifier(fixedEntry),
+            ),
+          ],
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: DetailMetadataPanel(
+                currentImage: detail,
+                expandedWidth: 600,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final section = tester
+          .widgetList<PromptSection>(find.byType(PromptSection))
+          .first;
+      expect(section.tags, const [fragment, 'city']);
+      expect(section.fixedTagIndexes, {0});
+      expect(find.byIcon(Icons.push_pin), findsOneWidget);
+
+      unawaited(section.onCopy!());
+      await tester.pumpAndSettle();
+
+      final copied = tester
+          .widget<PromptCopyDialog>(find.byType(PromptCopyDialog))
+          .metadata;
+      expect(copied.mainPrompt, 'city');
+      expect(copied.fixedPrefixTags, const [fragment]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'Ctrl+C copies selected metadata text before the viewer shortcut',
     (tester) async {
       const selectedText = 'nai-diffusion-4-5-full';

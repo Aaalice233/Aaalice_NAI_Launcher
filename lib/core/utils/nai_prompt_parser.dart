@@ -33,6 +33,10 @@ class NaiPromptParser {
   static List<String> splitSegments(String prompt) =>
       _splitByDelimiters(prompt);
 
+  /// 逐个标签拆分，权重括号里的逗号也算分隔：`{a, b}` 拆成 `{a` 和 `b}`。
+  static List<String> splitTags(String prompt) =>
+      _splitByDelimiters(prompt, insideWeights: true);
+
   /// 返回用于完整片段身份比较的稳定形式。
   ///
   /// 这里只规范化大小写和空白，不剥离权重，也不做 substring 匹配。
@@ -72,7 +76,10 @@ class NaiPromptParser {
 
   /// 按分隔符拆分提示词
   /// 支持逗号分隔，同时保护特殊语法（如 || 随机选择）
-  static List<String> _splitByDelimiters(String prompt) {
+  static List<String> _splitByDelimiters(
+    String prompt, {
+    bool insideWeights = false,
+  }) {
     final segments = <String>[];
     final buffer = StringBuffer();
     var braceDepth = 0;
@@ -118,8 +125,7 @@ class NaiPromptParser {
 
       // 在顶层遇到逗号时分割
       if (char == ',' &&
-          braceDepth == 0 &&
-          bracketDepth == 0 &&
+          (insideWeights || (braceDepth == 0 && bracketDepth == 0)) &&
           parenDepth == 0 &&
           !inPipe) {
         final segment = buffer.toString().trim();

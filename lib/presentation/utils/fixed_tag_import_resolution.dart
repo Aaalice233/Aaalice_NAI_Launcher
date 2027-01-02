@@ -48,16 +48,21 @@ FixedTagImportResolution resolveFixedTagImport({
   final negative = entries
       .where((entry) => entry.promptType == FixedTagPromptType.negative)
       .toList(growable: false);
-  final inferred = matchMetadataFixedTags(
+  final inferred = inferMetadataFixedTags(
     metadata: metadata,
     positiveEntries: positive,
     negativeEntries: negative,
   );
-  if (_hasRecordedTags(inferred)) {
+  if (inferred.entries.isNotEmpty) {
     return FixedTagImportResolution(
-      metadata: inferred,
+      metadata: inferred.metadata,
       source: FixedTagImportSource.currentLibrary,
-      snapshot: _snapshotFromMatches(inferred, entries),
+      snapshot: FixedTagUsageSnapshot(
+        entries: [
+          for (final (order, entry) in inferred.entries.indexed)
+            FixedTagUsageEntry.fromFixedTag(entry, order: order),
+        ],
+      ),
     );
   }
   return FixedTagImportResolution(
@@ -114,60 +119,4 @@ FixedTagUsageSnapshot _legacySnapshot(NaiImageMetadata metadata) {
     FixedTagPosition.suffix,
   );
   return FixedTagUsageSnapshot(entries: result);
-}
-
-FixedTagUsageSnapshot _snapshotFromMatches(
-  NaiImageMetadata metadata,
-  Iterable<FixedTagEntry> entries,
-) {
-  final matched = <FixedTagUsageEntry>[];
-  void add(
-    List<String> values,
-    FixedTagPromptType promptType,
-    FixedTagPosition position,
-  ) {
-    for (final value in values) {
-      final normalized = normalizeFixedTagMetadataEntry(value);
-      final entry = entries.cast<FixedTagEntry?>().firstWhere(
-        (candidate) =>
-            candidate!.promptType == promptType &&
-            candidate.position == position &&
-            normalizeFixedTagMetadataEntry(candidate.weightedContent) ==
-                normalized,
-        orElse: () => null,
-      );
-      matched.add(
-        entry == null
-            ? FixedTagUsageEntry.legacy(
-                renderedContent: value,
-                position: position,
-                promptType: promptType,
-                order: matched.length,
-              )
-            : FixedTagUsageEntry.fromFixedTag(entry, order: matched.length),
-      );
-    }
-  }
-
-  add(
-    metadata.fixedPrefixTags,
-    FixedTagPromptType.positive,
-    FixedTagPosition.prefix,
-  );
-  add(
-    metadata.fixedSuffixTags,
-    FixedTagPromptType.positive,
-    FixedTagPosition.suffix,
-  );
-  add(
-    metadata.fixedNegativePrefixTags,
-    FixedTagPromptType.negative,
-    FixedTagPosition.prefix,
-  );
-  add(
-    metadata.fixedNegativeSuffixTags,
-    FixedTagPromptType.negative,
-    FixedTagPosition.suffix,
-  );
-  return FixedTagUsageSnapshot(entries: matched);
 }

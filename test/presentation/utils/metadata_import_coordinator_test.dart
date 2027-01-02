@@ -581,6 +581,78 @@ void main() {
     expect(restoredFixed.enabled, isTrue);
   });
 
+  group('没有使用记录的图片含带权重的多标签固定词', () {
+    Future<ProviderContainer> containerWithFixedTags() async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(fixedTagsNotifierProvider.notifier);
+      await notifier.addEntry(
+        name: '画风',
+        content: 'watercolor, soft lighting',
+        weight: 1.05,
+      );
+      await notifier.addEntry(
+        name: '手部',
+        content: 'bad hands, extra fingers',
+        weight: 0.9,
+        position: FixedTagPosition.suffix,
+        promptType: FixedTagPromptType.negative,
+      );
+      return container;
+    }
+
+    NaiImageMetadata generatedWith(FixedTagsState fixedTags) =>
+        NaiImageMetadata(
+          prompt: fixedTags.applyToPrompt('1girl'),
+          negativePrompt: fixedTags.applyToNegativePrompt('watermark'),
+        );
+
+    Future<void> importImage(
+      ProviderContainer container,
+      NaiImageMetadata metadata,
+    ) => MetadataImportCoordinator.apply(
+      read: container.read,
+      metadata: metadata,
+      options: MetadataImportOptions.all(),
+      l10n: AppLocalizationsEn(),
+    );
+
+    test('导入后再次生图，提示词与原图一致', () async {
+      final container = await containerWithFixedTags();
+      final metadata = generatedWith(container.read(fixedTagsNotifierProvider));
+
+      await importImage(container, metadata);
+
+      final params = container.read(generationParamsNotifierProvider);
+      final fixedTags = container.read(fixedTagsNotifierProvider);
+      expect(params.prompt, '1girl');
+      expect(params.negativePrompt, 'watermark');
+      expect(fixedTags.applyToPrompt(params.prompt), metadata.prompt);
+      expect(
+        fixedTags.applyToNegativePrompt(params.negativePrompt),
+        metadata.negativePrompt,
+      );
+    });
+
+    test('生成后改过权重时启用原条目，不另建重复的固定词', () async {
+      final container = await containerWithFixedTags();
+      final notifier = container.read(fixedTagsNotifierProvider.notifier);
+      final sent = container.read(fixedTagsNotifierProvider);
+      final metadata = generatedWith(sent);
+      final original = sent.entries.first;
+      await notifier.updateEntry(original.update(weight: 1.2, enabled: false));
+
+      await importImage(container, metadata);
+
+      final entries = container.read(fixedTagsNotifierProvider).entries;
+      expect(entries.map((entry) => entry.id), [
+        for (final entry in sent.entries) entry.id,
+      ]);
+      expect(entries.first.weight, 1.2);
+      expect(entries.first.enabled, isTrue);
+    });
+  });
+
   group('UC 预设在负向固定前缀之前', () {
     const model = ImageModels.animeDiffusionV45Full;
     final heavy = UcPresets.getPresetContent(model, UcPresetType.heavy);
