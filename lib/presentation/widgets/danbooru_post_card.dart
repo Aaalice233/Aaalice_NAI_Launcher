@@ -25,6 +25,7 @@ import '../adaptive/interaction_policy.dart';
 import '../providers/replication_queue_provider.dart';
 import '../providers/reverse_prompt_provider.dart';
 import '../services/generation_prompt_transfer_service.dart';
+import '../utils/online_gallery_precise_reference_helper.dart';
 import 'common/card_action_buttons.dart';
 import 'common/image_card_actions.dart';
 import 'common/image_card_action_region.dart';
@@ -492,7 +493,7 @@ class _DanbooruPostCardState extends ConsumerState<DanbooruPostCard> {
         },
       ),
       if (widget.post.mediaCapability.isFlutterImage &&
-          widget.post.mediaCapability.imageDisplayUrl.isNotEmpty)
+          widget.post.mediaCapability.imageDisplayUrl.isNotEmpty) ...[
         ImageCardAction(
           id: ImageCardActionId.reversePrompt,
           icon: Icons.manage_search_rounded,
@@ -536,6 +537,17 @@ class _DanbooruPostCardState extends ConsumerState<DanbooruPostCard> {
             }
           },
         ),
+        ImageCardAction(
+          id: ImageCardActionId.preciseReference,
+          icon: Icons.center_focus_strong,
+          label: context.l10n.localGallery_sendToPreciseReference,
+          invoke: () => sendOnlineGalleryImageToPreciseReference(
+            context: context,
+            ref: ref,
+            imageUrl: widget.post.mediaCapability.imageDisplayUrl,
+          ),
+        ),
+      ],
       ImageCardAction(
         id: ImageCardActionId.copyPrompt,
         icon: Icons.copy,

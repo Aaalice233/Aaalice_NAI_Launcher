@@ -77,6 +77,11 @@ class _GalleryDetailActionRailState extends State<GalleryDetailActionRail> {
         media.capability.isFlutterImage &&
         media.capability.imageDisplayUrl.isNotEmpty &&
         actions.sendToReverse != null;
+    final canPreciseReference =
+        media != null &&
+        media.capability.isFlutterImage &&
+        media.capability.imageDisplayUrl.isNotEmpty &&
+        actions.sendToPreciseReference != null;
     final canWatermark =
         media != null &&
         canDownload &&
@@ -120,6 +125,16 @@ class _GalleryDetailActionRailState extends State<GalleryDetailActionRail> {
           onPressed: viewModel.reverseActionPending
               ? null
               : () => actions.sendToReverse!(media),
+        ),
+      if (canPreciseReference)
+        _RailActionEntry(
+          id: 'precise-reference',
+          icon: Icons.center_focus_strong,
+          label: viewModel.labels.sendToPreciseReference,
+          loading: viewModel.preciseReferenceActionPending,
+          onPressed: viewModel.preciseReferenceActionPending
+              ? null
+              : () => actions.sendToPreciseReference!(media),
         ),
       if (actions.downloadAll != null && viewModel.media.length > 1)
         _RailActionEntry(

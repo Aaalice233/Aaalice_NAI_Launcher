@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -627,6 +629,7 @@ void main() {
               onSendToGenerate: (_) {},
               onAddToQueue: (_) async {},
               onSendToReverse: (_) async {},
+              onSendToPreciseReference: (_) async {},
               onDownloadCurrentOriginal: (_) async {},
               onTagSearch: (_) {},
               onBlacklistChanged: () {},
@@ -641,6 +644,7 @@ void main() {
     expect(find.byType(CachedNetworkImage), findsNothing);
     expect(find.byIcon(Icons.play_circle_outline), findsOneWidget);
     expect(find.byTooltip('Reverse'), findsNothing);
+    expect(find.byTooltip('Send to precise reference'), findsNothing);
   });
 
   testWidgets('tag context menu searches one normalized tag', (tester) async {
@@ -1250,6 +1254,80 @@ void main() {
     expect(find.text('Desktop embedded detail'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'action rail exposes send to precise reference and guards duplicate taps',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const item = GalleryItem(
+        id: 11,
+        workId: 'precise-ref-detail',
+        sourceId: GallerySourceId.danbooru,
+      );
+      const media = GalleryMedia(
+        id: 'media-1',
+        mediaType: 'image',
+        previewUrl: 'https://example.invalid/preview.jpg',
+        displayUrl: 'https://example.invalid/sample.jpg',
+        downloadUrl: 'https://example.invalid/original.png',
+      );
+      final completer = Completer<void>();
+      final sentMediaIds = <String>[];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: GalleryDetailDialog(
+                item: item,
+                detail: const GalleryDetail(item: item, media: [media]),
+                isFavorited: false,
+                favoriteLoading: false,
+                canUseGenerationActions: true,
+                labels: _labels(),
+                onCopyPrompt: (_) {},
+                onToggleFavorite: () async => true,
+                onOpenSource: () {},
+                onSendToGenerate: (_) {},
+                onAddToQueue: (_) async {},
+                onDownloadCurrentOriginal: (_) async {},
+                onSendToReverse: (_) async {},
+                onSendToPreciseReference: (selected) {
+                  sentMediaIds.add(selected.id);
+                  return completer.future;
+                },
+                onTagSearch: (_) {},
+                onBlacklistChanged: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final button = find.byKey(
+        const ValueKey('gallery-detail-action-precise-reference'),
+      );
+      expect(button, findsOneWidget);
+
+      await tester.tap(button);
+      await tester.pump();
+      expect(sentMediaIds, ['media-1']);
+      expect(tester.widget<InkWell>(button).onTap, isNull);
+
+      await tester.tap(button);
+      await tester.pump();
+      expect(sentMediaIds, ['media-1']);
+
+      completer.complete();
+      await tester.pump();
+      expect(tester.widget<InkWell>(button).onTap, isNotNull);
+    },
+  );
 }
 
 GalleryDetailDialogLabels _labels({String sourceName = 'Codex'}) {
@@ -1300,5 +1378,6 @@ GalleryDetailDialogLabels _labels({String sourceName = 'Codex'}) {
     score: 'Score',
     downloadAll: 'Download all',
     sendToReverse: 'Reverse',
+    sendToPreciseReference: 'Send to precise reference',
   );
 }

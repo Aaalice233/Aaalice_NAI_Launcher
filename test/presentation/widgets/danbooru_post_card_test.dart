@@ -1,9 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:nai_launcher/core/enums/precise_ref_type.dart';
 import 'package:nai_launcher/core/platform/platform_capabilities.dart';
 import 'package:nai_launcher/core/storage/local_storage_service.dart';
 import 'package:nai_launcher/data/models/character/character_prompt.dart';
@@ -14,6 +17,7 @@ import 'package:nai_launcher/presentation/adaptive/interaction_policy.dart';
 import 'package:nai_launcher/presentation/providers/character_prompt_provider.dart';
 import 'package:nai_launcher/presentation/providers/image_generation_provider.dart';
 import 'package:nai_launcher/presentation/providers/replication_queue_provider.dart';
+import 'package:nai_launcher/presentation/utils/online_gallery_precise_reference_helper.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_card_actions.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_card_hover_motion.dart';
 import 'package:nai_launcher/presentation/widgets/common/image_hover_preview.dart';
@@ -28,6 +32,7 @@ void main() {
 
   tearDown(() {
     PlatformCapabilities.debugOverride = null;
+    debugOnlineGalleryPreciseReferenceImageLoader = null;
   });
 
   testWidgets('hover actions expose the Agent reference callback', (
@@ -129,7 +134,7 @@ void main() {
         tester.getRect(actionsFinder.at(index)),
     ];
 
-    expect(actionRects, hasLength(7));
+    expect(actionRects, hasLength(8));
     expect(actionRects.take(4).map((rect) => rect.left).toSet(), hasLength(1));
     expect(actionRects.skip(4).map((rect) => rect.left).toSet(), hasLength(1));
     expect(actionRects[4].left - actionRects[0].right, closeTo(4, 0.01));
@@ -595,7 +600,7 @@ void main() {
         tester.getRect(actionsFinder.at(index)),
     ];
 
-    expect(actionRects, hasLength(6));
+    expect(actionRects, hasLength(7));
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('online-gallery-card-action-buttons')),
@@ -1027,6 +1032,205 @@ void main() {
 
     expect(find.byTooltip('Read-only favorites'), findsOneWidget);
     expect(find.byTooltip('Unfavorite'), findsNothing);
+  });
+
+  testWidgets(
+    'sending a card to precise reference picks type, adds image, and navigates home',
+    (tester) async {
+      final pngBytes = Uint8List.fromList(const [
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+        0x00,
+        0x00,
+        0x00,
+        0x0D,
+        0x49,
+        0x48,
+        0x44,
+        0x52,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x08,
+        0x06,
+        0x00,
+        0x00,
+        0x00,
+        0x1F,
+        0x15,
+        0xC4,
+        0x89,
+        0x00,
+        0x00,
+        0x00,
+        0x0A,
+        0x49,
+        0x44,
+        0x41,
+        0x54,
+        0x78,
+        0x9C,
+        0x63,
+        0x00,
+        0x01,
+        0x00,
+        0x00,
+        0x05,
+        0x00,
+        0x01,
+        0x0D,
+        0x0A,
+        0x2D,
+        0xB4,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x49,
+        0x45,
+        0x4E,
+        0x44,
+        0xAE,
+        0x42,
+        0x60,
+        0x82,
+      ]);
+      String? loadedUrl;
+      debugOnlineGalleryPreciseReferenceImageLoader = (url) async {
+        loadedUrl = url;
+        return pngBytes;
+      };
+      const post = DanbooruPost(
+        id: 140,
+        width: 600,
+        height: 900,
+        rating: 'g',
+        previewFileUrl: 'https://example.com/preview.jpg',
+        largeFileUrl: 'https://example.com/sample.jpg',
+        tagString: '1girl',
+      );
+      final container = ProviderContainer(
+        overrides: [
+          localStorageServiceProvider.overrideWithValue(_MemoryStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+      final router = GoRouter(
+        initialLocation: '/gallery',
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (_, _) => const Scaffold(body: Text('Home')),
+          ),
+          GoRoute(
+            path: '/gallery',
+            builder: (_, _) => Scaffold(
+              body: DanbooruPostCard(
+                post: post,
+                itemWidth: 400,
+                isFavorited: false,
+                onTap: () {},
+                onTagTap: (_) {},
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            locale: const Locale('en'),
+            builder: (context, child) => _pointerPolicy(child!),
+            routerConfig: router,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+          ),
+        ),
+      );
+      final card = find.byType(DanbooruPostCard);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: tester.getCenter(card));
+      await mouse.moveTo(tester.getCenter(card));
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Send to Precise Reference'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('precise-reference-type-style')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(loadedUrl, 'https://example.com/sample.jpg');
+      final refs = container
+          .read(generationParamsNotifierProvider)
+          .preciseReferences;
+      expect(refs, hasLength(1));
+      expect(refs.single.type, PreciseRefType.style);
+      expect(refs.single.image, pngBytes);
+      expect(router.routeInformationProvider.value.uri.path, '/');
+      await tester.pump(const Duration(seconds: 3));
+    },
+  );
+
+  testWidgets('video cards omit precise reference hover action', (
+    tester,
+  ) async {
+    const post = DanbooruPost(
+      id: 141,
+      width: 600,
+      height: 900,
+      rating: 'g',
+      fileExt: 'mp4',
+      fileUrl: 'https://example.com/video.mp4',
+      previewFileUrl: 'https://example.com/video.jpg',
+      tagString: 'animated',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          locale: const Locale('en'),
+          builder: (context, child) => _pointerPolicy(child!),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: DanbooruPostCard(
+              post: post,
+              itemWidth: 220,
+              isFavorited: false,
+              onTap: () {},
+              onTagTap: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final card = find.byType(DanbooruPostCard);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: tester.getCenter(card));
+    await mouse.moveTo(tester.getCenter(card));
+    await tester.pump();
+
+    expect(find.byTooltip('Send to Precise Reference'), findsNothing);
+    expect(find.byTooltip('Send to Reverse Prompt'), findsNothing);
   });
 }
 
