@@ -14,6 +14,11 @@ void main() {
           ProviderProtocol.openaiChatCompletions,
           'moonshotai/kimi-k2.7-code',
         ),
+        ProviderPreset.trustedRouter: (
+          'https://api.trustedrouter.com/v1',
+          ProviderProtocol.openaiChatCompletions,
+          'moonshotai/kimi-k2.7-code',
+        ),
         ProviderPreset.xai: (
           'https://api.x.ai/v1',
           ProviderProtocol.openaiResponses,
